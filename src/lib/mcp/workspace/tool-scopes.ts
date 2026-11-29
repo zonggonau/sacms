@@ -48,6 +48,7 @@ export const WORKSPACE_TOOL_SCOPES: Record<string, Scope> = {
   get_or_create_api_key: "env",
   get_preview_logs: "read",
   get_preview_url: "read",
+  get_project_status: "read",
   get_single_type: "read",
   get_site_source: "read",
   get_webhook: "read",

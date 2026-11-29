@@ -18,7 +18,7 @@ You are connected to a live, real headless CMS workspace via MCP. Follow these p
 ## Phase 0 — Build/revise requests only
 0. If the user asks you to build, create, or revise this workspace's website/app, call \`start_website_build\` first. It registers a resumable \`runId\` so the build can be resumed later with \`get_build_run\`. If the user wants to start from an existing catalog Website Template (a pre-built schema+frontend bundle), call \`apply_website_template\` with its id/slug instead. It only works on an empty workspace (no existing Content Types/Single Types/Components); once it succeeds, the schema AND the frontend are done. Continue at Phase 4 to review and release.
 
-Not sure what comes next, or finished a step and want to know the next one? Call \`get_next_step\`. It reports where the workspace stands (plan schema → add content → deploy frontend → live) and the tools or dashboard pages for that stage.
+Not sure what comes next, or finished a step and want to know the next one? Call \`get_project_status\`. It reports each phase (schema → content → frontend base → preview → staging → promote → live) as done, in progress, pending or blocked, lists the blockers with a fix each, and names the single tool to call next. \`get_next_step\` gives the same \`next\` plus dashboard pages.
 
 ## Phase 1 — Discover the real schema
 1. Call \`get_full_schema\` (or \`get_openapi_spec\` if you want it as an OpenAPI document) to get every Content Type, Single Type, and Component with their exact fields and types.

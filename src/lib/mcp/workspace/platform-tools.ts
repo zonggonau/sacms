@@ -4,7 +4,8 @@ import { z } from "zod"
 import { buildWorkspacePlaybook } from "@/lib/mcp/workspace-guidance"
 import { getTenantDb } from "@/lib/database"
 import { deriveNextStep } from "@/lib/workspace-next-step"
-import { loadWorkspaceFacts } from "@/lib/workspace-next-step-facts"
+import { deriveWorkspaceProjectStatus, projectStatusOutputSchema } from "@/lib/project-status"
+import { loadWorkspaceProjectFacts } from "@/lib/project-status-facts"
 import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied } from "./context"
 
 export function registerPlatformTools(server: McpServer) {
@@ -237,12 +238,13 @@ const { data } = await sacms.collection("articles").findMany({ pagination: { pag
 
     // ── get_next_step ────────────────────────────────────────────────────────
     // Where this workspace is on the planning → live path, and the next actions.
-    // Same derivation as the dashboard's "Langkah berikutnya" card.
+    // Same derivation as the dashboard's "Langkah berikutnya" card. `next` is the
+    // same action get_project_status returns, so the two never disagree.
     server.registerTool(
       "get_next_step",
       {
         title: "Get Next Step",
-        description: "Tells you where this workspace is on the path from planning to a live site (plan schema → add content → deploy frontend → live) and which tools or dashboard pages to use next. Call it when you are not sure what to do next, or after finishing a step. Read-only, no arguments.",
+        description: "Tells you where this workspace is on the path from planning to a live site (plan schema → add content → deploy frontend → staging → live) and which tools or dashboard pages to use next. `next` is the single tool call to make now, the same one get_project_status returns. Call it when you are not sure what to do next, or after finishing a step. Read-only, no arguments.",
         inputSchema: {},
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       },
@@ -251,11 +253,39 @@ const { data } = await sacms.collection("articles").findMany({ pagination: { pag
         if (!auth) return UNAUTHORIZED
         if (!hasScope(auth, "read")) return permissionDenied("read")
 
-        const facts = await loadWorkspaceFacts(auth.tenantId, auth.tenantSlug)
-        const next = deriveNextStep(facts, auth.tenantSlug)
+        const facts = await loadWorkspaceProjectFacts(auth.tenantId, auth.tenantSlug)
+        const status = deriveWorkspaceProjectStatus(facts)
+        // WorkspaceProjectFacts is a superset of WorkspaceFacts, so the dashboard's derivation runs on it unchanged.
+        const step = deriveNextStep(facts, auth.tenantSlug)
+        const next = { ...step, currentPhase: status.currentPhase, next: status.next }
         return {
           content: [{ type: "text" as const, text: JSON.stringify(next, null, 2) }],
           structuredContent: next,
+        }
+      }
+    )
+
+    // ── get_project_status ───────────────────────────────────────────────────
+    // Read-only progress report: phases with evidence, blockers with a fix each, and the
+    // one tool call that moves the build forward. Designed to be called after every step.
+    server.registerTool(
+      "get_project_status",
+      {
+        title: "Get Project Status",
+        description: "Read-only progress report for this workspace's site. Returns each phase (schema, content, template_or_starter, preview, staging, promote, live) as done, in_progress, pending or blocked with the evidence behind it; the blockers, each with a code and a fix; and `next`, the tool to call now with its arguments. Call it before deciding what to do and after each step to check progress. No arguments.",
+        inputSchema: {},
+        outputSchema: projectStatusOutputSchema,
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      async () => {
+        const auth = authContext.getStore()
+        if (!auth) return UNAUTHORIZED
+        if (!hasScope(auth, "read")) return permissionDenied("read")
+
+        const status = deriveWorkspaceProjectStatus(await loadWorkspaceProjectFacts(auth.tenantId, auth.tenantSlug))
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(status, null, 2) }],
+          structuredContent: status,
         }
       }
     )

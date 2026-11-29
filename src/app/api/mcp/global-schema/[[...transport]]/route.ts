@@ -8,6 +8,7 @@ import { requiredScopeForTool } from "@/lib/mcp-global-scopes"
 import { authContext, resolveGlobalSchemaToken, scopeDenied, UNAUTHORIZED, GLOBAL_RESOURCES } from "@/lib/mcp/global/context"
 import { registerGuideTools } from "@/lib/mcp/global/guide-tools"
 import { registerWebsiteTemplateTools } from "@/lib/mcp/global/website-template-tools"
+import { registerProjectStatusTools } from "@/lib/mcp/global/project-status-tools"
 import { registerGlobalComponentTools } from "@/lib/mcp/global/global-component-tools"
 import { registerSampleContentTools as registerGlobalSampleContentTools } from "@/lib/mcp/global/sample-content-tools"
 
@@ -30,6 +31,7 @@ const handler = createMcpHandler(
 
     registerGuideTools(server)
     registerWebsiteTemplateTools(server)
+    registerProjectStatusTools(server)
     registerGlobalComponentTools(server)
     registerGlobalSampleContentTools(server)
     // ── Resources ───────────────────────────────────────────────────────

@@ -44,7 +44,7 @@ export function deriveNextStep(facts: WorkspaceFacts, tenantSlug: string): NextS
         {
           id: "apply-template",
           label: "Pilih Website Template",
-          description: "Terapkan schema dan frontend sekaligus. Site langsung di-deploy ke Vercel.",
+          description: "Terapkan schema dan frontend sekaligus. Site di-deploy ke staging, lalu bisa dipromosikan ke produksi.",
           via: "dashboard",
           href: dash("developer/schema"),
         },

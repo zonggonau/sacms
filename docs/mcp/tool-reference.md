@@ -8,7 +8,7 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 
 ## Workspace MCP (`/api/mcp`)
 
-83 tools.
+84 tools.
 
 | Tool | Hints | Description |
 | --- | --- | --- |
@@ -49,12 +49,13 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 | `get_deployment_status` | read-only, external | Check the build progress and ready state of a SaCMS Cloud Hosting deployment. READY only means the build finished; it does not prove the release is live. Confirm a release with verify_deployment_url, which fetches the production URL and checks the expected content. Returns two DISTINCT urls — productionUrl (the project's real public domain: custom domain or *.vercel.app alias; this is the one safe to hand a visitor) and deploymentUrl (this specific build's own immutable hostname, which Vercel's deployment protection gates by default and a real visitor usually can't open). Omit deploymentId to automatically check the latest production deployment for this workspace — use that whenever you don't have a specific id handy (e.g. a previous deploy_to_sacms response never arrived), instead of re-deploying just to get a fresh id. |
 | `get_full_schema` | read-only | Get the complete database schema of the workspace — all Content Types (collections), Single Types (one-off pages), and Components (reusable blocks) with their fields and configurations. This is Phase 1, step 1 of the agent playbook — call get_agent_playbook first if you haven't connected before. |
 | `get_global_component` | read-only | Get one PUBLISHED Global Component's full `fields` array, ready to pass straight into this server's own create_component to materialize it into this workspace's schema. |
-| `get_next_step` | read-only | Tells you where this workspace is on the path from planning to a live site (plan schema → add content → deploy frontend → live) and which tools or dashboard pages to use next. Call it when you are not sure what to do next, or after finishing a step. Read-only, no arguments. |
+| `get_next_step` | read-only | Tells you where this workspace is on the path from planning to a live site (plan schema → add content → deploy frontend → staging → live) and which tools or dashboard pages to use next. `next` is the single tool call to make now, the same one get_project_status returns. Call it when you are not sure what to do next, or after finishing a step. Read-only, no arguments. |
 | `get_openapi_spec` | read-only | Get a real OpenAPI 3.0 document generated live from this workspace's actual CMS schema — every Content Type and Single Type as a JSON Schema model, with its list/get/create/update/delete paths. Hand this straight to any OpenAPI-aware tool or codegen step instead of re-deriving the API shape from get_full_schema by hand. The exact same document (same generator) is also served at GET /api/public/{tenant}/openapi.json for non-MCP tools (e.g. v0.app), and powers the dashboard's own Swagger tab. |
 | `get_operation_status` | read-only | Poll an apply or deploy operation in the active workspace. |
 | `get_or_create_api_key` | write | Get this workspace's primary REST/GraphQL API key (used as `Authorization: Bearer <key>` by frontends built against this workspace), creating it once if it doesn't exist yet. Safe to call repeatedly — an existing key is always reused, never duplicated. The plaintext secret is only returned the first time it is created; calling this again later returns metadata only (id, name, permissions), since the secret cannot be recovered after creation. |
 | `get_preview_logs` | read-only | Read the end of the preview's dev-server output (compile and runtime errors) and of its dependency install. Check this whenever a page renders an error or blank after apply_preview_changes. |
 | `get_preview_url` | read-only | Read session status, sourceVersion and accessUrl without starting a Sandbox. |
+| `get_project_status` | read-only | Read-only progress report for this workspace's site. Returns each phase (schema, content, template_or_starter, preview, staging, promote, live) as done, in_progress, pending or blocked with the evidence behind it; the blockers, each with a code and a fix; and `next`, the tool to call now with its arguments. Call it before deciding what to do and after each step to check progress. No arguments. |
 | `get_single_type` | read-only | Fetch the schema fields and actual saved content data for a specific Single Type. |
 | `get_site_source` | read-only | Read the latest saved source snapshot or a specific sourceVersion. The workspace is selected by the MCP token. For a deployment without a snapshot, call get_deployment_source to import it. |
 | `get_webhook` | read-only | Fetch details, subscribed events, endpoint URL, and status of a specific webhook by ID. |
@@ -98,7 +99,7 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 
 ## Global MCP (`/api/mcp/global-schema`)
 
-49 tools.
+50 tools.
 
 | Tool | Hints | Description |
 | --- | --- | --- |
@@ -119,6 +120,7 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 | `get_global_operation_status` | read-only | Poll a background operation started by create_website_template/update_website_template/redeploy_website_template_demo with background: true, or by a dryRun with verifyBuild: true. Keep polling (every ~10-20s) while status is \"running\". When it finishes, `result` carries the same structuredContent the synchronous call would have returned; on \"failed\", `error` says why. |
 | `get_preview_logs` | read-only | Read the end of the preview's dev-server output (compile and runtime errors) and of its dependency install. Check this whenever a page renders an error or blank after apply_preview_changes. |
 | `get_preview_url` | read-only | Read session status, sourceVersion and accessUrl without starting a Sandbox. |
+| `get_project_status` | read-only | Read-only progress report for one Website Template, by id or slug: each phase (brief, schema, frontend, preview, demo_deploy, publish) as done, in_progress, pending or blocked with the evidence behind it; the blockers, each with a code and a fix; and `next`, the tool to call now with its arguments. Call it after each step to see what is left. Pass the template's id or slug as websiteTemplateId. |
 | `get_schema_template` | read-only | Get one Schema Template's full detail, including its complete schema (contentTypes/singleTypes/components, each with their exact fields) — the same shape the per-workspace MCP server's get_full_schema returns for a real workspace. |
 | `get_starter_template` | read-only, external | Lists the official SaCMS Next.js starter (github.com/zonggonau/sacms-starter-template-site, current commit of its default branch): every file that create_website_template { starter: true } locks, and the default schema it brings (Single Types and Component counts). Pass `paths` to read the content of specific files, up to 40 per call. Read-only; nothing is written. |
 | `get_template_version` | read-only | Read one history snapshot. By default returns each file's path, size and sha256 only — pass `paths` to get specific files' content, so you can diff a version against the current bundle before restoring it. |
