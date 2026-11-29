@@ -245,7 +245,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
       {
         title: "Read the SaCMS Next.js Starter",
         description:
-          "Lists the official SaCMS Next.js starter (github.com/zonggonau/sacms-nextjs-starter, current commit of its default branch): every file that create_website_template { starter: true } locks, and the default schema it brings (Single Types and Component counts). Pass `paths` to read the content of specific files, up to 40 per call. Read-only; nothing is written.",
+          "Lists the official SaCMS Next.js starter (github.com/zonggonau/sacms-starter-template-site, current commit of its default branch): every file that create_website_template { starter: true } locks, and the default schema it brings (Single Types and Component counts). Pass `paths` to read the content of specific files, up to 40 per call. Read-only; nothing is written.",
         inputSchema: {
           paths: z.array(z.string().min(1).max(300)).max(40).optional().describe("Starter file paths to read, exactly as the listing shows them, e.g. ['app/page.tsx', 'src/lib/sacms/content.ts']."),
         },
