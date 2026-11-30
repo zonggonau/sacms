@@ -2,13 +2,33 @@
 
 import { Suspense, useEffect, useState } from "react"
 import { useSearchParams } from "next/navigation"
-import { Server, Database, HardDrive, Save, Trash2, Loader2, CheckCircle2, XCircle, Lock, PlugZap } from "lucide-react"
+import {
+  Server,
+  Database,
+  HardDrive,
+  Save,
+  Trash2,
+  Loader2,
+  CheckCircle2,
+  XCircle,
+  Lock,
+  PlugZap,
+  Terminal,
+  Cpu,
+  Layers,
+  Zap,
+  KeyRound,
+  ShieldAlert,
+  Unplug,
+  Clock,
+} from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 import { useToast } from "@/hooks/use-toast"
 import { StorageAllocationSection } from "@/components/dashboard/enterprise-license-banner"
@@ -25,11 +45,27 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { key: "database", label: "Database", description: "PostgreSQL milik Anda sendiri (BYODB)", icon: Database },
+  { key: "database", label: "Database & Server VPS", description: "PostgreSQL & instalasi VPS otomatis (BYODB)", icon: Database },
   { key: "storage", label: "Storage", description: "MinIO/S3 milik Anda sendiri (BYOS) & alokasi per workspace", icon: HardDrive },
 ]
 
 type TestResult = { status: "idle" | "success" | "error"; message?: string }
+
+interface ServerNodeData {
+  id: string
+  host: string
+  sshPort: number
+  sshUser: string
+  authMethod: "PASSWORD" | "KEY"
+  status: "CONNECTED" | "PROVISIONING" | "READY" | "FAILED"
+  osInfo?: string | null
+  cpuCores?: number | null
+  ramTotalMb?: number | null
+  diskTotalGb?: number | null
+  lastProvisionAt?: string | null
+  errorMessage?: string | null
+  hasSecret?: boolean
+}
 
 function InfrastructureShell() {
   const { toast } = useToast()
@@ -59,23 +95,49 @@ function InfrastructureShell() {
   const [secretKey, setSecretKey] = useState("")
   const [bucket, setBucket] = useState("")
 
-  useEffect(() => {
+  // Server VPS & Provisioning state
+  const [server, setServer] = useState<ServerNodeData | null>(null)
+  const [sshHost, setSshHost] = useState("")
+  const [sshPort, setSshPort] = useState(22)
+  const [sshUser, setSshUser] = useState("root")
+  const [sshAuthMethod, setSshAuthMethod] = useState<"PASSWORD" | "KEY">("PASSWORD")
+  const [sshSecret, setSshSecret] = useState("")
+  const [testingSsh, setTestingSsh] = useState(false)
+  const [connectingServer, setConnectingServer] = useState(false)
+  const [sshTestResult, setSshTestResult] = useState<TestResult>({ status: "idle" })
+  const [provisioning, setProvisioning] = useState(false)
+  const [provisionLogs, setProvisionLogs] = useState<string>("")
+  const [disconnectingServer, setDisconnectingServer] = useState(false)
+
+  const loadData = () => {
     setLoading(true)
-    fetch("/api/user/infrastructure")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!data) return
-        setEligible(data.eligible !== false)
-        setDbUrl(data.masterDatabaseUrl || "")
-        if (data.masterStorageConfig) {
-          setEndpoint(data.masterStorageConfig.endpoint || "")
-          setAccessKey(data.masterStorageConfig.accessKey || "")
-          setSecretKey(data.masterStorageConfig.secretKey || "")
-          setBucket(data.masterStorageConfig.bucket || "")
+    Promise.all([
+      fetch("/api/user/infrastructure").then((res) => (res.ok ? res.json() : null)),
+      fetch("/api/user/infrastructure/server").then((res) => (res.ok ? res.json() : null)),
+    ])
+      .then(([infraData, serverData]) => {
+        if (infraData) {
+          setEligible(infraData.eligible !== false)
+          setDbUrl(infraData.masterDatabaseUrl || "")
+          if (infraData.masterStorageConfig) {
+            setEndpoint(infraData.masterStorageConfig.endpoint || "")
+            setAccessKey(infraData.masterStorageConfig.accessKey || "")
+            setSecretKey(infraData.masterStorageConfig.secretKey || "")
+            setBucket(infraData.masterStorageConfig.bucket || "")
+          }
+        }
+        if (serverData && serverData.server) {
+          setServer(serverData.server)
+        } else {
+          setServer(null)
         }
       })
       .catch(() => {})
       .finally(() => setLoading(false))
+  }
+
+  useEffect(() => {
+    loadData()
   }, [])
 
   const saveDatabaseUrl = async (value: string | null) => {
@@ -90,9 +152,18 @@ function InfrastructureShell() {
       if (res.ok) {
         setDbUrl(value || "")
         setDbTestResult({ status: "idle" })
-        toast({ title: value ? "Tersimpan" : "Dihapus", description: value ? "URL database berhasil disimpan." : "Database kustom dihapus — workspace kembali ke pool bersama SaCMS." })
+        toast({
+          title: value ? "Tersimpan" : "Dihapus",
+          description: value
+            ? "URL database berhasil disimpan."
+            : "Database kustom dihapus — workspace kembali ke pool bersama SaCMS.",
+        })
       } else {
-        toast({ variant: "destructive", title: "Gagal Menyimpan", description: body.error || "Gagal menyimpan URL database." })
+        toast({
+          variant: "destructive",
+          title: "Gagal Menyimpan",
+          description: body.error || "Gagal menyimpan URL database.",
+        })
       }
     } catch {
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal menyimpan URL database." })
@@ -120,9 +191,18 @@ function InfrastructureShell() {
           setBucket("")
         }
         setStorageTestResult({ status: "idle" })
-        toast({ title: value ? "Tersimpan" : "Dihapus", description: value ? "Konfigurasi storage MinIO berhasil disimpan." : "Storage kustom dihapus — workspace kembali ke pool bersama SaCMS." })
+        toast({
+          title: value ? "Tersimpan" : "Dihapus",
+          description: value
+            ? "Konfigurasi storage MinIO berhasil disimpan."
+            : "Storage kustom dihapus — workspace kembali ke pool bersama SaCMS.",
+        })
       } else {
-        toast({ variant: "destructive", title: "Gagal Menyimpan", description: body.error || "Gagal menyimpan konfigurasi storage." })
+        toast({
+          variant: "destructive",
+          title: "Gagal Menyimpan",
+          description: body.error || "Gagal menyimpan konfigurasi storage.",
+        })
       }
     } catch {
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal menyimpan konfigurasi storage." })
@@ -138,7 +218,11 @@ function InfrastructureShell() {
 
   const handleSaveStorage = () => {
     if (!endpoint.trim() || !accessKey.trim() || !secretKey.trim() || !bucket.trim()) {
-      toast({ variant: "destructive", title: "Form Belum Lengkap", description: "Isi Endpoint, Access Key, Secret Key, dan Bucket." })
+      toast({
+        variant: "destructive",
+        title: "Form Belum Lengkap",
+        description: "Isi Endpoint, Access Key, Secret Key, dan Bucket.",
+      })
       return
     }
     saveStorageConfig({ endpoint: endpoint.trim(), accessKey: accessKey.trim(), secretKey, bucket: bucket.trim() })
@@ -165,7 +249,11 @@ function InfrastructureShell() {
 
   const handleTestStorage = async () => {
     if (!endpoint.trim() || !accessKey.trim() || !secretKey.trim() || !bucket.trim()) {
-      toast({ variant: "destructive", title: "Form Belum Lengkap", description: "Isi Endpoint, Access Key, Secret Key, dan Bucket sebelum tes koneksi." })
+      toast({
+        variant: "destructive",
+        title: "Form Belum Lengkap",
+        description: "Isi Endpoint, Access Key, Secret Key, dan Bucket sebelum tes koneksi.",
+      })
       return
     }
     setTestingStorage(true)
@@ -185,6 +273,154 @@ function InfrastructureShell() {
       setStorageTestResult({ status: "error", message: "Gagal menghubungi server untuk tes koneksi." })
     } finally {
       setTestingStorage(false)
+    }
+  }
+
+  // --- SSH VPS Handlers ---
+
+  const handleTestSsh = async () => {
+    if (!sshHost.trim() || !sshSecret.trim()) {
+      toast({
+        variant: "destructive",
+        title: "Data Belum Lengkap",
+        description: "Isi Host/IP dan Password atau Private Key SSH.",
+      })
+      return
+    }
+    setTestingSsh(true)
+    setSshTestResult({ status: "idle" })
+    try {
+      const res = await fetch("/api/user/infrastructure/server/test-ssh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          host: sshHost.trim(),
+          sshPort: Number(sshPort) || 22,
+          sshUser: sshUser.trim() || "root",
+          authMethod: sshAuthMethod,
+          secret: sshSecret,
+        }),
+      })
+      const body = await res.json()
+      setSshTestResult({
+        status: res.ok && body.success ? "success" : "error",
+        message: body.message || (res.ok ? "Koneksi SSH berhasil!" : "Gagal terhubung ke SSH."),
+      })
+    } catch {
+      setSshTestResult({ status: "error", message: "Gagal menghubungi endpoint tes SSH." })
+    } finally {
+      setTestingSsh(false)
+    }
+  }
+
+  const handleConnectServer = async () => {
+    if (!sshHost.trim() || !sshSecret.trim()) {
+      toast({
+        variant: "destructive",
+        title: "Data Belum Lengkap",
+        description: "Isi Host/IP dan Password atau Private Key SSH.",
+      })
+      return
+    }
+    setConnectingServer(true)
+    setSshTestResult({ status: "idle" })
+    try {
+      const res = await fetch("/api/user/infrastructure/server", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          host: sshHost.trim(),
+          sshPort: Number(sshPort) || 22,
+          sshUser: sshUser.trim() || "root",
+          authMethod: sshAuthMethod,
+          secret: sshSecret,
+        }),
+      })
+      const body = await res.json()
+      if (res.ok && body.success) {
+        setServer(body.server)
+        setSshSecret("")
+        toast({
+          title: "Server Terpasang",
+          description: "VPS Client berhasil terhubung dan terverifikasi. Tombol provisioning sekarang aktif!",
+        })
+      } else {
+        toast({
+          variant: "destructive",
+          title: "Gagal Menghubungkan Server",
+          description: body.message || "Gagal menghubungkan server via SSH.",
+        })
+      }
+    } catch {
+      toast({
+        variant: "destructive",
+        title: "Terjadi Kesalahan",
+        description: "Gagal memproses koneksi server.",
+      })
+    } finally {
+      setConnectingServer(false)
+    }
+  }
+
+  const handleDisconnectServer = async () => {
+    if (!confirm("Apakah Anda yakin ingin memutuskan server VPS ini dari SaCMS?")) return
+    setDisconnectingServer(true)
+    try {
+      const res = await fetch("/api/user/infrastructure/server", { method: "DELETE" })
+      if (res.ok) {
+        setServer(null)
+        setProvisionLogs("")
+        toast({ title: "Server Terputus", description: "Koneksi VPS client telah dihapus." })
+      } else {
+        toast({ variant: "destructive", title: "Gagal", description: "Gagal memutuskan server." })
+      }
+    } catch {
+      toast({ variant: "destructive", title: "Error", description: "Terjadi kesalahan saat memutuskan server." })
+    } finally {
+      setDisconnectingServer(false)
+    }
+  }
+
+  const handleRunProvisioning = async () => {
+    if (!server) return
+    const confirmed = confirm(
+      "Mulai instalasi otomatis?\n\nSaCMS akan menginstal Docker, PostgreSQL 17, dan MinIO S3 di server VPS Anda secara otomatis."
+    )
+    if (!confirmed) return
+
+    setProvisioning(true)
+    setProvisionLogs("Memulai proses provisioning jarak jauh via SSH...\nMenghubungi " + server.host + "...\n")
+
+    try {
+      const res = await fetch("/api/user/infrastructure/server/provision", {
+        method: "POST",
+      })
+      const body = await res.json()
+
+      if (res.ok && body.success) {
+        setProvisionLogs(body.logs || "Provisioning sukses!")
+        toast({
+          title: "🚀 Provisioning Berhasil!",
+          description: "Database PostgreSQL 17 dan MinIO Storage telah terinstal dan terhubung otomatis ke akun Anda.",
+        })
+        loadData()
+      } else {
+        setProvisionLogs((prev) => prev + "\n[ERROR] " + (body.error || body.message || "Provisioning gagal."))
+        toast({
+          variant: "destructive",
+          title: "Provisioning Gagal",
+          description: body.message || body.error || "Gagal menjalankan skrip instalasi di server.",
+        })
+      }
+    } catch {
+      setProvisionLogs((prev) => prev + "\n[ERROR] Koneksi terputus saat menjalankan provisioning.")
+      toast({
+        variant: "destructive",
+        title: "Koneksi Terputus",
+        description: "Terjadi timeout atau koneksi terputus saat proses instalasi.",
+      })
+    } finally {
+      setProvisioning(false)
     }
   }
 
@@ -223,7 +459,7 @@ function InfrastructureShell() {
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Hubungkan database PostgreSQL dan storage MinIO milik Anda sendiri (VPS), lalu atur alokasi storage per workspace.
+                Hubungkan VPS client melalui SSH untuk provisioning otomatis, atau konfigurasi database PostgreSQL dan storage MinIO sendiri.
               </p>
             </div>
           </div>
@@ -271,13 +507,275 @@ function InfrastructureShell() {
               </div>
             )}
 
-            {/* Tab: Database */}
-            <div hidden={tab !== "database"}>
+            {/* Tab: Database & Server VPS */}
+            <div hidden={tab !== "database"} className="space-y-6">
+              {/* CARD 1: SSH VPS Client & Automated Provisioning */}
+              <Card className="rounded-2xl border-primary/20 shadow-xs overflow-hidden bg-gradient-to-b from-card to-card/60">
+                <div className="h-1 bg-gradient-to-r from-primary via-indigo-500 to-sky-500" />
+                <CardHeader>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
+                        <Terminal className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <CardTitle className="text-base font-bold flex items-center gap-2">
+                          SSH VPS Client &amp; One-Click Provisioning
+                        </CardTitle>
+                        <CardDescription className="text-xs">
+                          Pasang akses SSH server VPS client Anda, lalu klik tombol provisioning untuk menginstal PostgreSQL &amp; MinIO secara otomatis.
+                        </CardDescription>
+                      </div>
+                    </div>
+                    {server && (
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "px-2.5 py-1 text-xs font-semibold shrink-0 gap-1.5",
+                          server.status === "READY"
+                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                            : server.status === "PROVISIONING"
+                            ? "border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400 animate-pulse"
+                            : "border-primary/40 bg-primary/10 text-primary"
+                        )}
+                      >
+                        <span className="w-2 h-2 rounded-full bg-current" />
+                        {server.status === "READY"
+                          ? "Infrastruktur Siap (Ready)"
+                          : server.status === "PROVISIONING"
+                          ? "Sedang Menginstal..."
+                          : "Server Terhubung"}
+                      </Badge>
+                    )}
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-5">
+                  {!server ? (
+                    /* FORM CONNECT SERVER */
+                    <div className="space-y-4">
+                      <div className="p-3.5 rounded-xl border border-border/80 bg-muted/30 text-xs text-muted-foreground flex items-start gap-2.5">
+                        <KeyRound className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                        <span>
+                          Masukkan detail koneksi SSH server VPS Anda. SaCMS akan menguji koneksi dan menyimpan kredensial dengan enkripsi AES-256-GCM aman.
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                        <div className="sm:col-span-2 space-y-1.5">
+                          <Label className="text-xs font-bold">Host / IP Publik VPS</Label>
+                          <Input
+                            placeholder="123.45.67.89 atau vps.domain-anda.com"
+                            value={sshHost}
+                            onChange={(e) => setSshHost(e.target.value)}
+                            className="font-mono text-xs"
+                            disabled={testingSsh || connectingServer}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-bold">Port SSH</Label>
+                          <Input
+                            type="number"
+                            placeholder="22"
+                            value={sshPort}
+                            onChange={(e) => setSshPort(Number(e.target.value))}
+                            className="font-mono text-xs"
+                            disabled={testingSsh || connectingServer}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-bold">Username</Label>
+                          <Input
+                            placeholder="root"
+                            value={sshUser}
+                            onChange={(e) => setSshUser(e.target.value)}
+                            className="font-mono text-xs"
+                            disabled={testingSsh || connectingServer}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <Label className="text-xs font-bold">Metode Otentikasi</Label>
+                          <div className="flex items-center gap-1 p-0.5 bg-muted rounded-lg text-xs">
+                            <button
+                              type="button"
+                              onClick={() => setSshAuthMethod("PASSWORD")}
+                              className={cn(
+                                "px-2.5 py-1 rounded-md text-[11px] font-medium transition-all",
+                                sshAuthMethod === "PASSWORD" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                              )}
+                            >
+                              Password
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSshAuthMethod("KEY")}
+                              className={cn(
+                                "px-2.5 py-1 rounded-md text-[11px] font-medium transition-all",
+                                sshAuthMethod === "KEY" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                              )}
+                            >
+                              SSH Private Key
+                            </button>
+                          </div>
+                        </div>
+
+                        {sshAuthMethod === "PASSWORD" ? (
+                          <Input
+                            type="password"
+                            placeholder="Password root / user VPS"
+                            value={sshSecret}
+                            onChange={(e) => setSshSecret(e.target.value)}
+                            className="font-mono text-xs"
+                            disabled={testingSsh || connectingServer}
+                          />
+                        ) : (
+                          <Textarea
+                            placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"
+                            value={sshSecret}
+                            onChange={(e) => setSshSecret(e.target.value)}
+                            className="font-mono text-xs min-h-[90px]"
+                            disabled={testingSsh || connectingServer}
+                          />
+                        )}
+                      </div>
+
+                      <TestResultBadge result={sshTestResult} />
+
+                      <div className="flex justify-end gap-2 pt-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={handleTestSsh}
+                          disabled={testingSsh || connectingServer || !sshHost.trim() || !sshSecret.trim() || !eligible}
+                        >
+                          {testingSsh ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5 mr-1.5" />}
+                          Tes Koneksi SSH
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={handleConnectServer}
+                          disabled={connectingServer || testingSsh || !sshHost.trim() || !sshSecret.trim() || !eligible}
+                        >
+                          {connectingServer ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />}
+                          Pasang Server VPS
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    /* SERVER CONNECTED - SHOW SPECS & PROVISIONING ACTION */
+                    <div className="space-y-4">
+                      {/* Specs card */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl border border-border/80 bg-muted/20">
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">Host Server</span>
+                          <p className="text-xs font-mono font-bold text-foreground truncate">{server.host}:{server.sshPort}</p>
+                          <span className="text-[10px] text-muted-foreground">User: {server.sshUser}</span>
+                        </div>
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">Sistem Operasi</span>
+                          <p className="text-xs font-semibold text-foreground truncate">{server.osInfo || "Linux OS"}</p>
+                          <span className="text-[10px] text-muted-foreground">Docker Ready</span>
+                        </div>
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">Spesifikasi</span>
+                          <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                            <span>{server.cpuCores ? `${server.cpuCores} Core` : "-"}</span>
+                            <span>•</span>
+                            <span>{server.ramTotalMb ? `${Math.round(server.ramTotalMb / 1024)} GB RAM` : "-"}</span>
+                          </div>
+                          <span className="text-[10px] text-muted-foreground">{server.diskTotalGb ? `${server.diskTotalGb} GB Disk` : "-"}</span>
+                        </div>
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">Terakhir Di-provision</span>
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                            <Clock className="h-3 w-3 text-muted-foreground" />
+                            <span>
+                              {server.lastProvisionAt ? new Date(server.lastProvisionAt).toLocaleDateString("id-ID") : "Belum pernah"}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-muted-foreground">
+                            {server.status === "READY" ? "Status: Aktif & Sinkron" : "Perlu Provisioning"}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* PRIMARY ACTION: PROVISIONING BUTTON */}
+                      <div className="p-4 rounded-xl border border-primary/30 bg-primary/5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                          <h4 className="text-sm font-bold text-foreground flex items-center gap-2">
+                            <Zap className="h-4 w-4 text-primary fill-primary/20" />
+                            Provisioning Database &amp; Storage Otomatis
+                          </h4>
+                          <p className="text-xs text-muted-foreground max-w-xl">
+                            Eksekusi script otomatisasi via SSH untuk menginstal Docker, PostgreSQL 17, dan MinIO S3 di server client Anda, lalu sambungkan konfigurasi secara instan.
+                          </p>
+                        </div>
+                        <Button
+                          size="default"
+                          onClick={handleRunProvisioning}
+                          disabled={provisioning || !eligible}
+                          className="shrink-0 bg-primary text-primary-foreground font-bold shadow-md shadow-primary/20 hover:shadow-lg transition-all"
+                        >
+                          {provisioning ? (
+                            <>
+                              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                              Sedang Menginstal...
+                            </>
+                          ) : (
+                            <>
+                              <Zap className="h-4 w-4 mr-2" />
+                              Mulai Provisioning
+                            </>
+                          )}
+                        </Button>
+                      </div>
+
+                      {/* TERMINAL LOGS DISPLAY IF PROVISIONING OR HAS LOGS */}
+                      {(provisioning || provisionLogs) && (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <Label className="text-xs font-bold flex items-center gap-1.5 text-muted-foreground">
+                              <Terminal className="h-3.5 w-3.5" />
+                              Terminal Log Instalasi
+                            </Label>
+                            {provisioning && (
+                              <span className="text-[11px] text-sky-500 font-mono animate-pulse flex items-center gap-1">
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                                Eksekusi script berjalan...
+                              </span>
+                            )}
+                          </div>
+                          <div className="p-3.5 rounded-xl bg-slate-950 text-slate-100 font-mono text-[11px] max-h-56 overflow-y-auto whitespace-pre-wrap leading-relaxed border border-slate-800 shadow-inner">
+                            {provisionLogs}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex justify-end gap-2 pt-1 border-t border-border/50">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={handleDisconnectServer}
+                          disabled={disconnectingServer || provisioning}
+                          className="text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          {disconnectingServer ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Unplug className="h-3.5 w-3.5 mr-1.5" />}
+                          Putuskan Server VPS
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              {/* CARD 2: POSTGRESQL CONNECTION STRING */}
               <Card className="rounded-2xl border-border/80 shadow-xs">
                 <CardHeader>
-                  <CardTitle className="text-base font-bold">Database PostgreSQL Sendiri</CardTitle>
+                  <CardTitle className="text-base font-bold">Database PostgreSQL Sendiri (BYODB)</CardTitle>
                   <CardDescription className="text-xs">
-                    Semua workspace yang Anda miliki akan memakai database ini sebagai pengganti pool bersama SaCMS.
+                    Semua workspace yang Anda miliki akan memakai database ini sebagai pengganti pool bersama SaCMS. Nilai ini terisi otomatis setelah provisioning selesai.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -325,9 +823,9 @@ function InfrastructureShell() {
             <div hidden={tab !== "storage"} className="space-y-6">
               <Card className="rounded-2xl border-border/80 shadow-xs">
                 <CardHeader>
-                  <CardTitle className="text-base font-bold">Storage MinIO Sendiri</CardTitle>
+                  <CardTitle className="text-base font-bold">Storage MinIO Sendiri (BYOS)</CardTitle>
                   <CardDescription className="text-xs">
-                    Semua workspace yang Anda miliki akan memakai storage ini sebagai pengganti pool bersama SaCMS.
+                    Semua workspace yang Anda miliki akan memakai storage ini sebagai pengganti pool bersama SaCMS. Konfigurasi ini terisi otomatis saat Anda melakukan provisioning server VPS di tab Database.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -335,27 +833,43 @@ function InfrastructureShell() {
                     <div className="space-y-1.5 col-span-2">
                       <Label className="text-xs font-bold">Endpoint MinIO</Label>
                       <Input
-                        placeholder="https://minio.domain-anda.com"
+                        placeholder="http://123.45.67.89:9000 atau https://minio.domain-anda.com"
                         value={endpoint}
                         onChange={(e) => {
                           setEndpoint(e.target.value)
                           setStorageTestResult({ status: "idle" })
                         }}
-                        className="text-xs"
+                        className="text-xs font-mono"
                         disabled={savingStorage || testingStorage}
                       />
                     </div>
                     <div className="space-y-1.5">
                       <Label className="text-xs font-bold">Access Key</Label>
-                      <Input value={accessKey} onChange={(e) => setAccessKey(e.target.value)} className="text-xs" disabled={savingStorage || testingStorage} />
+                      <Input
+                        value={accessKey}
+                        onChange={(e) => setAccessKey(e.target.value)}
+                        className="text-xs font-mono"
+                        disabled={savingStorage || testingStorage}
+                      />
                     </div>
                     <div className="space-y-1.5">
                       <Label className="text-xs font-bold">Secret Key</Label>
-                      <Input type="password" value={secretKey} onChange={(e) => setSecretKey(e.target.value)} className="text-xs" disabled={savingStorage || testingStorage} />
+                      <Input
+                        type="password"
+                        value={secretKey}
+                        onChange={(e) => setSecretKey(e.target.value)}
+                        className="text-xs font-mono"
+                        disabled={savingStorage || testingStorage}
+                      />
                     </div>
                     <div className="space-y-1.5 col-span-2">
                       <Label className="text-xs font-bold">Nama Bucket</Label>
-                      <Input value={bucket} onChange={(e) => setBucket(e.target.value)} className="text-xs" disabled={savingStorage || testingStorage} />
+                      <Input
+                        value={bucket}
+                        onChange={(e) => setBucket(e.target.value)}
+                        className="text-xs font-mono"
+                        disabled={savingStorage || testingStorage}
+                      />
                     </div>
                   </div>
 

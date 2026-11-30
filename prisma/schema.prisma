@@ -33,6 +33,7 @@ model User {
   aiCreditsExtra      Int             @default(0)
   masterDatabaseUrl   String?
   masterStorageConfig Json?
+  serverNode          UserServerNode?
   accounts            Account[]
   sessions            Session[]
   subscriptions       Subscription[]
@@ -45,6 +46,32 @@ model User {
   proposalActivities  ProposalActivity[]
 
   @@map("users")
+}
+
+model UserServerNode {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  host            String
+  sshPort         Int       @default(22)
+  sshUser         String    @default("root")
+  authMethod      String    @default("PASSWORD") // "PASSWORD" | "KEY"
+  encryptedSecret String?   @db.Text
+  status          String    @default("CONNECTED") // "CONNECTED" | "PROVISIONING" | "READY" | "FAILED"
+  osInfo          String?
+  cpuCores        Int?
+  ramTotalMb      Int?
+  diskTotalGb     Int?
+  dbPort          Int       @default(5432)
+  storagePort     Int       @default(9000)
+  storageConsole  Int       @default(9001)
+  lastProvisionAt DateTime?
+  provisionLogs   String?   @db.Text
+  errorMessage    String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@map("user_server_nodes")
 }
 
 model Account {
