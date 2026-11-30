@@ -41,7 +41,7 @@ const nextConfig: NextConfig = {
     // expect at the origin root. The handler sits under /api/oauth/.
     return [{ source: "/.well-known/:path*", destination: "/api/oauth/well-known/:path*" }]
   },
-  serverExternalPackages: ["node:inspector"],
+  serverExternalPackages: ["node:inspector", "ssh2", "cpu-features"],
   experimental: {
     agentUpgrade: "security",
   },
