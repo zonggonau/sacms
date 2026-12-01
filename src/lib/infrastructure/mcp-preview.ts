@@ -262,6 +262,19 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     const [dev, install] = await Promise.all([tailLog(box, DEV_LOG), tailLog(box, INSTALL_LOG, 2_000)])
     return result({ revision: s.revision, devServer: dev.log, devServerTruncated: dev.truncated, install: install.log })
   })
+  server.registerTool("verify_preview_build", { annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }, description: "Run TypeScript check (tsc --noEmit) and HTTP smoke checks on routes inside the active preview Sandbox before calling save_preview_changes.", inputSchema: { ...selector, paths: z.array(z.string().startsWith("/")).max(10).default(["/"]) } }, async ({ paths, ...input }) => {
+    const { s } = await current(input)
+    const box = await sessionSandbox(s)
+    const tsc = await box.runCommand({ cmd: "sh", args: ["-c", "npx --no-install tsc --noEmit 2>&1 | tail -n 40"] })
+    const tscOut = await tsc.stdout()
+    const routesScript = `const paths=${JSON.stringify(paths)};(async()=>{const out=[];for(const p of paths){try{const r=await fetch('http://127.0.0.1:3000'+p);const t=await r.text();out.push({path:p,status:r.status,ok:r.ok&&!/__next_error__|Application error: a server-side exception/i.test(t),bytes:t.length})}catch(e){out.push({path:p,status:0,ok:false,error:String(e)})}}console.log(JSON.stringify(out))})()`
+    const probe = await box.runCommand("node", ["-e", routesScript])
+    let routes: Array<{ path: string; status: number; ok: boolean; bytes?: number; error?: string }> = []
+    try { routes = JSON.parse((await probe.stdout()).trim() || "[]") } catch {}
+    const typecheckPassed = tsc.exitCode === 0
+    const routesPassed = routes.length > 0 && routes.every(r => r.ok)
+    return result({ revision: s.revision, passed: typecheckPassed && routesPassed, typecheckPassed, typecheckOutput: tscOut.trim(), routes })
+  })
   server.registerTool("extend_preview", { annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, description: "Keep an active preview running for another 30 minutes from now. Call it before expiresAt during a long edit session; an expired session with unsaved edits can still be saved, and start_preview resumes it.", inputSchema: selector }, async input => {
     const { s } = await current(input, true)
     const expiresAt = new Date(Date.now() + lifetime)

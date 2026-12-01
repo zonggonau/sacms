@@ -576,7 +576,7 @@ export function registerDeployTools(server: McpServer) {
     server.registerTool(
       "promote_deployment",
       {
-        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
         title: "Open Production Hosting",
         description: "Production release requires an administrator to click Deploy Production in Infrastructure → Hosting.",
         inputSchema: { deploymentId: z.string().optional() },
@@ -595,7 +595,7 @@ export function registerDeployTools(server: McpServer) {
       {
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
         title: "Get Deployment Runtime Logs (Request/Response Activity)",
-        description: "Read a deployment's RUNTIME logs — actual request/response activity from serving traffic — to diagnose an HTTP 500 (or any other bad status) a real request hit. This is a DIFFERENT API from get_deployment_build_logs: a build reporting READY says nothing about runtime behavior (that's exactly how a rich-text patch once reached HTTP 500 in production despite a READY build). Call this on a CANDIDATE's deploymentId right after promote_deployment reports CHECKS_FAILED, or on a live deploymentId if something's wrong in production. Reads for a few seconds and returns whatever arrived — `truncated: true` means there may be more than what's shown; narrow with errorLines first.",
+        description: "Read a deployment's RUNTIME logs (request/response activity from live/staging traffic) to diagnose HTTP 500 or runtime errors — distinct from get_deployment_build_logs. Pass a staging candidate deploymentId or omit for the latest production deployment. Narrow with errorLines first if truncated.",
         inputSchema: {
           deploymentId: z.string().optional().describe("Specific deployment to read runtime logs from. Omit to use the latest production deployment for this workspace."),
         },
@@ -957,7 +957,7 @@ export function registerDeployTools(server: McpServer) {
       {
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
         title: "Get Current Deployed Source Files",
-        description: "Read back the actual files from this workspace's SaCMS Cloud Hosting deployment — call this BEFORE making a targeted revision (\"ubah warna header\", \"kecilkan logo\") whenever you don't already have the current source in this conversation, instead of regenerating the whole frontend from scratch or guessing what's there. Returns files in the same {name, content, encoding} shape deploy_to_sacms expects (encoding \"base64\" for binary assets like PNG icons — pass it straight back when redeploying), plus a sha256 checksum per file (of its real bytes, not of base64 text) and a sourceRevision you can pass to deploy_website_patch as baseSourceRevision. Prefers SaCMS's own persisted snapshot of the deploy (exact byte-for-byte, lockfiles included) over re-reading Vercel's files API — but a persisted snapshot is re-validated every time (wrapper-directory paths, corrupted binary assets) before being trusted; a snapshot that fails falls through to a fresh live re-import automatically (the old one is kept for history, not deleted) and the result comes back with `code: \"SOURCE_REPAIRED\"`. If no persisted snapshot exists yet (a deployment made before this feature existed, or outside deploy_to_sacms entirely) and you asked for the FULL project (no `paths`), a complete AND validated read is automatically imported into SaCMS's own history so you get back a real sourceRevision usable with deploy_website_patch immediately — a second import of the same deployment reuses that same sourceRevision rather than creating a duplicate. If the read came back incomplete (truncated, or files skipped), no import happens and `code: \"SOURCE_INCOMPLETE\"` is returned; if it came back complete but a binary asset failed its own format's signature check, no import happens and `code: \"SOURCE_INVALID\"` is returned with the bad paths in `invalidAssets` — in either case raise maxFiles, ask about the skipped paths, or regenerate the broken asset before relying on this as a patch base. Pass paths to fetch only specific files (cheaper than the full set when you already know what you need — never triggers an import/repair, since it's a deliberately partial read; if the persisted snapshot needed repair, this returns `code: \"SOURCE_NEEDS_REIMPORT\"` instead of silently serving known-bad paths), or manifestOnly: true to see just the file list/sizes/checksums with no content at all. Any path you asked for that doesn't exist comes back in `missingPaths`. Source: \"persisted\" means the saved snapshot was served as stored. \"vercel-live\" means it was read from Vercel; a full-project read with no usable snapshot then imports it as a new sourceRevision (imported: true), and a snapshot that failed validation is repaired the same way (code SOURCE_REPAIRED). A paths-scoped read never imports or repairs. Omit deploymentId to read the latest production deployment.",
+        description: "Read deployed source files ({name, content, encoding}, sha256, sourceRevision) before targeted revisions instead of regenerating from scratch. Prefers validated persisted snapshots (source: \"persisted\") over live Vercel reads (source: \"vercel-live\"). Full reads auto-import missing snapshots or repair invalid ones (SOURCE_REPAIRED); incomplete/corrupt reads return SOURCE_INCOMPLETE or SOURCE_INVALID with invalidAssets. Use manifestOnly: true for metadata only, or paths for targeted files (never auto-imports; reports missingPaths or SOURCE_NEEDS_REIMPORT). Omit deploymentId for latest production.",
         inputSchema: {
           deploymentId: z.string().optional().describe("Specific deployment to read from. Omit to use the latest production deployment for this workspace."),
           maxFiles: z.number().int().min(1).max(200).optional().describe("Safety cap on how many files to return (default 100) when reading the full set. Ignored when paths is given."),
@@ -1396,7 +1396,7 @@ export function registerDeployTools(server: McpServer) {
       async ({ key, value, projectId, targets }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "env")) return permissionDenied("env")
 
         // Same PAID gate as deploy_to_sacms/configure_deployment_domain/
         // make_deployment_public — this tool was missing it, which let a

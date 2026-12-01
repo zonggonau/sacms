@@ -133,7 +133,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
       async ({ name, slug, description, fields, initialData }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const cleanSlug = toSafeSlug(slug)
         const tenantDb = await getTenantDb(auth.tenantSlug)
@@ -263,7 +263,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
       async ({ singleTypeSlug, name, description, fields }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const tenantDb = await getTenantDb(auth.tenantSlug)
         const st = await tenantDb.singleType.findFirst({
@@ -483,7 +483,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
       async ({ name, slug, category, description, fields }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const cleanSlug = toSafeSlug(slug)
         const tenantDb = await getTenantDb(auth.tenantSlug)
@@ -605,7 +605,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
       async ({ componentSlug, name, category, description, fields }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const tenantDb = await getTenantDb(auth.tenantSlug)
         const c = await tenantDb.component.findFirst({

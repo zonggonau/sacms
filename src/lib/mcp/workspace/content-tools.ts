@@ -22,6 +22,15 @@ export function registerContentTools(server: McpServer) {
           search: z.string().optional().describe("Search term"),
           sortOrder: z.enum(["asc", "desc"]).default("desc"),
         },
+        outputSchema: {
+          contentType: z.string(),
+          total: z.number(),
+          page: z.number(),
+          limit: z.number(),
+          totalPages: z.number(),
+          items: z.array(z.record(z.string(), z.any())),
+          _renderHints: z.record(z.string(), z.any()).optional(),
+        },
       },
       async ({ contentTypeSlug, limit, page, status, search, sortOrder }) => {
         const auth = authContext.getStore()
@@ -34,7 +43,11 @@ export function registerContentTools(server: McpServer) {
         })
         if (!result) return { content: [{ type: "text" as const, text: `❌ Content Type '${contentTypeSlug}' not found.` }], structuredContent: { ok: false, code: "NOT_FOUND", message: "Content Type not found." }, isError: true }
 
-        return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] }
+        const serialized = JSON.parse(JSON.stringify(result))
+        return {
+          structuredContent: serialized,
+          content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+        }
       }
     )
 
@@ -77,14 +90,17 @@ export function registerContentTools(server: McpServer) {
           _contentType: entry.contentType.slug,
           _contentTypeName: entry.contentType.name,
           _status: entry.status,
-          _createdAt: entry.createdAt,
-          _updatedAt: entry.updatedAt,
-          _publishedAt: entry.publishedAt,
+          _createdAt: entry.createdAt.toISOString(),
+          _updatedAt: entry.updatedAt.toISOString(),
+          _publishedAt: entry.publishedAt ? entry.publishedAt.toISOString() : null,
           ...(renderHints ? { _renderHints: renderHints } : {}),
           ...(typeof entry.data === "object" && entry.data !== null ? entry.data : {}),
         }
 
-        return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] }
+        return {
+          structuredContent: result,
+          content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+        }
       }
     )
 
@@ -99,6 +115,12 @@ export function registerContentTools(server: McpServer) {
           contentTypeSlug: z.string().describe("Slug of the target Content Type (e.g. 'articles')"),
           data: z.record(z.string(), z.any()).describe("JSON object containing the field values (e.g. { title: 'Hello', slug: 'hello', content: '...' })"),
           status: z.enum(["PUBLISHED", "DRAFT", "IN_REVIEW"]).default("PUBLISHED").describe("Initial entry status"),
+        },
+        outputSchema: {
+          id: z.string(),
+          contentTypeSlug: z.string(),
+          status: z.string(),
+          entry: z.record(z.string(), z.any()),
         },
       },
       async ({ contentTypeSlug, data, status }) => {
@@ -120,7 +142,14 @@ export function registerContentTools(server: McpServer) {
 
         for (const path of contentRevalidatePaths(auth.tenantSlug, contentTypeSlug)) revalidatePath(path)
 
+        const serializedEntry = JSON.parse(JSON.stringify(result.data))
         return {
+          structuredContent: {
+            id: result.data.id,
+            contentTypeSlug,
+            status: result.data.status,
+            entry: serializedEntry,
+          },
           content: [{
             type: "text" as const,
             text: `✅ Content entry created successfully in '${contentTypeSlug}' with ID '${result.data.id}'.\n\n${JSON.stringify(result.data, null, 2)}`
@@ -140,6 +169,12 @@ export function registerContentTools(server: McpServer) {
           id: z.string().describe("ID of the content entry to update"),
           data: z.record(z.string(), z.any()).optional().describe("Updated JSON field values (will be merged with existing data)"),
           status: z.enum(["PUBLISHED", "DRAFT", "IN_REVIEW", "ARCHIVED"]).optional().describe("Updated status"),
+        },
+        outputSchema: {
+          id: z.string(),
+          contentTypeSlug: z.string(),
+          status: z.string(),
+          entry: z.record(z.string(), z.any()),
         },
       },
       async ({ id, data, status }) => {
@@ -167,7 +202,14 @@ export function registerContentTools(server: McpServer) {
 
         for (const path of contentRevalidatePaths(auth.tenantSlug, existing.contentType.slug)) revalidatePath(path)
 
+        const serializedEntry = JSON.parse(JSON.stringify(result.data))
         return {
+          structuredContent: {
+            id,
+            contentTypeSlug: existing.contentType.slug,
+            status: result.data.status,
+            entry: serializedEntry,
+          },
           content: [{
             type: "text" as const,
             text: `✅ Content entry '${id}' updated successfully.\n\n${JSON.stringify(result.data, null, 2)}`
@@ -185,6 +227,11 @@ export function registerContentTools(server: McpServer) {
         description: "Delete a specific content entry by its ID.",
         inputSchema: {
           id: z.string().describe("ID of the content entry to delete"),
+        },
+        outputSchema: {
+          deleted: z.boolean(),
+          id: z.string(),
+          contentTypeSlug: z.string(),
         },
       },
       async ({ id }) => {
@@ -211,6 +258,11 @@ export function registerContentTools(server: McpServer) {
         for (const path of contentRevalidatePaths(auth.tenantSlug, existing.contentType.slug)) revalidatePath(path)
 
         return {
+          structuredContent: {
+            deleted: true,
+            id,
+            contentTypeSlug: existing.contentType.slug,
+          },
           content: [{
             type: "text" as const,
             text: `✅ Content entry '${id}' deleted successfully.`

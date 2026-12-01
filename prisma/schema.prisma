@@ -215,6 +215,7 @@ model Tenant {
   apiTokens                       ApiToken[]
   mcpBuildRuns                    McpBuildRun[]
   mcpDeploymentSources            McpDeploymentSource[]
+  workspaceReleases               WorkspaceRelease[]
   auditLogs                       AuditLog[]
   components                      Component[]
   contentEntries                  ContentEntry[]
@@ -868,6 +869,7 @@ model McpBuildRun {
   hostingProjectId String?
   deploymentId     String?
   sourceRevision   String?
+  plan             Json?
   lastError        String?
   // Caller-supplied dedup key for deploy_to_sacms/deploy_website_patch
   // (chatgpt2.md P1): if a submit's response never arrives, retrying with
@@ -910,6 +912,32 @@ model McpDeploymentSource {
 
   @@index([tenantId, createdAt])
   @@map("mcp_deployment_sources")
+}
+
+// Coupled semantic-versioned system release for a workspace: binds a saved
+// frontend sourceRevision + schemaSnapshot + upstream starter/template identity
+// together so upgrades (v1.0.0 -> v1.1.0 -> v2.0.0) and rollbacks stay safe.
+model WorkspaceRelease {
+  id                    String    @id @default(cuid())
+  tenantId              String
+  tenant                Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  version               String
+  title                 String
+  releaseNotes          String    @db.Text
+  sourceRevisionId      String
+  schemaSnapshot        Json
+  starterRepo           String?
+  starterCommit         String?
+  sourceTemplateId      String?
+  sourceTemplateVersion Int?
+  status                String    @default("draft") // draft | staging | production | archived
+  deployedAt            DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([tenantId, version])
+  @@index([tenantId, createdAt])
+  @@map("workspace_releases")
 }
 
 // Platform-wide schema template catalog, authored in the SaCMS Global

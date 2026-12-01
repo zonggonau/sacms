@@ -197,3 +197,107 @@ export async function writeStarterLock(
   const value = JSON.stringify(lock)
   await tx.setting.upsert({ where: { key }, update: { value, tenantId }, create: { key, value, tenantId }, select: { key: true } })
 }
+
+export type StarterZone = "locked" | "mergeable" | "open"
+
+const MERGEABLE_PATHS = new Set([
+  "package.json",
+  "next.config.ts",
+  "next.config.mjs",
+  "next.config.js",
+  "src/app/globals.css",
+  "app/globals.css",
+  ".env.example",
+  "components.json",
+])
+
+/**
+ * Classifies a file path into its architectural ownership zone for upgrade planning:
+ * - `locked`: core SaCMS bridge & starter metadata (`sacms/`, `lib/sacms*`)
+ * - `mergeable`: shared config/theme files (`package.json`, `next.config.*`, `globals.css`)
+ * - `open`: application routes & feature components
+ */
+export function classifyStarterFileZone(filePath: string): StarterZone {
+  const normalized = filePath.replace(/^\/+/, "")
+  if (MERGEABLE_PATHS.has(normalized)) return "mergeable"
+  if (
+    normalized.startsWith("sacms/") ||
+    /(^|\/)lib\/sacms/i.test(normalized) ||
+    normalized === "tsconfig.json"
+  ) {
+    return "locked"
+  }
+  return "open"
+}
+
+export interface StarterUpgradePlan {
+  upToDate: boolean
+  currentCommit: string | null
+  latestCommit: string
+  repo: string
+  autoUpdatable: Array<{ path: string; zone: StarterZone }>
+  addedUpstream: Array<{ path: string; zone: StarterZone }>
+  conflicts: Array<{ path: string; zone: StarterZone; reason: string }>
+  removedUpstream: Array<{ path: string; zone: StarterZone }>
+}
+
+/**
+ * Computes a 3-way diff between the workspace's locked starter baseline, the
+ * latest upstream starter snapshot, and the workspace's current saved files.
+ */
+export function computeStarterUpgradePlan(
+  currentLock: StarterLock | null,
+  latestSnapshot: StarterSnapshot,
+  workspaceFiles: Array<{ path: string; content: string }>,
+): StarterUpgradePlan {
+  const latestMap = new Map(latestSnapshot.files.map((f) => [f.path, checksumOf(f.content)]))
+  const wsMap = new Map(workspaceFiles.map((f) => [f.path, checksumOf(f.content)]))
+  const baseFiles = currentLock?.files ?? {}
+
+  const autoUpdatable: Array<{ path: string; zone: StarterZone }> = []
+  const addedUpstream: Array<{ path: string; zone: StarterZone }> = []
+  const conflicts: Array<{ path: string; zone: StarterZone; reason: string }> = []
+  const removedUpstream: Array<{ path: string; zone: StarterZone }> = []
+
+  const upToDate = !!currentLock && currentLock.commit === latestSnapshot.commit
+
+  for (const [path, latestHash] of latestMap) {
+    const baseHash = baseFiles[path]
+    const wsHash = wsMap.get(path)
+    const zone = classifyStarterFileZone(path)
+
+    if (baseHash === undefined) {
+      if (wsHash === undefined) {
+        addedUpstream.push({ path, zone })
+      } else if (wsHash !== latestHash) {
+        conflicts.push({ path, zone, reason: "File baru dari upstream bentrok dengan file lokal yang sudah ada." })
+      }
+      continue
+    }
+
+    if (baseHash === latestHash) continue // Unchanged upstream
+
+    if (wsHash === undefined || wsHash === baseHash) {
+      autoUpdatable.push({ path, zone })
+    } else if (wsHash !== latestHash) {
+      conflicts.push({ path, zone, reason: "Diubah baik di starter upstream maupun di workspace lokal — perlu merge manual di Sandbox." })
+    }
+  }
+
+  for (const basePath of Object.keys(baseFiles)) {
+    if (!latestMap.has(basePath)) {
+      removedUpstream.push({ path: basePath, zone: classifyStarterFileZone(basePath) })
+    }
+  }
+
+  return {
+    upToDate,
+    currentCommit: currentLock?.commit ?? null,
+    latestCommit: latestSnapshot.commit,
+    repo: latestSnapshot.repo,
+    autoUpdatable,
+    addedUpstream,
+    conflicts,
+    removedUpstream,
+  }
+}

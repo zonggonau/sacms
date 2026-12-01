@@ -27,12 +27,16 @@ function sourcesIn(root, dir) {
   return fs.readdirSync(abs).filter((f) => f.endsWith(".ts")).map((f) => fs.readFileSync(path.join(abs, f), "utf8")).join("\n")
 }
 
+// Preview aliases registered only when `!workspace` (Global MCP only).
+const GLOBAL_ONLY_PREVIEW = new Set(["start_website_template_preview", "get_website_template_preview"])
+
 function buildManifest(root = ROOT) {
   const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8")
   const preview = toolNames(read(FILES.preview))
+  const workspacePreview = preview.filter((name) => !GLOBAL_ONLY_PREVIEW.has(name))
   const global = [...new Set([...toolNames(read(FILES.global) + sourcesIn(root, "src/lib/mcp/global")), ...preview])].sort()
-  const workspace = [...new Set([...toolNames(read(FILES.workspace) + sourcesIn(root, "src/lib/mcp/workspace")), ...preview])].sort()
-  return { global, workspace, sharedPreview: preview }
+  const workspace = [...new Set([...toolNames(read(FILES.workspace) + sourcesIn(root, "src/lib/mcp/workspace")), ...workspacePreview])].sort()
+  return { global, workspace, sharedPreview: workspacePreview }
 }
 
 module.exports = { buildManifest, toolNames }

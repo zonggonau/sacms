@@ -126,7 +126,9 @@ export const UNAUTHORIZED = {
   content: [{
     type: "text" as const,
     text: "❌ Unauthorized: Invalid or missing API token. Please provide a valid Bearer token for your SaCMS workspace."
-  }]
+  }],
+  structuredContent: { ok: false, code: "UNAUTHORIZED", message: "Invalid or missing API token." },
+  isError: true as const,
 }
 
 /**
@@ -173,7 +175,13 @@ export function permissionDenied(scope: Scope) {
       type: "text" as const,
       text: `❌ Forbidden: this API token does not have the "${scope}" permission. ${howToGrant}`
     }],
-    isError: true,
+    structuredContent: {
+      ok: false,
+      code: "FORBIDDEN_SCOPE",
+      requiredScope: scope,
+      message: `This API token lacks the "${scope}" permission.`,
+    },
+    isError: true as const,
   }
 }
 

@@ -15,8 +15,24 @@ export function registerPlatformTools(server: McpServer) {
       {
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
         title: "Inspect API Capabilities & Permissions",
-        description: "Inspect active API key permissions (read, write, delete) to determine whether to build read-only or interactive dynamic components.",
+        description: "Inspect active API token scopes (read, write, delete, schema, webhooks, env) to determine allowed operations.",
         inputSchema: {},
+        outputSchema: {
+          tenantId: z.string(),
+          tenantSlug: z.string(),
+          tenantName: z.string(),
+          permissions: z.array(z.string()),
+          capabilities: z.object({
+            canRead: z.boolean(),
+            canWrite: z.boolean(),
+            canDelete: z.boolean(),
+            canModifySchema: z.boolean(),
+            canManageWebhooks: z.boolean(),
+            canManageEnv: z.boolean(),
+          }),
+          recommendedMode: z.enum(["interactive_fullstack", "public_consumer"]),
+          description: z.string(),
+        },
       },
       async () => {
         const auth = authContext.getStore()
@@ -26,33 +42,34 @@ export function registerPlatformTools(server: McpServer) {
         const canRead = hasScope(auth, "read")
         const canWrite = hasScope(auth, "write")
         const canDelete = hasScope(auth, "delete")
-        // Schema tools (content-type/component CRUD) and webhook tools are
-        // gated on "write"/"delete" (see hasScope call sites) — the
-        // dashboard's token-creation UI only ever grants read/write/delete,
-        // so there is no separate grantable "schema"/"webhooks" scope.
-        const canModifySchema = canWrite
-        const canManageWebhooks = canWrite
+        const canModifySchema = hasScope(auth, "schema")
+        const canManageWebhooks = hasScope(auth, "webhooks")
+        const canManageEnv = hasScope(auth, "env")
+
+        const structured = {
+          tenantId: auth.tenantId,
+          tenantSlug: auth.tenantSlug,
+          tenantName: auth.tenantName,
+          permissions,
+          capabilities: {
+            canRead,
+            canWrite,
+            canDelete,
+            canModifySchema,
+            canManageWebhooks,
+            canManageEnv,
+          },
+          recommendedMode: canWrite ? "interactive_fullstack" : "public_consumer",
+          description: canWrite
+            ? "Token has write permissions: AI can generate interactive forms, data submissions, and mutations."
+            : "Token has read-only permissions: AI should generate public catalog and reading interfaces.",
+        }
 
         return {
+          structuredContent: structured,
           content: [{
             type: "text" as const,
-            text: JSON.stringify({
-              tenantId: auth.tenantId,
-              tenantSlug: auth.tenantSlug,
-              tenantName: auth.tenantName,
-              permissions,
-              capabilities: {
-                canRead,
-                canWrite,
-                canDelete,
-                canModifySchema,
-                canManageWebhooks,
-              },
-              recommendedMode: canWrite ? "interactive_fullstack" : "public_consumer",
-              description: canWrite 
-                ? "Token has write permissions: AI can generate interactive forms, data submissions, and mutations."
-                : "Token has read-only permissions: AI should generate public catalog and reading interfaces."
-            }, null, 2)
+            text: JSON.stringify(structured, null, 2)
           }]
         }
       }

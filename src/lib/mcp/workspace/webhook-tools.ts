@@ -4,6 +4,28 @@ import { db } from "@/lib/database"
 import { safeFetch } from "@/lib/safe-url"
 import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, redactWebhook } from "./context"
 
+const WEBHOOK_OUTPUT = z.object({
+  id: z.string(),
+  name: z.string(),
+  url: z.string(),
+  events: z.any(),
+  enabled: z.boolean(),
+  hookType: z.string(),
+  hasSecret: z.boolean(),
+  failureCount: z.number(),
+  lastTriggeredAt: z.string().nullable(),
+  createdAt: z.string(),
+})
+
+function serializeWebhook(w: Parameters<typeof redactWebhook>[0]) {
+  const redacted = redactWebhook(w)
+  return {
+    ...redacted,
+    lastTriggeredAt: redacted.lastTriggeredAt ? redacted.lastTriggeredAt.toISOString() : null,
+    createdAt: redacted.createdAt.toISOString(),
+  }
+}
+
 export function registerWebhookTools(server: McpServer) {
     // ── list_webhooks ────────────────────────────────────────────────────────
     server.registerTool(
@@ -13,6 +35,9 @@ export function registerWebhookTools(server: McpServer) {
         title: "List Webhooks",
         description: "List all configured webhooks, their subscribed events, URLs, and status.",
         inputSchema: {},
+        outputSchema: {
+          webhooks: z.array(WEBHOOK_OUTPUT),
+        },
       },
       async () => {
         const auth = authContext.getStore()
@@ -24,9 +49,12 @@ export function registerWebhookTools(server: McpServer) {
           orderBy: { createdAt: "desc" },
         })
 
-        const result = webhooks.map(redactWebhook)
+        const result = webhooks.map(serializeWebhook)
 
-        return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] }
+        return {
+          structuredContent: { webhooks: result },
+          content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+        }
       }
     )
 
@@ -39,6 +67,9 @@ export function registerWebhookTools(server: McpServer) {
         description: "Fetch details, subscribed events, endpoint URL, and status of a specific webhook by ID.",
         inputSchema: {
           id: z.string().describe("ID of the webhook to retrieve"),
+        },
+        outputSchema: {
+          webhook: WEBHOOK_OUTPUT,
         },
       },
       async ({ id }) => {
@@ -57,10 +88,12 @@ export function registerWebhookTools(server: McpServer) {
           }
         }
 
+        const serialized = serializeWebhook(webhook)
         return {
+          structuredContent: { webhook: serialized },
           content: [{
             type: "text" as const,
-            text: JSON.stringify(redactWebhook(webhook), null, 2)
+            text: JSON.stringify(serialized, null, 2)
           }]
         }
       }
@@ -81,11 +114,14 @@ export function registerWebhookTools(server: McpServer) {
           enabled: z.boolean().default(true).describe("Whether the webhook is immediately active"),
           hookType: z.enum(["async", "sync"]).default("async").describe("Hook type ('async' background dispatch or 'sync' pre-save validation)"),
         },
+        outputSchema: {
+          webhook: WEBHOOK_OUTPUT,
+        },
       },
       async ({ name, url, events, secret, enabled, hookType }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "webhooks")) return permissionDenied("webhooks")
 
         try {
           const { assertPublicUrl } = await import("@/lib/safe-url")
@@ -114,10 +150,12 @@ export function registerWebhookTools(server: McpServer) {
           }
         })
 
+        const serialized = serializeWebhook(webhook)
         return {
+          structuredContent: { webhook: serialized },
           content: [{
             type: "text" as const,
-            text: `✅ Webhook '${webhook.name}' (ID: '${webhook.id}') created successfully targeting ${webhook.url}.\n\n${JSON.stringify(redactWebhook(webhook), null, 2)}`
+            text: `✅ Webhook '${webhook.name}' (ID: '${webhook.id}') created successfully targeting ${webhook.url}.\n\n${JSON.stringify(serialized, null, 2)}`
           }]
         }
       }
@@ -138,11 +176,14 @@ export function registerWebhookTools(server: McpServer) {
           enabled: z.boolean().optional(),
           secret: z.string().optional(),
         },
+        outputSchema: {
+          webhook: WEBHOOK_OUTPUT,
+        },
       },
       async ({ id, name, url, events, enabled, secret }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "webhooks")) return permissionDenied("webhooks")
 
         const existing = await db.webhook.findFirst({
           where: { id, tenantId: auth.tenantId }
@@ -169,10 +210,12 @@ export function registerWebhookTools(server: McpServer) {
           }
         })
 
+        const serialized = serializeWebhook(updated)
         return {
+          structuredContent: { webhook: serialized },
           content: [{
             type: "text" as const,
-            text: `✅ Webhook '${updated.name}' updated successfully.\n\n${JSON.stringify(redactWebhook(updated), null, 2)}`
+            text: `✅ Webhook '${updated.name}' updated successfully.\n\n${JSON.stringify(serialized, null, 2)}`
           }]
         }
       }
@@ -188,6 +231,11 @@ export function registerWebhookTools(server: McpServer) {
         inputSchema: {
           id: z.string().describe("ID of the webhook to delete"),
         },
+        outputSchema: {
+          deleted: z.boolean(),
+          id: z.string(),
+          name: z.string(),
+        },
       },
       async ({ id }) => {
         const auth = authContext.getStore()
@@ -202,6 +250,7 @@ export function registerWebhookTools(server: McpServer) {
         await db.webhook.delete({ where: { id, tenantId: auth.tenantId } })
 
         return {
+          structuredContent: { deleted: true, id: existing.id, name: existing.name },
           content: [{
             type: "text" as const,
             text: `✅ Webhook '${existing.name}' (${existing.url}) deleted successfully.`
@@ -232,7 +281,7 @@ export function registerWebhookTools(server: McpServer) {
       async ({ id }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "webhooks")) return permissionDenied("webhooks")
 
         const webhook = await db.webhook.findFirst({
           where: { id, tenantId: auth.tenantId }

@@ -218,7 +218,7 @@ export function registerSchemaTools(server: McpServer) {
       async ({ name, slug, description, showInCms, fields }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const cleanSlug = toSafeSlug(slug)
         const tenantDb = await getTenantDb(auth.tenantSlug)
@@ -301,7 +301,7 @@ export function registerSchemaTools(server: McpServer) {
       async ({ slug, name, description, showInCms, fields }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const tenantDb = await getTenantDb(auth.tenantSlug)
         const ct = await tenantDb.contentType.findFirst({
@@ -454,7 +454,7 @@ export function registerSchemaTools(server: McpServer) {
       async ({ name, parentId }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const tenantDb = await getTenantDb(auth.tenantSlug)
         const result = await createContentTypeGroup(tenantDb, auth.tenantId, { name, parentId: parentId ?? null })
@@ -477,7 +477,7 @@ export function registerSchemaTools(server: McpServer) {
       async ({ id, name }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const tenantDb = await getTenantDb(auth.tenantSlug)
         const result = await renameContentTypeGroup(tenantDb, auth.tenantId, id, name)
@@ -500,7 +500,7 @@ export function registerSchemaTools(server: McpServer) {
       async ({ id, newParentId }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const tenantDb = await getTenantDb(auth.tenantSlug)
         const result = await reparentContentTypeGroup(tenantDb, auth.tenantId, id, newParentId ?? null)
@@ -523,7 +523,7 @@ export function registerSchemaTools(server: McpServer) {
       async ({ parentId, orderedIds }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const tenantDb = await getTenantDb(auth.tenantSlug)
         const result = await reorderContentTypeGroups(tenantDb, auth.tenantId, parentId ?? null, orderedIds)
@@ -573,7 +573,7 @@ export function registerSchemaTools(server: McpServer) {
       async ({ contentTypeId, groupId }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
-        if (!hasScope(auth, "write")) return permissionDenied("write")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const tenantDb = await getTenantDb(auth.tenantSlug)
         const result = await assignContentTypeToGroup(tenantDb, auth.tenantId, contentTypeId, groupId ?? null)

@@ -1,31 +1,47 @@
 import { createMcpHandler } from "mcp-handler"
+import { z } from "zod"
 import { registerWorkspacePreviews } from "@/lib/infrastructure/mcp-preview"
-import { WORKSPACE_MCP_INSTRUCTIONS, WORKSPACE_MCP_VERSION } from "@/lib/mcp/workspace-guidance"
+import { WORKSPACE_MCP_INSTRUCTIONS, WORKSPACE_MCP_VERSION, buildWorkspacePlaybook } from "@/lib/mcp/workspace-guidance"
 import { NextResponse } from "next/server"
 import { rateLimit, getTenantRateLimit } from "@/lib/rate-limit"
+import { getTenantDb } from "@/lib/database"
+import { getFullSchemaForTenant } from "@/lib/cms-introspection"
+import { FIELD_TYPES, FIELD_CATEGORIES } from "@/lib/field-types"
+import { FIELD_TYPE_GUIDE } from "@/lib/field-type-guide"
 import { authContext, resolveToken, hasScope } from "@/lib/mcp/workspace/context"
 import { registerSchemaTools } from "@/lib/mcp/workspace/schema-tools"
 import { registerContentTools } from "@/lib/mcp/workspace/content-tools"
 import { registerSampleContentTools } from "@/lib/mcp/workspace/sample-content-tools"
 import { registerSingleTypeAndComponentTools } from "@/lib/mcp/workspace/single-type-component-tools"
 import { registerWebhookTools } from "@/lib/mcp/workspace/webhook-tools"
+import { registerMediaTools } from "@/lib/mcp/workspace/media-tools"
+import { registerPlanningTools } from "@/lib/mcp/workspace/planning-tools"
+import { registerReleaseTools } from "@/lib/mcp/workspace/release-tools"
 import { registerPlatformTools } from "@/lib/mcp/workspace/platform-tools"
 import { registerBuildTools } from "@/lib/mcp/workspace/build-tools"
 import { registerDeployTools } from "@/lib/mcp/workspace/deploy-tools"
 import { publicOrigin } from "@/lib/mcp/oauth/protocol"
 import { workspaceScopeError } from "@/lib/mcp/workspace-scope"
 import { withWorkspaceScopeGate } from "@/lib/mcp/workspace/scope-gate"
+import { resolveWorkspaceProfile, type WorkspaceMcpProfile } from "@/lib/mcp/workspace/tool-profiles"
 
-const handler = createMcpHandler(
+type McpHandlerFn = ReturnType<typeof createMcpHandler>
+const handlersByProfile = new Map<WorkspaceMcpProfile, McpHandlerFn>()
+
+function getHandlerForProfile(profile: WorkspaceMcpProfile): McpHandlerFn {
+  const existing = handlersByProfile.get(profile)
+  if (existing) return existing
+
+  const created = createMcpHandler(
   async (server) => {
-    const gated = withWorkspaceScopeGate(server)
+    const gated = withWorkspaceScopeGate(server, profile)
     registerWorkspacePreviews(gated, () => {
       const auth = authContext.getStore()
       return auth && { tenantId: auth.tenantId, tenantSlug: auth.tenantSlug, canRead: hasScope(auth, "read"), canWrite: hasScope(auth, "write") && auth.isHostingPlanPaid }
     })
 
     // =========================================================================
-    // 1. FULL SCHEMA & INTROSPECTION TOOLS
+    // 1. FULL SCHEMA, PLANNING, CONTENT, MEDIA, DEPLOY & RELEASE TOOLS
     // =========================================================================
 
     registerSchemaTools(gated)
@@ -33,26 +49,158 @@ const handler = createMcpHandler(
     registerSampleContentTools(gated)
     registerSingleTypeAndComponentTools(gated)
     registerWebhookTools(gated)
+    registerMediaTools(gated)
+    registerPlanningTools(gated)
+    registerReleaseTools(gated)
     registerPlatformTools(gated)
     registerBuildTools(gated)
     registerDeployTools(gated)
 
+    // ── Resources (MCP Parity with Global MCP) ───────────────────────────────
+    server.registerResource(
+      "workspace-playbook",
+      "sacms://workspace/playbook",
+      {
+        title: "SaCMS Workspace Agent Playbook",
+        description: "Ordered workflow and design/security guidelines for building or revising this workspace's website.",
+        mimeType: "text/markdown",
+      },
+      async (uri: URL) => {
+        const auth = authContext.getStore()
+        if (!auth) throw new Error("Unauthorized: a valid SaCMS Workspace MCP token is required.")
+        return { contents: [{ uri: uri.href, mimeType: "text/markdown", text: buildWorkspacePlaybook(auth.tenantName) }] }
+      },
+    )
+
+    server.registerResource(
+      "workspace-schema",
+      "sacms://workspace/schema",
+      {
+        title: "Workspace Live CMS Schema",
+        description: "Live snapshot of every Content Type, Single Type, and Component in this workspace.",
+        mimeType: "application/json",
+      },
+      async (uri: URL) => {
+        const auth = authContext.getStore()
+        if (!auth || !hasScope(auth, "read")) throw new Error("Unauthorized: a valid read-scoped SaCMS Workspace MCP token is required.")
+        const tenantDb = await getTenantDb(auth.tenantSlug)
+        const schema = await getFullSchemaForTenant(tenantDb, auth.tenantId, {
+          id: auth.tenantId,
+          name: auth.tenantName,
+          slug: auth.tenantSlug,
+        })
+        return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(schema, null, 2) }] }
+      },
+    )
+
+    server.registerResource(
+      "workspace-field-types",
+      "sacms://workspace/field-types",
+      {
+        title: "SaCMS Field Types & Options Reference",
+        description: "Authoritative catalog of SaCMS field types, allowed options, and entry value shapes.",
+        mimeType: "application/json",
+      },
+      async (uri: URL) => {
+        const auth = authContext.getStore()
+        if (!auth) throw new Error("Unauthorized: a valid SaCMS Workspace MCP token is required.")
+        return {
+          contents: [{
+            uri: uri.href,
+            mimeType: "application/json",
+            text: JSON.stringify({ categories: FIELD_CATEGORIES, fieldTypes: FIELD_TYPES, guide: FIELD_TYPE_GUIDE }, null, 2),
+          }],
+        }
+      },
+    )
+
+    // ── Prompts (MCP Parity with Global MCP) ─────────────────────────────────
+    server.registerPrompt(
+      "build-website",
+      {
+        title: "Build or Revise Workspace Website",
+        description: "Start building or revising this workspace's frontend end-to-end following the SaCMS Workspace playbook.",
+        argsSchema: {
+          goal: z.string().optional().describe("What to build or change, e.g. 'company profile klinik gigi' or 'ubah warna header & tambah halaman kontak'."),
+        },
+      },
+      async ({ goal }) => ({
+        messages: [{
+          role: "user" as const,
+          content: {
+            type: "text" as const,
+            text: `${goal ? `Tujuan: "${goal}".\n\n` : ""}` +
+              "Ikuti alur resmi SaCMS Workspace MCP:\n" +
+              "1. Baca `get_agent_playbook` (atau resource `sacms://workspace/playbook`) dan cek `get_project_status`.\n" +
+              "2. Panggil `start_website_build` lalu inspeksi skema aktual via `get_full_schema` dan konten nyata via `query_content` / `get_single_type` (termasuk `site-settings`).\n" +
+              "3. Kelola aset gambar melalui `list_media` / `upload_media`.\n" +
+              "4. Buka live sandbox dengan `start_preview`, edit dengan `apply_preview_changes`, cek `get_preview_logs`, lalu simpan dengan `save_preview_changes`.\n" +
+              "5. Berikan link pratinjau dan arahkan admin untuk merilis production di Infrastructure → Hosting.",
+          },
+        }],
+      }),
+    )
+
+    server.registerPrompt(
+      "seed-content",
+      {
+        title: "Plan & Seed Sample Content",
+        description: "Inspect the workspace schema, upload real assets if needed, plan realistic sample content, and seed it cleanly.",
+        argsSchema: {
+          topic: z.string().optional().describe("Business domain or topic for the sample content, e.g. 'kedai kopi artisan di Bandung'."),
+        },
+      },
+      async ({ topic }) => ({
+        messages: [{
+          role: "user" as const,
+          content: {
+            type: "text" as const,
+            text: `${topic ? `Topik konten: "${topic}".\n\n` : ""}` +
+              "1. Baca `get_full_schema` dan `list_field_types` agar bentuk setiap field akurat.\n" +
+              "2. Jalankan `plan_sample_content` untuk merencanakan batch data sampel.\n" +
+              "3. Unggah gambar pendukung lewat `upload_media` jika dibutuhkan field media.\n" +
+              "4. Isi konten dengan `seed_sample_content` dan verifikasi hasilnya lewat `verify_sample_batch`.",
+          },
+        }],
+      }),
+    )
+
+    server.registerPrompt(
+      "upgrade-system",
+      {
+        title: "Upgrade Workspace System to Next Version",
+        description: "Safely evolve schema, merge upstream starter updates, verify in Sandbox, and tag a new semantic release (e.g. v1.1.0 or v2.0.0).",
+        argsSchema: {
+          targetVersion: z.string().optional().describe("Target semantic version, e.g. '1.1.0' or '2.0.0'."),
+          changes: z.string().optional().describe("Requested new features or upgrades."),
+        },
+      },
+      async ({ targetVersion, changes }) => ({
+        messages: [{
+          role: "user" as const,
+          content: {
+            type: "text" as const,
+            text: `Upgrade sistem workspace${targetVersion ? ` ke v${targetVersion}` : ""}${changes ? `: "${changes}"` : ""}.\n\n` +
+              "1. Cek versi saat ini via `list_system_releases`, `get_infrastructure_status`, dan `check_upstream_updates`.\n" +
+              "2. Simpan blueprint upgrade via `save_build_plan`.\n" +
+              "3. Jika ada perubahan schema, WAJIB jalankan `plan_schema_migration` terlebih dahulu untuk memastikan nol breaking change pada data production.\n" +
+              "4. Jika starter punya commit baru, jalankan `plan_system_upgrade` untuk melihat 3-way diff (auto-updatable vs merge conflicts).\n" +
+              "5. Terapkan perubahan di Sandbox (`start_preview` → `apply_preview_changes`), verifikasi lewat `verify_preview_build`, simpan via `save_preview_changes`.\n" +
+              "6. Tandai versi baru lewat `tag_system_release` dan jalankan `run_release_readiness_check` sebelum admin merilis production.",
+          },
+        }],
+      }),
+    )
 
   },
   {
     serverInfo: { name: "sacms-mcp", version: WORKSPACE_MCP_VERSION },
-    // Many MCP clients (Claude Desktop/Code, Cursor, Windsurf, VS Code
-    // Copilot) load a server's `instructions` into the model's context
-    // automatically on connect — no manual invocation needed. This is the
-    // mechanism behind "connect this MCP server and the agent already knows
-    // the workflow" (as opposed to a slash-command/@-mention, which is a
-    // per-client UI convention this protocol field doesn't control). Kept
-    // short since it's injected into every conversation; the full ordered
-    // workflow lives in the get_agent_playbook tool for clients that ignore
-    // this field or that an agent wants to re-read on demand.
     instructions: WORKSPACE_MCP_INSTRUCTIONS,
   }
 )
+  handlersByProfile.set(profile, created)
+  return created
+}
 
 // ─── HTTP Request Handlers & Protocol Wrapper ─────────────────────────────────
 
@@ -118,7 +266,19 @@ export async function handleMcpRequest(req: Request, opts: { workspaceSlug?: str
       "unknown"
     const ipLimit = await rateLimit(`mcp_ip:${ip}`, { limit: 120, windowSeconds: 60 })
     if (!ipLimit.success) {
-      return NextResponse.json({ error: "Rate limit exceeded. Try again later." }, { status: 429 })
+      const retryAfterSeconds = Math.max(1, Math.ceil((ipLimit.resetAt - Date.now()) / 1000))
+      return NextResponse.json(
+        { error: "Rate limit exceeded. Try again later.", retryAfterSeconds },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(retryAfterSeconds),
+            "RateLimit-Limit": String(ipLimit.limit),
+            "RateLimit-Remaining": String(Math.max(0, ipLimit.remaining)),
+            "RateLimit-Reset": String(retryAfterSeconds),
+          },
+        },
+      )
     }
 
     const auth = await authenticateRequest(req)
@@ -151,14 +311,25 @@ export async function handleMcpRequest(req: Request, opts: { workspaceSlug?: str
 
     const tenantLimit = await rateLimit(`mcp_tenant:${auth.tenantId}`, getTenantRateLimit(auth.plan))
     if (!tenantLimit.success) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((tenantLimit.resetAt - Date.now()) / 1000))
       return NextResponse.json(
-        { error: "Rate limit exceeded for this workspace. Try again later." },
-        { status: 429 },
+        { error: "Rate limit exceeded for this workspace. Try again later.", retryAfterSeconds },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(retryAfterSeconds),
+            "RateLimit-Limit": String(tenantLimit.limit),
+            "RateLimit-Remaining": String(Math.max(0, tenantLimit.remaining)),
+            "RateLimit-Reset": String(retryAfterSeconds),
+          },
+        },
       )
     }
 
+    const profile = resolveWorkspaceProfile(new URL(req.url).searchParams.get("profile"))
+    const activeHandler = getHandlerForProfile(profile)
     const patchedReq = patchRequestUrl(req)
-    return await authContext.run(auth, () => handler(patchedReq))
+    return await authContext.run(auth, () => activeHandler(patchedReq))
   } catch (error: any) {
     console.error("MCP Error:", error)
     return NextResponse.json({ error: "Internal Server Error", details: error.message }, { status: 500 })

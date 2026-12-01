@@ -1,0 +1,801 @@
+// Workspace MCP — Planning, Starter/Catalog Discovery, Infrastructure Status,
+// Schema Migration Safety, Member RBAC Introspection & Release Readiness Gate.
+import { z } from "zod"
+import { db, getTenantDb, getOwnerMasterInfra } from "@/lib/database"
+import {
+  loadStarterSnapshot,
+  readStarterLock,
+  workspaceLockKey,
+  classifyStarterFileZone,
+} from "@/lib/infrastructure/starter-template"
+import { activeSchema, compareSchema } from "@/lib/infrastructure/site-schema-contract"
+import { getLatestDeploymentSource } from "@/lib/infrastructure/mcp-deployment-source"
+import { getTenantCustomEnvVarList, resolveApiOrigin } from "@/lib/infrastructure/frontend-env"
+import { authContext, hasScope, permissionDenied, UNAUTHORIZED, type McpServer } from "./context"
+
+const BuildPlanSchema = z.object({
+  systemGoal: z.string().min(1).max(1000).describe("Primary goal of the website/system being built or upgraded."),
+  targetUsers: z.array(z.string()).default([]).describe("Target audience or user personas (e.g. 'visitors', 'logged-in customers', 'editors')."),
+  targetVersion: z.string().max(40).optional().describe("Target semantic version, e.g. '1.0.0' or '1.1.0'."),
+  sitemap: z
+    .array(
+      z.object({
+        route: z.string().describe("Route path, e.g. '/', '/articles/[slug]', '/portal'"),
+        purpose: z.string().describe("What this route renders or enables."),
+        access: z.enum(["public", "member_authenticated", "admin_only"]).default("public"),
+        models: z.array(z.string()).default([]).describe("Content Type or Single Type slugs backing this route."),
+      })
+    )
+    .default([]),
+  schemaPlan: z
+    .object({
+      keepDefault: z.array(z.string()).default([]),
+      addOrUpdateContentTypes: z.array(z.string()).default([]),
+      addOrUpdateSingleTypes: z.array(z.string()).default([]),
+      addOrUpdateComponents: z.array(z.string()).default([]),
+      relations: z.array(z.string()).default([]),
+    })
+    .optional(),
+  integrations: z.array(z.string()).default([]).describe("External APIs or env var names required (e.g. 'MIDTRANS_SERVER_KEY')."),
+  acceptanceCriteria: z.array(z.string()).default([]).describe("Verifiable criteria required before release."),
+  notes: z.string().max(2000).optional(),
+})
+
+const ProposedFieldSchema = z.object({
+  slug: z.string().min(1),
+  type: z.string().min(1),
+  required: z.boolean().optional(),
+  relationSlug: z.string().nullable().optional(),
+})
+
+const ProposedModelSchema = z.object({
+  slug: z.string().min(1),
+  action: z.enum(["upsert", "delete"]).default("upsert"),
+  fields: z.array(ProposedFieldSchema).optional(),
+})
+
+export function registerPlanningTools(server: McpServer) {
+  // ── save_build_plan ──────────────────────────────────────────────────────
+  server.registerTool(
+    "save_build_plan",
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      title: "Save System Architecture Blueprint",
+      description:
+        "Persist a structured architecture plan (goal, sitemap, access model, schema evolution plan, integrations, acceptance criteria) onto the current build run so it survives across chat turns and IDEs.",
+      inputSchema: {
+        runId: z.string().optional().describe("Existing build runId from start_website_build. Uses latest active run or creates one if omitted."),
+        plan: BuildPlanSchema,
+      },
+      outputSchema: {
+        runId: z.string(),
+        stage: z.string(),
+        savedAt: z.string(),
+        plan: z.record(z.string(), z.any()),
+      },
+    },
+    async ({ runId, plan }) => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "write")) return permissionDenied("write")
+
+      let run = runId
+        ? await db.mcpBuildRun.findFirst({ where: { id: runId, tenantId: auth.tenantId } })
+        : await db.mcpBuildRun.findFirst({
+            where: { tenantId: auth.tenantId },
+            orderBy: { createdAt: "desc" },
+          })
+
+      if (!run) {
+        const existingSource = await getLatestDeploymentSource(auth.tenantId)
+        run = await db.mcpBuildRun.create({
+          data: {
+            tenantId: auth.tenantId,
+            intent: existingSource ? "update" : "create",
+            stage: "discover",
+            plan: plan as object,
+          },
+        })
+      } else {
+        run = await db.mcpBuildRun.update({
+          where: { id: run.id },
+          data: { plan: plan as object },
+        })
+      }
+
+      const structured = {
+        runId: run.id,
+        stage: run.stage,
+        savedAt: run.updatedAt.toISOString(),
+        plan,
+      }
+      return {
+        structuredContent: structured,
+        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+      }
+    }
+  )
+
+  // ── get_build_plan ───────────────────────────────────────────────────────
+  server.registerTool(
+    "get_build_plan",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      title: "Get Saved System Blueprint",
+      description: "Read the persisted architecture plan for a specific build run or the workspace's latest run.",
+      inputSchema: {
+        runId: z.string().optional().describe("Optional build runId; defaults to the most recent run."),
+      },
+      outputSchema: {
+        runId: z.string().nullable(),
+        stage: z.string().nullable(),
+        plan: z.record(z.string(), z.any()).nullable(),
+        updatedAt: z.string().nullable(),
+      },
+    },
+    async ({ runId }) => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "read")) return permissionDenied("read")
+
+      const run = runId
+        ? await db.mcpBuildRun.findFirst({ where: { id: runId, tenantId: auth.tenantId } })
+        : await db.mcpBuildRun.findFirst({ where: { tenantId: auth.tenantId }, orderBy: { createdAt: "desc" } })
+
+      const structured = {
+        runId: run?.id ?? null,
+        stage: run?.stage ?? null,
+        plan: (run?.plan as Record<string, unknown> | null) ?? null,
+        updatedAt: run?.updatedAt.toISOString() ?? null,
+      }
+      return {
+        structuredContent: structured,
+        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+      }
+    }
+  )
+
+  // ── get_starter_template ─────────────────────────────────────────────────
+  server.registerTool(
+    "get_starter_template",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      title: "Inspect Official SaCMS Starter Template",
+      description:
+        "Inspect the official SaCMS starter repository (commit SHA, base schema, file list, and locked/mergeable/open extension zones) before building or planning an upgrade.",
+      inputSchema: {
+        includeFiles: z.boolean().default(false).describe("Include full file contents (false returns compact manifest + zones only)."),
+      },
+      outputSchema: {
+        repo: z.string(),
+        commit: z.string(),
+        fileCount: z.number(),
+        schema: z.record(z.string(), z.any()),
+        manifest: z.array(z.object({ path: z.string(), zone: z.enum(["locked", "mergeable", "open"]), encoding: z.enum(["utf-8", "base64"]) })),
+        files: z.array(z.object({ path: z.string(), content: z.string(), encoding: z.enum(["utf-8", "base64"]) })).optional(),
+      },
+    },
+    async ({ includeFiles }) => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "read")) return permissionDenied("read")
+
+      try {
+        const snapshot = await loadStarterSnapshot()
+        const structured = {
+          repo: snapshot.repo,
+          commit: snapshot.commit,
+          fileCount: snapshot.files.length,
+          schema: snapshot.schema as unknown as Record<string, unknown>,
+          manifest: snapshot.files.map((f) => ({
+            path: f.path,
+            zone: classifyStarterFileZone(f.path),
+            encoding: f.encoding,
+          })),
+          ...(includeFiles ? { files: snapshot.files } : {}),
+        }
+        return {
+          structuredContent: structured,
+          content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Gagal memuat starter template."
+        return {
+          isError: true as const,
+          structuredContent: { ok: false, code: "STARTER_UNAVAILABLE", message: msg },
+          content: [{ type: "text" as const, text: `❌ ${msg}` }],
+        }
+      }
+    }
+  )
+
+  // ── list_catalog_templates ───────────────────────────────────────────────
+  server.registerTool(
+    "list_catalog_templates",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      title: "Browse Published Website Templates",
+      description:
+        "Browse published Website Templates in the SaCMS catalog (including the official starter) so you can pick the best starting base before calling apply_website_template.",
+      inputSchema: {
+        category: z.string().max(80).optional().describe("Optional category filter (case-insensitive)."),
+        search: z.string().max(100).optional().describe("Optional search on template name or description."),
+        limit: z.number().int().min(1).max(50).default(20),
+      },
+      outputSchema: {
+        templates: z.array(
+          z.object({
+            id: z.string(),
+            name: z.string(),
+            slug: z.string(),
+            icon: z.string(),
+            description: z.string().nullable(),
+            category: z.string().nullable(),
+            demoUrl: z.string().nullable(),
+            isFree: z.boolean(),
+            price: z.number(),
+            schemaSummary: z.object({
+              contentTypes: z.array(z.string()),
+              singleTypes: z.array(z.string()),
+              components: z.array(z.string()),
+            }),
+          })
+        ),
+        total: z.number(),
+      },
+    },
+    async ({ category, search, limit }) => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "read")) return permissionDenied("read")
+
+      const rows = await db.websiteTemplate.findMany({
+        where: {
+          published: true,
+          deletedAt: null,
+          ...(search?.trim()
+            ? {
+                OR: [
+                  { name: { contains: search.trim(), mode: "insensitive" } },
+                  { description: { contains: search.trim(), mode: "insensitive" } },
+                  { slug: { contains: search.trim(), mode: "insensitive" } },
+                ],
+              }
+            : {}),
+          ...(category?.trim()
+            ? { schemaTemplate: { category: { contains: category.trim(), mode: "insensitive" } } }
+            : {}),
+        },
+        include: { schemaTemplate: { select: { category: true, schema: true } } },
+        orderBy: [{ price: "asc" }, { createdAt: "desc" }],
+        take: limit,
+      })
+
+      const templates = rows.map((t) => {
+        const s = (t.schemaTemplate?.schema as {
+          contentTypes?: Array<{ slug: string }>
+          singleTypes?: Array<{ slug: string }>
+          components?: Array<{ slug: string }>
+        } | null) ?? {}
+        return {
+          id: t.id,
+          name: t.name,
+          slug: t.slug,
+          icon: t.icon,
+          description: t.description,
+          category: t.schemaTemplate?.category ?? null,
+          demoUrl: t.demoUrl,
+          isFree: t.price === 0,
+          price: t.price,
+          schemaSummary: {
+            contentTypes: (s.contentTypes ?? []).map((m) => m.slug),
+            singleTypes: (s.singleTypes ?? []).map((m) => m.slug),
+            components: (s.components ?? []).map((m) => m.slug),
+          },
+        }
+      })
+
+      const structured = { templates, total: templates.length }
+      return {
+        structuredContent: structured,
+        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+      }
+    }
+  )
+
+  // ── get_infrastructure_status ────────────────────────────────────────────
+  server.registerTool(
+    "get_infrastructure_status",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      title: "Get Workspace Infrastructure Status",
+      description:
+        "Inspect non-sensitive workspace infrastructure readiness: database mode (shared vs BYODB VPS), storage mode (platform vs BYOS MinIO), hosting plan status, custom domain, configured env var names, starter lock, and active release version.",
+      inputSchema: {},
+      outputSchema: {
+        tenantSlug: z.string(),
+        plan: z.string(),
+        hostingPlanPaid: z.boolean(),
+        databaseMode: z.enum(["shared_pool", "dedicated_byodb"]),
+        storageMode: z.enum(["platform_minio", "dedicated_byos"]),
+        liveUrl: z.string().nullable(),
+        customDomain: z.string().nullable(),
+        customDomainStatus: z.string().nullable(),
+        configuredEnvKeys: z.array(z.string()),
+        starterLock: z.object({ repo: z.string(), commit: z.string(), lockedFileCount: z.number() }).nullable(),
+        latestReleaseVersion: z.string().nullable(),
+      },
+    },
+    async () => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "read")) return permissionDenied("read")
+
+      const [tenant, ownerInfra, envList, lock, latestRelease] = await Promise.all([
+        db.tenant.findUnique({
+          where: { id: auth.tenantId },
+          select: {
+            plan: true,
+            databaseUrl: true,
+            storageConfig: true,
+            vercelDeploymentUrl: true,
+            customDomain: true,
+            customDomainStatus: true,
+          },
+        }),
+        getOwnerMasterInfra(auth.tenantId),
+        getTenantCustomEnvVarList(auth.tenantId),
+        readStarterLock(workspaceLockKey(auth.tenantId)),
+        db.workspaceRelease.findFirst({
+          where: { tenantId: auth.tenantId },
+          orderBy: { createdAt: "desc" },
+          select: { version: true },
+        }),
+      ])
+
+      const hasDedicatedDb = Boolean(tenant?.databaseUrl || ownerInfra.databaseUrl)
+      const hasDedicatedStorage = Boolean(tenant?.storageConfig || ownerInfra.storageConfig)
+
+      const structured = {
+        tenantSlug: auth.tenantSlug,
+        plan: tenant?.plan ?? auth.plan,
+        hostingPlanPaid: auth.isHostingPlanPaid,
+        databaseMode: (hasDedicatedDb ? "dedicated_byodb" : "shared_pool") as "shared_pool" | "dedicated_byodb",
+        storageMode: (hasDedicatedStorage ? "dedicated_byos" : "platform_minio") as "platform_minio" | "dedicated_byos",
+        liveUrl: tenant?.vercelDeploymentUrl ?? null,
+        customDomain: tenant?.customDomain ?? null,
+        customDomainStatus: tenant?.customDomainStatus ?? null,
+        configuredEnvKeys: envList.map((e) => e.key),
+        starterLock: lock
+          ? { repo: lock.repo, commit: lock.commit, lockedFileCount: Object.keys(lock.files).length }
+          : null,
+        latestReleaseVersion: latestRelease?.version ?? null,
+      }
+
+      return {
+        structuredContent: structured,
+        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+      }
+    }
+  )
+
+  // ── plan_schema_migration ────────────────────────────────────────────────
+  server.registerTool(
+    "plan_schema_migration",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      title: "Dry-Run Schema Migration & Breaking Change Check",
+      description:
+        "Analyze proposed Content Type, Single Type, or Component changes against the live workspace database and active frontend contract BEFORE mutating the schema. Flags safe additions, warnings (new required fields on populated models), and breaking changes (field type change, field removal, broken relations).",
+      inputSchema: {
+        contentTypes: z.array(ProposedModelSchema).default([]),
+        singleTypes: z.array(ProposedModelSchema).default([]),
+        components: z.array(ProposedModelSchema).default([]),
+      },
+      outputSchema: {
+        safe: z.boolean(),
+        summary: z.string(),
+        safeChanges: z.array(z.string()),
+        warnings: z.array(z.string()),
+        breakingChanges: z.array(z.string()),
+      },
+    },
+    async ({ contentTypes, singleTypes, components }) => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "read")) return permissionDenied("read")
+
+      const tenantDb = await getTenantDb(auth.tenantSlug)
+      const [currentSchema, existingCTs, latestSource] = await Promise.all([
+        activeSchema(auth.tenantId, auth.tenantSlug),
+        tenantDb.contentType.findMany({
+          where: { tenantId: auth.tenantId, draftTemplateId: null },
+          select: { id: true, slug: true, _count: { select: { entries: true } } },
+        }),
+        getLatestDeploymentSource(auth.tenantId),
+      ])
+
+      const entryCountBySlug = new Map(existingCTs.map((c) => [c.slug, c._count.entries]))
+      const safeChanges: string[] = []
+      const warnings: string[] = []
+      const breakingChanges: string[] = []
+
+      const groups: Array<{
+        kind: "contentTypes" | "singleTypes" | "components"
+        proposed: z.infer<typeof ProposedModelSchema>[]
+      }> = [
+        { kind: "contentTypes", proposed: contentTypes },
+        { kind: "singleTypes", proposed: singleTypes },
+        { kind: "components", proposed: components },
+      ]
+
+      // Build simulated post-migration schema to check frontend contract compatibility
+      const simulated = currentSchema.map((m) => ({
+        kind: m.kind,
+        slug: m.slug,
+        fields: [...m.fields],
+      }))
+
+      for (const { kind, proposed } of groups) {
+        for (const item of proposed) {
+          const idx = simulated.findIndex((m) => m.kind === kind && m.slug === item.slug)
+          const existing = idx >= 0 ? simulated[idx] : undefined
+          const entriesCount = kind === "contentTypes" ? (entryCountBySlug.get(item.slug) ?? 0) : 0
+
+          if (item.action === "delete") {
+            if (!existing) {
+              warnings.push(`${kind}/${item.slug}: tidak ditemukan (skip delete).`)
+            } else {
+              if (entriesCount > 0) {
+                breakingChanges.push(
+                  `BREAKING: Menghapus ${kind}/${item.slug} akan menghilangkan akses ke ${entriesCount} entri data existing.`
+                )
+              } else {
+                warnings.push(`Hapus ${kind}/${item.slug} (0 entri data).`)
+              }
+              // Check if any other model has a relation pointing to this slug
+              if (kind === "contentTypes") {
+                for (const other of currentSchema) {
+                  if (other.slug === item.slug) continue
+                  if (other.fields.some((f) => f.relationSlug === item.slug)) {
+                    breakingChanges.push(
+                      `BREAKING: ${other.kind}/${other.slug} memiliki relasi ke '${item.slug}' yang akan dihapus.`
+                    )
+                  }
+                }
+              }
+              simulated.splice(idx, 1)
+            }
+            continue
+          }
+
+          if (!existing) {
+            safeChanges.push(`Tambah model baru: ${kind}/${item.slug} (${item.fields?.length ?? 0} field).`)
+            simulated.push({
+              kind,
+              slug: item.slug,
+              fields: (item.fields ?? []).map((f) => ({
+                slug: f.slug,
+                type: f.type,
+                required: Boolean(f.required),
+                relationSlug: f.relationSlug ?? null,
+              })),
+            })
+            continue
+          }
+
+          if (!item.fields) {
+            safeChanges.push(`Update metadata ${kind}/${item.slug} (tanpa perubahan field).`)
+            continue
+          }
+
+          const nextBySlug = new Map(item.fields.map((f) => [f.slug, f]))
+          const oldBySlug = new Map(existing.fields.map((f) => [f.slug, f]))
+
+          for (const [slug, oldField] of oldBySlug) {
+            const nextField = nextBySlug.get(slug)
+            if (!nextField) {
+              if (entriesCount > 0) {
+                breakingChanges.push(
+                  `BREAKING: Field '${slug}' pada ${kind}/${item.slug} dihapus padahal ada ${entriesCount} entri existing.`
+                )
+              } else {
+                warnings.push(`Field '${slug}' pada ${kind}/${item.slug} dihapus (0 entri existing).`)
+              }
+            } else if (nextField.type !== oldField.type) {
+              breakingChanges.push(
+                `BREAKING: Tipe field '${slug}' pada ${kind}/${item.slug} berubah dari '${oldField.type}' ke '${nextField.type}'.`
+              )
+            } else if (oldField.relationSlug && nextField.relationSlug && oldField.relationSlug !== nextField.relationSlug) {
+              breakingChanges.push(
+                `BREAKING: Target relasi '${slug}' pada ${kind}/${item.slug} berubah dari '${oldField.relationSlug}' ke '${nextField.relationSlug}'.`
+              )
+            }
+          }
+
+          for (const [slug, nextField] of nextBySlug) {
+            if (!oldBySlug.has(slug)) {
+              if (nextField.required && entriesCount > 0) {
+                warnings.push(
+                  `Field baru wajib '${slug}' pada ${kind}/${item.slug} ditambahkan saat sudah ada ${entriesCount} entri — pastikan backfill nilai default.`
+                )
+              } else {
+                safeChanges.push(`Tambah field '${slug}' (${nextField.type}) pada ${kind}/${item.slug}.`)
+              }
+            }
+          }
+
+          simulated[idx] = {
+            kind,
+            slug: item.slug,
+            fields: item.fields.map((f) => ({
+              slug: f.slug,
+              type: f.type,
+              required: Boolean(f.required),
+              relationSlug: f.relationSlug ?? null,
+            })),
+          }
+        }
+      }
+
+      // Cross-check simulated schema against active deployed frontend contract
+      if (latestSource?.schemaSnapshot) {
+        const contractCheck = compareSchema(latestSource.schemaSnapshot, simulated)
+        if (contractCheck.status === "schema_changed" && contractCheck.issues) {
+          for (const issue of contractCheck.issues) {
+            breakingChanges.push(`FRONTEND CONTRACT: ${issue}`)
+          }
+        }
+      }
+
+      const safe = breakingChanges.length === 0
+      const summary = safe
+        ? `Migrasi aman: ${safeChanges.length} perubahan aman, ${warnings.length} peringatan, 0 breaking change.`
+        : `Ditemukan ${breakingChanges.length} breaking change yang berpotensi merusak data atau frontend aktif.`
+
+      const structured = { safe, summary, safeChanges, warnings, breakingChanges }
+      return {
+        structuredContent: structured,
+        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+      }
+    }
+  )
+
+  // ── inspect_member_roles ─────────────────────────────────────────────────
+  server.registerTool(
+    "inspect_member_roles",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      title: "Inspect End-User Member Roles & Permissions",
+      description:
+        "Inspect this workspace's end-user Member Roles (e.g. public, authenticated, custom roles) and their Content Type permission matrix (without exposing member PII) so frontend auth and server-side routes match real RBAC rules.",
+      inputSchema: {},
+      outputSchema: {
+        allowMemberRegistration: z.boolean(),
+        requireMemberEmailVerification: z.boolean(),
+        roles: z.array(
+          z.object({
+            id: z.string(),
+            name: z.string(),
+            slug: z.string(),
+            description: z.string().nullable(),
+            isSystem: z.boolean(),
+            permissions: z.array(
+              z.object({
+                contentTypeSlug: z.string(),
+                action: z.string(),
+                granted: z.boolean(),
+              })
+            ),
+          })
+        ),
+      },
+    },
+    async () => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "read")) return permissionDenied("read")
+
+      const [tenant, tenantDb] = await Promise.all([
+        db.tenant.findUnique({
+          where: { id: auth.tenantId },
+          select: { allowMemberRegistration: true, requireMemberEmailVerification: true },
+        }),
+        getTenantDb(auth.tenantSlug),
+      ])
+
+      const roles = await tenantDb.memberRole.findMany({
+        where: { tenantId: auth.tenantId },
+        include: { permissions: true },
+        orderBy: [{ isSystem: "desc" }, { name: "asc" }],
+      })
+
+      const structured = {
+        allowMemberRegistration: Boolean(tenant?.allowMemberRegistration),
+        requireMemberEmailVerification: Boolean(tenant?.requireMemberEmailVerification),
+        roles: roles.map((r) => ({
+          id: r.id,
+          name: r.name,
+          slug: r.slug,
+          description: r.description,
+          isSystem: r.isSystem,
+          permissions: r.permissions.map((p) => ({
+            contentTypeSlug: p.contentTypeSlug,
+            action: p.action,
+            granted: p.granted,
+          })),
+        })),
+      }
+
+      return {
+        structuredContent: structured,
+        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+      }
+    }
+  )
+
+  // ── run_release_readiness_check ──────────────────────────────────────────
+  server.registerTool(
+    "run_release_readiness_check",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      title: "Run Pre-Production Release Readiness Gate",
+      description:
+        "Comprehensive pre-production audit checking schema contract compatibility, required environment variables from .env.example, client-bundle secret leaks, richText sanitization, site-settings branding, and hosting plan status before handing off to an admin for Deploy Production.",
+      inputSchema: {
+        sourceRevision: z.string().optional().describe("Optional saved sourceRevision ID to inspect; defaults to the latest saved revision."),
+      },
+      outputSchema: {
+        ready: z.boolean(),
+        score: z.number(),
+        sourceRevision: z.string().nullable(),
+        hostingUrl: z.string(),
+        blockers: z.array(z.string()),
+        warnings: z.array(z.string()),
+        checks: z.array(
+          z.object({
+            name: z.string(),
+            status: z.enum(["pass", "warn", "fail"]),
+            detail: z.string(),
+          })
+        ),
+      },
+    },
+    async ({ sourceRevision }) => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "read")) return permissionDenied("read")
+
+      const hostingUrl = `${resolveApiOrigin()}/dashboard/${encodeURIComponent(auth.tenantSlug)}/infrastructure?tab=hosting`
+      const checks: Array<{ name: string; status: "pass" | "warn" | "fail"; detail: string }> = []
+      const blockers: string[] = []
+      const warnings: string[] = []
+
+      const [snapshot, currentSchema, envList, tenantDb] = await Promise.all([
+        sourceRevision
+          ? db.mcpDeploymentSource.findFirst({ where: { id: sourceRevision, tenantId: auth.tenantId } })
+          : getLatestDeploymentSource(auth.tenantId),
+        activeSchema(auth.tenantId, auth.tenantSlug),
+        getTenantCustomEnvVarList(auth.tenantId),
+        getTenantDb(auth.tenantSlug),
+      ])
+
+      // 1. Source revision exists
+      if (!snapshot) {
+        checks.push({ name: "source_revision", status: "fail", detail: "Belum ada revisi frontend tersimpan. Jalankan save_preview_changes terlebih dahulu." })
+        blockers.push("Belum ada source revision tersimpan untuk di-deploy.")
+      } else {
+        checks.push({ name: "source_revision", status: "pass", detail: `Revisi ${snapshot.id} siap (${Array.isArray(snapshot.files) ? snapshot.files.length : 0} file).` })
+      }
+
+      // 2. Schema contract match
+      if (snapshot?.schemaSnapshot) {
+        const cmp = compareSchema(snapshot.schemaSnapshot, currentSchema)
+        if (cmp.status === "matches_snapshot") {
+          checks.push({ name: "schema_contract", status: "pass", detail: "Skema workspace cocok 100% dengan kontrak revisi frontend." })
+        } else {
+          const detail = cmp.issues?.join("; ") || cmp.reason || "Skema berubah sejak revisi disimpan."
+          checks.push({ name: "schema_contract", status: "fail", detail })
+          blockers.push(`Kontrak skema tidak cocok: ${detail}`)
+        }
+      } else {
+        checks.push({ name: "schema_contract", status: "warn", detail: "Revisi tidak memiliki schemaSnapshot (simpan ulang via save_preview_changes untuk merekam kontrak skema)." })
+        warnings.push("Revisi belum menyertakan schemaSnapshot.")
+      }
+
+      // 3. Static security & env scan on saved files
+      const files = Array.isArray(snapshot?.files)
+        ? (snapshot.files as Array<{ name?: string; path?: string; content?: string; encoding?: string }>)
+        : []
+
+      const configuredKeys = new Set(envList.map((e) => e.key))
+      const envExampleFile = files.find((f) => (f.name ?? f.path) === ".env.example")
+      if (envExampleFile?.content) {
+        const requiredKeys = envExampleFile.content
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith("#") && line.includes("="))
+          .map((line) => line.split("=")[0].trim())
+          .filter((k) => k && !k.startsWith("NEXT_PUBLIC_") && k !== "SACMS_API_KEY" && k !== "SACMS_API_URL" && k !== "SACMS_TENANT_SLUG")
+
+        const missingKeys = requiredKeys.filter((k) => !configuredKeys.has(k))
+        if (missingKeys.length > 0) {
+          checks.push({ name: "environment_vars", status: "warn", detail: `Env var dari .env.example belum diset di tab Environment: ${missingKeys.join(", ")}` })
+          warnings.push(`Env var belum dikonfigurasi: ${missingKeys.join(", ")}`)
+        } else {
+          checks.push({ name: "environment_vars", status: "pass", detail: "Seluruh env var tambahan dari .env.example sudah dikonfigurasi." })
+        }
+      } else {
+        checks.push({ name: "environment_vars", status: "pass", detail: `${configuredKeys.size} custom env var terkonfigurasi.` })
+      }
+
+      const secIssues: string[] = []
+      const richTextWarnings: string[] = []
+      for (const f of files) {
+        if (f.encoding === "base64" || typeof f.content !== "string") continue
+        const p = f.name ?? f.path ?? ""
+        if (!/\.(tsx?|jsx?|mjs|cjs)$/.test(p)) continue
+        const isClient = /^\s*["']use client["']/.test(f.content)
+        if (isClient && /\bprocess\.env\.SACMS_API_KEY\b|\bmcp_[a-f0-9]{20,}\b|\bsacms_[a-f0-9]{20,}\b/.test(f.content)) {
+          secIssues.push(`Paparan secret/API key di client component: ${p}`)
+        }
+        if (/dangerouslySetInnerHTML/.test(f.content) && !/(DOMPurify|sanitize|isomorphic-dompurify|sanitizeHtml)/i.test(f.content)) {
+          richTextWarnings.push(`dangerouslySetInnerHTML tanpa sanitizer terdeteksi di ${p}`)
+        }
+        if (/https?:\/\/localhost:\d+/i.test(f.content) && !p.includes("config")) {
+          richTextWarnings.push(`Referensi localhost hardcoded ditemukan di ${p}`)
+        }
+      }
+
+      if (secIssues.length > 0) {
+        checks.push({ name: "security_scan", status: "fail", detail: secIssues.join("; ") })
+        blockers.push(...secIssues)
+      } else if (richTextWarnings.length > 0) {
+        checks.push({ name: "security_scan", status: "warn", detail: richTextWarnings.join("; ") })
+        warnings.push(...richTextWarnings)
+      } else {
+        checks.push({ name: "security_scan", status: "pass", detail: "Tidak ditemukan paparan secret client-side atau raw HTML sink tanpa sanitizer." })
+      }
+
+      // 4. Site-settings branding check
+      const siteSettings = await tenantDb.singleType.findFirst({
+        where: { tenantId: auth.tenantId, slug: "site-settings", draftTemplateId: null },
+        include: { tenants: { where: { tenantId: auth.tenantId }, take: 1 } },
+      })
+      const siteData = siteSettings?.tenants?.[0]?.data
+      if (siteData && typeof siteData === "object" && Object.keys(siteData as object).length > 0) {
+        checks.push({ name: "site_settings", status: "pass", detail: "Single Type 'site-settings' sudah terisi." })
+      } else {
+        checks.push({ name: "site_settings", status: "warn", detail: "Single Type 'site-settings' masih kosong — pertimbangkan mengisi brand-name/logo/warna sebelum rilis." })
+        warnings.push("Single Type 'site-settings' belum diisi.")
+      }
+
+      // 5. Hosting plan check
+      if (auth.isHostingPlanPaid) {
+        checks.push({ name: "hosting_plan", status: "pass", detail: `Plan '${auth.plan}' mendukung Deploy Production.` })
+      } else {
+        checks.push({ name: "hosting_plan", status: "fail", detail: `Plan '${auth.plan}' belum mendukung Deploy Production. Upgrade di tab Subscriptions.` })
+        blockers.push("Workspace memerlukan plan berbayar untuk Deploy Production.")
+      }
+
+      const passCount = checks.filter((c) => c.status === "pass").length
+      const warnCount = checks.filter((c) => c.status === "warn").length
+      const score = Math.round(((passCount + warnCount * 0.5) / checks.length) * 100)
+      const ready = blockers.length === 0
+
+      const structured = {
+        ready,
+        score,
+        sourceRevision: snapshot?.id ?? null,
+        hostingUrl,
+        blockers,
+        warnings,
+        checks,
+      }
+      return {
+        structuredContent: structured,
+        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+      }
+    }
+  )
+}

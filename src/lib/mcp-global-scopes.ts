@@ -50,6 +50,7 @@ const READ_TOOLS = [
   "get_website_template_preview",
   "read_preview_file",
   "get_preview_logs",
+  "verify_preview_build",
   "list_global_components",
   "get_global_component",
   "get_global_operation_status",
