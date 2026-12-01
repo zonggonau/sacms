@@ -52,18 +52,18 @@ describe("POST /api/tenant/[tenant]/infrastructure/test-connection", () => {
     vi.mocked(isWorkspaceEligibleForByoInfra).mockResolvedValue(true)
     vi.mocked(testDatabaseConnection).mockResolvedValue({ success: true, message: "Koneksi database berhasil." })
 
-    const res = await POST(jsonReq({ type: "database", url: "postgresql://host:5432/db" }), ctx("tenant1"))
+    const res = await POST(jsonReq({ type: "database", url: "postgresql://139.190.109.141:5432/db" }), ctx("tenant1"))
     const body = await res.json()
 
     expect(res.status).toBe(200)
     expect(body).toEqual({ success: true, message: "Koneksi database berhasil." })
-    expect(testDatabaseConnection).toHaveBeenCalledWith("postgresql://host:5432/db")
+    expect(testDatabaseConnection).toHaveBeenCalledWith("postgresql://139.190.109.141:5432/db")
   })
 
   it("rejects an invalid URL format before calling testDatabaseConnection", async () => {
     vi.mocked(isWorkspaceEligibleForByoInfra).mockResolvedValue(true)
 
-    const res = await POST(jsonReq({ type: "database", url: "mysql://host/db" }), ctx("tenant1"))
+    const res = await POST(jsonReq({ type: "database", url: "mysql://139.190.109.141/db" }), ctx("tenant1"))
 
     expect(res.status).toBe(400)
     expect(testDatabaseConnection).not.toHaveBeenCalled()
@@ -73,7 +73,7 @@ describe("POST /api/tenant/[tenant]/infrastructure/test-connection", () => {
     vi.mocked(isWorkspaceEligibleForByoInfra).mockResolvedValue(true)
     vi.mocked(testStorageConnection).mockResolvedValue({ success: true, message: "Koneksi storage berhasil, bucket ditemukan." })
 
-    const config = { endpoint: "https://minio.example.com", accessKey: "ak", secretKey: "sk", bucket: "bucket1" }
+    const config = { endpoint: "https://139.190.109.141:9000", accessKey: "ak", secretKey: "sk", bucket: "bucket1" }
     const res = await POST(jsonReq({ type: "storage", config }), ctx("tenant1"))
     const body = await res.json()
 

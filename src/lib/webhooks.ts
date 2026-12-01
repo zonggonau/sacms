@@ -3,6 +3,30 @@ import { createHmac } from "crypto"
 import { waitUntil } from "@vercel/functions"
 import { safeFetch } from "@/lib/safe-url"
 
+async function readBoundedText(response: Response, maxBytes = 64 * 1024): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) return (await response.text()).slice(0, maxBytes)
+  const decoder = new TextDecoder()
+  let total = 0
+  let result = ""
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value) {
+        const slice = total + value.byteLength > maxBytes ? value.subarray(0, maxBytes - total) : value
+        result += decoder.decode(slice, { stream: true })
+        total += slice.byteLength
+        if (total >= maxBytes) break
+      }
+    }
+    result += decoder.decode()
+  } finally {
+    reader.cancel().catch(() => {})
+  }
+  return result
+}
+
 interface WebhookPayload {
   event: string
   timestamp: string
@@ -143,7 +167,7 @@ async function fireWebhook(
     })
 
     statusCode = response.status
-    responseBody = await response.text().catch(() => null)
+    responseBody = await readBoundedText(response).catch(() => null)
     success = response.status >= 200 && response.status < 300
 
     if (!success) {
@@ -298,7 +322,7 @@ export async function executeSyncHooks(
         signal: AbortSignal.timeout(5000), // 5 second timeout for sync hooks
       })
 
-      const responseBody = await response.text()
+      const responseBody = await readBoundedText(response).catch(() => "")
       const duration = Date.now() - startTime
 
       // Log

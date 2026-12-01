@@ -56,18 +56,25 @@ export async function POST(request: NextRequest) {
   // account is always allowed (e.g. after a cache clear); a DIFFERENT
   // account is rejected once every slot is taken.
   if (dbRecord) {
-    const existingActivation = await db.licenseActivation.findUnique({
-      where: { licenseId_userId: { licenseId: dbRecord.id, userId: session.user.id } },
-    })
-    if (!existingActivation) {
-      const activationCount = await db.licenseActivation.count({ where: { licenseId: dbRecord.id } })
+    const slotResult = await db.$transaction(async (tx) => {
+      // Lock on the license row so concurrent activations cannot exceed maxInstances
+      await tx.$executeRaw`SELECT id FROM "enterprise_licenses" WHERE id = ${dbRecord.id} FOR UPDATE`
+      const existingActivation = await tx.licenseActivation.findUnique({
+        where: { licenseId_userId: { licenseId: dbRecord.id, userId: session.user.id } },
+      })
+      if (existingActivation) return { ok: true as const }
+      const activationCount = await tx.licenseActivation.count({ where: { licenseId: dbRecord.id } })
       if (activationCount >= dbRecord.maxInstances) {
-        return apiError("validation", {
-          message: "This license key is already in use by another account. Contact SaCMS to raise its account limit.",
-        })
+        return { ok: false as const }
       }
-      await db.licenseActivation.create({
+      await tx.licenseActivation.create({
         data: { licenseId: dbRecord.id, userId: session.user.id, userEmail: session.user.email },
+      })
+      return { ok: true as const }
+    })
+    if (!slotResult.ok) {
+      return apiError("validation", {
+        message: "This license key is already in use by another account. Contact SaCMS to raise its account limit.",
       })
     }
   }

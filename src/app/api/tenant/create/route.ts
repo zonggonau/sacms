@@ -47,13 +47,14 @@ export async function POST(request: NextRequest) {
     // a tenant-level value always wins over the live owner fallback, so a
     // later change to the owner's master config would never reach this
     // tenant again.
-    const creation = await withWorkspaceCreation(session.user.id, "starter", async (tx) => {
+    const initialPlan = session.user.role === "super_admin" ? "starter" : "free"
+    const creation = await withWorkspaceCreation(session.user.id, initialPlan, async (tx) => {
       const newTenant = await tx.tenant.create({
         data: {
           name: name.trim(),
           slug,
           description: body.description || null,
-          plan: "starter",
+          plan: initialPlan,
           status: "active",
         },
       })

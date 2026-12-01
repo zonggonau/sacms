@@ -25,6 +25,7 @@ export async function GET(request: Request) {
       },
       include: {
         subscriptions: {
+          where: { currentPeriodEnd: { not: null } },
           orderBy: { currentPeriodEnd: "desc" },
           take: 1
         }

@@ -45,11 +45,20 @@ export async function GET(
       include: { tenant: true },
     }) : null
 
+    if (apiToken?.type === "mcp" || apiToken?.type === "mcp-global-schema") {
+      return NextResponse.json({ error: "MCP tokens cannot be used on public REST API" }, { status: 403 })
+    }
+
     if (!apiToken && !apiKey) {
       const systemApiKeySetting = await db.setting.findUnique({ where: { key: "systemApiKey" } })
       if (!secureEquals(systemApiKeySetting?.value, token)) {
         return NextResponse.json({ error: "Invalid API token" }, { status: 401 })
       }
+    }
+
+    const expiresAt = apiKey?.expiresAt || apiToken?.expiresAt
+    if (expiresAt && expiresAt < new Date()) {
+      return NextResponse.json({ error: "API token expired" }, { status: 401 })
     }
 
     const tenantId = apiKey?.tenantId || apiToken?.tenantId

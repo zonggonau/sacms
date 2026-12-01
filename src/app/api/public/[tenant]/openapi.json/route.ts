@@ -59,20 +59,23 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     }),
   ])
 
-  // The actual host this request came in on (reflects a tenant's verified
-  // custom domain correctly) — more accurate for this specific endpoint
-  // than the static platform-default resolver, since it's bound to a real
-  // incoming request. Matches this route's pre-existing behavior.
-  const forwardedHost = request.headers.get("x-forwarded-host") || request.headers.get("host")
-  const forwardedProto = request.headers.get("x-forwarded-proto") || "https"
-  const apiOrigin = forwardedHost ? `${forwardedProto}://${forwardedHost}` : "https://sacms.cloud"
+  // Derive API origin strictly from canonical configured app URL (avoid Host header cache poisoning)
+  const apiOrigin = (process.env.NEXT_PUBLIC_APP_URL || "https://sacms.cloud").replace(/\/+$/, "")
 
   const spec = buildOpenApiSpec({
     tenantName: tenant?.name || actor.tenantSlug,
     tenantSlug: actor.tenantSlug,
     apiOrigin,
-    contentTypes: contentTypesRaw.map((ct) => ({ slug: ct.slug, name: ct.name, fields: ct.schemaFields })),
-    singleTypes: singleTypesRaw.map((st) => ({ slug: st.slug, name: st.name, fields: st.schemaFields })),
+    contentTypes: contentTypesRaw.map((ct) => ({
+      slug: ct.slug,
+      name: ct.name,
+      fields: ct.schemaFields.filter((f) => f.type !== "password"),
+    })),
+    singleTypes: singleTypesRaw.map((st) => ({
+      slug: st.slug,
+      name: st.name,
+      fields: st.schemaFields.filter((f) => f.type !== "password"),
+    })),
   })
 
   return NextResponse.json(spec, {

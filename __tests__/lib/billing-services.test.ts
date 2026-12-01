@@ -86,20 +86,20 @@ describe("billing reminders", () => {
   })
 
   it("reminds once before a storage add-on ends", async () => {
-    const addon = { id: "a1", tenantId: "t1", expiresAt: new Date("2026-09-18T00:00:00Z"), reminder7dSentAt: null }
+    const addon = { id: "a1", tenantId: "t1", bytes: BigInt(10 * 1024 ** 3), expiresAt: new Date("2026-09-18T00:00:00Z"), reminder7dSentAt: null }
     mockDb.storageAddon = {
       findMany: vi.fn()
         .mockResolvedValueOnce([addon]) // 1-day window
         .mockResolvedValueOnce([]) // renewals of those
         .mockResolvedValueOnce([]) // 7-day window
         .mockResolvedValueOnce([]),
-      update: vi.fn(),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     }
 
     const result = await runBillingReminders(now)
 
     expect(result).toEqual({ storageReminders: 1 })
-    expect(mockDb.storageAddon.update.mock.calls[0][0].data).toMatchObject({ reminder1dSentAt: now, reminder7dSentAt: now })
+    expect(mockDb.storageAddon.updateMany.mock.calls[0][0].data).toMatchObject({ reminder1dSentAt: now, reminder7dSentAt: now })
     expect(sendBillingNoticeEmail).toHaveBeenCalledTimes(1)
   })
 })

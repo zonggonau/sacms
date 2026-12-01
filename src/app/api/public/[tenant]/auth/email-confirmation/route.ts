@@ -65,7 +65,7 @@ export async function POST(
     }
 
     const { code } = parsed.data
-    const codeHash = crypto.createHash("sha256").update(code).digest("hex")
+    const codeHash = `verify:${crypto.createHash("sha256").update(code).digest("hex")}`
     const tenantDb = (await getTenantDb(tenant.slug)) as any
 
     const member = await tenantDb.member.findFirst({
@@ -79,6 +79,12 @@ export async function POST(
       return NextResponse.json(
         { error: "Invalid or expired confirmation code" },
         { status: 400, headers: cors },
+      )
+    }
+    if (member.status === "suspended") {
+      return NextResponse.json(
+        { error: "Account is suspended" },
+        { status: 403, headers: cors },
       )
     }
 

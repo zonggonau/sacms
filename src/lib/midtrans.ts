@@ -134,15 +134,20 @@ export function verifyNotificationSignature(
   signatureKey: string
 ): boolean {
   try {
-    const serverKey = process.env.MIDTRANS_SERVER_KEY!
-    
-    // Create SHA512 signature
+    const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim()
+    if (!serverKey || !orderId || !statusCode || !grossAmount || !signatureKey) {
+      return false
+    }
+
+    // Create SHA512 signature and compare in constant time
     const signature = crypto
       .createHash('sha512')
       .update(orderId + statusCode + grossAmount + serverKey)
       .digest('hex')
-    
-    return signature === signatureKey
+
+    const a = Buffer.from(signature, "utf8")
+    const b = Buffer.from(signatureKey, "utf8")
+    return a.length === b.length && crypto.timingSafeEqual(a, b)
   } catch (error) {
     console.error('Error verifying signature:', error)
     return false

@@ -87,18 +87,23 @@ export function validateMagicBytes(buffer: Buffer, mimeType: string): boolean {
 }
 
 /**
- * A much stricter SVG check than a plain "<svg" substring match would be:
- * actively rejects embedded <script> tags and on* event-handler attributes
- * instead of just confirming the file looks vaguely SVG-shaped. This is a
- * stopgap, not a sanitizer — svg content still isn't rewritten/cleaned, so
- * other active content vectors (e.g. CSS expressions) aren't exhaustively
- * covered, but the common stored-XSS payloads are blocked outright.
+ * Strict full-buffer SVG validation: scans the entire document (not just the
+ * first 4 KB) and rejects script tags, inline event handlers, javascript:/data:
+ * URIs, foreignObject/iframe/embed/object, SMIL animation tags, and DTD entities.
  */
 function looksLikeSvg(buffer: Buffer): boolean {
-  const text = buffer.subarray(0, 4096).toString("utf8").toLowerCase()
-  if (!(text.includes("<svg") || text.includes("<?xml"))) return false
-  if (/<script[\s>]/.test(text)) return false
-  if (/\son\w+\s*=/.test(text)) return false
+  const head = buffer.subarray(0, 1024).toString("utf8").trimStart().toLowerCase()
+  if (!(head.includes("<svg") || head.includes("<?xml"))) return false
+  const fullText = buffer.toString("utf8").toLowerCase()
+  if (!fullText.includes("<svg")) return false
+  if (/<script[\s>/]/.test(fullText)) return false
+  if (/\son[a-z0-9_-]+\s*=/.test(fullText)) return false
+  if (/(?:javascript|vbscript)\s*:/.test(fullText)) return false
+  if (/data\s*:\s*text\/html/.test(fullText)) return false
+  if (/<(?:foreignobject|iframe|embed|object|applet|animate|animatetransform|set|handler)[\s>/]/.test(fullText)) {
+    return false
+  }
+  if (/<!(?:entity|doctype)/.test(fullText)) return false
   return true
 }
 

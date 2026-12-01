@@ -3,118 +3,13 @@
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { db } from "@/lib/database"
-import { randomBytes } from "crypto"
 import { provisionTenant } from "@/lib/tenant-provisioning"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { removeWorkspace } from "@/lib/workspace-deletion"
 import { revalidatePath } from "next/cache"
-import { z } from "zod"
-import { withWorkspaceCreation } from "@/lib/workspace-creation-limit"
+import { createTenantForUser, createTenantSchema } from "@/lib/tenant-creation"
 
-const createTenantSchema = z.object({
-  name: z.string().min(2).max(100),
-  description: z.string().max(500).optional(),
-  plan: z.string().optional(),
-  aiPrompt: z.string().max(2000).optional(),
-  websiteType: z.string().optional(),
-  addons: z.array(z.string()).optional(),
-})
-
-async function generateUniqueSlug(): Promise<string> {
-  const slug = randomBytes(8).toString("hex") // 16 characters
-  const existing = await db.tenant.findUnique({ where: { slug } })
-  if (existing) {
-    return generateUniqueSlug()
-  }
-  return slug
-}
-
-/**
- * Core tenant-creation logic, independent of a NextAuth session — kept
- * separate from the Server Action below so the session resolution and the
- * actual creation logic aren't tangled together.
- */
-export async function createTenantForUser(
-  userId: string,
-  data: z.infer<typeof createTenantSchema>,
-): Promise<{ error: string } | { success: true; tenantId: string }> {
-  const { name, description, plan: requestedPlan = "free", aiPrompt, websiteType, addons = [] } = data
-  const plan = requestedPlan.toLowerCase()
-
-  const slug = await generateUniqueSlug()
-
-  const creation = await withWorkspaceCreation(userId, plan, async (tx) => {
-    const newTenant = await tx.tenant.create({
-      data: {
-        name,
-        slug,
-        description,
-        plan,
-        status: "provisioning",
-      }
-    })
-
-    await tx.tenantMember.create({
-      data: {
-        tenantId: newTenant.id,
-        userId,
-        role: "owner",
-      }
-    })
-
-    const trialEndDate = new Date()
-    trialEndDate.setDate(trialEndDate.getDate() + 7)
-
-    await tx.subscription.create({
-      data: {
-        userId,
-        tenantId: newTenant.id,
-        plan,
-        status: plan === "free" ? "active" : "trialing",
-        currentPeriodStart: new Date(),
-        currentPeriodEnd: plan === "free" ? null : trialEndDate,
-      }
-    })
-
-    if (addons && addons.length > 0) {
-      for (const addonId of addons) {
-        await tx.subscription.create({
-          data: {
-            userId,
-            tenantId: newTenant.id,
-            plan: addonId,
-            status: "active",
-            currentPeriodStart: new Date(),
-            currentPeriodEnd: null,
-          }
-        })
-      }
-    }
-
-    return newTenant
-  })
-  if (!creation.ok) return { error: creation.error }
-  const tenant = creation.value
-
-  // Run provisioning in background
-  provisionTenant(tenant.id, aiPrompt, websiteType).catch(err => {
-    console.error(`[Tenant Provisioning Error] ${tenant.id}:`, err)
-  })
-
-  await logAudit({
-    tenantId: tenant.id,
-    userId,
-    action: AuditAction.TENANT_CREATED,
-    entity: "Tenant",
-    entityId: tenant.id,
-    data: { name, slug },
-  })
-
-  revalidatePath("/dashboard")
-  return { success: true, tenantId: tenant.id }
-}
-
-export async function createTenantAction(data: any) {
+export async function createTenantAction(data: unknown) {
   try {
     const session = await getServerSession(authOptions)
     if (!session?.user) return { error: "Unauthorized" }
@@ -124,7 +19,9 @@ export async function createTenantAction(data: any) {
       return { error: "Invalid data provided." }
     }
 
-    return await createTenantForUser(session.user.id, validation.data)
+    return await createTenantForUser(session.user.id, validation.data, {
+      allowPrivilegedPlan: session.user.role === "super_admin",
+    })
   } catch (error) {
     console.error("Error creating tenant:", error)
     return { error: "Internal server error" }

@@ -21,7 +21,7 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
   })
   if (!webhook) return apiError("not_found", { message: "Webhook not found" })
   return NextResponse.json({ webhook })
-})
+}, { minRole: "admin" })
 
 /** PUT /api/tenant/[tenant]/webhooks/[webhookId] — update (admin/owner only). */
 export const PUT = withStaffAuth(

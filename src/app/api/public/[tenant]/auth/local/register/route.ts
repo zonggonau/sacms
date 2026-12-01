@@ -89,7 +89,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // confirm first. A verification token is stored (reusing the reset-token columns).
     if (requireVerification) {
       const verifyToken = crypto.randomBytes(32).toString("hex")
-      const verifyTokenHash = crypto.createHash("sha256").update(verifyToken).digest("hex")
+      const verifyTokenHash = `verify:${crypto.createHash("sha256").update(verifyToken).digest("hex")}`
       await tenantDb.member.update({
         where: { id: member.id },
         data: {

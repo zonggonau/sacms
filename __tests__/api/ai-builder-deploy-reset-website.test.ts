@@ -23,9 +23,18 @@ const { fakeTenantDb, findSetting } = vi.hoisted(() => ({
 
 vi.mock("@/lib/database", () => ({
   db: {
-    setting: { upsert: vi.fn(), findUnique: findSetting, deleteMany: vi.fn().mockResolvedValue({}) },
+    setting: {
+      upsert: vi.fn(),
+      findUnique: findSetting,
+      findFirst: vi.fn().mockResolvedValue(null),
+      deleteMany: vi.fn().mockResolvedValue({}),
+    },
     mcpDeploymentSource: { findFirst: vi.fn() },
-    tenant: { update: vi.fn().mockResolvedValue({}), findUnique: vi.fn(async () => ({ name: "Toko" })) },
+    tenant: {
+      update: vi.fn().mockResolvedValue({}),
+      findUnique: vi.fn(async () => ({ name: "Toko" })),
+      findFirst: vi.fn().mockResolvedValue(null),
+    },
     schemaTemplate: { count: vi.fn().mockResolvedValue(0) },
   },
   getTenantDb: vi.fn().mockResolvedValue(fakeTenantDb),

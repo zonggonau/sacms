@@ -13,7 +13,9 @@ import {
   parsePopulate,
   parseSort,
   applyFieldSelection,
+  isSafeFieldIdentifier,
 } from "@/lib/filters"
+import { isWorkflowStatus } from "@/lib/content-workflow-rules"
 import { rewritePublicMediaUrls } from "@/lib/public-media-url"
 
 /**
@@ -37,10 +39,19 @@ export async function GET(
       )
     }
 
-    const token = authHeader.replace("Bearer ", "")
+    const token = authHeader.slice("Bearer ".length).trim()
+    if (!token) {
+      return NextResponse.json(
+        { error: "Missing or invalid authorization header" },
+        { status: 401 }
+      )
+    }
 
-    // Rate limit by token
-    const rateLimitResult = await rateLimit(`public_global:${token}`, RATE_LIMITS.publicApi)
+    // Hash the token for rate limiting & database lookup (SHA-256) — authenticate BEFORE cache lookup.
+    const hashedToken = createHash("sha256").update(token).digest("hex")
+
+    // Rate limit by token hash (never store raw secret in Redis key)
+    const rateLimitResult = await rateLimit(`public_global:${hashedToken}`, RATE_LIMITS.publicApi)
     if (!rateLimitResult.success) {
       return NextResponse.json(
         { error: "Rate limit exceeded. Try again later." },
@@ -48,31 +59,23 @@ export async function GET(
       )
     }
 
-    // CHECK CACHE
-    const cacheKey = `public_api_global:${contentTypeSlug}:${fullUrl}`
-    const cachedResponse = await getCache(cacheKey)
-    if (cachedResponse) {
-      return NextResponse.json(cachedResponse, {
-        headers: { "X-Cache": "HIT" }
-      })
-    }
-
-    // Hash the token for database lookup (SHA-256) — ApiKey.key stores the
-    // hash, never the raw value, same as ApiToken.token below.
-    const hashedToken = createHash("sha256").update(token).digest("hex")
-
     // 0. Find the API Key in ApiKey table
     const apiKey = await db.apiKey.findUnique({
       where: { key: hashedToken },
       include: { tenant: true },
     })
 
-    // 1. Find the API token in ApiToken table
+    // 1. Find the API token in ApiToken table (reject MCP tokens on public REST API)
     const apiToken = !apiKey ? await db.apiToken.findUnique({
       where: { token: hashedToken },
       include: { tenant: true },
     }) : null
 
+    if (apiToken?.type === "mcp") {
+      return NextResponse.json({ error: "MCP tokens cannot be used on public REST API" }, { status: 403 })
+    }
+
+    let isSystemKey = false
     // 2. If not found, check if it matches the global systemApiKey in settings
     if (!apiToken && !apiKey) {
       const systemApiKeySetting = await db.setting.findUnique({
@@ -82,6 +85,7 @@ export async function GET(
       if (!secureEquals(systemApiKeySetting?.value, token)) {
         return NextResponse.json({ error: "Invalid API token" }, { status: 401 })
       }
+      isSystemKey = true
     }
 
     const expiresAt = apiKey?.expiresAt || apiToken?.expiresAt
@@ -89,6 +93,40 @@ export async function GET(
     // Check if token is expired (only for ApiToken/ApiKey table entries)
     if (expiresAt && expiresAt < new Date()) {
       return NextResponse.json({ error: "API token expired" }, { status: 401 })
+    }
+
+    const isFullAccess = isSystemKey || Boolean(apiKey) || apiToken?.type === "full-access"
+
+    // Parse query parameters and enforce PUBLISHED-only for read-only tokens before cache check
+    const { searchParams } = new URL(request.url)
+    const rawPage = parseInt(searchParams.get("page") || "1", 10)
+    const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10)
+    const page = Math.max(1, Number.isFinite(rawPage) ? rawPage : 1)
+    const pageSize = Math.min(100, Math.max(1, Number.isFinite(rawPageSize) ? rawPageSize : 25))
+    const requestedStatus = searchParams.get("status")?.toUpperCase()
+    if (!isFullAccess && requestedStatus && requestedStatus !== "PUBLISHED") {
+      return NextResponse.json(
+        { error: "A full-access API token is required to read non-published content" },
+        { status: 403 }
+      )
+    }
+    const status = isFullAccess ? (requestedStatus || "PUBLISHED") : "PUBLISHED"
+    if (!isWorkflowStatus(status)) {
+      return NextResponse.json({ error: "Invalid content status" }, { status: 400 })
+    }
+
+    // CHECK CACHE only AFTER authentication and status authorization, partitioned by access level
+    const cacheScope = isFullAccess ? "full" : "published"
+    const cacheKey = `public_api_global:${contentTypeSlug}:${cacheScope}:${fullUrl}`
+    const cachedResponse = await getCache(cacheKey)
+    if (cachedResponse) {
+      return NextResponse.json(cachedResponse, {
+        headers: {
+          "X-Cache": "HIT",
+          "Cache-Control": "private, no-store",
+          "Vary": "Authorization",
+        }
+      })
     }
 
     // Get content type
@@ -126,13 +164,9 @@ export async function GET(
       )
     }
 
-    // Parse query parameters
-    const { searchParams } = new URL(request.url)
-    const page = Math.max(1, parseInt(searchParams.get("page") || "1"))
-    const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get("pageSize") || "25")))
-    const status = (searchParams.get("status") || "PUBLISHED").toUpperCase()
     const { field: sortField, order: sortOrder } = parseSort(searchParams)
     const allowedFieldNames = new Set(contentType.schemaFields.map((f) => f.slug))
+    const passwordFieldSlugs = new Set(contentType.schemaFields.filter((f) => f.type === "password").map((f) => f.slug))
     const selectedFields = parseFieldSelection(searchParams, allowedFieldNames)
     const populate = parsePopulate(searchParams)
 
@@ -150,7 +184,7 @@ export async function GET(
     }
     const { fragments, params: sqlParams } = buildFilterSQL(conditions, orGroups, 3) // Start from $3 because $1=$contentTypeId, $2=$status
 
-    let whereClause = `WHERE "contentTypeId" = $1 AND "status"::text = $2 AND "tenantId" IS NULL`
+    let whereClause = `WHERE "contentTypeId" = $1 AND "status"::text = $2 AND "tenantId" IS NULL AND "deletedAt" IS NULL`
     if (fragments.length > 0) {
       whereClause += ` AND ${fragments.join(" AND ")}`
     }
@@ -158,20 +192,22 @@ export async function GET(
     // Execute Raw Query for IDs and Pagination
     const queryParams = [contentType.id, status, ...sqlParams]
     
-    // Sort logic for raw SQL
-    let sanitizedSortField = `"${sortField}"`
-    if (allowedFieldNames.has(sortField)) {
+    // Sort logic for raw SQL — strictly validate identifier before SQL interpolation
+    const validSystemColumns = new Set(["createdAt", "updatedAt", "publishedAt", "id", "status"])
+    let sanitizedSortField = validSystemColumns.has(sortField) ? `"${sortField}"` : `"createdAt"`
+    if (allowedFieldNames.has(sortField) && !validSystemColumns.has(sortField) && isSafeFieldIdentifier(sortField)) {
       if (["price", "order", "step"].includes(sortField)) {
         sanitizedSortField = `NULLIF("data"->>'${sortField}', '')::numeric`
       } else {
         sanitizedSortField = `"data"->>'${sortField}'`
       }
     }
+    const safeSortOrder = sortOrder === "asc" ? "ASC" : "DESC"
     
     const entriesRaw = await db.$queryRawUnsafe<any[]>(
       `SELECT id FROM "content_entries" 
        ${whereClause} 
-       ORDER BY ${sanitizedSortField} ${sortOrder.toUpperCase()} 
+       ORDER BY ${sanitizedSortField} ${safeSortOrder} 
        LIMIT $${queryParams.length + 1} OFFSET $${queryParams.length + 2}`,
       ...queryParams,
       pageSize,
@@ -222,10 +258,18 @@ export async function GET(
         for (const field of fieldsToPopulate) {
           const relationValue = parsedData[field.slug]
           if (relationValue) {
-            // If it's an ID or array of IDs, fetch from target content type
-            const targetIds = Array.isArray(relationValue) ? relationValue : [relationValue]
+            // If it's an ID or array of IDs, fetch strictly within global published scope
+            const targetIds = (Array.isArray(relationValue) ? relationValue : [relationValue]).filter(
+              (v): v is string => typeof v === "string" && v.length > 0
+            )
+            if (targetIds.length === 0) continue
             const relatedEntries = await db.contentEntry.findMany({
-              where: { id: { in: targetIds } },
+              where: {
+                id: { in: targetIds },
+                tenantId: null,
+                deletedAt: null,
+                ...(isFullAccess ? {} : { status: "PUBLISHED" }),
+              },
               select: { id: true, data: true, createdAt: true }
             })
             
@@ -234,6 +278,10 @@ export async function GET(
               : relatedEntries[0] ? { id: relatedEntries[0].id, ...(typeof relatedEntries[0].data === 'string' ? JSON.parse(relatedEntries[0].data) : relatedEntries[0].data) } : null
           }
         }
+      }
+
+      for (const pwSlug of passwordFieldSlugs) {
+        delete parsedData[pwSlug]
       }
 
       const shaped = applyFieldSelection(parsedData, selectedFields)
@@ -257,7 +305,13 @@ export async function GET(
 
     await setCache(cacheKey, responsePayload, 300)
 
-    return NextResponse.json(responsePayload)
+    return NextResponse.json(responsePayload, {
+      headers: {
+        "X-Cache": "MISS",
+        "Cache-Control": "private, no-store",
+        "Vary": "Authorization",
+      },
+    })
   } catch (error) {
     console.error("Global Public API Error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })

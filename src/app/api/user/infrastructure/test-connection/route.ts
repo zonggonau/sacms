@@ -9,9 +9,15 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { db, isOwnerEligibleForByoInfra } from "@/lib/database"
 import { apiError, readJson } from "@/lib/api/route-helpers"
-import { MinioConfigSchema, isValidPostgresUrl, type MinioConfigInput } from "@/lib/byo-infra-validation"
+import {
+  MinioConfigSchema,
+  assertSafeExternalPostgresUrl,
+  assertSafeMinioEndpoint,
+  type MinioConfigInput,
+} from "@/lib/byo-infra-validation"
 import { testDatabaseConnection, testStorageConnection } from "@/lib/byo-infra-test"
 import { decryptValueIfNeeded } from "@/lib/ssh-crypto"
+import { SsrfError } from "@/lib/safe-url"
 import { z } from "zod"
 
 export const dynamic = "force-dynamic"
@@ -47,13 +53,22 @@ export async function POST(request: NextRequest) {
       urlToTest = decryptValueIfNeeded(user.masterDatabaseUrl)
     }
 
-    if (!isValidPostgresUrl(urlToTest)) {
-      return apiError("validation", { message: "URL database harus dimulai dengan postgres:// atau postgresql://" })
+    try {
+      await assertSafeExternalPostgresUrl(urlToTest)
+    } catch (err) {
+      const msg = err instanceof SsrfError ? err.message : "URL database tidak valid atau tidak diizinkan."
+      return apiError("validation", { message: msg })
     }
     return NextResponse.json(await testDatabaseConnection(urlToTest))
   }
 
   const config = { ...body.data.config }
+  try {
+    await assertSafeMinioEndpoint(config.endpoint)
+  } catch (err) {
+    const msg = err instanceof SsrfError ? err.message : "Endpoint MinIO tidak valid atau tidak diizinkan."
+    return apiError("validation", { message: msg })
+  }
   if (config.secretKey === MASK) {
     const user = await db.user.findUnique({
       where: { id: session.user.id },

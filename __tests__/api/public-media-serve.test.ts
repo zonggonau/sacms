@@ -57,7 +57,7 @@ describe("GET /api/public/media", () => {
 
     const res = await GET(req("http://localhost/api/public/media?key=upload/sela-coffee/jpg/photo.jpg"))
     expect(res.status).toBe(200)
-    expect(db.tenant.findUnique).toHaveBeenCalledWith({ where: { slug: "sela-coffee" }, select: { id: true, slug: true } })
+    expect(db.tenant.findUnique).toHaveBeenCalledWith({ where: { slug: "sela-coffee" }, select: { id: true, slug: true, status: true } })
   })
 
   it("404s when the tenant doesn't exist", async () => {

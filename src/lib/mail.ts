@@ -184,11 +184,11 @@ export async function sendVerificationEmail(email: string, token: string, name: 
     return info
   } catch (smtpErr: any) {
     console.error("❌ [Mail] SMTP send error:", smtpErr?.message || smtpErr)
-    console.log("================================================================")
-    console.log("🔗 [FALLBACK] DIRECT VERIFICATION LINK (Copy & Paste to Browser):")
-    console.log(verifyUrl)
-    console.log("================================================================")
     if (process.env.NODE_ENV !== "production" || baseUrl.includes("localhost")) {
+      console.log("================================================================")
+      console.log("🔗 [DEV FALLBACK] DIRECT VERIFICATION LINK (Copy & Paste to Browser):")
+      console.log(verifyUrl)
+      console.log("================================================================")
       return { success: false, fallbackUrl: verifyUrl }
     }
     throw new Error(smtpErr?.message || "Gagal mengirim email verifikasi via SMTP.")

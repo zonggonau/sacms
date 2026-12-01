@@ -59,7 +59,7 @@ export const GET = withStaffAuth(async (request, _context, { access }) => {
     members,
     pagination: { page, pageSize, total, pageCount: Math.ceil(total / pageSize) },
   })
-})
+}, { minRole: "admin" })
 
 /** PATCH — update the workspace's headless member-auth policy. */
 export const PATCH = withStaffAuth(

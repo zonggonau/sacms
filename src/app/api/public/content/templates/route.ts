@@ -5,10 +5,10 @@ import { rewritePublicMediaUrls } from "@/lib/public-media-url"
 export async function GET() {
   try {
     const contentType = await db.contentType.findFirst({
-      where: { slug: "templates" },
+      where: { slug: "templates", tenantId: null },
       include: {
         entries: {
-          where: { status: "PUBLISHED" }
+          where: { status: "PUBLISHED", tenantId: null, deletedAt: null }
         }
       }
     })

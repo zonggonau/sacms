@@ -15,6 +15,8 @@ export interface ApplyPaymentOutcomeOptions {
   transactionId?: string | null
   transactionTime?: Date | null
   fraudStatus?: string | null
+  grossAmount?: number | null
+  currency?: string | null
 }
 
 export interface ApplyPaymentOutcomeResult {
@@ -115,6 +117,20 @@ export async function applyPaymentOutcome(
 
   if (existing.status === "failed") {
     return { applied: false, alreadyProcessed: true, status: "failed" }
+  }
+
+  // Verify amount and currency from payment provider match the stored transaction
+  if (typeof opts.grossAmount === "number" && Number.isFinite(opts.grossAmount)) {
+    if (Math.abs(opts.grossAmount - existing.amount) > 1) {
+      console.error(
+        `[payment] Rejecting payment ${orderId}: gross_amount mismatch (provider=${opts.grossAmount}, expected=${existing.amount})`
+      )
+      return { applied: false }
+    }
+  }
+  if (opts.currency && opts.currency.toUpperCase() !== "IDR") {
+    console.error(`[payment] Rejecting payment ${orderId}: unexpected currency ${opts.currency}`)
+    return { applied: false }
   }
 
   let confirmed: PaymentRow | null = existing

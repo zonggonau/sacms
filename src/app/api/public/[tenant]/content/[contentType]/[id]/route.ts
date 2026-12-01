@@ -300,11 +300,20 @@ export async function GET(
     // 7. Parse parameters
     const { searchParams } = new URL(request.url)
 
-    // 8. Cache check — members and anonymous callers share a cache entry per
-    // URL (both only ever see PUBLISHED content); full-access tokens get
-    // their own scope since they may see non-published content.
-    const cacheScope = apiTokenType === "full-access" ? apiTokenId : "public"
-    const cacheKey = `public_api_single:${tenantSlug}:${contentTypeSlug}:${entryIdOrDocId}:${cacheScope}:${fullUrl}`
+    // 8. Cache check — partition strictly by actor class to prevent cross-actor cache poisoning.
+    const cacheScope =
+      actor.kind === "api-token"
+        ? apiTokenType === "full-access"
+          ? `full:${apiTokenId}`
+          : "token-ro"
+        : actor.kind === "member"
+          ? `member:${actor.roleSlug}`
+          : "public"
+    const cacheControl =
+      cacheScope === "public"
+        ? "public, max-age=0, s-maxage=60, stale-while-revalidate=300"
+        : "private, no-store"
+    const cacheKey = `public_api_single:${actor.tenantSlug}:${contentTypeSlug}:${entryIdOrDocId}:${cacheScope}:${fullUrl}`
     const cachedResponse = await getCache(cacheKey)
     if (cachedResponse) {
       return logResponse(NextResponse.json(cachedResponse, {
@@ -313,7 +322,8 @@ export async function GET(
           "X-RateLimit-Remaining": String(rateLimitResult.remaining),
           "X-RateLimit-Reset": String(Math.ceil(rateLimitResult.resetAt / 1000)),
           "X-Cache": "HIT",
-          "Cache-Control": "private, max-age=0, s-maxage=60, stale-while-revalidate=300",
+          "Cache-Control": cacheControl,
+          "Vary": "Authorization, X-API-Key",
         },
       }))
     }
@@ -336,8 +346,9 @@ export async function GET(
       return logResponse(NextResponse.json({ error: "Entry not found" }, { status: 404 }))
     }
 
-    // 11. Relation population & Field selection
-    const allowedFieldNames = new Set(contentType.schemaFields.map((f) => f.slug))
+    // 11. Relation population & Field selection (never expose password fields)
+    const passwordFieldSlugs = new Set(contentType.schemaFields.filter((f) => f.type === "password").map((f) => f.slug))
+    const allowedFieldNames = new Set(contentType.schemaFields.filter((f) => f.type !== "password").map((f) => f.slug))
     const selectedFields = parseFieldSelection(searchParams, allowedFieldNames)
     const populateParam = parsePopulate(searchParams)
     const relationFields = contentType.schemaFields.filter(f => f.type === "relation")
@@ -359,7 +370,10 @@ export async function GET(
       tenantDb, tenantId, actor, fields: requestedPopulate, rows: [parsedData],
       publishedOnly: apiTokenType !== "full-access",
     })
-    const populatedData = applyPopulate(parsedData, populated.expanded, populated.byId)
+    const populatedData = { ...applyPopulate(parsedData, populated.expanded, populated.byId) }
+    for (const pwSlug of passwordFieldSlugs) {
+      delete populatedData[pwSlug]
+    }
 
     const shapedData = applyFieldSelection(populatedData, selectedFields)
     // Only rewrite embedded media URLs to the public, unauthenticated form
@@ -402,7 +416,8 @@ export async function GET(
       "X-RateLimit-Remaining": String(rateLimitResult.remaining),
       "X-RateLimit-Reset": String(Math.ceil(rateLimitResult.resetAt / 1000)),
       "X-Cache": "MISS",
-      "Cache-Control": "private, max-age=0, s-maxage=60, stale-while-revalidate=300",
+      "Cache-Control": cacheControl,
+      "Vary": "Authorization, X-API-Key",
     })
 
     return logResponse(NextResponse.json(responsePayload, { headers }))

@@ -2,16 +2,17 @@ import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { db } from "@/lib/database"
-import { isObjectStorageConfigured, uploadToSharedStorage, uploadToLocal, deleteFromStorage } from "@/lib/r2"
+import { isObjectStorageConfigured, uploadToSharedStorage, uploadToLocal } from "@/lib/r2"
+import { validateMagicBytes } from "@/lib/validations/media"
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5MB
+// Raster formats only — never allow SVG avatars (stored XSS vector).
 const ALLOWED_MIME_TYPES = [
   "image/jpeg",
   "image/png",
   "image/webp",
   "image/gif",
-  "image/svg+xml",
-  "image/avif"
+  "image/avif",
 ]
 
 export async function POST(request: NextRequest) {
@@ -43,6 +44,12 @@ export async function POST(request: NextRequest) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer())
+    if (!validateMagicBytes(buffer, file.type)) {
+      return NextResponse.json(
+        { error: "File content does not match the declared image format." },
+        { status: 400 }
+      )
+    }
     const filename = `avatar_${session.user.id}_${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, "_")}`
 
     let uploadResult

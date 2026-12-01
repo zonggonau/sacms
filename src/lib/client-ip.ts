@@ -36,10 +36,8 @@ function isPlausibleIp(value: string): boolean {
  * `next/headers`, which Server Actions use since they have no Request object.
  */
 export function getClientIp(request: { headers: { get(name: string): string | null } }): string {
-  const realIp = request.headers.get("x-real-ip")?.trim()
-  if (realIp && isPlausibleIp(realIp)) return realIp
-
   const xff = request.headers.get("x-forwarded-for")
+  let xffIp: string | null = null
   if (xff) {
     const chain = xff
       .split(",")
@@ -49,9 +47,20 @@ export function getClientIp(request: { headers: { get(name: string): string | nu
       // (N+1)-th from the end; clamp so a short chain yields the left-most entry.
       const idx = Math.max(0, chain.length - 1 - TRUSTED_HOPS)
       const candidate = chain[idx]
-      if (isPlausibleIp(candidate)) return candidate
+      if (isPlausibleIp(candidate)) xffIp = candidate
     }
   }
+
+  const realIp = request.headers.get("x-real-ip")?.trim()
+  if (realIp && isPlausibleIp(realIp)) {
+    // Prevent spoofing X-Real-IP: 127.0.0.1 to bypass loopback checks when XFF reports a non-loopback client
+    if (isLoopbackIp(realIp) && xffIp && !isLoopbackIp(xffIp)) {
+      return xffIp
+    }
+    return realIp
+  }
+
+  if (xffIp) return xffIp
 
   return FALLBACK_IP
 }

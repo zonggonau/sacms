@@ -33,7 +33,9 @@ export default function LoginPage() {
   const [brand, setBrand] = useState<TenantBrand | null>(null)
 
   const initialEmail = searchParams.get("email") || ""
-  const redirectTo = searchParams.get("redirect_to") || searchParams.get("callbackUrl") || ""
+  const rawRedirectTo = searchParams.get("redirect_to") || searchParams.get("callbackUrl") || ""
+  // Only allow safe same-origin relative paths (reject protocol-relative `//`, backslashes, and external URLs)
+  const redirectTo = /^\/(?!\/|\\)/.test(rawRedirectTo) ? rawRedirectTo : ""
   const workspaceSlug = searchParams.get("ws") || ""
 
   // Load tenant white-label branding when the login link carries ?ws=<slug>

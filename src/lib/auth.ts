@@ -219,16 +219,14 @@ export const authOptions: NextAuthOptions = {
               await sendVerificationEmail(user.email, token, user.name || "User")
             } catch (err) {
               console.error("Failed to send verification email on login:", err)
-              // If email fails to send, auto-verify user to avoid permanent lockout
+              if (process.env.NODE_ENV === "production") {
+                throw new Error("Gagal mengirim email verifikasi. Silakan coba lagi beberapa saat atau hubungi administrator.")
+              }
+              // Non-production dev convenience fallback only
               await db.user.update({
                 where: { id: user.id },
                 data: { emailVerified: new Date() },
               })
-              // Same shape as the main success return below (and the OAuth
-              // path in the jwt callback) — this previously returned the
-              // raw, unmapped Prisma `tenants` relation (with the global
-              // system tenant not filtered out), which broke anything
-              // downstream expecting the flat {id,slug,name,role,...} shape.
               const globalTenantId = await getGlobalWorkspaceId()
               return {
                 id: user.id,
@@ -312,11 +310,10 @@ export const authOptions: NextAuthOptions = {
           where: { id: token.id },
           select: { name: true, email: true, image: true, role: true, plan: true },
         })
-        // If account no longer exists, return token as-is (no user data to update)
-        // Session callback won't have role/plan/email to populate session
+        // If account no longer exists, actively wipe token identity so session is invalidated immediately
         if (!currentUser) {
-          console.debug("[auth] Account deleted, session will be empty for user:", token.id)
-          return token
+          console.debug("[auth] Account deleted, invalidating session for user:", token.id)
+          return { deleted: true } as any
         }
         token.role = currentUser.role === "admin" || currentUser.role === "karyawan" ? "user" : currentUser.role
         token.plan = currentUser.plan
@@ -361,6 +358,9 @@ export const authOptions: NextAuthOptions = {
       return token
     },
     async session({ session, token }) {
+      if ((token as any)?.deleted || !token?.id) {
+        return { ...session, user: undefined as any }
+      }
       if (token) {
         session.user.id = token.id as string
         session.user.role = token.role as string

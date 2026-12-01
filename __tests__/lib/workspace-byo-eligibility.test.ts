@@ -18,29 +18,42 @@ import { isEnterpriseTenant } from "@/lib/license"
 
 describe("isWorkspaceEligibleForByoInfra", () => {
   let findUniqueSpy: ReturnType<typeof vi.spyOn>
+  let subFindManySpy: ReturnType<typeof vi.spyOn>
 
   beforeEach(() => {
     vi.clearAllMocks()
     findUniqueSpy = vi.spyOn(db.tenant, "findUnique")
+    subFindManySpy = vi.spyOn(db.subscription, "findMany")
   })
 
   afterEach(() => {
     findUniqueSpy.mockRestore()
+    subFindManySpy.mockRestore()
   })
 
-  it("returns true for a business-plan tenant", async () => {
+  it("returns true for a business-plan tenant with an active paid subscription", async () => {
     findUniqueSpy.mockResolvedValue({ plan: "business", ownerId: "owner1" } as any)
+    subFindManySpy.mockResolvedValue([{ plan: "business" }] as any)
     expect(await isWorkspaceEligibleForByoInfra("tenant1")).toBe(true)
     expect(isEnterpriseTenant).not.toHaveBeenCalled()
   })
 
-  it("returns true for an enterprise-plan tenant", async () => {
+  it("returns true for an enterprise-plan tenant with an active paid subscription", async () => {
     findUniqueSpy.mockResolvedValue({ plan: "enterprise", ownerId: "owner1" } as any)
+    subFindManySpy.mockResolvedValue([{ plan: "enterprise" }] as any)
     expect(await isWorkspaceEligibleForByoInfra("tenant1")).toBe(true)
+  })
+
+  it("returns false for a spoofed business plan without an active paid subscription or license", async () => {
+    findUniqueSpy.mockResolvedValue({ plan: "business", ownerId: "owner1" } as any)
+    subFindManySpy.mockResolvedValue([] as any)
+    vi.mocked(isEnterpriseTenant).mockResolvedValue(false)
+    expect(await isWorkspaceEligibleForByoInfra("tenant1")).toBe(false)
   })
 
   it("normalizes whitespace/case on the plan string", async () => {
     findUniqueSpy.mockResolvedValue({ plan: " Business ", ownerId: "owner1" } as any)
+    subFindManySpy.mockResolvedValue([{ plan: " Business " }] as any)
     expect(await isWorkspaceEligibleForByoInfra("tenant1")).toBe(true)
   })
 

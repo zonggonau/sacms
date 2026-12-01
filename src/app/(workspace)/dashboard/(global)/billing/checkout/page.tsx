@@ -57,7 +57,11 @@ function CheckoutContent() {
       }
 
       const snapScript = process.env.NEXT_PUBLIC_MIDTRANS_SNAP_URL || "https://app.sandbox.midtrans.com/snap/snap.js"
-      const clientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || "SB-Mid-client-iJwnVpDaskjQe2Z2"
+      const clientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || ""
+      if (!clientKey) {
+        console.warn("NEXT_PUBLIC_MIDTRANS_CLIENT_KEY is not configured.")
+        return resolve(null)
+      }
 
       let script = document.getElementById("midtrans-snap-script") as HTMLScriptElement
       if (!script) {

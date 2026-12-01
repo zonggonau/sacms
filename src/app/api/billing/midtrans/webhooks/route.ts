@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid signature" }, { status: 401 })
     }
 
-    const { orderId, status, paymentType, transactionId, transactionTime, fraudStatus } = verified
+    const { orderId, status, paymentType, transactionId, transactionTime, fraudStatus, grossAmount, currency } = verified
 
     const paymentSuccess = status === "success"
     const paymentFailed = status === "failed" || status === "cancelled" || status === "expired"
@@ -32,6 +32,8 @@ export async function POST(request: NextRequest) {
       transactionId: transactionId || null,
       transactionTime: transactionTime || null,
       fraudStatus: fraudStatus || null,
+      grossAmount: grossAmount ?? null,
+      currency: currency ?? null,
     })
 
     if (!result.applied) {

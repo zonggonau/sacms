@@ -10,6 +10,39 @@ import { assertSchemaEditable } from "@/lib/schema-lock"
 import { resetSchemaToStarter } from "@/lib/schema-reset"
 import { workspaceLockKey } from "@/lib/infrastructure/starter-template"
 import { isDemoWorkspace, listWorkspacePreviews } from "@/lib/infrastructure/workspace-previews"
+import { assertPublicUrl, safeFetch, SsrfError } from "@/lib/safe-url"
+import { ROOT_DOMAIN } from "@/lib/portal-urls"
+
+function isTrustedDeploymentUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== "https:") return null
+    const host = parsed.hostname.toLowerCase()
+    if (host.endsWith(".vercel.app") || host.endsWith(`.sites.${ROOT_DOMAIN.toLowerCase()}`)) {
+      return parsed
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+async function assertProjectOwnedByTenant(projectId: string, tenantId: string): Promise<boolean> {
+  const otherTenant = await db.tenant.findFirst({
+    where: { vercelProjectId: projectId, id: { not: tenantId } },
+    select: { id: true },
+  })
+  if (otherTenant) return false
+  const otherSetting = await db.setting.findFirst({
+    where: {
+      value: projectId,
+      tenantId: { not: tenantId },
+      key: { endsWith: "_vercelProjectId" },
+    },
+    select: { id: true },
+  })
+  return !otherSetting
+}
 
 export const GET = withStaffAuth(async (_req, _context, { access, session }) => {
     const tenant = access.tenant
@@ -88,14 +121,15 @@ export const POST = withStaffAuth(
       const startTime = performance.now()
 
       try {
+        await assertPublicUrl(formattedUrl, { allowHttp: false })
         const controller = new AbortController()
         const timeoutId = setTimeout(() => controller.abort(), 8000)
 
-        const res = await fetch(formattedUrl, {
+        const res = await safeFetch(formattedUrl, {
           method: "HEAD",
           headers: { "User-Agent": "SaCMS-Deploy-Monitor/1.0" },
           signal: controller.signal,
-          redirect: "follow",
+          allowHttp: false,
         })
         clearTimeout(timeoutId)
 
@@ -116,6 +150,12 @@ export const POST = withStaffAuth(
           checkedAt: new Date().toISOString(),
         })
       } catch (err: any) {
+        if (err instanceof SsrfError) {
+          return NextResponse.json(
+            { success: false, error: `URL tidak diizinkan: ${err.message}`, status: 0 },
+            { status: 400 },
+          )
+        }
         const latencyMs = Math.round(performance.now() - startTime)
         return NextResponse.json({
           success: false,
@@ -130,7 +170,7 @@ export const POST = withStaffAuth(
 
     // ── BILLING GATE: deploying to production requires a paid plan ──────────
     const isPaid = isTenantPlanPaid(tenant.plan) || session.user.role === "super_admin"
-    if ((action === "deploy-production" || action === "deploy" || action === "redeploy" || action === "domain") && !isPaid) {
+    if ((action === "deploy-production" || action === "deploy" || action === "redeploy" || action === "domain" || action === "link") && !isPaid) {
       return apiError("plan_limit", {
         message: "Deploy ke hosting produksi memerlukan paket berbayar. Upgrade paket Anda untuk melanjutkan.",
         details: { redirectTo: `/dashboard/${tenantSlug}/subscriptions`, plan: tenant.plan },
@@ -178,6 +218,10 @@ export const POST = withStaffAuth(
         return NextResponse.json({ error: "Tidak ada project Vercel untuk dihapus" }, { status: 400 })
       }
 
+      if (!(await assertProjectOwnedByTenant(projectId, tenantId))) {
+        return apiError("forbidden", { message: "Project Vercel ini terdaftar pada workspace lain." })
+      }
+
       const result = await deleteVercelProject(projectId)
       if (!result.ok) {
         return NextResponse.json({ error: result.error || "Gagal menghapus project di Vercel" }, { status: 400 })
@@ -219,6 +263,9 @@ export const POST = withStaffAuth(
       const projectId = existingProjectId?.value || (tenant as any).vercelProjectId
 
       if (projectId) {
+        if (!(await assertProjectOwnedByTenant(projectId, tenantId))) {
+          return apiError("forbidden", { message: "Project Vercel ini terdaftar pada workspace lain." })
+        }
         const result = await deleteVercelProject(projectId)
         if (!result.ok) {
           return NextResponse.json(
@@ -249,25 +296,46 @@ export const POST = withStaffAuth(
     // ── ACTION: LINK / UPDATE VERCEL DEPLOYMENT URL ─────────────────────────
     if (action === "link") {
       const deployUrl = body.url?.trim()
-      const vercelProjectId = body.projectId?.trim()
+      const requestedProjectId = typeof body.projectId === "string" ? body.projectId.trim() : ""
       if (!deployUrl) {
         return NextResponse.json({ error: "URL deployment diperlukan" }, { status: 400 })
       }
 
       const formattedUrl = deployUrl.startsWith("http") ? deployUrl : `https://${deployUrl}`
+      const trusted = isTrustedDeploymentUrl(formattedUrl)
+      if (!trusted) {
+        return NextResponse.json(
+          { error: `URL deployment harus menggunakan HTTPS ke domain hosting tepercaya (*.vercel.app atau *.sites.${ROOT_DOMAIN}).` },
+          { status: 400 },
+        )
+      }
+
+      // Only super_admin may manually bind an arbitrary vercelProjectId, and never one owned by another tenant.
+      let vercelProjectId: string | undefined
+      if (requestedProjectId) {
+        if (session.user.role !== "super_admin") {
+          return apiError("forbidden", { message: "Hanya Super Admin yang dapat menautkan vercelProjectId secara manual." })
+        }
+        if (!(await assertProjectOwnedByTenant(requestedProjectId, tenantId))) {
+          return apiError("conflict", { message: "vercelProjectId sudah tertaut pada workspace lain." })
+        }
+        vercelProjectId = requestedProjectId
+      }
+
+      const normalizedUrl = trusted.origin
 
       await Promise.all([
         db.tenant.update({
           where: { id: tenantId },
           data: {
-            vercelDeploymentUrl: formattedUrl,
+            vercelDeploymentUrl: normalizedUrl,
             vercelProjectId: vercelProjectId || undefined,
           }
         }).catch((err) => console.warn("Failed to update tenant vercel URL:", err)),
         db.setting.upsert({
           where: { key: `${tenantId}_vercelDeploymentUrl` },
-          update: { value: formattedUrl },
-          create: { tenantId, key: `${tenantId}_vercelDeploymentUrl`, value: formattedUrl }
+          update: { value: normalizedUrl },
+          create: { tenantId, key: `${tenantId}_vercelDeploymentUrl`, value: normalizedUrl }
         }),
         ...(vercelProjectId ? [
           db.setting.upsert({
@@ -280,7 +348,7 @@ export const POST = withStaffAuth(
 
       return NextResponse.json({
         success: true,
-        url: formattedUrl,
+        url: normalizedUrl,
         projectId: vercelProjectId,
       })
     }
@@ -297,12 +365,16 @@ export const POST = withStaffAuth(
         where: { key: `${tenantId}_vercelProjectId` }
       })
 
-      const projectId = body.projectId?.trim() || existingProjectId?.value || (tenant as any).vercelProjectId
+      // Never trust client-supplied body.projectId; always use this tenant's own stored projectId.
+      const projectId = existingProjectId?.value || (tenant as any).vercelProjectId
       if (!projectId) {
         return NextResponse.json(
           { error: "Belum ada deployment untuk workspace ini. Deploy terlebih dahulu lewat deploy_to_sacms sebelum mengatur domain." },
           { status: 400 },
         )
+      }
+      if (!(await assertProjectOwnedByTenant(projectId, tenantId))) {
+        return apiError("forbidden", { message: "Project Vercel ini terdaftar pada workspace lain." })
       }
 
       // Changing to a different domain — detach the old one from the Vercel

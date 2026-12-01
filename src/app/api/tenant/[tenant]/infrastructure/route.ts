@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server"
 import { db, isOwnerEligibleForByoInfra, isWorkspaceEligibleForByoInfra, invalidateOwnerMasterInfraCache } from "@/lib/database"
 import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
-import { MinioConfigSchema, isValidPostgresUrl } from "@/lib/byo-infra-validation"
+import {
+  MinioConfigSchema,
+  assertSafeExternalPostgresUrl,
+  assertSafeMinioEndpoint,
+} from "@/lib/byo-infra-validation"
+import { SsrfError } from "@/lib/safe-url"
 import { z } from "zod"
 
 const MASK = "••••••••"
@@ -63,7 +68,7 @@ export const GET = withStaffAuth(async (_req, _context, { access }) => {
       ? { endpoint: tenantSc.endpoint || "", accessKey: tenantSc.accessKey || "", secretKey: tenantSc.secretKey ? MASK : "", bucket: tenantSc.bucket || "" }
       : null,
   })
-})
+}, { minRole: "admin" })
 
 const PatchSchema = z.object({ useOwnerInfra: z.boolean() })
 
@@ -145,8 +150,11 @@ export const PUT = withStaffAuth(
         if (!(await isWorkspaceEligibleForByoInfra(access.tenantId))) {
           return apiError("forbidden", { message: "Database sendiri hanya tersedia untuk workspace plan Business atau lisensi Enterprise." })
         }
-        if (!isValidPostgresUrl(databaseUrl)) {
-          return apiError("validation", { message: "URL database harus dimulai dengan postgres:// atau postgresql://" })
+        try {
+          await assertSafeExternalPostgresUrl(databaseUrl)
+        } catch (err) {
+          const msg = err instanceof SsrfError ? err.message : "URL database tidak valid atau tidak diizinkan."
+          return apiError("validation", { message: msg })
         }
         data.databaseUrl = databaseUrl
       }
@@ -158,6 +166,12 @@ export const PUT = withStaffAuth(
       } else {
         if (!(await isWorkspaceEligibleForByoInfra(access.tenantId))) {
           return apiError("forbidden", { message: "Storage sendiri hanya tersedia untuk workspace plan Business atau lisensi Enterprise." })
+        }
+        try {
+          await assertSafeMinioEndpoint(storageConfig.endpoint)
+        } catch (err) {
+          const msg = err instanceof SsrfError ? err.message : "Endpoint MinIO tidak valid atau tidak diizinkan."
+          return apiError("validation", { message: msg })
         }
         const sc = { ...storageConfig }
         if (sc.secretKey === MASK) {

@@ -307,7 +307,20 @@ const WORKSPACE_BYO_PLANS = new Set(["business", "bisnis", "enterprise"])
 export async function isWorkspaceEligibleForByoInfra(tenantId: string): Promise<boolean> {
   const tenant = await db.tenant.findUnique({ where: { id: tenantId }, select: { plan: true, ownerId: true } })
   if (!tenant) return false
-  if (WORKSPACE_BYO_PLANS.has((tenant.plan || "").trim().toLowerCase())) return true
+  if (WORKSPACE_BYO_PLANS.has((tenant.plan || "").trim().toLowerCase())) {
+    const now = new Date()
+    const activeSubs = await db.subscription.findMany({
+      where: {
+        tenantId,
+        status: "active",
+        OR: [{ currentPeriodEnd: null }, { currentPeriodEnd: { gt: now } }],
+      },
+      select: { plan: true },
+    })
+    if (activeSubs.some((s) => WORKSPACE_BYO_PLANS.has((s.plan || "").trim().toLowerCase()))) {
+      return true
+    }
+  }
   if (!tenant.ownerId) return false
   const { INSTANCE_LICENSE_ID, isEnterpriseTenant } = await import('./license')
   return isEnterpriseTenant(INSTANCE_LICENSE_ID, tenant.ownerId)

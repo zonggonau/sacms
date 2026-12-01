@@ -20,6 +20,7 @@
  */
 
 import { randomUUID } from "crypto"
+import bcrypt from "bcrypt"
 import type { PrismaClient, ContentEntry } from "@/lib/database"
 import { db } from "@/lib/database"
 import { validateContentEntry } from "@/lib/content-validations"
@@ -335,7 +336,15 @@ export async function createContentEntry(
     client,
   )
 
-  let finalData: Record<string, unknown> = dataWithSlugs
+  let finalData: Record<string, unknown> = { ...dataWithSlugs }
+  for (const field of fields) {
+    if (field.type === "password") {
+      const val = finalData[field.slug]
+      if (typeof val === "string" && val.length > 0 && !/^\$2[aby]\$\d{2}\$/.test(val)) {
+        finalData[field.slug] = await bcrypt.hash(val, 10)
+      }
+    }
+  }
   if (tenantId) {
     const beforeCreate = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_CREATE, finalData as Record<string, unknown>)
     if (!beforeCreate.allowed) return fail("rejected_by_hook", beforeCreate.rejectMessage || "Rejected by hook")
@@ -539,6 +548,14 @@ export async function updateContentEntry(
     // validation needed to run against it.
     if (input.data) {
       mergedData = { ...withSlugs, ...(schemaValidation.data ?? {}) }
+      for (const field of fields) {
+        if (field.type === "password") {
+          const val = mergedData[field.slug]
+          if (typeof val === "string" && val.length > 0 && !/^\$2[aby]\$\d{2}\$/.test(val)) {
+            mergedData[field.slug] = await bcrypt.hash(val, 10)
+          }
+        }
+      }
     }
   }
 
@@ -756,7 +773,7 @@ export async function restoreContentEntry(
       id: input.entryId,
       contentTypeId: contentType.id,
       deletedAt: { not: null },
-      OR: tenantId === null ? [{ tenantId: null }] : [{ tenantId }, { tenantId: null }],
+      OR: tenantId === null || ctx.isGlobal ? [{ tenantId: null }, ...(tenantId ? [{ tenantId }] : [])] : [{ tenantId }],
     },
   })
   if (!entry) return fail("not_found", "Entry not found in trash")
@@ -799,7 +816,7 @@ export async function permanentlyDeleteContentEntry(
       id: input.entryId,
       contentTypeId: contentType.id,
       deletedAt: { not: null },
-      OR: tenantId === null ? [{ tenantId: null }] : [{ tenantId }, { tenantId: null }],
+      OR: tenantId === null || ctx.isGlobal ? [{ tenantId: null }, ...(tenantId ? [{ tenantId }] : [])] : [{ tenantId }],
     },
   })
   if (!entry) return fail("not_found", "Entry not found in trash")

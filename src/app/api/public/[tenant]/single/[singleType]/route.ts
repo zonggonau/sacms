@@ -12,6 +12,7 @@ import {
 } from "@/lib/single-type-publication"
 import { createHash } from "crypto"
 import { checkApiCallQuota } from "@/lib/plan-enforcement"
+import { getClientIp } from "@/lib/client-ip"
 
 interface ResolvedAuth {
   tenantId: string
@@ -37,10 +38,13 @@ async function resolvePublicToken(request: NextRequest, tenantSlug: string): Pro
     if (request.method === "GET") {
       const tenant = await db.tenant.findFirst({
         where: { OR: [{ id: tenantSlug }, { slug: tenantSlug }] },
-        select: { id: true, slug: true },
+        select: { id: true, slug: true, status: true },
       })
       if (!tenant) {
         return { error: "Tenant not found", status: 404 }
+      }
+      if (tenant.status === "suspended") {
+        return { error: "Workspace is suspended", status: 403 }
       }
       return {
         auth: {
@@ -69,6 +73,9 @@ async function resolvePublicToken(request: NextRequest, tenantSlug: string): Pro
     if (apiKey.expiresAt && apiKey.expiresAt < new Date()) {
       return { error: "API token expired", status: 401 }
     }
+    if (apiKey.tenant.status === "suspended") {
+      return { error: "Workspace is suspended", status: 403 }
+    }
     const isMatching = apiKey.tenantId === tenantSlug || apiKey.tenant.slug === tenantSlug
     if (!isMatching) {
       return { error: "Token does not match workspace", status: 403 }
@@ -96,15 +103,21 @@ async function resolvePublicToken(request: NextRequest, tenantSlug: string): Pro
   })
 
   if (apiToken?.tenant) {
+    if (apiToken.type === "mcp" || apiToken.type === "mcp-global-schema") {
+      return { error: "MCP tokens cannot be used on the public REST API", status: 403 }
+    }
     if (apiToken.expiresAt && apiToken.expiresAt < new Date()) {
       return { error: "API token expired", status: 401 }
+    }
+    if (apiToken.tenant.status === "suspended") {
+      return { error: "Workspace is suspended", status: 403 }
     }
     const isMatching = apiToken.tenantId === tenantSlug || apiToken.tenant.slug === tenantSlug
     if (!isMatching) {
       return { error: "Token does not match workspace", status: 403 }
     }
 
-    // Permissions check
+    // Permissions check — never treat unknown token types as write-capable
     let perms: string[] = []
     if (Array.isArray(apiToken.permissions)) {
       perms = apiToken.permissions as string[]
@@ -112,7 +125,9 @@ async function resolvePublicToken(request: NextRequest, tenantSlug: string): Pro
       try { perms = JSON.parse(apiToken.permissions) } catch { perms = [] }
     }
 
-    const isFullAccess = apiToken.type === "full-access" || perms.includes("write") || perms.includes("all") || perms.includes("*")
+    const isFullAccess =
+      apiToken.type === "full-access" ||
+      (apiToken.type !== "read-only" && (perms.includes("write") || perms.includes("all") || perms.includes("*")))
 
     // Update lastUsedAt async
     db.apiToken.update({ where: { id: apiToken.id }, data: { lastUsedAt: new Date() } }).catch(() => {})
@@ -165,9 +180,12 @@ export async function GET(
 
     resolvedTenantId = auth.tenantId
 
-    // Rate limit
-    const hashedKey = createHash("sha256").update(auth.apiTokenId).digest("hex")
-    const rateLimitResult = await rateLimit(`public:${hashedKey}`, RATE_LIMITS.publicApi)
+    // Rate limit (scope anonymous traffic per tenant + client IP, never one shared global bucket)
+    const rateLimitKey =
+      auth.apiTokenId === "public_anon"
+        ? `public:single:anon:${auth.tenantId}:${getClientIp(request)}`
+        : `public:${createHash("sha256").update(auth.apiTokenId).digest("hex")}`
+    const rateLimitResult = await rateLimit(rateLimitKey, RATE_LIMITS.publicApi)
     if (!rateLimitResult.success) {
       return logResponse(NextResponse.json(
         { error: "Rate limit exceeded. Try again later." },
@@ -264,7 +282,11 @@ export async function GET(
       singleType.schemaFields,
       { client: tenantDb, includeUnpublished: readDraft, includeSingleTypeDraft: readDraft },
     )
-    const responseData = readDraft ? resolvedData : rewritePublicMediaUrls(resolvedData)
+    const sanitizedData: Record<string, unknown> = { ...(resolvedData as Record<string, unknown>) }
+    for (const f of singleType.schemaFields) {
+      if (f.type === "password") delete sanitizedData[f.slug]
+    }
+    const responseData = readDraft ? sanitizedData : rewritePublicMediaUrls(sanitizedData)
 
     const responsePayload = {
       data: {
@@ -336,6 +358,14 @@ export async function PUT(
     }
 
     resolvedTenantId = auth.tenantId
+
+    const putRl = await rateLimit(
+      `public:single:write:${createHash("sha256").update(auth.apiTokenId).digest("hex")}`,
+      RATE_LIMITS.publicApi
+    )
+    if (!putRl.success) {
+      return logResponse(NextResponse.json({ error: "Rate limit exceeded. Try again later." }, { status: 429 }))
+    }
 
     const quota = await checkApiCallQuota(auth.tenantId)
     if (!quota.allowed) {

@@ -36,16 +36,33 @@ function truncateItemName(name: string): string {
 }
 
 function mapMidtransStatus(
-  transactionStatus: string
+  transactionStatus: string,
+  fraudStatus?: string
 ): VerifyWebhookResult["status"] {
-  if (transactionStatus === "capture" || transactionStatus === "settlement") {
+  if (transactionStatus === "settlement") {
     return "success"
   }
-  if (transactionStatus === "deny" || transactionStatus === "cancel") {
+  if (transactionStatus === "capture") {
+    // Card payments must pass fraud screening before being treated as paid.
+    if (fraudStatus === "deny") return "failed"
+    if (fraudStatus === "challenge") return "pending"
+    return "success"
+  }
+  if (
+    transactionStatus === "deny" ||
+    transactionStatus === "cancel" ||
+    transactionStatus === "refund" ||
+    transactionStatus === "partial_refund" ||
+    transactionStatus === "chargeback" ||
+    transactionStatus === "partial_chargeback"
+  ) {
     return "cancelled"
   }
   if (transactionStatus === "expire") {
     return "expired"
+  }
+  if (transactionStatus === "failure") {
+    return "failed"
   }
   return "pending"
 }
@@ -137,39 +154,47 @@ export class MidtransProvider implements PaymentProvider {
   }
 
   async verifyWebhook(req: VerifyWebhookRequest): Promise<VerifyWebhookResult> {
-    const body = req.body as Record<string, string>
-    const {
-      order_id,
-      status_code,
-      gross_amount,
-      signature_key,
-      transaction_status,
-      payment_type,
-      transaction_id,
-      transaction_time,
-      fraud_status,
-    } = body
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>
+    const order_id = typeof body.order_id === "string" ? body.order_id : ""
+    const status_code = typeof body.status_code === "string" ? body.status_code : ""
+    const gross_amount = typeof body.gross_amount === "string" ? body.gross_amount : ""
+    const signature_key = typeof body.signature_key === "string" ? body.signature_key : ""
+    const transaction_status = typeof body.transaction_status === "string" ? body.transaction_status : ""
+    const payment_type = typeof body.payment_type === "string" ? body.payment_type : undefined
+    const transaction_id = typeof body.transaction_id === "string" ? body.transaction_id : undefined
+    const transaction_time = typeof body.transaction_time === "string" ? body.transaction_time : undefined
+    const fraud_status = typeof body.fraud_status === "string" ? body.fraud_status : undefined
+    const currency = typeof body.currency === "string" ? body.currency : undefined
 
-    // Verify signature with dynamic config
+    // Verify signature with dynamic config — fail-closed if serverKey or required fields are missing
     const { getResolvedMidtransConfig } = await import("../settings")
     const config = await getResolvedMidtransConfig()
-    const serverKey = config.serverKey || process.env.MIDTRANS_SERVER_KEY || ""
-    const expectedSignature = createHash("sha512")
-      .update(order_id + status_code + gross_amount + serverKey)
-      .digest("hex")
+    const serverKey = (config.serverKey || process.env.MIDTRANS_SERVER_KEY || "").trim()
 
-    const valid = secureEquals(expectedSignature, signature_key)
+    let valid = false
+    if (!serverKey) {
+      console.error("[Midtrans] Rejecting webhook: MIDTRANS_SERVER_KEY is not configured")
+    } else if (order_id && status_code && gross_amount && signature_key) {
+      const expectedSignature = createHash("sha512")
+        .update(order_id + status_code + gross_amount + serverKey)
+        .digest("hex")
+      valid = secureEquals(expectedSignature, signature_key)
+    }
+
+    const parsedGross = Number(gross_amount)
 
     return {
       valid,
       orderId: order_id,
-      status: mapMidtransStatus(transaction_status),
+      status: mapMidtransStatus(transaction_status, fraud_status),
       paymentType: payment_type,
       transactionId: transaction_id,
       transactionTime: transaction_time
         ? new Date(transaction_time)
         : undefined,
       fraudStatus: fraud_status,
+      grossAmount: Number.isFinite(parsedGross) ? parsedGross : undefined,
+      currency,
       raw: body,
     }
   }
@@ -182,7 +207,7 @@ export class MidtransProvider implements PaymentProvider {
       const result = await snap.transaction.status(orderId)
       return {
         orderId,
-        status: mapMidtransStatus(result.transaction_status),
+        status: mapMidtransStatus(result.transaction_status, result.fraud_status),
         paymentType: result.payment_type,
         transactionId: result.transaction_id,
         raw: result,

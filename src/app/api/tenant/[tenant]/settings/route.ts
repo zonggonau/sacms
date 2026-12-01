@@ -28,14 +28,9 @@ export const GET = withStaffAuth(async (_request, _context, { access, session })
       return apiError("not_found", { message: "Tenant not found" })
     }
 
-    // Get tenant settings from Setting model
+    // Get tenant-only settings (never leak global tenantId: null platform SMTP/secrets!)
     const settings = await db.setting.findMany({
-      where: {
-        OR: [
-          { tenantId: tenant.id },
-          { tenantId: null }, // Global defaults
-        ],
-      },
+      where: { tenantId: tenant.id },
     })
 
     // Get API key

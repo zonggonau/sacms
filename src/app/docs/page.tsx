@@ -55,7 +55,7 @@ export default function DocsPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(docsJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(docsJsonLd).replace(/</g, "\\u003c") }}
       />
       <DocsClient />
     </>

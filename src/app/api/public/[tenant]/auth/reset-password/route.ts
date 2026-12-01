@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server"
+import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import crypto from "crypto"
 import { getTenantDb } from "@/lib/database"
@@ -47,12 +47,15 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!parsed.success) return NextResponse.json({ error: "Validation failed", details: parsed.error.format() }, { status: 400, headers: CORS_HEADERS })
 
     const { code, password } = parsed.data
-    const codeHash = crypto.createHash("sha256").update(code).digest("hex")
+    const codeHash = `reset:${crypto.createHash("sha256").update(code).digest("hex")}`
     const tenantDb = (await getTenantDb(tenant.slug)) as any
     const member = await tenantDb.member.findFirst({
       where: { tenantId: tenant.id, passwordResetToken: codeHash, passwordResetExpires: { gte: new Date() } },
     })
     if (!member) return NextResponse.json({ error: "Invalid or expired reset code" }, { status: 400, headers: CORS_HEADERS })
+    if (member.status === "suspended") {
+      return NextResponse.json({ error: "Account is suspended" }, { status: 403, headers: CORS_HEADERS })
+    }
 
     const passwordHash = await hashMemberPassword(password)
     await tenantDb.member.update({ where: { id: member.id }, data: { passwordHash, passwordResetToken: null, passwordResetExpires: null } })

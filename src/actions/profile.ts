@@ -13,7 +13,7 @@ const SALT_ROUNDS = 12
 
 const updateProfileSchema = z.object({
   name: z.string().min(1, "Name is required").optional(),
-  password: z.string().min(6, "Password must be at least 6 characters").optional(),
+  password: z.string().min(8, "Password must be at least 8 characters").optional(),
   currentPassword: z.string().optional(),
   image: z.string().optional().nullable(),
 })

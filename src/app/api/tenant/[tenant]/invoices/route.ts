@@ -115,4 +115,4 @@ export const GET = withStaffAuth(async (_request, _context, { access }) => {
   combinedHistory.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
 
   return NextResponse.json({ invoices: combinedHistory })
-})
+}, { minRole: "admin" })

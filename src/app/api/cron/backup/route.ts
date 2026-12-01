@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server"
 import { promises as fs } from "fs"
 import path from "path"
 import { db } from "@/lib/database"
-import { uploadToSharedStorage, isObjectStorageConfigured } from "@/lib/r2"
 import { authorizeCronRequest } from "@/lib/cron-auth"
 
 /**
@@ -48,17 +47,12 @@ export async function GET(request: NextRequest) {
     const backupBuffer = Buffer.from(backupJson, "utf-8")
     const fileName = `db-dump-${new Date().toISOString().replace(/[:.]/g, "-")}.json`
 
-    let location: string
-    if (isObjectStorageConfigured()) {
-      const uploadResult = await uploadToSharedStorage("backups", backupBuffer, fileName, "application/json")
-      location = uploadResult.url
-    } else {
-      await fs.mkdir(BACKUP_DIR, { recursive: true })
-      const target = path.join(BACKUP_DIR, fileName)
-      await fs.writeFile(target, backupBuffer)
-      location = target
-      console.warn(`[Backup] MinIO not configured — wrote to ${BACKUP_DIR} (private volume).`)
-    }
+    // Always write full database dumps to the private BACKUP_DIR volume (mode 0600),
+    // never to the public-read media object storage bucket.
+    await fs.mkdir(BACKUP_DIR, { recursive: true })
+    const target = path.join(BACKUP_DIR, fileName)
+    await fs.writeFile(target, backupBuffer, { mode: 0o600 })
+    const location = target
 
     return NextResponse.json({
       success: true,

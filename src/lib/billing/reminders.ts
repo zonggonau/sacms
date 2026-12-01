@@ -56,14 +56,25 @@ export async function runBillingReminders(now: Date = new Date()) {
     )
     for (const addon of addons) {
       const markBoth = field === "reminder1dSentAt" ? { reminder1dSentAt: now, reminder7dSentAt: addon.reminder7dSentAt ?? now } : { reminder7dSentAt: now }
-      await db.storageAddon.update({ where: { id: addon.id }, data: markBoth })
+      // Atomic conditional claim so concurrent cron runs never double-notify
+      const claimed = await db.storageAddon.updateMany({
+        where: { id: addon.id, [field]: null },
+        data: markBoth,
+      })
+      if (!claimed.count) continue
       if (renewed.has(addon.id)) continue
       const tenant = tenantById.get(addon.tenantId)
+      const safeTenantName = (tenant?.name ?? addon.tenantId)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+      const sizeGb = Math.max(1, Math.round(Number(addon.bytes) / (1024 * 1024 * 1024)))
       const link = `${baseUrl}/dashboard/${tenant?.slug ?? addon.tenantId}/subscriptions?tab=addons`
       await notify(
         addon.tenantId,
-        `Extra storage workspace ${tenant?.name ?? ""} berakhir ${label}`,
-        `<p>Add-on storage 10 GB untuk workspace <b>${tenant?.name ?? addon.tenantId}</b> berakhir pada ${formatDate(addon.expiresAt)}.</p>` +
+        `Extra storage workspace ${(tenant?.name ?? "").replace(/[\r\n]+/g, " ")} berakhir ${label}`,
+        `<p>Add-on storage ${sizeGb} GB untuk workspace <b>${safeTenantName}</b> berakhir pada ${formatDate(addon.expiresAt)}.</p>` +
           `<p>Setelah itu kuota storage kembali ke kuota paket dan upload baru bisa ditolak bila kuota terlampaui.</p>` +
           `<p><a href="${link}">Perpanjang add-on</a></p>`,
       )

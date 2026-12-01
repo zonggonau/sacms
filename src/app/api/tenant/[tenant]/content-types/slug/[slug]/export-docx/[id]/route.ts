@@ -244,7 +244,7 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
           const relVal = entryData[field.slug]
           if (typeof relVal === "string" && relVal.trim().length > 5) {
             const relEntry = await tenantDb.contentEntry.findFirst({
-              where: { id: relVal.trim() },
+              where: { id: relVal.trim(), tenantId: access.tenantId, deletedAt: null },
               select: { id: true, data: true },
             })
 

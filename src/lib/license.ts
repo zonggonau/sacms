@@ -247,6 +247,12 @@ export async function getCachedLicense(tenantId: string): Promise<LicenseResult 
     })
     if (!cached) return null
 
+    // Enforce 24-hour cache TTL so revoked/expired licenses re-validate periodically
+    const CACHE_TTL_MS = 24 * 60 * 60 * 1000
+    if (cached.lastValidatedAt && Date.now() - cached.lastValidatedAt.getTime() > CACHE_TTL_MS) {
+      return null
+    }
+
     // Revocation is immediate, no grace — unlike a plain expiry below.
     if (cached.status === "revoked") {
       return {
@@ -297,7 +303,11 @@ export async function getCachedLicense(tenantId: string): Promise<LicenseResult 
  */
 export const INSTANCE_LICENSE_ID = "globalId"
 
-export async function validateLicense(tenantId: string, providedKey?: string): Promise<LicenseResult> {
+export async function validateLicense(
+  tenantId: string,
+  providedKey?: string,
+  options?: { forceRefresh?: boolean },
+): Promise<LicenseResult> {
   let key = providedKey
   if (!key) {
     const cached = await db.licenseCache.findUnique({ where: { id: tenantId }, select: { licenseKey: true } })
@@ -334,11 +344,13 @@ export async function validateLicense(tenantId: string, providedKey?: string): P
     }
   }
 
-  // Step 1: Check cache
-  const cached = await getCachedLicense(tenantId)
-  if (cached?.valid && cached.status === "active") {
-    recordValidation(key).catch(() => {})
-    return cached
+  // Step 1: Check cache (unless caller requested a forced fresh validation)
+  if (!options?.forceRefresh) {
+    const cached = await getCachedLicense(tenantId)
+    if (cached?.valid && cached.status === "active") {
+      recordValidation(key).catch(() => {})
+      return cached
+    }
   }
 
   // Step 2: Parse & verify offline (RSA signature)

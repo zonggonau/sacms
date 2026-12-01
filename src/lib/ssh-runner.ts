@@ -161,10 +161,18 @@ export async function testSshConnection(config: SshConfig): Promise<{
     const safeResolve = (val: { success: boolean; message: string; telemetry?: ServerTelemetry }) => {
       if (!resolved) {
         resolved = true
+        clearTimeout(timeoutId)
         conn.end()
         resolve(val)
       }
     }
+
+    const timeoutId = setTimeout(() => {
+      safeResolve({
+        success: false,
+        message: `Koneksi SSH ke ${sanitizeHost(config.host)}:${config.port || 22} timeout.`,
+      })
+    }, 30_000)
 
     conn.on("ready", () => {
       const probeCmd = `
@@ -216,6 +224,13 @@ export async function testSshConnection(config: SshConfig): Promise<{
       })
     })
 
+    conn.on("close", () => {
+      safeResolve({
+        success: false,
+        message: "Koneksi SSH ditutup sebelum verifikasi selesai.",
+      })
+    })
+
     try {
       conn.connect(connectConfig)
     } catch (err: unknown) {
@@ -252,10 +267,20 @@ export async function executeSshCommand(
     const safeResolve = (val: { success: boolean; code: number; stdout: string; stderr: string }) => {
       if (!resolved) {
         resolved = true
+        clearTimeout(timeoutId)
         conn.end()
         resolve(val)
       }
     }
+
+    const timeoutId = setTimeout(() => {
+      safeResolve({
+        success: false,
+        code: 124,
+        stdout,
+        stderr: stderr || "SSH command execution timed out (280s).",
+      })
+    }, 280_000)
 
     conn.on("ready", () => {
       conn.exec(command, (err, stream) => {
@@ -293,6 +318,15 @@ export async function executeSshCommand(
         code: 1,
         stdout,
         stderr: formatSshError(err, config, getServerAllowedMethods()),
+      })
+    })
+
+    conn.on("close", () => {
+      safeResolve({
+        success: false,
+        code: 1,
+        stdout,
+        stderr: stderr || "SSH connection closed unexpectedly.",
       })
     })
 

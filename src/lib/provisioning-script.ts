@@ -1,4 +1,5 @@
 import crypto from "crypto"
+import { normalizeAndValidateHostFormat } from "@/lib/byo-infra-validation"
 
 export interface ProvisioningOptions {
   host: string
@@ -18,6 +19,13 @@ export interface ProvisioningResult {
   }
 }
 
+function assertSafePort(port: number, label: string): number {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid ${label} port: ${port}`)
+  }
+  return port
+}
+
 /**
  * Builds the idempotent bash installation script to be executed remotely on the client's VPS.
  */
@@ -33,11 +41,14 @@ export function buildProvisioningScript(opts: ProvisioningOptions): {
   const minioAccess = "sacms_" + crypto.randomBytes(6).toString("hex")
   const minioSecret = crypto.randomBytes(20).toString("hex")
   const dbName = opts.dbName || "sacms_master"
+  if (!/^[a-zA-Z0-9_]{1,63}$/.test(dbName)) {
+    throw new Error("Invalid database name for provisioning")
+  }
   const bucket = "sacms-media"
-  const dbPort = opts.dbPort || 5432
-  const storagePort = opts.storagePort || 9000
-  const consolePort = opts.storageConsolePort || 9001
-  const host = opts.host
+  const dbPort = assertSafePort(opts.dbPort ?? 5432, "db")
+  const storagePort = assertSafePort(opts.storagePort ?? 9000, "storage")
+  const consolePort = assertSafePort(opts.storageConsolePort ?? 9001, "storageConsole")
+  const host = normalizeAndValidateHostFormat(opts.host)
 
   const script = `#!/bin/bash
 set -e
@@ -130,13 +141,13 @@ if command -v ufw &> /dev/null && $SUDO ufw status | grep -q "Status: active"; t
 fi
 
 echo ""
-echo "===SACMS_PROVISION_SUCCESS==="
-echo "DB_URL=postgresql://sacms_admin:${dbPass}@${host}:${dbPort}/${dbName}"
-echo "STORAGE_ENDPOINT=http://${host}:${storagePort}"
-echo "STORAGE_ACCESS_KEY=${minioAccess}"
-echo "STORAGE_SECRET_KEY=${minioSecret}"
-echo "STORAGE_BUCKET=${bucket}"
-echo "===SACMS_PROVISION_END==="
+echo '===SACMS_PROVISION_SUCCESS==='
+printf 'DB_URL=postgresql://sacms_admin:%s@%s:%s/%s\n' '${dbPass}' '${host}' '${dbPort}' '${dbName}'
+printf 'STORAGE_ENDPOINT=http://%s:%s\n' '${host}' '${storagePort}'
+printf 'STORAGE_ACCESS_KEY=%s\n' '${minioAccess}'
+printf 'STORAGE_SECRET_KEY=%s\n' '${minioSecret}'
+printf 'STORAGE_BUCKET=%s\n' '${bucket}'
+echo '===SACMS_PROVISION_END==='
 echo "Provisioning infrastruktur selesai dengan sukses!"
 `
 

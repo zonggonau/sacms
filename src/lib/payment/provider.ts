@@ -55,6 +55,8 @@ export interface VerifyWebhookResult {
   transactionId?: string
   transactionTime?: Date
   fraudStatus?: string
+  grossAmount?: number
+  currency?: string
   raw: unknown
 }
 

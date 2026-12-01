@@ -68,10 +68,13 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ path: 
     ".mp4": "video/mp4",
   }
   const contentType = contentTypeMap[ext] || "application/octet-stream"
+  const isSvgOrHtml = ext === ".svg" || contentType.includes("svg") || contentType.includes("html")
 
   return new NextResponse(new Uint8Array(buffer), {
     headers: {
       "Content-Type": contentType,
+      "X-Content-Type-Options": "nosniff",
+      ...(isSvgOrHtml ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } : {}),
       // Filenames are timestamp-suffixed and never reused/overwritten, so
       // a given URL's bytes never change once written — safe to cache hard.
       "Cache-Control": "public, max-age=31536000, immutable",

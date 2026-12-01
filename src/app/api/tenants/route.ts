@@ -122,8 +122,12 @@ export async function POST(request: NextRequest) {
 
     const result = await validateBody(request, createTenantSchema)
     if ("error" in result) return result.error
-    const { name, description, plan: requestedPlan = "free", aiPrompt, websiteType } = result.data
-    const plan = requestedPlan.toLowerCase()
+    const { name, description, plan: requestedPlan, aiPrompt, websiteType } = result.data
+    // Self-service workspaces always start on "free"; paid plans require verified payment fulfillment.
+    const plan =
+      session.user.role === "super_admin" && requestedPlan
+        ? requestedPlan.trim().toLowerCase()
+        : "free"
 
     const slug = await generateUniqueSlug()
 

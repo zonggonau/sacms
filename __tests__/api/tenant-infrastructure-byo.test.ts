@@ -64,10 +64,10 @@ describe("PUT /api/tenant/[tenant]/infrastructure", () => {
   it("allows setting a valid new databaseUrl when eligible", async () => {
     vi.mocked(isWorkspaceEligibleForByoInfra).mockResolvedValue(true)
 
-    const res = await PUT(jsonReq({ databaseUrl: "postgresql://host:5432/db" }), ctx("tenant1"))
+    const res = await PUT(jsonReq({ databaseUrl: "postgresql://139.190.109.141:5432/db" }), ctx("tenant1"))
 
     expect(res.status).toBe(200)
-    expect(db.tenant.update).toHaveBeenCalledWith({ where: { id: "tenant1" }, data: { databaseUrl: "postgresql://host:5432/db" } })
+    expect(db.tenant.update).toHaveBeenCalledWith({ where: { id: "tenant1" }, data: { databaseUrl: "postgresql://139.190.109.141:5432/db" } })
   })
 
   it("rejects an invalid (non-postgres://) URL even when eligible", async () => {
@@ -91,18 +91,18 @@ describe("PUT /api/tenant/[tenant]/infrastructure", () => {
   it("reuses the existing storage secretKey when the incoming value is the mask", async () => {
     vi.mocked(isWorkspaceEligibleForByoInfra).mockResolvedValue(true)
     vi.mocked(db.tenant.findUnique).mockResolvedValue({
-      storageConfig: { endpoint: "https://old", accessKey: "old-key", secretKey: "real-secret", bucket: "old-bucket" },
+      storageConfig: { endpoint: "https://139.190.109.141:9000", accessKey: "old-key", secretKey: "real-secret", bucket: "old-bucket" },
     } as any)
 
     const res = await PUT(
-      jsonReq({ storageConfig: { endpoint: "https://new", accessKey: "new-key", secretKey: MASK, bucket: "new-bucket" } }),
+      jsonReq({ storageConfig: { endpoint: "https://139.190.109.141:9000", accessKey: "new-key", secretKey: MASK, bucket: "new-bucket" } }),
       ctx("tenant1"),
     )
 
     expect(res.status).toBe(200)
     expect(db.tenant.update).toHaveBeenCalledWith({
       where: { id: "tenant1" },
-      data: { storageConfig: { endpoint: "https://new", accessKey: "new-key", secretKey: "real-secret", bucket: "new-bucket" } },
+      data: { storageConfig: { endpoint: "https://139.190.109.141:9000", accessKey: "new-key", secretKey: "real-secret", bucket: "new-bucket" } },
     })
   })
 
@@ -111,7 +111,7 @@ describe("PUT /api/tenant/[tenant]/infrastructure", () => {
     vi.mocked(db.tenant.findUnique).mockResolvedValue({ storageConfig: null } as any)
 
     const res = await PUT(
-      jsonReq({ storageConfig: { endpoint: "https://new", accessKey: "new-key", secretKey: MASK, bucket: "new-bucket" } }),
+      jsonReq({ storageConfig: { endpoint: "https://139.190.109.141:9000", accessKey: "new-key", secretKey: MASK, bucket: "new-bucket" } }),
       ctx("tenant1"),
     )
 

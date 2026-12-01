@@ -372,17 +372,31 @@ async function enterpriseBypass(tenantId?: string): Promise<EnforcementResult | 
     // 1. Check the instance-wide enterprise license first
     let enterprise = await isEnterpriseTenant(INSTANCE_LICENSE_ID)
     
-    // 2. Fallback to tenant-specific license or dedicated plan if no global license
+    // 2. Fallback to tenant-specific license or verified paid enterprise/dedicated subscription
     if (!enterprise && tenantId) {
       enterprise = await isEnterpriseTenant(tenantId)
       if (!enterprise) {
-        const t = await db.tenant.findUnique({
-          where: { id: tenantId },
-          select: { plan: true, databaseUrl: true, storageConfig: true }
+        const now = new Date()
+        const paidEnterpriseSub = await db.subscription.findFirst({
+          where: {
+            tenantId,
+            status: "active",
+            OR: [{ currentPeriodEnd: null }, { currentPeriodEnd: { gt: now } }],
+          },
+          select: { plan: true },
         })
-        const p = (t?.plan || "").toLowerCase()
-        if (p.includes("dedicated") || p.includes("enterprise") || (t?.databaseUrl && t?.storageConfig)) {
+        const subPlan = (paidEnterpriseSub?.plan || "").toLowerCase()
+        if (subPlan.includes("dedicated") || subPlan.includes("enterprise")) {
           enterprise = true
+        }
+      }
+      if (!enterprise) {
+        const owner = await db.tenantMember.findFirst({
+          where: { tenantId, role: "owner" },
+          select: { userId: true },
+        })
+        if (owner?.userId) {
+          enterprise = await isEnterpriseTenant(INSTANCE_LICENSE_ID, owner.userId)
         }
       }
     }

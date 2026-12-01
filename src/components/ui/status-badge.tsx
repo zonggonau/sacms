@@ -31,9 +31,9 @@ const statusConfig: Record<StatusType, {
   },
   archived: {
     icon: Package,
-    bg: "bg-gray-50 dark:bg-gray-950/20",
-    text: "text-gray-600 dark:text-gray-400",
-    border: "border-gray-200 dark:border-gray-800",
+    bg: "bg-muted/60",
+    text: "text-muted-foreground",
+    border: "border-border",
   },
   failed: {
     icon: X,

@@ -62,47 +62,33 @@ describe("Tenant Creation Action with Addons", () => {
     vi.mocked(db.tenantMember.count).mockResolvedValue(0)
   })
 
-  it("should successfully create tenant and add-on subscriptions when addons are provided", async () => {
+  it("forces non-super_admin workspaces onto the free plan and ignores client-injected addons", async () => {
+    vi.mocked(db.user.updateMany).mockResolvedValue({ count: 1 })
     vi.mocked(db.tenant.findUnique).mockResolvedValue(null)
     vi.mocked(db.tenant.create).mockResolvedValue({
       id: "tenant-new-123",
       name: "My Pro Workspace",
       slug: "my-pro-workspace",
-      plan: "pro",
+      plan: "free",
       status: "provisioning",
     } as any)
 
     const result = await createTenantAction({
       name: "My Pro Workspace",
-      description: "A test workspace with AI Writer addon",
-      plan: "pro",
+      description: "A test workspace attempting to inject paid plan & addons",
+      plan: "enterprise",
       addons: ["ai_writer", "adv_audit"]
     })
 
     expect((result as { success: boolean }).success).toBe(true)
     expect((result as { tenantId: string }).tenantId).toBe("tenant-new-123")
 
-    // Check base subscription
+    // Must create ONLY the free base subscription — never perpetual free addons or enterprise bypass
+    expect(db.subscription.create).toHaveBeenCalledTimes(1)
     expect(db.subscription.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         tenantId: "tenant-new-123",
-        plan: "pro",
-        status: "trialing",
-      })
-    }))
-
-    // Check add-on subscriptions
-    expect(db.subscription.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({
-        tenantId: "tenant-new-123",
-        plan: "ai_writer",
-        status: "active",
-      })
-    }))
-    expect(db.subscription.create).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({
-        tenantId: "tenant-new-123",
-        plan: "adv_audit",
+        plan: "free",
         status: "active",
       })
     }))

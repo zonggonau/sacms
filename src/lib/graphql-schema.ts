@@ -60,7 +60,7 @@ export async function buildTenantGraphQL(tenantId: string, access: SchemaAccess,
     if (registeredTypeNames.has(typeName)) continue
     registeredTypeNames.add(typeName)
     const fields = ct.schemaFields
-      .filter((f) => !["id", "status", "publishedAt", "createdAt", "updatedAt"].includes(sanitizeFieldName(f.slug)))
+      .filter((f) => f.type !== "password" && !["id", "status", "publishedAt", "createdAt", "updatedAt"].includes(sanitizeFieldName(f.slug)))
       .map((f) => `  ${sanitizeFieldName(f.slug)}: ${mapFieldTypeToGraphQL(f.type, f.required)}`)
       .join("\n")
 
@@ -114,7 +114,7 @@ type ${typeName}Collection {
     if (registeredTypeNames.has(typeName) || Object.hasOwn(rootValue, queryName)) continue
     registeredTypeNames.add(typeName)
     const fields = st.schemaFields
-      .filter((f) => !["publishedAt", "updatedAt"].includes(sanitizeFieldName(f.slug)))
+      .filter((f) => f.type !== "password" && !["publishedAt", "updatedAt"].includes(sanitizeFieldName(f.slug)))
       .map((f) => `  ${sanitizeFieldName(f.slug)}: ${mapFieldTypeToGraphQL(f.type, f.required)}`)
       .join("\n")
 

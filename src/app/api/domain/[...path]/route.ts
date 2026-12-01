@@ -19,15 +19,53 @@ import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
 
 type Context = { params: Promise<{ path: string[] }> }
 
+const ALLOWED_PUBLIC_PREFIXES = new Set([
+  "content",
+  "single",
+  "graphql",
+  "brand",
+  "openapi.json",
+  "auth",
+  "users",
+])
+
 async function handler(request: NextRequest, context: Context) {
   const { path: pathSegments } = await context.params
-  const path = pathSegments?.join("/") || ""
+  if (!pathSegments || pathSegments.length === 0) {
+    return NextResponse.json({ error: "Path is required" }, { status: 400 })
+  }
+
+  // Strictly validate every path segment to prevent path traversal or internal proxy bypass
+  for (const seg of pathSegments) {
+    let decoded: string
+    try {
+      decoded = decodeURIComponent(seg)
+    } catch {
+      return NextResponse.json({ error: "Invalid path encoding" }, { status: 400 })
+    }
+    if (
+      !decoded ||
+      decoded === "." ||
+      decoded === ".." ||
+      decoded.includes("/") ||
+      decoded.includes("\\") ||
+      decoded.includes("..")
+    ) {
+      return NextResponse.json({ error: "Invalid path segment" }, { status: 400 })
+    }
+  }
+
+  if (!ALLOWED_PUBLIC_PREFIXES.has(pathSegments[0])) {
+    return NextResponse.json({ error: "Endpoint not exposed on custom domain" }, { status: 404 })
+  }
+
+  const path = pathSegments.map((s) => encodeURIComponent(s)).join("/")
 
   // Read the X-Custom-Domain header injected by proxy
-  const customDomain = request.headers.get("x-custom-domain")
+  const customDomain = request.headers.get("x-custom-domain")?.trim().toLowerCase()
 
-  if (!customDomain) {
-    return NextResponse.json({ error: "Custom domain header missing" }, { status: 400 })
+  if (!customDomain || !/^[a-z0-9.-]+$/.test(customDomain)) {
+    return NextResponse.json({ error: "Custom domain header missing or invalid" }, { status: 400 })
   }
 
   // Rate-limit by domain
@@ -72,27 +110,36 @@ async function handler(request: NextRequest, context: Context) {
   // Build the internal URL to rewrite to
   const appUrl =
     process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"
-  const targetPath = `/api/public/${tenant.slug}/${path}`
+  const expectedPrefix = `/api/public/${tenant.slug}/`
+  const targetPath = `${expectedPrefix}${path}`
 
-  // Reconstruct URL with original search params
+  // Reconstruct URL with original search params and verify canonical pathname stays inside public namespace
   const targetUrl = new URL(targetPath, appUrl)
+  if (!targetUrl.pathname.startsWith(expectedPrefix)) {
+    return NextResponse.json({ error: "Invalid target path" }, { status: 400 })
+  }
   targetUrl.search = request.nextUrl.search
+
+  // Forward only safe public API headers (never cookies or internal proxy headers)
+  const forwardHeaders: Record<string, string> = {
+    host: new URL(appUrl).host,
+    "x-custom-domain": customDomain,
+    "x-resolved-tenant": tenant.slug,
+  }
+  for (const h of ["authorization", "x-api-key", "content-type", "accept", "accept-language", "origin"]) {
+    const val = request.headers.get(h)
+    if (val) forwardHeaders[h] = val
+  }
 
   // Proxy the request to the resolved public API URL
   const proxyResponse = await fetch(targetUrl.toString(), {
     method: request.method,
-    headers: {
-      ...Object.fromEntries(request.headers.entries()),
-      // Override host so Next.js routing isn't confused
-      host: new URL(appUrl).host,
-      "x-forwarded-for": request.headers.get("x-forwarded-for") || "",
-      "x-custom-domain": customDomain,
-      "x-resolved-tenant": tenant.slug,
-    },
+    headers: forwardHeaders,
     body:
       request.method !== "GET" && request.method !== "HEAD"
         ? await request.blob()
         : undefined,
+    redirect: "error",
     signal: AbortSignal.timeout(30000),
   })
 

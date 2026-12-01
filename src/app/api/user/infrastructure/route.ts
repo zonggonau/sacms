@@ -13,7 +13,13 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { db, invalidateOwnerMasterInfraCache, isOwnerEligibleForByoInfra } from "@/lib/database"
 import { apiError, readJson } from "@/lib/api/route-helpers"
-import { MinioConfigSchema, isValidPostgresUrl, type MinioConfigInput } from "@/lib/byo-infra-validation"
+import {
+  MinioConfigSchema,
+  assertSafeExternalPostgresUrl,
+  assertSafeMinioEndpoint,
+  type MinioConfigInput,
+} from "@/lib/byo-infra-validation"
+import { SsrfError } from "@/lib/safe-url"
 import { encryptValue } from "@/lib/ssh-crypto"
 import { initializeExternalDatabase } from "@/lib/enterprise-db"
 import { Prisma } from "@prisma/client"
@@ -84,8 +90,11 @@ export async function PUT(request: NextRequest) {
     if (masterDatabaseUrl === null || masterDatabaseUrl === "") {
       data.masterDatabaseUrl = null
     } else if (masterDatabaseUrl !== MASK) {
-      if (!isValidPostgresUrl(masterDatabaseUrl)) {
-        return apiError("validation", { message: "URL database harus dimulai dengan postgres:// atau postgresql://" })
+      try {
+        await assertSafeExternalPostgresUrl(masterDatabaseUrl)
+      } catch (err) {
+        const msg = err instanceof SsrfError ? err.message : "URL database tidak valid atau tidak diizinkan."
+        return apiError("validation", { message: msg })
       }
       // Ensure Prisma schema tables & owner workspaces exist on the external DB
       try {
@@ -103,6 +112,12 @@ export async function PUT(request: NextRequest) {
     if (masterStorageConfig === null) {
       data.masterStorageConfig = Prisma.JsonNull
     } else {
+      try {
+        await assertSafeMinioEndpoint(masterStorageConfig.endpoint)
+      } catch (err) {
+        const msg = err instanceof SsrfError ? err.message : "Endpoint MinIO tidak valid atau tidak diizinkan."
+        return apiError("validation", { message: msg })
+      }
       let secretKey = masterStorageConfig.secretKey
       if (secretKey === MASK) {
         const existing = await db.user.findUnique({ where: { id: session.user.id }, select: { masterStorageConfig: true } })

@@ -80,12 +80,15 @@ export async function GET(request: NextRequest) {
       ".mp4": "video/mp4"
     }
     const contentType = stored.contentType || contentTypeMap[ext] || "application/octet-stream"
+    const isSvgOrHtml = ext === ".svg" || contentType.toLowerCase().includes("svg") || contentType.toLowerCase().includes("html")
 
     return new NextResponse(new Uint8Array(stored.buffer), {
       headers: {
         "Content-Type": contentType,
-        "Cache-Control": "private, max-age=3600"
-      }
+        "X-Content-Type-Options": "nosniff",
+        ...(isSvgOrHtml ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } : {}),
+        "Cache-Control": "private, max-age=3600",
+      },
     })
   } catch (error) {
     console.error("Error serving private media:", error)

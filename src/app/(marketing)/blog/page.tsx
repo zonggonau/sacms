@@ -92,7 +92,7 @@ export default async function BlogPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(blogCollectionJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(blogCollectionJsonLd).replace(/</g, "\\u003c") }}
       />
 
       <main className="flex-1 pt-28 sm:pt-32 pb-20 relative overflow-hidden">

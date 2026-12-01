@@ -26,7 +26,7 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
   })
   if (!member) return apiError("not_found", { message: "Member not found" })
   return NextResponse.json({ member })
-})
+}, { minRole: "admin" })
 
 export const PATCH = withStaffAuth(
   async (request, context, { access }) => {
@@ -40,8 +40,8 @@ export const PATCH = withStaffAuth(
 
     const { password, ...rest } = body.data
     // A role, if given, must be one this tenant actually defines.
-    if (rest.role !== undefined) {
-      const known = await db.memberRole.findFirst({
+    if (rest.role !== undefined && rest.role !== "authenticated") {
+      const known = await tenantDb.memberRole.findFirst({
         where: { tenantId: access.tenantId, slug: rest.role },
         select: { id: true },
       })

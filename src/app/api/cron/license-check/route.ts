@@ -24,13 +24,8 @@ export async function GET(request: Request) {
   try {
     const tenantId = INSTANCE_LICENSE_ID
 
-    // validateLicense() short-circuits on a warm, still-"active" LicenseCache
-    // row and skips its own re-check (including the online call) entirely —
-    // without clearing it first, this cron would never notice an expiry or
-    // a revoke after the first successful validation.
-    await db.licenseCache.delete({ where: { id: tenantId } }).catch(() => {})
-
-    const result = await validateLicense(tenantId)
+    // Force a fresh validation without deleting the cached row (which holds UI-activated licenseKey)
+    const result = await validateLicense(tenantId, undefined, { forceRefresh: true })
 
     const redis = getRedis()
     if (redis) {

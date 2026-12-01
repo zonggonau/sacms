@@ -5,6 +5,7 @@ import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
 import { getRedis } from "@/lib/redis"
 import { getClientIp, isLoopbackIp } from "@/lib/client-ip"
 import { parseDomainInfo } from "@/lib/domain-parser"
+import { ROOT_DOMAIN } from "@/lib/portal-urls"
 import { db } from "@/lib/database"
 import { resolveWorkspaceApiPolicy } from "@/lib/workspace-api-policy"
 
@@ -184,7 +185,7 @@ export async function proxy(request: NextRequest) {
         // 2. Maintenance Mode check (only affects non-superadmin and non-whitelisted IPs)
         if (platformSettings.maintenanceMode === "true" && !pathname.startsWith("/admin") && !pathname.startsWith("/api/auth")) {
           const whitelist = (platformSettings.maintenanceIpWhitelist || "127.0.0.1").split(",").map((s: string) => s.trim())
-          if (!whitelist.includes(ip) && !whitelist.includes("::1")) {
+          if (!whitelist.includes(ip) && ip !== "::1") {
             return new NextResponse(
               JSON.stringify({
                 error: "Service Unavailable",
@@ -396,11 +397,14 @@ export async function proxy(request: NextRequest) {
     if (pathname.startsWith("/api/")) {
       const response = NextResponse.next()
       applySecurityHeaders(response, pathname)
-      const blocked = await applyWorkspaceApiPolicy(response, request, pathname, ip)
-      if (blocked) return blocked
       response.headers.set("X-Subdomain-Portal", "api")
-      if (request.method === "OPTIONS") {
-        return new NextResponse(null, { status: 204, headers: response.headers })
+      if (pathname.startsWith("/api/public/")) {
+        if (isMemberAuthRoute(pathname)) return response
+        const blocked = await applyWorkspaceApiPolicy(response, request, pathname, ip)
+        if (blocked) return blocked
+        if (request.method === "OPTIONS") {
+          return new NextResponse(null, { status: 204, headers: response.headers })
+        }
       }
       return response
     }
@@ -448,14 +452,10 @@ export async function proxy(request: NextRequest) {
       return response
     }
 
-    // Fallback pass-through with CORS
+    // Fallback pass-through (no wildcard/credentialed CORS on non-public paths)
     const response = NextResponse.next()
     applySecurityHeaders(response, pathname)
-    applyCorsHeaders(response, request)
     response.headers.set("X-Subdomain-Portal", "api")
-    if (request.method === "OPTIONS") {
-      return new NextResponse(null, { status: 204, headers: response.headers })
-    }
     return response
   }
 
@@ -817,14 +817,26 @@ export async function proxy(request: NextRequest) {
           const frontendOrigin = tenantRecord.vercelDeploymentUrl.startsWith("http")
             ? tenantRecord.vercelDeploymentUrl
             : `https://${tenantRecord.vercelDeploymentUrl}`
-          const proxyUrl = new URL(frontendOrigin)
-          proxyUrl.pathname = pathname
-          proxyUrl.search = request.nextUrl.search
-          const response = NextResponse.rewrite(proxyUrl)
-          applySecurityHeaders(response)
-          response.headers.set("X-Tenant-Domain", host)
-          response.headers.set("X-Domain-Target", "frontend")
-          return response
+          try {
+            const proxyUrl = new URL(frontendOrigin)
+            const proxyHost = proxyUrl.hostname.toLowerCase()
+            const isTrustedVercelHost =
+              proxyUrl.protocol === "https:" &&
+              (proxyHost.endsWith(".vercel.app") ||
+                proxyHost.endsWith(".sacms.app") ||
+                proxyHost.endsWith(`.sites.${ROOT_DOMAIN.toLowerCase()}`))
+            if (isTrustedVercelHost) {
+              proxyUrl.pathname = pathname
+              proxyUrl.search = request.nextUrl.search
+              const response = NextResponse.rewrite(proxyUrl)
+              applySecurityHeaders(response)
+              response.headers.set("X-Tenant-Domain", host)
+              response.headers.set("X-Domain-Target", "frontend")
+              return response
+            }
+          } catch {
+            // Invalid vercelDeploymentUrl — fall through to normal portal routing
+          }
         }
       }
 
@@ -998,8 +1010,8 @@ export async function proxy(request: NextRequest) {
   const response = NextResponse.next()
   applySecurityHeaders(response, pathname)
 
-  // CORS for public API routes
-  if (pathname.startsWith("/api/public/")) {
+  // CORS for public API routes (member auth routes enforce their own allowedAuthOrigins CORS)
+  if (pathname.startsWith("/api/public/") && !isMemberAuthRoute(pathname)) {
     const blocked = await applyWorkspaceApiPolicy(response, request, pathname, ip)
     if (blocked) return blocked
 
@@ -1055,6 +1067,10 @@ function applySecurityHeaders(response: NextResponse, pathname?: string) {
 // "https://not-localhost-evil.com".includes("localhost") would both pass
 // and get Access-Control-Allow-Credentials:true. Parse the real hostname
 // and require an exact match or a proper dot-bounded subdomain instead.
+function isMemberAuthRoute(pathname: string): boolean {
+  return /^\/api\/public\/[^/]+\/(auth|users)(\/|$)/.test(pathname)
+}
+
 function isAllowedCorsOrigin(origin: string, rootDomain: string): boolean {
   let hostname: string
   try {
@@ -1062,8 +1078,19 @@ function isAllowedCorsOrigin(origin: string, rootDomain: string): boolean {
   } catch {
     return false
   }
+  // Never grant credentialed CORS to untrusted preview or tenant-deployed site subdomains
+  if (
+    hostname === `preview.${rootDomain}` ||
+    hostname.endsWith(`.preview.${rootDomain}`) ||
+    hostname === `sites.${rootDomain}` ||
+    hostname.endsWith(`.sites.${rootDomain}`)
+  ) {
+    return false
+  }
   if (hostname === rootDomain || hostname.endsWith(`.${rootDomain}`)) return true
-  if (hostname === "localhost" || hostname === "127.0.0.1") return true
+  if (process.env.NODE_ENV !== "production" && (hostname === "localhost" || hostname === "127.0.0.1")) {
+    return true
+  }
   return false
 }
 
@@ -1074,6 +1101,7 @@ function applyCorsHeaders(response: NextResponse, request?: NextRequest) {
   if (origin && isAllowedCorsOrigin(origin, rootDomain)) {
     response.headers.set("Access-Control-Allow-Origin", origin)
     response.headers.set("Access-Control-Allow-Credentials", "true")
+    response.headers.append("Vary", "Origin")
   } else {
     response.headers.set("Access-Control-Allow-Origin", "*")
   }

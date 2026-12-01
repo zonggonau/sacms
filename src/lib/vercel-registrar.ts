@@ -236,6 +236,13 @@ export async function purchaseDomain(
   const teamId = await getVercelTeamId()
 
   if (!token) {
+    const { isMockAllowed } = await import("./dev-mode")
+    if (!isMockAllowed("vercel", false)) {
+      return {
+        success: false,
+        error: "VERCEL_ACCESS_TOKEN belum dikonfigurasi untuk pembelian domain di production.",
+      }
+    }
     console.log(`[Vercel Registrar (Sandbox)] Simulated purchase for ${domain} (expected $${params.expectedPrice})`)
     return {
       success: true,

@@ -112,9 +112,12 @@ export async function diagnoseDomainDns(domain: string, tenantId: string): Promi
     liveCnames = cnameResult.value
   }
 
-  // Check routing validity
+  // Check routing validity (exact match for CNAME — never substring `.includes()`)
+  const normalizedTargetCname = PUBLIC_CNAME_TARGET.replace(/\.$/, "").toLowerCase()
   const hasValidA = liveIps.includes(PUBLIC_GATEWAY_IP)
-  const hasValidCname = liveCnames.some((c) => c.toLowerCase().includes(PUBLIC_CNAME_TARGET.toLowerCase()))
+  const hasValidCname = liveCnames.some(
+    (c) => c.replace(/\.$/, "").toLowerCase() === normalizedTargetCname
+  )
 
   if (hasValidA || hasValidCname) {
     routingValid = true
@@ -147,27 +150,26 @@ export async function diagnoseDomainDns(domain: string, tenantId: string): Promi
 
   const { allTxts: liveTxts } = await queryTxtCandidates(txtCandidates)
 
-  // 3. Robust token matching (Full token, raw hash, or tenantId, case-insensitive)
+  // 3. Strict token matching — require exact verification token (never bare tenantId)
   let matchedTxtRecord: string | null = null
   let foundMismatchedSacmsChallenge = false
+  const hasServerSecret = Boolean(process.env.DOMAIN_VERIFY_SECRET)
 
   for (const txt of liveTxts) {
-    const isExactToken = txt === expectedToken || txt.includes(expectedToken)
-    const isRawHash = rawTokenHash.length > 8 && (txt === rawTokenHash || txt.includes(rawTokenHash))
-    const isLegacyToken = txt === legacyToken || txt.includes(legacyToken)
-    const isLegacyRawHash = rawLegacyHash.length > 8 && (txt === rawLegacyHash || txt.includes(rawLegacyHash))
-    const isTenantId = tenantId.length > 6 && txt.includes(tenantId)
-    const isCaseInsensitiveHash =
-      rawTokenHash.length > 8 && txt.toLowerCase().includes(rawTokenHash.toLowerCase())
+    const normalizedTxt = txt.trim()
+    const isExactToken = normalizedTxt === expectedToken
+    const isExactRawHash = rawTokenHash.length > 8 && normalizedTxt === rawTokenHash
+    // Legacy client-safe token is only accepted when DOMAIN_VERIFY_SECRET is not configured
+    const isLegacyExact = !hasServerSecret && (normalizedTxt === legacyToken || (rawLegacyHash.length > 8 && normalizedTxt === rawLegacyHash))
 
-    if (isExactToken || isRawHash || isLegacyToken || isLegacyRawHash || isTenantId || isCaseInsensitiveHash) {
+    if (isExactToken || isExactRawHash || isLegacyExact) {
       txtValid = true
       matchedTxtRecord = txt
       break
     } else if (
-      txt.toLowerCase().startsWith("sacms-verify=") ||
-      txt.toLowerCase().startsWith("sacms-challenge=") ||
-      txt.toLowerCase().startsWith("sacms=")
+      normalizedTxt.toLowerCase().startsWith("sacms-verify=") ||
+      normalizedTxt.toLowerCase().startsWith("sacms-challenge=") ||
+      normalizedTxt.toLowerCase().startsWith("sacms=")
     ) {
       // User created a sacms-verify record, but the token value belongs to a different workspace
       foundMismatchedSacmsChallenge = true
@@ -267,10 +269,8 @@ export async function diagnoseDomainDns(domain: string, tenantId: string): Promi
     }
   }
 
-  // 5. Determine overall domain status
-  // Subdomain is verified if routing is valid OR TXT is valid
-  // Apex domain requires valid routing AND (txtValid OR valid A routing)
-  const isFullyVerified = routingValid && (txtValid || !info.isApex)
+  // 5. Determine overall domain status — both apex and subdomains MUST prove ownership via TXT record
+  const isFullyVerified = routingValid && txtValid
   let status: "verified" | "invalid_configuration" | "pending" = "pending"
   let summaryMessage = "Menunggu penyebaran DNS (DNS Propagation). Pastikan record DNS sudah ditambahkan."
 

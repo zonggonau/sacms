@@ -745,7 +745,7 @@ function InfrastructureShell() {
                               </span>
                             )}
                           </div>
-                          <div className="p-3.5 rounded-xl bg-slate-950 text-slate-100 font-mono text-[11px] max-h-64 overflow-y-auto whitespace-pre-wrap leading-relaxed border border-slate-800 shadow-inner">
+                          <div className="p-3.5 rounded-xl bg-muted text-foreground font-mono text-[11px] max-h-64 overflow-y-auto whitespace-pre-wrap leading-relaxed border border-border shadow-inner">
                             {provisionLogs}
                           </div>
                         </div>

@@ -58,7 +58,7 @@ describe("POST /api/user/infrastructure/test", () => {
     vi.mocked(isOwnerEligibleForByoInfra).mockResolvedValue(true)
     mockQueryRaw.mockResolvedValue([{ "?column?": 1 }])
 
-    const res = await POST(jsonReq({ type: "database", url: "postgresql://x:y@host:5432/db" }))
+    const res = await POST(jsonReq({ type: "database", url: "postgresql://x:y@139.190.109.141:5432/db" }))
     const body = await res.json()
 
     expect(res.status).toBe(200)
@@ -70,7 +70,7 @@ describe("POST /api/user/infrastructure/test", () => {
     vi.mocked(isOwnerEligibleForByoInfra).mockResolvedValue(true)
     mockQueryRaw.mockRejectedValue(new Error("connect ECONNREFUSED"))
 
-    const res = await POST(jsonReq({ type: "database", url: "postgresql://x:y@host:5432/db" }))
+    const res = await POST(jsonReq({ type: "database", url: "postgresql://x:y@139.190.109.141:5432/db" }))
     const body = await res.json()
 
     expect(res.status).toBe(200)
@@ -79,12 +79,20 @@ describe("POST /api/user/infrastructure/test", () => {
     expect(mockDisconnect).toHaveBeenCalled()
   })
 
+  it("rejects private/loopback SSRF targets with 400", async () => {
+    vi.mocked(isOwnerEligibleForByoInfra).mockResolvedValue(true)
+
+    const res = await POST(jsonReq({ type: "database", url: "postgresql://x:y@127.0.0.1:5432/db" }))
+    expect(res.status).toBe(400)
+    expect(mockQueryRaw).not.toHaveBeenCalled()
+  })
+
   it("reports success for a reachable MinIO bucket", async () => {
     vi.mocked(isOwnerEligibleForByoInfra).mockResolvedValue(true)
     mockS3Send.mockResolvedValue({})
 
     const res = await POST(
-      jsonReq({ type: "storage", config: { endpoint: "https://minio.example.com", accessKey: "ak", secretKey: "sk", bucket: "b" } })
+      jsonReq({ type: "storage", config: { endpoint: "https://139.190.109.141:9000", accessKey: "ak", secretKey: "sk", bucket: "b" } })
     )
     const body = await res.json()
 
@@ -97,7 +105,7 @@ describe("POST /api/user/infrastructure/test", () => {
     mockS3Send.mockRejectedValue(new Error("NoSuchBucket"))
 
     const res = await POST(
-      jsonReq({ type: "storage", config: { endpoint: "https://minio.example.com", accessKey: "ak", secretKey: "sk", bucket: "b" } })
+      jsonReq({ type: "storage", config: { endpoint: "https://139.190.109.141:9000", accessKey: "ak", secretKey: "sk", bucket: "b" } })
     )
     const body = await res.json()
 

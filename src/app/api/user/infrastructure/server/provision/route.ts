@@ -7,6 +7,8 @@ import { decryptSecret, encryptValue } from "@/lib/ssh-crypto"
 import { executeSshCommand } from "@/lib/ssh-runner"
 import { buildProvisioningScript, parseProvisioningOutput } from "@/lib/provisioning-script"
 import { initializeExternalDatabase } from "@/lib/enterprise-db"
+import { assertSafeExternalPostgresUrl, assertSafeSshHost } from "@/lib/byo-infra-validation"
+import { SsrfError } from "@/lib/safe-url"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300 // allow up to 5 minutes for docker pull & installation
@@ -62,14 +64,22 @@ export async function POST(_request: NextRequest) {
     )
   }
 
+  let safeHost: string
+  try {
+    safeHost = await assertSafeSshHost(server.host)
+  } catch (err) {
+    const msg = err instanceof SsrfError ? err.message : "Host VPS tersimpan tidak valid atau tidak diizinkan."
+    return NextResponse.json({ success: false, message: msg }, { status: 400 })
+  }
+
   // Set status to PROVISIONING
   await db.userServerNode.update({
     where: { id: server.id },
     data: { status: "PROVISIONING", errorMessage: null },
   })
 
-  const { script } = buildProvisioningScript({
-    host: server.host,
+  const { script, dbPass, minioAccess, minioSecret, dbName, bucket } = buildProvisioningScript({
+    host: safeHost,
     dbPort: server.dbPort,
     storagePort: server.storagePort,
     storageConsolePort: server.storageConsole,
@@ -83,7 +93,7 @@ export async function POST(_request: NextRequest) {
 
   const sshResult = await executeSshCommand(
     {
-      host: server.host,
+      host: safeHost,
       port: server.sshPort,
       username: server.sshUser,
       privateKey,
@@ -98,10 +108,21 @@ export async function POST(_request: NextRequest) {
   const safeLogs = redactProvisionLogs(accumulatedLogs || sshResult.stdout)
 
   if (sshResult.success && parsed) {
+    // Build trusted credentials from locally generated secrets + validated public host
+    // rather than blindly trusting stdout echoed by a remote server.
+    const trustedDbUrl = `postgresql://sacms_admin:${dbPass}@${safeHost}:${server.dbPort}/${dbName}`
+    const trustedStorageConfig = {
+      endpoint: `http://${safeHost}:${server.storagePort}`,
+      accessKey: minioAccess,
+      secretKey: minioSecret,
+      bucket,
+    }
+
     // 1. Push SaCMS Prisma schema & sync owner workspaces into the new VPS database
     let schemaLog = "\n[6/6] Menginisialisasi skema tabel SaCMS di database VPS..."
     try {
-      const initRes = await initializeExternalDatabase(parsed.databaseUrl, session.user.id)
+      await assertSafeExternalPostgresUrl(trustedDbUrl)
+      const initRes = await initializeExternalDatabase(trustedDbUrl, session.user.id)
       schemaLog += `\n${initRes.message}`
     } catch (initErr: unknown) {
       const errMsg = initErr instanceof Error ? initErr.message : "Gagal menginisialisasi skema tabel di database VPS."
@@ -131,12 +152,12 @@ export async function POST(_request: NextRequest) {
     await db.user.update({
       where: { id: session.user.id },
       data: {
-        masterDatabaseUrl: encryptValue(parsed.databaseUrl),
+        masterDatabaseUrl: encryptValue(trustedDbUrl),
         masterStorageConfig: {
-          endpoint: parsed.storageConfig.endpoint,
-          accessKey: parsed.storageConfig.accessKey,
-          secretKey: encryptValue(parsed.storageConfig.secretKey),
-          bucket: parsed.storageConfig.bucket,
+          endpoint: trustedStorageConfig.endpoint,
+          accessKey: trustedStorageConfig.accessKey,
+          secretKey: encryptValue(trustedStorageConfig.secretKey),
+          bucket: trustedStorageConfig.bucket,
         },
       },
     })
@@ -162,10 +183,10 @@ export async function POST(_request: NextRequest) {
       message: "Provisioning berhasil! Database PostgreSQL (termasuk seluruh tabel SaCMS) dan Storage MinIO telah terpasang otomatis secara terenkripsi.",
       databaseUrl: MASK,
       storageConfig: {
-        endpoint: parsed.storageConfig.endpoint,
-        accessKey: parsed.storageConfig.accessKey,
+        endpoint: trustedStorageConfig.endpoint,
+        accessKey: trustedStorageConfig.accessKey,
         secretKey: MASK,
-        bucket: parsed.storageConfig.bucket,
+        bucket: trustedStorageConfig.bucket,
       },
       logs: finalLogs,
     })

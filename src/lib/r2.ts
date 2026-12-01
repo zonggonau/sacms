@@ -33,10 +33,10 @@ export interface StorageConfig {
 // getOwnerMasterInfra() in database.ts). Every other workspace uses the
 // platform's own MinIO below.
 
-async function getTenantStorageConfig(tenantSlug: string): Promise<StorageConfig | null> {
+async function getTenantStorageConfig(tenantIdOrSlug: string): Promise<StorageConfig | null> {
   try {
-    const tenant = await db.tenant.findUnique({
-      where: { slug: tenantSlug },
+    const tenant = await db.tenant.findFirst({
+      where: { OR: [{ id: tenantIdOrSlug }, { slug: tenantIdOrSlug }] },
       select: { id: true, storageConfig: true }
     })
     if (tenant?.storageConfig) {
@@ -56,7 +56,7 @@ async function getTenantStorageConfig(tenantSlug: string): Promise<StorageConfig
       }
     }
   } catch (error) {
-    console.error(`Failed to fetch storage config for ${tenantSlug}`, error)
+    console.error(`Failed to fetch storage config for ${tenantIdOrSlug}`, error)
   }
   return null
 }
@@ -444,9 +444,10 @@ export async function uploadToLocal(
 export async function deleteFromStorage(storageKey: string, tenantId?: string): Promise<void> {
   if (!isPlatformStorageKey(storageKey)) {
     const tenantSlug = extractTenantSlug(storageKey)
-    const { s3, bucket, isCustom } = await getSharedS3Client(tenantSlug || undefined)
-    if (isCustom) {
-      await deleteKeyAndVariants(s3, bucket, storageKey)
+    const customConfig = tenantSlug ? await getTenantStorageConfig(tenantSlug).catch(() => null) : null
+    if (customConfig) {
+      const s3 = createS3Client(customConfig.endpoint, customConfig.accessKey, customConfig.secretKey)
+      await deleteKeyAndVariants(s3, customConfig.bucket, storageKey)
     } else {
       deleteLocalKeyAndVariants(storageKey)
     }
@@ -587,8 +588,11 @@ async function deleteLegacyTenantStorage(tenantSlug: string, dedicated: StorageC
 export async function readFromStorage(storageKey: string, tenantId?: string): Promise<{ buffer: Buffer; contentType?: string } | null> {
   if (!isPlatformStorageKey(storageKey)) {
     const tenantSlug = extractTenantSlug(storageKey)
-    const { s3, bucket, isCustom } = await getSharedS3Client(tenantSlug || undefined)
-    if (isCustom) return getObjectBuffer(s3, bucket, storageKey)
+    const customConfig = tenantSlug ? await getTenantStorageConfig(tenantSlug).catch(() => null) : null
+    if (customConfig) {
+      const s3 = createS3Client(customConfig.endpoint, customConfig.accessKey, customConfig.secretKey)
+      return getObjectBuffer(s3, customConfig.bucket, storageKey)
+    }
 
     const fullPath = path.join(process.cwd(), "public", storageKey)
     if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) return null

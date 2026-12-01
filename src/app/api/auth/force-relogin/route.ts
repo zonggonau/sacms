@@ -19,11 +19,22 @@ import { NextRequest, NextResponse } from "next/server"
  * is why this lives here instead of inline in the page that detects it.
  */
 export async function GET(request: NextRequest) {
-  const redirectTo = request.nextUrl.searchParams.get("redirect_to") || "/"
+  const rawRedirect = request.nextUrl.searchParams.get("redirect_to") || "/"
+  const redirectTo = /^\/(?!\/|\\)/.test(rawRedirect) ? rawRedirect : "/"
   const response = NextResponse.redirect(
     new URL(`/login?redirect_to=${encodeURIComponent(redirectTo)}`, request.url)
   )
-  response.cookies.delete("next-auth.session-token")
-  response.cookies.delete("__Secure-next-auth.session-token")
+  const rootDomain = (process.env.NEXT_PUBLIC_ROOT_DOMAIN || "sacms.cloud").toLowerCase()
+  for (const name of ["next-auth.session-token", "__Secure-next-auth.session-token"]) {
+    response.cookies.delete(name)
+    response.cookies.set(name, "", {
+      path: "/",
+      domain: `.${rootDomain}`,
+      maxAge: 0,
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+    })
+  }
   return response
 }

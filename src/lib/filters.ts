@@ -93,8 +93,8 @@ export function parseFilters(
       continue
     }
 
-    // Parse: filters[field][$op], filters[field][$op][idx], or filters[$or/$and][idx][field][$op]
-    const parts = key.match(/filters\[([^\]]+)\](?:\[([^\]]+)\])?(?:\[([^\]]+)\])?(?:\[([^\]]+)\])?/)
+    // Parse anchored filter key: filters[field][$op], filters[field][$op][idx], or filters[$or/$and][idx][field][$op]
+    const parts = key.match(/^filters\[([^\]]+)\](?:\[([^\]]+)\])?(?:\[([^\]]+)\])?(?:\[([^\]]+)\])?$/)
     if (!parts) {
       rejected.push(key)
       continue
@@ -309,9 +309,11 @@ function conditionToSQL(
  *  shape — see parseFilters) or a single comma-joined string (kept for any
  *  caller still sending the flat `filters[field][$in]=a,b,c` form), always
  *  producing a plain string array either way. */
+const MAX_IN_VALUES = 100
+
 function toValueArray(value: unknown): string[] {
-  if (Array.isArray(value)) return value.map(String)
-  return String(value).split(",").map((v) => v.trim())
+  if (Array.isArray(value)) return value.slice(0, MAX_IN_VALUES).map(String)
+  return String(value).split(",").map((v) => v.trim()).slice(0, MAX_IN_VALUES)
 }
 
 /**
@@ -334,7 +336,7 @@ function numericOrDateComparison(
   paramIdx: number,
 ): { sql: string; params: unknown[] } | null {
   const asNumber = Number(value)
-  if (value !== "" && value !== null && value !== undefined && !Number.isNaN(asNumber)) {
+  if (value !== "" && value !== null && value !== undefined && Number.isFinite(asNumber)) {
     return { sql: `${numericPath} ${op} $${paramIdx}`, params: [asNumber] }
   }
   const asDate = new Date(String(value))
@@ -371,7 +373,7 @@ export function isSafeFieldIdentifier(field: string): boolean {
  * Escape LIKE wildcards in values.
  */
 function escapeLike(value: string): string {
-  return value.replace(/%/g, "\\%").replace(/_/g, "\\_")
+  return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")
 }
 
 /**

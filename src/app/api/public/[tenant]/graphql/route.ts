@@ -6,52 +6,89 @@ import {
 } from "graphql"
 
 const MAX_QUERY_DEPTH = 10
-// Depth alone doesn't stop a wide, flat query — N root-level aliased fields
-// each trigger their own count+findMany+relation resolution, but still
-// count as a single request against the per-token/session rate limit.
-// Cap the total number of field selections in the whole document too.
 const MAX_QUERY_NODES = 300
+const MAX_ROOT_FIELDS = 25
 
-/** Reject documents nested deeper than MAX_QUERY_DEPTH (DoS guard). */
+/** Reject documents nested deeper than MAX_QUERY_DEPTH, including across named fragments (DoS guard). */
 const depthLimitRule: ValidationRule = (context) => ({
   OperationDefinition(node) {
-    const depthOf = (n: ASTNode, current: number): number => {
+    let reported = false
+    const depthOf = (n: ASTNode, current: number, visitedFragments: Set<string>): number => {
       if (current > MAX_QUERY_DEPTH) {
-        context.reportError(new GraphQLError(`Query exceeds maximum depth of ${MAX_QUERY_DEPTH}`))
+        if (!reported) {
+          context.reportError(new GraphQLError(`Query exceeds maximum depth of ${MAX_QUERY_DEPTH}`))
+          reported = true
+        }
         return current
       }
       let max = current
       const sels = (n as { selectionSet?: { selections: readonly ASTNode[] } }).selectionSet?.selections ?? []
       for (const sel of sels) {
-        if (sel.kind === "Field") max = Math.max(max, depthOf(sel, current + 1))
-        else if ((sel as { selectionSet?: unknown }).selectionSet) max = Math.max(max, depthOf(sel, current))
+        if (sel.kind === "Field") {
+          max = Math.max(max, depthOf(sel, current + 1, visitedFragments))
+        } else if (sel.kind === "FragmentSpread") {
+          const fragName = sel.name.value
+          if (!visitedFragments.has(fragName)) {
+            const frag = context.getFragment(fragName)
+            if (frag) {
+              const nextVisited = new Set(visitedFragments)
+              nextVisited.add(fragName)
+              max = Math.max(max, depthOf(frag, current, nextVisited))
+            }
+          }
+        } else if ((sel as { selectionSet?: unknown }).selectionSet) {
+          max = Math.max(max, depthOf(sel, current, visitedFragments))
+        }
       }
       return max
     }
-    depthOf(node, 0)
+    depthOf(node, 0, new Set())
   },
 })
 
-/** Reject documents with more than MAX_QUERY_NODES total field selections (breadth/DoS guard). */
+/** Reject documents with excessive field selections or root aliases, including named fragments (DoS guard). */
 const breadthLimitRule: ValidationRule = (context) => ({
   OperationDefinition(node) {
     let count = 0
+    let rootFields = 0
     let reported = false
-    const walk = (n: ASTNode) => {
+    const walk = (n: ASTNode, isRoot: boolean, visitedFragments: Set<string>) => {
       const sels = (n as { selectionSet?: { selections: readonly ASTNode[] } }).selectionSet?.selections ?? []
       for (const sel of sels) {
-        if (sel.kind === "Field") count++
-        if (count > MAX_QUERY_NODES) {
-          if (!reported) {
-            context.reportError(new GraphQLError(`Query exceeds maximum of ${MAX_QUERY_NODES} field selections`))
-            reported = true
+        if (sel.kind === "Field") {
+          count++
+          if (isRoot) rootFields++
+          if (rootFields > MAX_ROOT_FIELDS) {
+            if (!reported) {
+              context.reportError(new GraphQLError(`Query exceeds maximum of ${MAX_ROOT_FIELDS} root field selections`))
+              reported = true
+            }
+            return
           }
-          return
+          if (count > MAX_QUERY_NODES) {
+            if (!reported) {
+              context.reportError(new GraphQLError(`Query exceeds maximum of ${MAX_QUERY_NODES} field selections`))
+              reported = true
+            }
+            return
+          }
+          walk(sel, false, visitedFragments)
+        } else if (sel.kind === "FragmentSpread") {
+          const fragName = sel.name.value
+          if (!visitedFragments.has(fragName)) {
+            const frag = context.getFragment(fragName)
+            if (frag) {
+              const nextVisited = new Set(visitedFragments)
+              nextVisited.add(fragName)
+              walk(frag, isRoot, nextVisited)
+            }
+          }
+        } else if ((sel as { selectionSet?: unknown }).selectionSet) {
+          walk(sel, isRoot, visitedFragments)
         }
-        walk(sel)
       }
     }
-    walk(node)
+    walk(node, true, new Set())
   },
 })
 import { db } from "@/lib/database"
@@ -117,6 +154,12 @@ export async function POST(
       })
 
       if (apiKey) {
+        if (apiKey.tenant.status === "suspended") {
+          return logResponse(NextResponse.json(
+            { errors: [{ message: "Workspace is suspended" }] },
+            { status: 403 }
+          ))
+        }
         tenantId = apiKey.tenantId
         tenantSlugFromDb = apiKey.tenant.slug
         expiresAt = apiKey.expiresAt
@@ -130,13 +173,23 @@ export async function POST(
           include: { tenant: true },
         })
 
-        // tenantId/tenant are only ever null for the separate platform-level
-        // "mcp-global-schema" token type, which this public per-tenant route
-        // never accepts — treat a null tenant here as an invalid token.
+        // Reject null-tenant tokens and MCP tokens on public GraphQL endpoint
         if (!apiToken || !apiToken.tenantId || !apiToken.tenant) {
           return logResponse(NextResponse.json(
             { errors: [{ message: "Invalid API token" }] },
             { status: 401 }
+          ))
+        }
+        if (apiToken.type === "mcp" || apiToken.type === "mcp-global-schema") {
+          return logResponse(NextResponse.json(
+            { errors: [{ message: "MCP tokens cannot be used on the public GraphQL endpoint" }] },
+            { status: 403 }
+          ))
+        }
+        if (apiToken.tenant.status === "suspended") {
+          return logResponse(NextResponse.json(
+            { errors: [{ message: "Workspace is suspended" }] },
+            { status: 403 }
           ))
         }
 

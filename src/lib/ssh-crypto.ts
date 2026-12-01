@@ -3,7 +3,16 @@ import crypto from "crypto"
 const ENC_PREFIX = "enc:v1:"
 
 function getEncryptionKey(): Buffer {
-  const secret = process.env.NEXTAUTH_SECRET || process.env.DATABASE_URL || "sacms-secure-default-encryption-salt-2026"
+  const secret =
+    process.env.INFRA_ENCRYPTION_KEY ||
+    process.env.NEXTAUTH_SECRET ||
+    process.env.DATABASE_URL
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("INFRA_ENCRYPTION_KEY or NEXTAUTH_SECRET must be configured in production")
+    }
+    return crypto.createHash("sha256").update("sacms-dev-only-encryption-salt").digest()
+  }
   return crypto.createHash("sha256").update(secret).digest()
 }
 
@@ -36,6 +45,9 @@ export function decryptSecret(encryptedPayload: string): string {
   const [ivHex, authTagHex, encryptedText] = parts
   const iv = Buffer.from(ivHex, "hex")
   const authTag = Buffer.from(authTagHex, "hex")
+  if (iv.length !== 12 || authTag.length !== 16) {
+    throw new Error("Invalid encrypted payload parameters")
+  }
   const key = getEncryptionKey()
 
   const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv)

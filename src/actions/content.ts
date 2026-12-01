@@ -433,16 +433,17 @@ export async function getEntryAction(tenantSlug: string, contentTypeSlug: string
       fields: parseSchemaFieldOptions(contentTypeRecord.schemaFields),
     }
 
+    const tenantScope = session.user.role === "super_admin"
+      ? [{ tenantId: access.tenantId }, { tenantId: null }]
+      : [{ tenantId: access.tenantId }]
+
     // If no entryId provided (like for single types where we might search by content type)
     if (!entryId) {
       const entry = await tenantDb.contentEntry.findFirst({
         where: {
           contentTypeId: contentType.id,
           deletedAt: null,
-          OR: [
-            { tenantId: access.tenantId },
-            { tenantId: null }
-          ]
+          OR: tenantScope,
         },
       })
       return { entry, contentType }
@@ -453,10 +454,7 @@ export async function getEntryAction(tenantSlug: string, contentTypeSlug: string
         id: entryId,
         contentTypeId: contentType.id,
         deletedAt: null,
-        OR: [
-          { tenantId: access.tenantId },
-          { tenantId: null }
-        ]
+        OR: tenantScope,
       },
       include: { versions: { orderBy: { version: "desc" }, take: 1, select: { version: true } } },
     })

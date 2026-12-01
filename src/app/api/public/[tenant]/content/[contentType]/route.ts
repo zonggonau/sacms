@@ -158,9 +158,11 @@ export async function GET(
     // Parse query parameters
     const { searchParams } = new URL(request.url)
 
-    // Pagination
-    const page = Math.max(1, parseInt(searchParams.get("pagination[page]") || searchParams.get("page") || "1"))
-    const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get("pagination[pageSize]") || searchParams.get("pageSize") || "25")))
+    // Pagination (guard against NaN)
+    const rawPage = parseInt(searchParams.get("pagination[page]") || searchParams.get("page") || "1", 10)
+    const rawPageSize = parseInt(searchParams.get("pagination[pageSize]") || searchParams.get("pageSize") || "25", 10)
+    const page = Math.max(1, Number.isFinite(rawPage) ? rawPage : 1)
+    const pageSize = Math.min(100, Math.max(1, Number.isFinite(rawPageSize) ? rawPageSize : 25))
 
     // Status (default: only PUBLISHED for public API)
     const statusParam = searchParams.get("status")
@@ -176,13 +178,21 @@ export async function GET(
       return logResponse(NextResponse.json({ error: "Invalid content status" }, { status: 400 }))
     }
 
-    // Cache is checked only after actor, tenant, content type, and status
-    // authorization. The cache-scope segment distinguishes full-access
-    // tokens (which may see non-published content) from everyone else —
-    // members and anonymous callers share a cache entry per URL since both
-    // only ever see PUBLISHED content with no per-actor row filtering.
-    const cacheScope = apiTokenType === "full-access" ? apiTokenId : "public"
-    const cacheKey = `public_api:${tenantSlug}:${contentTypeSlug}:${cacheScope}:${fullUrl}`
+    // Partition cache strictly by actor class so privileged responses (API token /
+    // member role with expanded relations or PII) can never poison the anonymous cache.
+    const cacheScope =
+      actor.kind === "api-token"
+        ? apiTokenType === "full-access"
+          ? `full:${apiTokenId}`
+          : "token-ro"
+        : actor.kind === "member"
+          ? `member:${actor.roleSlug}`
+          : "public"
+    const cacheControl =
+      cacheScope === "public"
+        ? "public, max-age=0, s-maxage=60, stale-while-revalidate=300"
+        : "private, no-store"
+    const cacheKey = `public_api:${actor.tenantSlug}:${contentTypeSlug}:${cacheScope}:${fullUrl}`
     const cachedResponse = await getCache(cacheKey)
     if (cachedResponse) {
       return logResponse(NextResponse.json(cachedResponse, {
@@ -191,7 +201,8 @@ export async function GET(
           "X-RateLimit-Remaining": String(rateLimitResult.remaining),
           "X-RateLimit-Reset": String(Math.ceil(rateLimitResult.resetAt / 1000)),
           "X-Cache": "HIT",
-          "Cache-Control": "private, max-age=0, s-maxage=60, stale-while-revalidate=300",
+          "Cache-Control": cacheControl,
+          "Vary": "Authorization, X-API-Key",
         },
       }))
     }
@@ -199,8 +210,9 @@ export async function GET(
     // Sort
     const { field: sortField, order: sortOrder } = parseSort(searchParams)
 
-    // Field selection
-    const allowedFieldNames = new Set(contentType.schemaFields.map((f) => f.slug))
+    // Field selection (exclude password-type fields from public reads/filters)
+    const passwordFieldSlugs = new Set(contentType.schemaFields.filter((f) => f.type === "password").map((f) => f.slug))
+    const allowedFieldNames = new Set(contentType.schemaFields.filter((f) => f.type !== "password").map((f) => f.slug))
     const selectedFields = parseFieldSelection(searchParams, allowedFieldNames)
 
     // Search
@@ -312,11 +324,12 @@ export async function GET(
       )
 
     } else {
-      // Simple query without advanced filters
+      // Simple query without advanced filters — guard orderBy column against arbitrary input
+      const prismaSortField = validSystemColumns.has(sortField) ? sortField : "createdAt"
       const [rawEntries, count] = await Promise.all([
         tenantDb.contentEntry.findMany({
           where: baseWhere,
-          orderBy: { [sortField]: sortOrder },
+          orderBy: { [prismaSortField]: sortOrder },
           skip: (page - 1) * pageSize,
           take: pageSize,
         }),
@@ -350,7 +363,10 @@ export async function GET(
     })
 
     const parsedEntries = finalEntries.map((entry: any, i: number) => {
-      const populatedData = applyPopulate(rowsParsed[i], populated.expanded, populated.byId)
+      const populatedData = { ...applyPopulate(rowsParsed[i], populated.expanded, populated.byId) }
+      for (const pwSlug of passwordFieldSlugs) {
+        delete populatedData[pwSlug]
+      }
 
       const shaped = applyFieldSelection(populatedData, selectedFields)
       // Media URLs embedded in this entry's data are only ever safe to
@@ -390,7 +406,8 @@ export async function GET(
       "X-RateLimit-Remaining": String(rateLimitResult.remaining),
       "X-RateLimit-Reset": String(Math.ceil(rateLimitResult.resetAt / 1000)),
       "X-Cache": "MISS",
-      "Cache-Control": "private, max-age=0, s-maxage=60, stale-while-revalidate=300",
+      "Cache-Control": cacheControl,
+      "Vary": "Authorization, X-API-Key",
     })
 
     const responsePayload = {

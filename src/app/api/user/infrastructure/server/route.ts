@@ -5,6 +5,8 @@ import { db, isOwnerEligibleForByoInfra } from "@/lib/database"
 import { apiError, readJson } from "@/lib/api/route-helpers"
 import { encryptSecret } from "@/lib/ssh-crypto"
 import { normalizePrivateKey, testSshConnection, validatePrivateKey } from "@/lib/ssh-runner"
+import { assertSafeSshHost } from "@/lib/byo-infra-validation"
+import { SsrfError } from "@/lib/safe-url"
 import { z } from "zod"
 
 export const dynamic = "force-dynamic"
@@ -61,6 +63,14 @@ export async function POST(request: NextRequest) {
   if (!body.ok) return body.response
   const { host, sshPort, sshUser, privateKey } = body.data
 
+  let safeHost: string
+  try {
+    safeHost = await assertSafeSshHost(host)
+  } catch (err) {
+    const msg = err instanceof SsrfError ? err.message : "Host/IP server tidak valid atau tidak diizinkan."
+    return NextResponse.json({ success: false, message: msg }, { status: 400 })
+  }
+
   const keyError = validatePrivateKey(privateKey)
   if (keyError) {
     return NextResponse.json({ success: false, message: keyError }, { status: 400 })
@@ -70,7 +80,7 @@ export async function POST(request: NextRequest) {
 
   // 1. Test connection first using SSH Private Key
   const testRes = await testSshConnection({
-    host: host.trim(),
+    host: safeHost,
     port: sshPort,
     username: sshUser.trim(),
     privateKey: normalizedKey,
@@ -89,7 +99,7 @@ export async function POST(request: NextRequest) {
     where: { userId: session.user.id },
     create: {
       userId: session.user.id,
-      host: host.trim(),
+      host: safeHost,
       sshPort,
       sshUser: sshUser.trim(),
       authMethod: "KEY",
@@ -101,7 +111,7 @@ export async function POST(request: NextRequest) {
       diskTotalGb: testRes.telemetry?.diskTotalGb,
     },
     update: {
-      host: host.trim(),
+      host: safeHost,
       sshPort,
       sshUser: sshUser.trim(),
       authMethod: "KEY",

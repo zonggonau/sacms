@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server"
+import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import { getTenantDb } from "@/lib/database"
 import { guardMemberAuth } from "@/lib/member-auth-guard"
@@ -48,9 +48,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const member = await tenantDb.member.findFirst({ where: { tenantId: tenant.id, email } })
     if (!member) return NextResponse.json({ ok: true }, { status: 200, headers: CORS_HEADERS }) // silent 200
 
-    // Send the raw token to the user; store only its hash so a DB leak can't be replayed.
+    // Send the raw token to the user; store purpose-prefixed hash so verification tokens cannot reset passwords.
     const resetToken = crypto.randomBytes(32).toString("hex")
-    const resetTokenHash = crypto.createHash("sha256").update(resetToken).digest("hex")
+    const resetTokenHash = `reset:${crypto.createHash("sha256").update(resetToken).digest("hex")}`
     const resetExpires = new Date(Date.now() + 60 * 60 * 1000) // 1 hour
 
     await tenantDb.member.update({ where: { id: member.id }, data: { passwordResetToken: resetTokenHash, passwordResetExpires: resetExpires } })

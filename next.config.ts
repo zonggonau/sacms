@@ -1,11 +1,11 @@
 import type { NextConfig } from "next";
-import { withSentryConfig } from "@sentry/nextjs";
 import { execSync } from "child_process";
 
 // Config reload trigger
 
-// Dynamically detect any active local Cloudflare Tunnel or local tunneling tools
+// Dynamically detect any active local Cloudflare Tunnel or local tunneling tools (dev only)
 function getTunnelOrigins(): string[] {
+  if (process.env.NODE_ENV !== "development") return [];
   const origins: string[] = [];
   // Scan common local cloudflared metrics ports (20242, 20241)
   for (const port of [20242, 20241]) {
@@ -33,7 +33,7 @@ const nextConfig: NextConfig = {
   },
   /* config options here */
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
   reactStrictMode: false,
   async rewrites() {

@@ -3,6 +3,7 @@ import { db } from "@/lib/database"
 import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
 import { resolveWithinBase, SsrfError } from "@/lib/safe-url"
 import { readFromStorage } from "@/lib/r2"
+import { getClientIp } from "@/lib/client-ip"
 import path from "path"
 
 /**
@@ -31,7 +32,7 @@ export async function GET(request: NextRequest) {
     const key = searchParams.get("key")
     if (!key) return NextResponse.json({ error: "Key is required" }, { status: 400 })
 
-    const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown"
+    const ip = getClientIp(request)
     const rl = await rateLimit(`public:media:${ip}`, RATE_LIMITS.publicApi)
     if (!rl.success) {
       return NextResponse.json({ error: "Rate limit exceeded. Try again later." }, { status: 429 })
@@ -48,9 +49,11 @@ export async function GET(request: NextRequest) {
 
     const tenant = await db.tenant.findUnique({
       where: isLegacyKey ? { slug: tenantRef } : { id: tenantRef },
-      select: { id: true, slug: true },
+      select: { id: true, slug: true, status: true },
     })
-    if (!tenant) return NextResponse.json({ error: "Tenant not found" }, { status: 404 })
+    if (!tenant || tenant.status === "suspended") {
+      return NextResponse.json({ error: "Tenant not found" }, { status: 404 })
+    }
 
     const tenantBase = path.join(process.cwd(), "public", "upload", tenant.slug)
     try {
@@ -79,10 +82,13 @@ export async function GET(request: NextRequest) {
       ".mp4": "video/mp4",
     }
     const contentType = stored.contentType || contentTypeMap[ext] || "application/octet-stream"
+    const isSvgOrHtml = ext === ".svg" || contentType.toLowerCase().includes("svg") || contentType.toLowerCase().includes("html")
 
     return new NextResponse(new Uint8Array(stored.buffer), {
       headers: {
         "Content-Type": contentType,
+        "X-Content-Type-Options": "nosniff",
+        ...(isSvgOrHtml ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } : {}),
         // Every upload gets a fresh, timestamped key (see generateStorageKey
         // in r2.ts) — the bytes at a given key never change, so unlike the
         // private proxy's short-lived cache, this is safe to cache for a
