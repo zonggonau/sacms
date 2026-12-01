@@ -11,21 +11,28 @@ import { registerWebsiteTemplateTools } from "@/lib/mcp/global/website-template-
 import { registerProjectStatusTools } from "@/lib/mcp/global/project-status-tools"
 import { registerGlobalComponentTools } from "@/lib/mcp/global/global-component-tools"
 import { registerSampleContentTools as registerGlobalSampleContentTools } from "@/lib/mcp/global/sample-content-tools"
+import { isGlobalToolInProfile, resolveGlobalProfile, type GlobalMcpProfile } from "@/lib/mcp/global/tool-profiles"
 
-const handler = createMcpHandler(
-  async (server) => {
-    // Scope gate for EVERY tool, applied once here rather than in each
-    // handler (a tool missing from the scope map requires `write` — fails
-    // closed). Each handler's own `if (!auth) return UNAUTHORIZED` still
-    // runs; this only adds the per-token scope check on top.
-    const registerToolUnscoped = server.registerTool.bind(server) as (...args: any[]) => any
-    ;(server as { registerTool: unknown }).registerTool = (name: string, config: unknown, toolHandler: (...args: any[]) => any) =>
-      registerToolUnscoped(name, config, async (...args: any[]) => {
-        const auth = authContext.getStore()
-        const required = requiredScopeForTool(name)
-        if (auth && !auth.scopes.includes(required)) return scopeDenied(name, required)
-        return toolHandler(...args)
-      })
+const handlersByProfile = new Map<GlobalMcpProfile, ReturnType<typeof createMcpHandler>>()
+
+function getGlobalHandler(profile: GlobalMcpProfile) {
+  const cached = handlersByProfile.get(profile)
+  if (cached) return cached
+
+  const created = createMcpHandler(
+    async (server) => {
+      // Scope gate + profile filter for EVERY tool, applied once here rather than in each
+      // handler (a tool missing from the scope map requires `write` — fails closed).
+      const registerToolUnscoped = server.registerTool.bind(server) as (...args: any[]) => any
+      ;(server as { registerTool: unknown }).registerTool = (name: string, config: unknown, toolHandler: (...args: any[]) => any) => {
+        if (!isGlobalToolInProfile(name, profile)) return
+        return registerToolUnscoped(name, config, async (...args: any[]) => {
+          const auth = authContext.getStore()
+          const required = requiredScopeForTool(name)
+          if (auth && !auth.scopes.includes(required)) return scopeDenied(name, required)
+          return toolHandler(...args)
+        })
+      }
 
     registerGlobalPreviews(server, () => authContext.getStore())
 
@@ -92,6 +99,9 @@ const handler = createMcpHandler(
     instructions: GLOBAL_MCP_INSTRUCTIONS,
   },
 )
+  handlersByProfile.set(profile, created)
+  return created
+}
 
 // ─── HTTP Request Handler ───────────────────────────────────────────────────
 // No billing/payment concept applies here — unlike /api/mcp, this server is
@@ -179,7 +189,9 @@ async function handleGlobalSchemaMcpRequest(req: Request): Promise<Response> {
       }
     }
 
-    return await authContext.run(auth, () => handler(patchedReq))
+    const profile = resolveGlobalProfile(new URL(req.url).searchParams.get("profile"))
+    const handler = getGlobalHandler(profile)
+    return await authContext.run({ ...auth, profile }, () => handler(patchedReq))
   } catch (error: any) {
     console.error("MCP Global Schema Error:", error)
     return NextResponse.json({ error: "Internal Server Error", details: error.message }, { status: 500 })

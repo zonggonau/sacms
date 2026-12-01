@@ -62,7 +62,7 @@ export function registerSampleContentTools(server: McpServer) {
     {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       title: "Plan Sample Content",
-      description: "Read-only. Analyzes this workspace's schema and returns the sample entries that would be created: order (relation targets first), entries per Content Type, Content Types left out and why, and optional fields that cannot be filled automatically (media, Member relations). Writes nothing. Call before seed_sample_content.",
+      description: "Read-only. Analyzes this workspace's schema and returns the sample entries that would be created: order (relation targets first), entries per Content Type, Content Types left out and why, and optional fields that cannot be filled automatically (Member relations, or media fields when `mediaIds` is omitted — pass `mediaIds` from import_media_from_url/upload_media to fill media automatically). Writes nothing. Call before seed_sample_content.",
       inputSchema: sampleInputShape,
     },
     async ({ perType, contentTypes, mediaIds }) => {

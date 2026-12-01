@@ -12,6 +12,7 @@ import { activeSchema, compareSchema } from "@/lib/infrastructure/site-schema-co
 import { getLatestDeploymentSource } from "@/lib/infrastructure/mcp-deployment-source"
 import { getTenantCustomEnvVarList, resolveApiOrigin } from "@/lib/infrastructure/frontend-env"
 import { listDesignPresets, getDesignPreset } from "@/lib/mcp/design-presets"
+import { WORKSPACE_MCP_VERSION } from "@/lib/mcp/workspace-guidance"
 import { auditWebsiteQuality, type AuditSourceFile, type AuditMediaCoverage } from "@/lib/infrastructure/website-quality-audit"
 import { reportable } from "@/lib/infrastructure/mcp-preview"
 import { authContext, hasScope, permissionDenied, UNAUTHORIZED, type McpServer } from "./context"
@@ -370,6 +371,10 @@ export function registerPlanningTools(server: McpServer) {
         configuredEnvKeys: z.array(z.string()),
         starterLock: z.object({ repo: z.string(), commit: z.string(), lockedFileCount: z.number() }).nullable(),
         latestReleaseVersion: z.string().nullable(),
+        mcpVersion: z.string(),
+        activeProfile: z.string(),
+        canManageEnv: z.boolean(),
+        grantedScopes: z.array(z.string()),
       },
     },
     async () => {
@@ -416,6 +421,10 @@ export function registerPlanningTools(server: McpServer) {
           ? { repo: lock.repo, commit: lock.commit, lockedFileCount: Object.keys(lock.files).length }
           : null,
         latestReleaseVersion: latestRelease?.version ?? null,
+        mcpVersion: WORKSPACE_MCP_VERSION,
+        activeProfile: auth.profile ?? "full",
+        canManageEnv: hasScope(auth, "env"),
+        grantedScopes: auth.permissions,
       }
 
       return {

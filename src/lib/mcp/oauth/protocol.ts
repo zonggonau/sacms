@@ -12,7 +12,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "crypto"
 
 export const MCP_OAUTH_SCOPE = "mcp"
-export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60 // 1 hour; refreshed via refresh_token
+export const ACCESS_TOKEN_TTL_SECONDS = 4 * 60 * 60 // 4 hours; refreshed via refresh_token
+export const REFRESH_GRACE_WINDOW_MS = 60 * 1000 // 60s concurrent-refresh grace window for parallel MCP tool calls
 export const REFRESH_TOKEN_TTL_DAYS = 30
 export const AUTH_CODE_TTL_SECONDS = 10 * 60
 

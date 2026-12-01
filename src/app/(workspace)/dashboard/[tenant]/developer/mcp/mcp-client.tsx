@@ -405,13 +405,17 @@ export function MCPDashboardClient({
   const { toast } = useToast()
   const { confirm, dialog: confirmDialog } = useConfirm()
 
-  // Protocol MCP Base URL
-  const [mcpUrl, setMcpUrl] = useState("")
+  // Protocol MCP Base URL + optional Tool Profile (?profile=builder|content|ops)
+  const [mcpOrigin, setMcpOrigin] = useState("")
+  const [mcpProfile, setMcpProfile] = useState<"builder" | "full" | "content" | "ops">("builder")
   // The URL names this workspace, so a connected client can only reach it.
   useEffect(() => {
     const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000"
-    setMcpUrl(`${origin}/api/mcp/w/${tenantSlug}`)
+    setMcpOrigin(origin)
   }, [tenantSlug])
+  const mcpUrl = mcpOrigin
+    ? `${mcpOrigin}/api/mcp/w/${tenantSlug}${mcpProfile === "full" ? "" : `?profile=${mcpProfile}`}`
+    : ""
 
   // A workspace can hold several MCP tokens (one per agent/editor), so each
   // can be revoked without cutting off the others. The server only stores a
@@ -670,8 +674,30 @@ export function MCPDashboardClient({
                   </Badge>
                 </div>
                 <p className="text-[11px] text-muted-foreground mt-0.5">
-                  Endpoint stream JSON-RPC 2.0.
+                  Endpoint stream JSON-RPC 2.0. Pilih <strong className="text-foreground">Builder</strong> untuk ChatGPT/Claude.ai agar konteks ringan &amp; fokus, atau <strong className="text-foreground">Full</strong> untuk IDE lokal.
                 </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {([
+                  { id: "builder", label: "Builder (Rekomendasi ChatGPT)" },
+                  { id: "full", label: "Full (Semua 104 Tools · IDE)" },
+                  { id: "content", label: "Content (Redaksi)" },
+                  { id: "ops", label: "Ops (Hosting & Env)" },
+                ] as const).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setMcpProfile(p.id)}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer",
+                      mcpProfile === p.id
+                        ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                        : "bg-muted/30 text-muted-foreground border-border/70 hover:text-foreground hover:bg-muted/60"
+                    )}
+                  >
+                    {p.label}
+                  </button>
+                ))}
               </div>
               <div className="flex gap-2">
                 <Input

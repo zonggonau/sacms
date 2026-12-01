@@ -14,6 +14,7 @@ import { composeTemplateStarterSchema } from "@/lib/infrastructure/template-star
 import { startBackgroundOperation, type OperationKind } from "@/lib/infrastructure/global-mcp-operations"
 import { fileSha256 } from "@/lib/infrastructure/template-versions"
 import { resolveGlobalMcpScopes, type GlobalMcpScope } from "@/lib/mcp-global-scopes"
+import type { GlobalMcpProfile } from "./tool-profiles"
 import { requestApproval, summarizeApproval, type ApprovalAction, type ApprovalSummary } from "@/lib/infrastructure/mcp-approvals"
 import type { Prisma } from "@prisma/client"
 import { DemoContentError } from "@/lib/infrastructure/demo-content"
@@ -27,6 +28,7 @@ export interface GlobalAuthContext {
   tokenId: string
   tokenName: string
   scopes: GlobalMcpScope[]
+  profile?: GlobalMcpProfile
 }
 
 export const authContext = new AsyncLocalStorage<GlobalAuthContext>()

@@ -10,6 +10,7 @@ import { matchesSignature } from "@/lib/infrastructure/deployment-source-guard"
 import { safeFetch } from "@/lib/safe-url"
 import { type EntryWriteContext, type ContentActor } from "@/lib/content/entry-service"
 import { isTenantPlanPaid } from "@/lib/infrastructure/hosting-plan"
+import type { WorkspaceMcpProfile } from "./tool-profiles"
 import type { createMcpHandler } from "mcp-handler"
 
 // The server object createMcpHandler hands to the factory.
@@ -29,6 +30,7 @@ export interface AuthContext {
   isHostingPlanPaid: boolean
   isSuperAdmin?: boolean
   paymentError?: string
+  profile?: WorkspaceMcpProfile
 }
 
 export const authContext = new AsyncLocalStorage<AuthContext>()
@@ -169,7 +171,10 @@ export function hasScope(auth: AuthContext, scope: Scope): boolean {
 }
 
 export function permissionDenied(scope: Scope) {
-  const howToGrant = `Ask a workspace admin to grant it under Developer & API → API Tokens, or use a token with "full_access".`
+  const howToGrant =
+    scope === "env"
+      ? `OAuth connections (ChatGPT, Claude.ai) intentionally omit the "env" scope to protect live secrets. Manage env vars in Infrastructure → Environment, or connect a local IDE with a manual MCP token granted "env" under Developer & API → API Tokens.`
+      : `Ask a workspace admin to grant it under Developer & API → API Tokens, or use a token with "full_access".`
   return {
     content: [{
       type: "text" as const,
@@ -180,6 +185,7 @@ export function permissionDenied(scope: Scope) {
       code: "FORBIDDEN_SCOPE",
       requiredScope: scope,
       message: `This API token lacks the "${scope}" permission.`,
+      remediation: howToGrant,
     },
     isError: true as const,
   }

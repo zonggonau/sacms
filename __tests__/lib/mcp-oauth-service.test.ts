@@ -14,6 +14,7 @@ const { db } = vi.hoisted(() => ({
 vi.mock("@/lib/database", () => ({ db }))
 
 import {
+  clearRefreshGraceCacheForTests,
   createAuthorizationCode,
   dropConnectionsForAccessToken,
   exchangeAuthorizationCode,
@@ -37,6 +38,7 @@ function storedCode(over: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  clearRefreshGraceCacheForTests()
   db.oAuthClient.findUnique.mockResolvedValue(client)
   db.oAuthClient.create.mockImplementation(async ({ data }: any) => ({ ...data, name: data.name }))
   db.oAuthCode.deleteMany.mockResolvedValue({ count: 1 })
@@ -72,18 +74,18 @@ describe("registerClient (RFC 7591)", () => {
 })
 
 describe("authorization code exchange", () => {
-  it("issues an access token that is a 1-hour mcp token, plus a hashed refresh token", async () => {
+  it("issues an access token that is a 4-hour mcp token, plus a hashed refresh token", async () => {
     const res = await exchangeAuthorizationCode({ code: "the-code", clientId: "mcpc_client", redirectUri: redirect, codeVerifier: verifier })
     expect(res.ok).toBe(true)
     if (!res.ok) return
     expect(res.value.access_token).toMatch(/^mcp_[0-9a-f]{48}$/)
     expect(res.value.refresh_token).toMatch(/^mcpr_/)
-    expect(res.value.expires_in).toBe(3600)
+    expect(res.value.expires_in).toBe(14400)
 
     const access = db.apiToken.create.mock.calls[0][0].data
     expect(access.type).toBe("mcp")
     expect(access.token).toBe(sha(res.value.access_token))
-    expect(access.expiresAt.getTime() - Date.now()).toBeGreaterThan(59 * 60_000)
+    expect(access.expiresAt.getTime() - Date.now()).toBeGreaterThan(239 * 60_000)
     expect(access.permissions).toContain("mcp")
 
     const refresh = db.oAuthToken.create.mock.calls[0][0].data

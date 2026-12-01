@@ -10,6 +10,7 @@ import { db } from "@/lib/database"
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   AUTH_CODE_TTL_SECONDS,
+  REFRESH_GRACE_WINDOW_MS,
   REFRESH_TOKEN_TTL_DAYS,
   isAllowedRedirectUri,
   randomSecret,
@@ -163,51 +164,123 @@ async function createConnection(input: { clientId: string; clientName: string; u
   return tokenResponse(access.token, refresh)
 }
 
+// Short-lived concurrency shields for OAuth refresh_token rotation:
+// ChatGPT and Claude.ai frequently dispatch 2-3 MCP tool calls in parallel when
+// an access token expires, triggering concurrent refresh_token requests with
+// the same token. Without coalescing + a 60s grace window, the 2nd request
+// loses the compare-and-swap and revokes the entire OAuth connection.
+type RefreshResult = OAuthResult<ReturnType<typeof tokenResponse>>
+interface GraceEntry {
+  connectionId: string
+  clientId: string
+  value: ReturnType<typeof tokenResponse>
+  expiresAt: number
+}
+
+const inFlightRefreshes = new Map<string, Promise<RefreshResult>>()
+const recentRotations = new Map<string, GraceEntry>()
+const MAX_GRACE_ENTRIES = 500
+
+function pruneGraceEntries(now = Date.now()) {
+  for (const [key, entry] of recentRotations) {
+    if (entry.expiresAt <= now) recentRotations.delete(key)
+  }
+  if (recentRotations.size > MAX_GRACE_ENTRIES) {
+    const excess = recentRotations.size - MAX_GRACE_ENTRIES
+    let dropped = 0
+    for (const key of recentRotations.keys()) {
+      recentRotations.delete(key)
+      if (++dropped >= excess) break
+    }
+  }
+}
+
+function purgeGraceForConnection(connectionId: string) {
+  for (const [key, entry] of recentRotations) {
+    if (entry.connectionId === connectionId) recentRotations.delete(key)
+  }
+}
+
+export function clearRefreshGraceCacheForTests() {
+  inFlightRefreshes.clear()
+  recentRotations.clear()
+}
+
 /**
  * Rotates a refresh token. The new refresh token replaces the old one with a
- * compare-and-swap, so presenting an already-rotated token is detected as reuse:
- * the whole connection is then revoked, since the old token may have leaked.
+ * compare-and-swap, so presenting an already-rotated token outside the 60s
+ * same-client concurrency grace window is detected as reuse and revokes the
+ * connection.
  */
-export async function refreshConnection(input: { refreshToken: string; clientId: string }): Promise<OAuthResult<ReturnType<typeof tokenResponse>>> {
+export async function refreshConnection(input: { refreshToken: string; clientId: string }): Promise<RefreshResult> {
   const presentedHash = sha256Hex(input.refreshToken)
-  const row = await db.oAuthToken.findFirst({ where: { refreshTokenHash: presentedHash } })
-  if (!row || row.clientId !== input.clientId) {
-    return fail("invalid_grant", "The refresh token is invalid.")
-  }
-  if (row.expiresAt.getTime() <= Date.now()) {
-    await revokeConnection(row.id, row.accessTokenId)
-    return fail("invalid_grant", "The refresh token has expired.")
+  const cacheKey = `${input.clientId}:${presentedHash}`
+  const now = Date.now()
+  pruneGraceEntries(now)
+
+  const cached = recentRotations.get(cacheKey)
+  if (cached && cached.expiresAt > now) {
+    return { ok: true, value: cached.value }
   }
 
-  if (!(await canManageWorkspace(row.userId, row.tenantId))) {
-    await revokeConnection(row.id, row.accessTokenId)
-    return fail("access_denied", "The user no longer manages this workspace.")
-  }
+  const inFlight = inFlightRefreshes.get(cacheKey)
+  if (inFlight) return inFlight
 
-  const client = await findClient(input.clientId)
-  const access = await mintAccessToken({ tenantId: row.tenantId, userId: row.userId, clientName: client?.name ?? "MCP client" })
-  const refresh = randomSecret("mcpr_", 32)
-  const swapped = await db.oAuthToken.updateMany({
-    where: { id: row.id, refreshTokenHash: presentedHash },
-    data: {
-      refreshTokenHash: sha256Hex(refresh),
-      accessTokenId: access.id,
-      expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000),
-    },
-  })
-  if (swapped.count !== 1) {
-    // Someone else already rotated this token: treat it as reuse.
-    await db.apiToken.deleteMany({ where: { id: access.id } })
-    await revokeConnection(row.id, row.accessTokenId)
-    return fail("invalid_grant", "The refresh token was already used. The connection has been revoked.")
-  }
+  const work = (async (): Promise<RefreshResult> => {
+    const row = await db.oAuthToken.findFirst({ where: { refreshTokenHash: presentedHash } })
+    if (!row || row.clientId !== input.clientId) {
+      return fail("invalid_grant", "The refresh token is invalid.")
+    }
+    if (row.expiresAt.getTime() <= Date.now()) {
+      await revokeConnection(row.id, row.accessTokenId)
+      return fail("invalid_grant", "The refresh token has expired.")
+    }
 
-  if (row.accessTokenId) await db.apiToken.deleteMany({ where: { id: row.accessTokenId, type: "mcp" } })
-  return { ok: true, value: tokenResponse(access.token, refresh) }
+    if (!(await canManageWorkspace(row.userId, row.tenantId))) {
+      await revokeConnection(row.id, row.accessTokenId)
+      return fail("access_denied", "The user no longer manages this workspace.")
+    }
+
+    const client = await findClient(input.clientId)
+    const access = await mintAccessToken({ tenantId: row.tenantId, userId: row.userId, clientName: client?.name ?? "MCP client" })
+    const refresh = randomSecret("mcpr_", 32)
+    const swapped = await db.oAuthToken.updateMany({
+      where: { id: row.id, refreshTokenHash: presentedHash },
+      data: {
+        refreshTokenHash: sha256Hex(refresh),
+        accessTokenId: access.id,
+        expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000),
+      },
+    })
+    if (swapped.count !== 1) {
+      // Someone else already rotated this token: treat it as reuse.
+      await db.apiToken.deleteMany({ where: { id: access.id } })
+      await revokeConnection(row.id, row.accessTokenId)
+      return fail("invalid_grant", "The refresh token was already used. The connection has been revoked.")
+    }
+
+    if (row.accessTokenId) await db.apiToken.deleteMany({ where: { id: row.accessTokenId, type: "mcp" } })
+    const value = tokenResponse(access.token, refresh)
+    recentRotations.set(cacheKey, {
+      connectionId: row.id,
+      clientId: input.clientId,
+      value,
+      expiresAt: Date.now() + REFRESH_GRACE_WINDOW_MS,
+    })
+    return { ok: true, value }
+  })()
+
+  inFlightRefreshes.set(cacheKey, work)
+  try {
+    return await work
+  } finally {
+    inFlightRefreshes.delete(cacheKey)
+  }
 }
 
 /** Removes a connection and its current access token. Used on reuse, expiry, or user revocation. */
 export async function revokeConnection(connectionId: string, accessTokenId: string | null) {
+  purgeGraceForConnection(connectionId)
   await db.oAuthToken.deleteMany({ where: { id: connectionId } })
   if (accessTokenId) await db.apiToken.deleteMany({ where: { id: accessTokenId, type: "mcp" } })
 }

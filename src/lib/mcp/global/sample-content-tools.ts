@@ -57,7 +57,7 @@ export function registerSampleContentTools(server: McpServer) {
       "plan_demo_sample_content",
     {
       title: "Plan Demo Sample Content",
-      description: "Read-only. Analyzes a Schema Template's demo workspace schema and returns the sample entries that seed_demo_sample_content would create: order, entries per Content Type, Content Types left out and why, and optional fields that cannot be filled automatically. Needs the demo scope.",
+      description: "Read-only. Analyzes a Schema Template's demo workspace schema and returns the sample entries that seed_demo_sample_content would create: order, entries per Content Type, Content Types left out and why, and optional fields that cannot be filled automatically (pass `mediaIds` from import_demo_media_from_url/upload_demo_media to auto-fill media fields). Needs the read scope.",
       inputSchema: demoSampleShape,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

@@ -14,6 +14,7 @@ import { recordTemplateVersion, type VersionFile } from "@/lib/infrastructure/te
 import { type SchemaBlob } from "@/lib/schema-template-sync"
 import { DemoContentError } from "@/lib/infrastructure/demo-content"
 import { loadStarterSnapshot, StarterUnavailableError, starterLockBreach, starterLockFor, templateLockKey, writeStarterLock, type StarterSnapshot } from "@/lib/infrastructure/starter-template"
+import { GLOBAL_MCP_VERSION } from "@/lib/mcp/global-guidance"
 import { McpServer, authContext, UNAUTHORIZED, SchemaTemplateNotFoundError, notFound, APPROVAL_OUTPUT, BUNDLE_FILE_OUTPUT, FILE_SIZE_OUTPUT, describeFileSize, WEBSITE_TEMPLATE_OUTPUT_SHAPE, serializeWebsiteTemplate, serializeWebsiteTemplateSummary, demoFailure, DEMO_DEPLOYMENT_OUTPUT_SHAPE, describeDemoDeployment, DRY_RUN_OUTPUT_SHAPE, ASYNC_OPERATION_OUTPUT_SHAPE, ToolResult, runToolInBackground, requiresPublishScope, queueApprovals, approvalNote, findDemoTenantForSchemaTemplate, runVerifyBuild, invalidSchema, warningsNote, referenceIssuesResponse, dedupeSlug, WEBSITE_TEMPLATE_SUMMARY_SHAPE } from "./context"
 
 export function registerWebsiteTemplateTools(server: McpServer) {
@@ -245,7 +246,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
       {
         title: "Read the SaCMS Next.js Starter",
         description:
-          "Lists the official SaCMS Next.js starter (github.com/zonggonau/sacms-starter-template-site, current commit of its default branch): every file that create_website_template { starter: true } locks, and the default schema it brings (Single Types and Component counts). Pass `paths` to read the content of specific files, up to 40 per call. Read-only; nothing is written.",
+          "Lists the official SaCMS Next.js starter (github.com/zonggonau/sacms-starter-template-site, current commit of its default branch), its file zones (locked core SaCMS bridge/security files vs mergeable/open UI, theme, and config files freely customizable by agents), and the default schema it brings (Single Types and Component counts). Pass `paths` to read the content of specific files, up to 40 per call. Read-only; nothing is written.",
         inputSchema: {
           paths: z.array(z.string().min(1).max(300)).max(40).optional().describe("Starter file paths to read, exactly as the listing shows them, e.g. ['app/page.tsx', 'src/lib/sacms/content.ts']."),
         },
@@ -306,8 +307,8 @@ export function registerWebsiteTemplateTools(server: McpServer) {
       {
         title: "Create Website Template",
         description:
-          "Create a new Website Template — a frontend source bundle (Next.js app files, text/code only, no " +
-          "binary assets) PLUS the CMS schema it renders, built together in one call. Pass `schema` to define " +
+          "Create a new Website Template — a frontend source bundle (Next.js app files, plus optional base64 " +
+          "binary assets like logo/favicon/fonts up to 1 MB each, 5 MB total) PLUS the CMS schema it renders, built together in one call. Pass `schema` to define " +
           "a brand-new structure for this frontend (the common case — SaCMS auto-creates the backing Schema " +
           "Template for you, you never need to call create_schema_template separately). Pass `schemaTemplateId` " +
           "instead when attaching files to the Schema Template you prepared, or when reusing an existing structure — " +
@@ -1004,6 +1005,8 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           tokenId: z.string(),
           name: z.string(),
           scopes: z.array(z.string()),
+          mcpVersion: z.string(),
+          activeProfile: z.string(),
           createdBy: z.string().nullable(),
           createdAt: z.string(),
           expiresAt: z.string().nullable(),
@@ -1029,6 +1032,8 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           tokenId: token.id,
           name: token.name,
           scopes: auth.scopes,
+          mcpVersion: GLOBAL_MCP_VERSION,
+          activeProfile: auth.profile ?? "full",
           createdBy: creator?.name ?? null,
           createdAt: token.createdAt.toISOString(),
           expiresAt: token.expiresAt?.toISOString() ?? null,
