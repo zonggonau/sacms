@@ -11,6 +11,9 @@ import {
 import { activeSchema, compareSchema } from "@/lib/infrastructure/site-schema-contract"
 import { getLatestDeploymentSource } from "@/lib/infrastructure/mcp-deployment-source"
 import { getTenantCustomEnvVarList, resolveApiOrigin } from "@/lib/infrastructure/frontend-env"
+import { listDesignPresets, getDesignPreset } from "@/lib/mcp/design-presets"
+import { auditWebsiteQuality, type AuditSourceFile, type AuditMediaCoverage } from "@/lib/infrastructure/website-quality-audit"
+import { reportable } from "@/lib/infrastructure/mcp-preview"
 import { authContext, hasScope, permissionDenied, UNAUTHORIZED, type McpServer } from "./context"
 
 const BuildPlanSchema = z.object({
@@ -36,6 +39,17 @@ const BuildPlanSchema = z.object({
       relations: z.array(z.string()).default([]),
     })
     .optional(),
+  designSpec: z
+    .object({
+      presetId: z.string().max(80).optional().describe("Preset ID from get_design_presets, e.g. 'corporate-editorial' or 'artisan-fnb'."),
+      fontDisplay: z.string().max(80).optional().describe("Display font family loaded via next/font, e.g. 'Plus Jakarta Sans'."),
+      fontBody: z.string().max(80).optional().describe("Body font family loaded via next/font, e.g. 'Inter'."),
+      primaryHex: z.string().max(20).optional().describe("Primary brand hex color synced to site-settings."),
+      layoutStyle: z.string().max(120).optional().describe("High-level visual direction, e.g. 'editorial split hero + bento services'."),
+      homepageSections: z.array(z.string().max(160)).max(12).default([]).describe("Ordered homepage section plan (aim for 5-7 distinct sections)."),
+    })
+    .optional()
+    .describe("Explicit design system & visual direction chosen from get_design_presets before scaffolding UI."),
   integrations: z.array(z.string()).default([]).describe("External APIs or env var names required (e.g. 'MIDTRANS_SERVER_KEY')."),
   acceptanceCriteria: z.array(z.string()).default([]).describe("Verifiable criteria required before release."),
   notes: z.string().max(2000).optional(),
@@ -55,6 +69,38 @@ const ProposedModelSchema = z.object({
 })
 
 export function registerPlanningTools(server: McpServer) {
+  // ── get_design_presets ───────────────────────────────────────────────────
+  server.registerTool(
+    "get_design_presets",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      title: "Get Curated Design System Presets",
+      description:
+        "Return curated, WCAG-tested OKLCH Light/Dark design system presets (typography pairs via next/font, CSS tokens for globals.css, hex values for site-settings, homepage section rhythm, and anti-patterns) matched to a website's industry or mood. Call this BEFORE scaffolding UI and save the chosen direction in save_build_plan.designSpec.",
+      inputSchema: {
+        presetId: z.string().max(80).optional().describe("Fetch one exact preset by ID, e.g. 'corporate-editorial', 'modern-saas', 'artisan-fnb', 'healthcare-trust'."),
+        query: z.string().max(100).optional().describe("Filter presets by industry, category, or mood (e.g. 'coffee', 'clinic', 'news', 'hotel', 'saas')."),
+      },
+      outputSchema: {
+        total: z.number(),
+        presets: z.array(z.record(z.string(), z.any())),
+      },
+    },
+    async ({ presetId, query }) => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "read")) return permissionDenied("read")
+
+      const exact = presetId ? getDesignPreset(presetId) : null
+      const presets = exact ? [exact] : listDesignPresets(query)
+      const structured = { total: presets.length, presets }
+      return {
+        structuredContent: structured,
+        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+      }
+    }
+  )
+
   // ── save_build_plan ──────────────────────────────────────────────────────
   server.registerTool(
     "save_build_plan",
@@ -770,7 +816,22 @@ export function registerPlanningTools(server: McpServer) {
         warnings.push("Single Type 'site-settings' belum diisi.")
       }
 
-      // 5. Hosting plan check
+      // 5. UI/UX quality gate check
+      const uiAudit = auditWebsiteQuality({
+        files: files as AuditSourceFile[],
+        siteSettingsPopulated: Boolean(siteData && typeof siteData === "object" && Object.keys(siteData as object).length > 0),
+      })
+      if (uiAudit.blockers.length > 0) {
+        checks.push({ name: "ui_quality", status: "fail", detail: `Grade ${uiAudit.grade} (${uiAudit.score}/100): ${uiAudit.blockers.join("; ")}` })
+        blockers.push(...uiAudit.blockers)
+      } else if (uiAudit.warnings.length > 0) {
+        checks.push({ name: "ui_quality", status: "warn", detail: `Grade ${uiAudit.grade} (${uiAudit.score}/100): ${uiAudit.warnings.slice(0, 3).join("; ")}` })
+        warnings.push(...uiAudit.warnings.slice(0, 3))
+      } else {
+        checks.push({ name: "ui_quality", status: "pass", detail: `Grade ${uiAudit.grade} (${uiAudit.score}/100) — tipografi next/font, token semantik shadcn, SEO, dan UX lulus.` })
+      }
+
+      // 6. Hosting plan check
       if (auth.isHostingPlanPaid) {
         checks.push({ name: "hosting_plan", status: "pass", detail: `Plan '${auth.plan}' mendukung Deploy Production.` })
       } else {
@@ -792,6 +853,121 @@ export function registerPlanningTools(server: McpServer) {
         warnings,
         checks,
       }
+      return {
+        structuredContent: structured,
+        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+      }
+    }
+  )
+
+  // ── audit_website_quality ────────────────────────────────────────────────
+  server.registerTool(
+    "audit_website_quality",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      title: "Audit Website UI/UX & Engineering Quality",
+      description:
+        "Run an automated UI/UX & engineering quality gate (Grade A–D, score 0–100) against the active Sandbox preview or latest saved source. Verifies next/font loading, Tailwind + shadcn/ui semantic OKLCH tokens (flagging hardcoded bg-white/text-gray-*), next/image remotePatterns, absence of placeholder copy, SEO/responsive/404/error hygiene, security sanitization, site-settings branding, and real media coverage.",
+      inputSchema: {
+        source: z.enum(["auto", "preview", "saved"]).default("auto").describe("Inspect active Sandbox preview files ('preview'), latest saved deployment source ('saved'), or prefer active preview with fallback to saved ('auto')."),
+        sourceRevision: z.string().optional().describe("Optional saved sourceRevision ID when source is 'saved'."),
+      },
+      outputSchema: {
+        sourceKind: z.enum(["preview", "saved", "none"]),
+        passed: z.boolean(),
+        grade: z.enum(["A", "B", "C", "D"]),
+        score: z.number(),
+        fileCount: z.number(),
+        blockers: z.array(z.string()),
+        warnings: z.array(z.string()),
+        recommendations: z.array(z.string()),
+        checks: z.array(
+          z.object({
+            name: z.string(),
+            status: z.enum(["pass", "warn", "fail"]),
+            detail: z.string(),
+          })
+        ),
+      },
+    },
+    async ({ source, sourceRevision }) => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "read")) return permissionDenied("read")
+
+      const [previewSession, savedSnapshot, tenantDb] = await Promise.all([
+        source !== "saved"
+          ? db.mcpPreviewSession.findUnique({ where: { scope_targetId: { scope: "workspace", targetId: auth.tenantId } } })
+          : Promise.resolve(null),
+        source !== "preview"
+          ? (sourceRevision
+              ? db.mcpDeploymentSource.findFirst({ where: { id: sourceRevision, tenantId: auth.tenantId } })
+              : getLatestDeploymentSource(auth.tenantId))
+          : Promise.resolve(null),
+        getTenantDb(auth.tenantSlug),
+      ])
+
+      let sourceKind: "preview" | "saved" | "none" = "none"
+      let files: AuditSourceFile[] = []
+      if (previewSession && reportable(previewSession) && Array.isArray(previewSession.files)) {
+        sourceKind = "preview"
+        files = previewSession.files as AuditSourceFile[]
+      } else if (savedSnapshot && Array.isArray(savedSnapshot.files)) {
+        sourceKind = "saved"
+        files = savedSnapshot.files as AuditSourceFile[]
+      }
+
+      const [siteSettings, contentTypes, mediaCount] = await Promise.all([
+        tenantDb.singleType.findFirst({
+          where: { tenantId: auth.tenantId, slug: "site-settings", draftTemplateId: null },
+          include: { tenants: { where: { tenantId: auth.tenantId }, take: 1 } },
+        }),
+        tenantDb.contentType.findMany({
+          where: { tenantId: auth.tenantId, draftTemplateId: null },
+          include: { schemaFields: { select: { slug: true, type: true } } },
+        }),
+        tenantDb.media.count({ where: { tenantId: auth.tenantId } }),
+      ])
+
+      const siteRow = siteSettings?.tenants?.[0]
+      const siteData = (siteRow?.data ?? siteRow?.draftData) as Record<string, unknown> | null
+      const siteSettingsPopulated = Boolean(siteData && typeof siteData === "object" && Object.keys(siteData).length > 0)
+
+      const mediaFieldMap = new Map<string, string[]>()
+      for (const ct of contentTypes) {
+        const mFields = ct.schemaFields.filter((f) => f.type === "media" || f.type === "mediaMultiple").map((f) => f.slug)
+        if (mFields.length > 0) mediaFieldMap.set(ct.id, mFields)
+      }
+
+      let totalEntries = 0
+      let entriesWithMedia = 0
+      if (mediaFieldMap.size > 0) {
+        const entries = await tenantDb.contentEntry.findMany({
+          where: { tenantId: auth.tenantId, deletedAt: null, contentTypeId: { in: [...mediaFieldMap.keys()] } },
+          select: { contentTypeId: true, data: true },
+          take: 100,
+        })
+        totalEntries = entries.length
+        for (const e of entries) {
+          const mSlugs = mediaFieldMap.get(e.contentTypeId) ?? []
+          const d = (e.data && typeof e.data === "object" ? e.data : {}) as Record<string, unknown>
+          const hasAny = mSlugs.some((s) => {
+            const v = d[s]
+            return Array.isArray(v) ? v.length > 0 : Boolean(v)
+          })
+          if (hasAny) entriesWithMedia++
+        }
+      }
+
+      const mediaCoverage: AuditMediaCoverage = {
+        hasMediaFields: mediaFieldMap.size > 0,
+        totalEntries,
+        entriesWithMedia,
+        mediaLibraryCount: mediaCount,
+      }
+
+      const audit = auditWebsiteQuality({ files, siteSettingsPopulated, mediaCoverage })
+      const structured = { sourceKind, ...audit }
       return {
         structuredContent: structured,
         content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],

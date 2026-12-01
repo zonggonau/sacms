@@ -148,11 +148,17 @@ export async function readStarterLock(key: string): Promise<StarterLock | null> 
   }
 }
 
-/** Reasons the given files break the lock: a locked file changed or disappeared. New files are always allowed. */
+/**
+ * Zone-based starter lock: ONLY core SaCMS bridge/security files (`classifyStarterFileZone(p) === "locked"`)
+ * are protected from modification or deletion. UI, theme (`globals.css`), layout, pages, blocks,
+ * `package.json`, `next.config.*`, and custom components remain freely editable so AI agents can
+ * design truly bespoke, professional websites on top of the starter.
+ */
 export function starterLockViolations(lock: StarterLock, files: { path: string; content: string }[]): string[] {
   const byPath = new Map(files.map((f) => [f.path, f.content]))
   const violations: string[] = []
   for (const [path, hash] of Object.entries(lock.files)) {
+    if (classifyStarterFileZone(path) !== "locked") continue
     const content = byPath.get(path)
     if (content === undefined) violations.push(`dihapus: ${path}`)
     else if (checksumOf(content) !== hash) violations.push(`diubah: ${path}`)
@@ -164,7 +170,7 @@ function breachMessage(violations: string[]): string | null {
   if (violations.length === 0) return null
   const shown = violations.slice(0, 10).join(", ")
   const more = violations.length > 10 ? ` (+${violations.length - 10} lainnya)` : ""
-  return `Starter template terkunci: file dari starter tidak boleh diubah atau dihapus. Tambahkan file baru untuk fitur Anda. ${shown}${more}`
+  return `Starter template terkunci: file inti bridge SaCMS (${shown}${more}) tidak boleh diubah atau dihapus. File UI, layout, tema (globals.css), halaman, blok, dan package.json bebas dikustomisasi.`
 }
 
 /** Message for a failed lock check over a complete file set, or null when it respects the lock (or no lock exists). */
@@ -175,17 +181,32 @@ export async function starterLockBreach(key: string, files: { path: string; cont
 }
 
 /**
- * The same check for a partial write (apply_preview_changes): only the files it carries are judged. A
- * locked path that is carried with its starter content passes; one carried with different content fails.
+ * The same zone-based check for a partial write (`apply_preview_changes`): only locked core bridge
+ * files that are modified or deleted are rejected; UI/theme/layout/package.json edits always pass.
  */
-export async function starterChangeBreach(key: string, changed: { path: string; content: string }[]): Promise<string | null> {
+export async function starterChangeBreach(
+  key: string,
+  changed: { path: string; content: string }[],
+  deletedPaths: string[] = [],
+): Promise<string | null> {
   const lock = await readStarterLock(key)
   if (!lock) return null
-  return breachMessage(
-    changed
-      .filter((f) => lock.files[f.path] !== undefined && checksumOf(f.content) !== lock.files[f.path])
-      .map((f) => `diubah: ${f.path}`),
-  )
+  const violations: string[] = []
+  for (const f of changed) {
+    if (
+      lock.files[f.path] !== undefined &&
+      classifyStarterFileZone(f.path) === "locked" &&
+      checksumOf(f.content) !== lock.files[f.path]
+    ) {
+      violations.push(`diubah: ${f.path}`)
+    }
+  }
+  for (const p of deletedPaths) {
+    if (lock.files[p] !== undefined && classifyStarterFileZone(p) === "locked") {
+      violations.push(`dihapus: ${p}`)
+    }
+  }
+  return breachMessage(violations)
 }
 
 export async function writeStarterLock(
@@ -209,20 +230,29 @@ const MERGEABLE_PATHS = new Set([
   "app/globals.css",
   ".env.example",
   "components.json",
+  "sacms/schema.json",
+  "src/lib/config.ts",
+  "src/components/sacms/blocks/extra.ts",
+  "src/components/sacms/sections.tsx",
 ])
 
 /**
- * Classifies a file path into its architectural ownership zone for upgrade planning:
- * - `locked`: core SaCMS bridge & starter metadata (`sacms/`, `lib/sacms*`)
- * - `mergeable`: shared config/theme files (`package.json`, `next.config.*`, `globals.css`)
- * - `open`: application routes & feature components
+ * Classifies a file path into its architectural ownership zone:
+ * - `locked`: core SaCMS bridge & security/infra files (`src/lib/sacms/client.ts`, `webhook.ts`,
+ *   `sanitize.ts`, `api/revalidate/route.ts`, `instrumentation.ts`, `tsconfig.json`)
+ * - `mergeable`: shared config/theme/extension files (`package.json`, `next.config.*`, `globals.css`,
+ *   `sacms/schema.json`, `blocks/extra.ts`, `sections.tsx`) — freely editable by AI
+ * - `open`: application routes, layout, header/footer, pages & UI components — freely editable by AI
  */
 export function classifyStarterFileZone(filePath: string): StarterZone {
   const normalized = filePath.replace(/^\/+/, "")
   if (MERGEABLE_PATHS.has(normalized)) return "mergeable"
   if (
-    normalized.startsWith("sacms/") ||
-    /(^|\/)lib\/sacms/i.test(normalized) ||
+    /(^|\/)lib\/sacms\.ts$/i.test(normalized) ||
+    /(^|\/)lib\/sacms\/(client|webhook|cache)\.ts$/i.test(normalized) ||
+    /(^|\/)lib\/sanitize\.ts$/i.test(normalized) ||
+    /(^|\/)app\/api\/revalidate\/route\.ts$/i.test(normalized) ||
+    /(^|\/)instrumentation\.ts$/i.test(normalized) ||
     normalized === "tsconfig.json"
   ) {
     return "locked"

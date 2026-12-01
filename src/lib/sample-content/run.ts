@@ -57,8 +57,10 @@ export async function runSamplePlan(input: {
   ledger: SeedLedger
   /** Unique per workspace and batch, e.g. `sample-batch:<tenantId>:<batchKey>`. */
   ledgerKey: string
+  /** Optional uploaded media IDs to attach to `media` / `mediaMultiple` fields. */
+  mediaIds?: string[]
 }): Promise<SeedResult> {
-  const { schema, plan, writer, ledger, ledgerKey } = input
+  const { schema, plan, writer, ledger, ledgerKey, mediaIds } = input
   const base = { batchKey: plan.batchKey, skipped: plan.skipped, unfillable: plan.unfillable }
 
   const previous = await ledger.load(ledgerKey)
@@ -104,6 +106,7 @@ export async function runSamplePlan(input: {
         index,
         contentTypeName: model.name,
         relationIds: relationIdsFor,
+        mediaIds,
         schema,
       })
       const result = step.kind === "single"

@@ -10,6 +10,7 @@ import {
 } from "@/lib/validations"
 import { triggerWebhooks, WebhookEvents } from "@/lib/webhooks"
 import { logAudit, AuditAction } from "@/lib/audit-log"
+import { fetchRemoteMediaSafely, MediaImportError } from "@/lib/infrastructure/media-url-import"
 import { authContext, hasScope, permissionDenied, UNAUTHORIZED, type McpServer } from "./context"
 
 const MCP_MEDIA_MAX_BYTES = 5 * 1024 * 1024 // 5 MB cap for JSON-RPC base64 uploads
@@ -237,6 +238,121 @@ export function registerMediaTools(server: McpServer) {
       })
 
       const structured = { media: serializeMedia(media) }
+      return {
+        structuredContent: structured,
+        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+      }
+    }
+  )
+
+  server.registerTool(
+    "import_media_from_url",
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      title: "Import Media from Public HTTPS URL",
+      description:
+        "Download a real, licensed image (e.g. from images.unsplash.com or images.pexels.com) directly from a public HTTPS URL into this workspace's media storage without sending base64 through the LLM context. Automatically validates SSRF/magic bytes, rejects SVG/HTML, optimizes raster images to WebP (max 1920px), and returns the stored Media ID + URL ready for Content Entries, Single Types, or seed_sample_content(mediaIds).",
+      inputSchema: {
+        url: z.string().trim().url().max(2000).describe("Public HTTPS URL of the image (e.g. 'https://images.unsplash.com/photo-...')."),
+        filename: z.string().trim().min(1).max(150).optional().describe("Optional descriptive filename, e.g. 'hero-office.webp'."),
+        alt: z.string().max(500).optional().describe("Descriptive alt text for accessibility and SEO."),
+        optimizeWebp: z.boolean().default(true).describe("Convert JPEG/PNG rasters to optimized WebP (default true)."),
+      },
+      outputSchema: {
+        media: MEDIA_ITEM_OUTPUT,
+        sourceUrl: z.string(),
+      },
+    },
+    async ({ url, filename, alt, optimizeWebp }) => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "write")) return permissionDenied("write")
+
+      let fetched
+      try {
+        fetched = await fetchRemoteMediaSafely(url, {
+          filename,
+          optimizeWebp,
+          maxBytes: MCP_MEDIA_MAX_BYTES,
+          allowDocuments: true,
+        })
+      } catch (err: unknown) {
+        const code = err instanceof MediaImportError ? err.code : "IMPORT_FAILED"
+        const msg = err instanceof Error ? err.message : "Gagal mengimpor media dari URL."
+        return {
+          isError: true as const,
+          structuredContent: { ok: false, code, message: msg },
+          content: [{ type: "text" as const, text: `❌ [${code}] ${msg}` }],
+        }
+      }
+
+      const { checkStorageUpload } = await import("@/lib/plan-enforcement")
+      const storageCheck = await checkStorageUpload(auth.tenantId, fetched.buffer.length)
+      if (!storageCheck.allowed) {
+        return {
+          isError: true as const,
+          structuredContent: { ok: false, code: "STORAGE_LIMIT", message: storageCheck.message || "Batas storage tercapai." },
+          content: [{ type: "text" as const, text: `❌ ${storageCheck.message || "Batas storage workspace tercapai."}` }],
+        }
+      }
+
+      const tenant = await db.tenant.findUnique({ where: { id: auth.tenantId }, select: { id: true, slug: true } })
+      let upload: UploadResult
+      try {
+        upload = await uploadTenantMedia(
+          tenant ?? { id: auth.tenantId, slug: auth.tenantSlug },
+          fetched.buffer,
+          fetched.filename,
+          fetched.mimeType,
+        )
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Gagal mengunggah file ke storage."
+        return {
+          isError: true as const,
+          structuredContent: { ok: false, code: "UPLOAD_FAILED", message: msg },
+          content: [{ type: "text" as const, text: `❌ Gagal mengunggah media hasil impor: ${msg}` }],
+        }
+      }
+
+      const tenantDb = await getTenantDb(auth.tenantSlug)
+      let media
+      try {
+        media = await tenantDb.media.create({
+          data: {
+            tenantId: auth.tenantId,
+            name: fetched.filename.replace(/\.[^/.]+$/, ""),
+            originalName: fetched.filename,
+            mimeType: fetched.mimeType,
+            size: fetched.buffer.length,
+            alt: alt?.trim() || null,
+            ...upload,
+            width: upload.width ?? fetched.width,
+            height: upload.height ?? fetched.height,
+          },
+        })
+      } catch (err: unknown) {
+        await deleteFromStorage(upload.storageKey, auth.tenantId).catch(() => {})
+        const msg = err instanceof Error ? err.message : "Gagal menyimpan metadata media."
+        return {
+          isError: true as const,
+          structuredContent: { ok: false, code: "DB_ERROR", message: msg },
+          content: [{ type: "text" as const, text: `❌ Gagal mencatat media di database: ${msg}` }],
+        }
+      }
+
+      triggerWebhooks(auth.tenantId, WebhookEvents.MEDIA_UPLOADED, {
+        media: { id: media.id, name: media.name, mimeType: media.mimeType, size: media.size, url: media.url },
+      }).catch(() => {})
+
+      logAudit({
+        tenantId: auth.tenantId,
+        action: AuditAction.MEDIA_UPLOADED,
+        entity: "Media",
+        entityId: media.id,
+        data: { name: media.name, mimeType: media.mimeType, size: media.size, source: "mcp_url_import", sourceUrl: fetched.sourceUrl },
+      })
+
+      const structured = { media: serializeMedia(media), sourceUrl: fetched.sourceUrl }
       return {
         structuredContent: structured,
         content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],

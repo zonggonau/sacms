@@ -3,21 +3,16 @@
 // long instructions mid-sentence, so the full workflow lives in get_builder_guide.
 // Bump GLOBAL_MCP_VERSION whenever a tool or a rule here changes.
 
-export const GLOBAL_MCP_VERSION = "2.0.0"
+export const GLOBAL_MCP_VERSION = "2.1.0"
 
 export const GLOBAL_MCP_INSTRUCTIONS =
       "This server manages SaCMS's platform-wide template catalog ONLY — Schema Templates and Website " +
       "Templates and their linked internal demo workspaces. Customer workspaces use /api/mcp. " +
-      "Call get_website_agent_workflow when building a website. Analyze the brief before creating or reusing its demo workspace. " +
-      "Verify the actual demo schema before building the frontend and review security before deploying. " +
-      "get_builder_guide covers the " +
-      "workflow (schema+frontend build order, dry-run validation, demo preview contract, every structured " +
-      "error code, and reusable Global Components via list_global_components/get_global_component). Four " +
+      "Call get_website_agent_workflow and get_design_presets when building a website. Analyze the brief before creating or reusing its demo workspace. " +
+      "Import real photography with import_demo_media_from_url (pass mediaIds to seed_demo_sample_content), iterate in Sandbox (list_preview_files, run_preview_command, apply_preview_changes), and verify quality via verify_preview_build + audit_website_quality before saving. " +
+      "get_builder_guide covers the full workflow (zone-based starter lock, dry-run validation, demo preview contract, error codes, and Global Components). Four " +
       "rules too important to risk missing: (1) default stack for every Website Template " +
-      "is Next.js + TypeScript + shadcn/ui, every component AND color token from shadcn's own system, " +
-      "unless the user asks for something else; (2) call list_field_types before writing any " +
-      "schema field — it has the real options/relationSlug shape per type and flags silently-ignored " +
-      "options, never guess one; (3) richText field values are real HTML needing a sanitized " +
-      "dangerouslySetInnerHTML in the frontend, never string interpolation, and markdown values need a " +
-      "Markdown renderer, not an HTML sink; (4) for anything non-trivial, call create_website_template with " +
-      "dryRun: true first — it validates the whole bundle without creating or deploying anything."
+      "is Next.js 16 + TypeScript + Tailwind v4 + shadcn/ui themed via get_design_presets (never unstyled defaults); " +
+      "(2) call list_field_types before writing any schema field — never guess options; " +
+      "(3) richText values are real HTML needing sanitized dangerouslySetInnerHTML, and markdown needs a Markdown renderer; " +
+      "(4) for anything non-trivial, call create_website_template with dryRun: true first."

@@ -70,11 +70,11 @@ const handler = createMcpHandler(
           role: "user" as const,
           content: {
             type: "text" as const,
-            text: `Bangun sebuah Website Template baru untuk: "${topic}"${name ? ` (nama template: "${name}")` : ""}.\n\n` +
-              "Ambil dan ikuti get_website_agent_workflow. Analisis brief dan rencanakan pekerjaan terlebih dahulu. " +
-              "Setelah workspace demo siap, baca skema aktualnya dan sesuaikan kebutuhan data sebelum menulis frontend. " +
-              "Gunakan Next.js App Router, TypeScript, dan shadcn/ui. Selesaikan pemeriksaan keamanan dan dry run sebelum deploy demo. " +
-              "Verifikasi rute pada deployment terbaru sebelum melaporkan URL pratinjau.",
+            text: `Bangun sebuah Website Template baru berkelas profesional untuk: "${topic}"${name ? ` (nama template: "${name}")` : ""}.\n\n` +
+              "1. Ambil dan ikuti `get_website_agent_workflow`, `get_builder_guide`, serta panggil `get_design_presets` untuk memilih palet OKLCH Light/Dark, pasangan font `next/font`, dan ritme 5–7 section yang cocok dengan topik.\n" +
+              "2. Siapkan Schema Template + workspace demo, inspeksi skema aktualnya (`includeDemoSchema: true`), lalu impor foto nyata via `import_demo_media_from_url` dan isi data demo + `site-settings` (`seed_demo_sample_content(mediaIds: [...])`).\n" +
+              "3. Bangun frontend Next.js 16 App Router + TypeScript + Tailwind v4 + shadcn/ui (zona UI, layout, header, footer, `globals.css`, dan `package.json` bebas dikustomisasi penuh — hanya file bridge inti SaCMS yang terkunci).\n" +
+              "4. Iterasi di Sandbox (`start_website_template_preview` → `list_preview_files` → `run_preview_command(shadcn_add)` → `apply_preview_changes`), lalu WAJIB lulus `verify_preview_build` (`visualClean: true`) dan `audit_website_quality` (target Grade A/B) serta pemeriksaan keamanan sebelum `save_preview_changes` dan melaporkan URL pratinjau.",
           },
         }],
       }),

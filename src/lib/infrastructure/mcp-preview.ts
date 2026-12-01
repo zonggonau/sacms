@@ -7,9 +7,10 @@ import { db } from "@/lib/database"
 import { findSchemaDemoWorkspace } from "./demo-tenant"
 import { previewCredential, previewRelay, verifyPublicPreview } from "./preview-access"
 import { resolveApiOrigin } from "./frontend-env"
-import { starterChangeBreach, starterLockBreach, templateLockKey, workspaceLockKey } from "./starter-template"
+import { classifyStarterFileZone, starterChangeBreach, starterLockBreach, templateLockKey, workspaceLockKey } from "./starter-template"
+import { buildModernWorkspaceBootstrap } from "./workspace-bootstrap"
 import { createTargetProject, getVercelTeamId, getVercelToken } from "@/lib/vercel-client"
-import { websiteTemplateFilesSchema, websiteTemplateFileSchema, type WebsiteTemplateFile } from "@/lib/validations/website-template"
+import { bundleFileBytes, websiteTemplateFilesSchema, websiteTemplateFileSchema, type WebsiteTemplateFile } from "@/lib/validations/website-template"
 import type { McpPreviewSession } from "../../../prisma/generated-client"
 
 const lifetime = 30 * 60_000
@@ -75,11 +76,9 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
       if (input.siteId && site.vercelProjectId !== input.siteId) throw Error("Site not found in workspace")
       const { getLatestDeploymentSource } = await import("./mcp-deployment-source")
       const snapshot = await getLatestDeploymentSource(auth.tenantId)
-      const files = snapshot ? snapshot.files.map(f => ({ path: f.name, content: f.content, encoding: f.encoding })) : [
-        { path: "package.json", content: JSON.stringify({ private: true, scripts: { dev: "next dev", build: "next build", start: "next start" }, dependencies: { next: "16", react: "19", "react-dom": "19" } }) },
-        { path: "app/layout.jsx", content: "export default function Layout({ children }) { return <html><body>{children}</body></html> }" },
-        { path: "app/page.jsx", content: "export default function Home() { return <main /> }" },
-      ]
+      const files = snapshot
+        ? snapshot.files.map(f => ({ path: f.name, content: f.content, encoding: f.encoding }))
+        : buildModernWorkspaceBootstrap(auth.tenantSlug)
       if (!snapshot && site.vercelDeploymentUrl) throw Error("Import existing site source with get_deployment_source before editing")
       return { id: auth.tenantId, slug: auth.tenantSlug, files, version: snapshot?.id ?? "initial",
         sourceVersion: new Date(0), schemaTemplateId: "", schemaTemplate: null, projectId: site.vercelProjectId }
@@ -187,6 +186,26 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     server.registerTool("get_website_template_preview", { annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, description: getDescription, inputSchema: target },
       ({ websiteTemplateId }) => getPreview({ templateId: websiteTemplateId }))
   }
+  server.registerTool(
+    "list_preview_files",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      description: "List all file paths, byte sizes, and starter lock zones ('locked' | 'mergeable' | 'open') in the current preview session so you know what exists before reading or editing.",
+      inputSchema: selector,
+    },
+    async (input) => {
+      const { s } = await current(input)
+      const files = parseFiles(s.files)
+        .map((f) => ({
+          path: f.path,
+          encoding: f.encoding ?? "utf-8",
+          bytes: bundleFileBytes(f),
+          zone: classifyStarterFileZone(f.path),
+        }))
+        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+      return result({ revision: s.revision, total: files.length, files })
+    },
+  )
   server.registerTool("read_preview_file", { annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, description: "Read a file from the current preview revision.", inputSchema: { ...selector, path: z.string() } }, async ({ path, ...input }) => {
     const { s } = await current(input)
     const file = parseFiles(s.files).find(f => f.path === path)
@@ -197,28 +216,169 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     const content = bytes.toString(file.encoding ?? "utf-8")
     return result({ revision: s.revision, ...file, content })
   })
-  server.registerTool("apply_preview_changes", { annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, description: "Write changed files to the same live preview.", inputSchema: { ...selector,
-    expectedRevision: z.number().int(), changedFiles: z.array(websiteTemplateFileSchema).min(1).max(200) } }, async ({ expectedRevision, changedFiles, ...input }) => {
-    const { t, s } = await current(input, true)
-    const merged = new Map(parseFiles(s.files).map(f => [f.path, f]))
-    for (const file of changedFiles) merged.set(file.path, file)
-    const files = parseFiles([...merged.values()])
-    // Only the files this call writes are judged; the rest of the session is what save_preview_changes checks.
-    const breach = await starterChangeBreach(workspace ? workspaceLockKey(t.id) : templateLockKey(t.id), changedFiles)
-    if (breach) throw Error(breach)
-    const batch = buffers(changedFiles)
-    const box = await sessionSandbox(s)
-    const lock = await db.mcpPreviewSession.updateMany({ where: { id: s.id, revision: expectedRevision, status: "ready" }, data: { status: "editing" } })
-    if (!lock.count) throw Error("CONFLICT: preview revision changed")
-    try {
-      await box.writeFiles(batch)
-      return result(describe(s.target, await db.mcpPreviewSession.update({ where: { id: s.id }, data: { files, revision: { increment: 1 }, dirty: true, status: "ready" } })))
-    } catch (error) {
-      await db.mcpPreviewSession.updateMany({ where: { id: s.id }, data: { status: "failed" } })
-      await box.stop().catch(() => {})
-      throw error
-    }
-  })
+  server.registerTool(
+    "apply_preview_changes",
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      description:
+        "Write changed files (and optionally delete obsolete files) to the same live preview. Automatically runs `npm install` when `package.json` changes and restarts Next.js dev server when `package.json` or `next.config.*` changes.",
+      inputSchema: {
+        ...selector,
+        expectedRevision: z.number().int(),
+        changedFiles: z.array(websiteTemplateFileSchema).max(200).default([]),
+        deletedFiles: z.array(z.string().min(1).max(300)).max(100).optional().describe("Optional relative file paths to remove from the preview session and Sandbox disk."),
+      },
+    },
+    async ({ expectedRevision, changedFiles, deletedFiles = [], ...input }) => {
+      if (changedFiles.length === 0 && deletedFiles.length === 0) {
+        throw Error("Provide at least one file in changedFiles or deletedFiles")
+      }
+      const { t, s } = await current(input, true)
+      const currentFiles = parseFiles(s.files)
+      const prevPkgContent = currentFiles.find((f) => f.path === "package.json")?.content ?? ""
+      const merged = new Map(currentFiles.map(f => [f.path, f]))
+      for (const delPath of deletedFiles) {
+        if (delPath.includes("\\") || delPath.split("/").some(p => !p || [".", "..", "node_modules", ".git", ".next"].includes(p))) {
+          throw Error(`Invalid deleted file path: ${delPath}`)
+        }
+        merged.delete(delPath)
+      }
+      for (const file of changedFiles) merged.set(file.path, file)
+      const files = parseFiles([...merged.values()])
+      // Only the files this call writes/deletes are judged; the rest of the session is what save_preview_changes checks.
+      const breach = await starterChangeBreach(workspace ? workspaceLockKey(t.id) : templateLockKey(t.id), changedFiles)
+      if (breach) throw Error(breach)
+      if (deletedFiles.length > 0) {
+        const delBreach = await starterChangeBreach(workspace ? workspaceLockKey(t.id) : templateLockKey(t.id), [], deletedFiles)
+        if (delBreach) throw Error(delBreach)
+      }
+      const batch = buffers(changedFiles)
+      const box = await sessionSandbox(s)
+      const lock = await db.mcpPreviewSession.updateMany({ where: { id: s.id, revision: expectedRevision, status: "ready" }, data: { status: "editing" } })
+      if (!lock.count) throw Error("CONFLICT: preview revision changed")
+      let reinstalled = false
+      let restarted = false
+      try {
+        if (deletedFiles.length > 0) {
+          const removeScript = `const fs=require('fs');for(const p of ${JSON.stringify(deletedFiles)}){try{fs.rmSync(p,{force:true})}catch{}}`
+          await box.runCommand("node", ["-e", removeScript])
+        }
+        if (batch.length > 0) {
+          await box.writeFiles(batch)
+        }
+        const newPkg = changedFiles.find((f) => f.path === "package.json")
+        const pkgChanged = Boolean(newPkg && newPkg.content !== prevPkgContent)
+        const configChanged = changedFiles.some((f) => /^next\.config\.(ts|mjs|js|cjs)$/.test(f.path))
+        if (pkgChanged) {
+          const install = await box.runCommand({ cmd: "sh", args: ["-c", `npm install --no-audit --no-fund >> ${INSTALL_LOG} 2>&1`] })
+          if (install.exitCode !== 0) {
+            throw Error("Preview dependency install failed after updating package.json:\n" + (await tailLog(box, INSTALL_LOG, 4_000)).log)
+          }
+          reinstalled = true
+        }
+        if (pkgChanged || configChanged) {
+          const demo = t.schemaTemplate ? await findSchemaDemoWorkspace(db, t.schemaTemplate) : { id: t.id, slug: t.slug }
+          const demoSlug = demo?.slug ?? t.slug
+          const demoId = demo?.id ?? t.id
+          const demoKey = "sacms_live_" + randomBytes(24).toString("hex")
+          await db.apiToken.create({
+            data: {
+              name: "Template preview " + s.id,
+              tenantId: demoId,
+              type: "preview",
+              permissions: ["read"],
+              token: createHash("sha256").update(demoKey).digest("hex"),
+              expiresAt: s.expiresAt,
+            },
+          })
+          await box.runCommand({ cmd: "sh", args: ["-c", "pkill -f 'next dev' || true; sleep 1"] }).catch(() => {})
+          await box.runCommand({
+            cmd: "sh",
+            args: ["-c", `npm run dev -- --hostname 127.0.0.1 --port 3000 >> ${DEV_LOG} 2>&1`],
+            detached: true,
+            env: { NEXT_PUBLIC_SACMS_TENANT: demoSlug, NEXT_PUBLIC_SACMS_API_URL: resolveApiOrigin(), SACMS_API_KEY: demoKey },
+          })
+          const probe = await box.runCommand("node", ["-e", "async function ready(){for(let i=0;i<45;i++){try{if((await fetch('http://localhost:3000')).ok)return}catch{}await new Promise(r=>setTimeout(r,1000))}process.exit(1)}ready()"])
+          if (probe.exitCode !== 0) {
+            throw Error("Preview server did not restart cleanly:\n" + (await tailLog(box, DEV_LOG, 4_000)).log)
+          }
+          restarted = true
+        }
+        const updatedSession = await db.mcpPreviewSession.update({ where: { id: s.id }, data: { files, revision: { increment: 1 }, dirty: true, status: "ready" } })
+        return result({ ...describe(s.target, updatedSession), reinstalled, restarted, deletedCount: deletedFiles.length })
+      } catch (error) {
+        await db.mcpPreviewSession.updateMany({ where: { id: s.id }, data: { status: "ready" } }).catch(() => {})
+        throw error
+      }
+    },
+  )
+  server.registerTool(
+    "run_preview_command",
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      description:
+        "Run a safe allowlisted command inside the active preview Sandbox: install official shadcn/ui components (`shadcn_add`, synced back to preview state), or run `typecheck`, `lint`, `test`, or `build`.",
+      inputSchema: {
+        ...selector,
+        action: z.enum(["shadcn_add", "typecheck", "lint", "test", "build"]),
+        components: z
+          .array(z.string().regex(/^[a-z0-9-]{1,40}$/))
+          .min(1)
+          .max(10)
+          .optional()
+          .describe("Required when action is 'shadcn_add', e.g. ['accordion', 'dialog', 'tabs', 'sheet']."),
+      },
+    },
+    async ({ action, components, ...input }) => {
+      const { s } = await current(input, action === "shadcn_add")
+      const box = await sessionSandbox(s)
+      if (action === "shadcn_add") {
+        if (!components || components.length === 0) {
+          throw Error("Provide `components` (e.g. ['accordion', 'dialog']) when action is 'shadcn_add'.")
+        }
+        const cmd = `npx --yes shadcn@latest add --yes --overwrite ${components.join(" ")} 2>&1 | tail -n 80`
+        const res = await box.runCommand({ cmd: "sh", args: ["-c", cmd] })
+        const output = (await res.stdout()).trim()
+        if (res.exitCode !== 0) {
+          return result({ ok: false, action, exitCode: res.exitCode, output })
+        }
+        // Sync generated src/components/ui/* and package.json back into session.files so save_preview_changes keeps them.
+        const syncScript = `const fs=require('fs'),path=require('path');const out=[];const add=(p)=>{if(fs.existsSync(p)&&fs.statSync(p).isFile())out.push({path:p,content:fs.readFileSync(p,'utf8'),encoding:'utf-8'})};add('package.json');add('components.json');for(const dir of ['src/components/ui','components/ui']){if(fs.existsSync(dir)){for(const f of fs.readdirSync(dir)){if(/\\.(tsx?|css)$/.test(f))add(path.posix.join(dir,f))}}}console.log(JSON.stringify(out))`
+        const syncRes = await box.runCommand("node", ["-e", syncScript])
+        let synced: WebsiteTemplateFile[] = []
+        try { synced = JSON.parse((await syncRes.stdout()).trim() || "[]") } catch {}
+        const merged = new Map(parseFiles(s.files).map((f) => [f.path, f]))
+        for (const f of synced) merged.set(f.path, f)
+        const nextFiles = parseFiles([...merged.values()])
+        const updated = await db.mcpPreviewSession.update({
+          where: { id: s.id },
+          data: { files: nextFiles, revision: { increment: 1 }, dirty: true },
+        })
+        return result({
+          ok: true,
+          action,
+          components,
+          syncedFiles: synced.map((f) => f.path),
+          revision: updated.revision,
+          output,
+        })
+      }
+      const cmdMap: Record<"typecheck" | "lint" | "test" | "build", string> = {
+        typecheck: "npx --no-install tsc --noEmit 2>&1 | tail -n 60",
+        lint: "npm run lint 2>&1 | tail -n 60",
+        test: "npm test 2>&1 | tail -n 60",
+        build: "npm run build 2>&1 | tail -n 80",
+      }
+      const res = await box.runCommand({ cmd: "sh", args: ["-c", cmdMap[action]] })
+      return result({
+        ok: res.exitCode === 0,
+        action,
+        exitCode: res.exitCode,
+        revision: s.revision,
+        output: (await res.stdout()).trim(),
+      })
+    },
+  )
   server.registerTool("save_preview_changes", { annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, description: "Save the current revision to its source history. Workspace production releases are made from Infrastructure → Hosting.", inputSchema: { ...selector, expectedSourceVersion: z.string() } }, async ({ expectedSourceVersion, ...input }) => {
     const t = await template(input, true)
     const s = await lookup(t.id)
@@ -262,19 +422,45 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     const [dev, install] = await Promise.all([tailLog(box, DEV_LOG), tailLog(box, INSTALL_LOG, 2_000)])
     return result({ revision: s.revision, devServer: dev.log, devServerTruncated: dev.truncated, install: install.log })
   })
-  server.registerTool("verify_preview_build", { annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }, description: "Run TypeScript check (tsc --noEmit) and HTTP smoke checks on routes inside the active preview Sandbox before calling save_preview_changes.", inputSchema: { ...selector, paths: z.array(z.string().startsWith("/")).max(10).default(["/"]) } }, async ({ paths, ...input }) => {
-    const { s } = await current(input)
-    const box = await sessionSandbox(s)
-    const tsc = await box.runCommand({ cmd: "sh", args: ["-c", "npx --no-install tsc --noEmit 2>&1 | tail -n 40"] })
-    const tscOut = await tsc.stdout()
-    const routesScript = `const paths=${JSON.stringify(paths)};(async()=>{const out=[];for(const p of paths){try{const r=await fetch('http://127.0.0.1:3000'+p);const t=await r.text();out.push({path:p,status:r.status,ok:r.ok&&!/__next_error__|Application error: a server-side exception/i.test(t),bytes:t.length})}catch(e){out.push({path:p,status:0,ok:false,error:String(e)})}}console.log(JSON.stringify(out))})()`
-    const probe = await box.runCommand("node", ["-e", routesScript])
-    let routes: Array<{ path: string; status: number; ok: boolean; bytes?: number; error?: string }> = []
-    try { routes = JSON.parse((await probe.stdout()).trim() || "[]") } catch {}
-    const typecheckPassed = tsc.exitCode === 0
-    const routesPassed = routes.length > 0 && routes.every(r => r.ok)
-    return result({ revision: s.revision, passed: typecheckPassed && routesPassed, typecheckPassed, typecheckOutput: tscOut.trim(), routes })
-  })
+  server.registerTool(
+    "verify_preview_build",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      description:
+        "Run TypeScript check (tsc --noEmit), HTTP route smoke tests, AND live HTML/DOM visual health inspection (Tailwind CSS loaded, landmarks/section depth, SEO title/meta, broken images, unrendered HTML tags, placeholder text) inside the active preview Sandbox before calling save_preview_changes.",
+      inputSchema: { ...selector, paths: z.array(z.string().startsWith("/")).max(10).default(["/"]) },
+    },
+    async ({ paths, ...input }) => {
+      const { s } = await current(input)
+      const box = await sessionSandbox(s)
+      const tsc = await box.runCommand({ cmd: "sh", args: ["-c", "npx --no-install tsc --noEmit 2>&1 | tail -n 40"] })
+      const tscOut = await tsc.stdout()
+      const routesScript = `const paths=${JSON.stringify(paths)};(async()=>{const out=[];for(const p of paths){try{const r=await fetch('http://127.0.0.1:3000'+p);const t=await r.text();const ok=r.ok&&!/__next_error__|Application error: a server-side exception/i.test(t);const hasStylesheet=/<link[^>]+rel=["']stylesheet["']|<style\\b/i.test(t);const titleMatch=t.match(/<title[^>]*>([^<]+)<\\/title>/i);const hasTitle=Boolean(titleMatch&&titleMatch[1].trim().length>0);const hasMetaDescription=/<meta[^>]+name=["']description["'][^>]+content=["'][^"']+/i.test(t);const hasHeader=/<header\\b/i.test(t);const hasMain=/<main\\b/i.test(t);const hasFooter=/<footer\\b/i.test(t);const sectionCount=(t.match(/<section\\b/gi)||[]).length;const visibleText=t.replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\\s+/g,' ').trim();const rawHtmlLeak=/&lt;(p|strong|em|ul|ol|li|h[1-6]|div|br)\\b/i.test(t);const hasPlaceholderText=/lorem ipsum|via\\.placeholder\\.com|placeholder\\.com/i.test(visibleText);const imgMatches=[...t.matchAll(/<img\\b[^>]*>/gi)];const imgSrcs=[];let imagesMissingAlt=0;for(const m of imgMatches){const tag=m[0];if(!/\\balt\\s*=\\s*["'][^"']*["']/i.test(tag))imagesMissingAlt++;const sm=tag.match(/\\bsrc\\s*=\\s*["']([^"']+)["']/i);if(sm&&sm[1]&&!sm[1].startsWith('data:'))imgSrcs.push(sm[1]);}const uniqueImgs=[...new Set(imgSrcs)].slice(0,8);const brokenImageUrls=[];for(const src of uniqueImgs){try{const u=src.startsWith('http')?src:'http://127.0.0.1:3000'+(src.startsWith('/')?src:'/'+src);const ir=await fetch(u,{method:'GET',signal:AbortSignal.timeout(4000)});if(!ir.ok)brokenImageUrls.push(src+' (HTTP '+ir.status+')');}catch{brokenImageUrls.push(src+' (unreachable)');}}const visualIssues=[];if(!hasStylesheet)visualIssues.push('Stylesheet/Tailwind CSS tidak terdeteksi di HTML');if(!hasTitle)visualIssues.push('Tag <title> kosong');if(!hasMetaDescription)visualIssues.push('Meta description belum diisi');if(visibleText.length<120)visualIssues.push('Konten teks terlihat sangat minim ('+visibleText.length+' karakter) — kemungkinan halaman kosong atau gagal fetch CMS');if(rawHtmlLeak)visualIssues.push('Tag HTML mentah (&lt;p&gt;/&lt;strong&gt;) terdeteksi di teks — field richText dirender sebagai string biasa, bukan sanitized HTML');if(hasPlaceholderText)visualIssues.push('Teks/URL placeholder (Lorem ipsum / placeholder.com) masih muncul');if(brokenImageUrls.length>0)visualIssues.push('Gambar broken: '+brokenImageUrls.join(', '));out.push({path:p,status:r.status,ok,bytes:t.length,visualHealth:{hasStylesheet,hasTitle,hasMetaDescription,hasHeader,hasMain,hasFooter,sectionCount,visibleTextLength:visibleText.length,imageCount:imgMatches.length,imagesMissingAlt,brokenImageUrls,rawHtmlLeak,hasPlaceholderText},visualIssues})}catch(e){out.push({path:p,status:0,ok:false,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}console.log(JSON.stringify(out))})()`
+      const probe = await box.runCommand("node", ["-e", routesScript])
+      let routes: Array<{
+        path: string
+        status: number
+        ok: boolean
+        bytes?: number
+        error?: string
+        visualHealth?: Record<string, unknown>
+        visualIssues?: string[]
+      }> = []
+      try { routes = JSON.parse((await probe.stdout()).trim() || "[]") } catch {}
+      const typecheckPassed = tsc.exitCode === 0
+      const routesPassed = routes.length > 0 && routes.every(r => r.ok)
+      const allVisualIssues = routes.flatMap((r) => (r.visualIssues ?? []).map((issue) => `${r.path}: ${issue}`))
+      return result({
+        revision: s.revision,
+        passed: typecheckPassed && routesPassed,
+        typecheckPassed,
+        typecheckOutput: tscOut.trim(),
+        routes,
+        visualIssues: allVisualIssues,
+        visualClean: allVisualIssues.length === 0,
+      })
+    },
+  )
   server.registerTool("extend_preview", { annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, description: "Keep an active preview running for another 30 minutes from now. Call it before expiresAt during a long edit session; an expired session with unsaved edits can still be saved, and start_preview resumes it.", inputSchema: selector }, async input => {
     const { s } = await current(input, true)
     const expiresAt = new Date(Date.now() + lifetime)

@@ -41,6 +41,11 @@ export interface PlanOptions {
    * `single:<slug>` for a Single Type that already has content.
    */
   existingCounts?: Record<string, number>
+  /**
+   * Uploaded Media IDs (from upload_media / import_media_from_url) to assign
+   * to `media` and `mediaMultiple` fields during seeding instead of skipping them.
+   */
+  mediaIds?: string[]
 }
 
 export const MAX_PER_TYPE = 10
@@ -77,6 +82,7 @@ export interface SamplePlan {
 }
 
 const TITLE_LIKE = new Set(["title", "judul", "name", "nama"])
+const IMAGE_MEDIA_TYPES = new Set(["media", "mediaMultiple"])
 const MEDIA_TYPES = new Set(["media", "mediaMultiple", "file", "document_template"])
 const MEMBER_TARGET = "member"
 
@@ -85,14 +91,17 @@ function clampPerType(n: number | undefined): number {
   return Math.min(MAX_PER_TYPE, Math.max(1, Math.floor(n)))
 }
 
-export function batchKeyFor(schema: SampleSchema, perType: number, selected: string[]): string {
-  const material = JSON.stringify({
+export function batchKeyFor(schema: SampleSchema, perType: number, selected: string[], mediaIds?: string[]): string {
+  const payload: Record<string, unknown> = {
     v: SEED_VERSION,
     perType,
     selected: [...selected].sort(),
     shape: [...schema.contentTypes, ...(schema.singleTypes ?? [])].map((m) => [m.slug, m.fields.map((f) => [f.slug, f.type, f.relationSlug ?? null])]),
-  })
-  return createHash("sha256").update(material).digest("hex").slice(0, 16)
+  }
+  if (mediaIds && mediaIds.length > 0) {
+    payload.mediaIds = mediaIds
+  }
+  return createHash("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 16)
 }
 
 interface Verdict {
@@ -103,7 +112,13 @@ interface Verdict {
   required: boolean
 }
 
-function judgeField(field: SampleField, schema: SampleSchema, collectionSlugs: Set<string>, existingCounts: Record<string, number>): Verdict {
+function judgeField(
+  field: SampleField,
+  schema: SampleSchema,
+  collectionSlugs: Set<string>,
+  existingCounts: Record<string, number>,
+  hasMediaIds: boolean,
+): Verdict {
   const required = !!field.required
   const no = (reason: string): Verdict => ({ fillable: false, reason, required })
 
@@ -130,6 +145,7 @@ function judgeField(field: SampleField, schema: SampleSchema, collectionSlugs: S
     if (usable.length === 0) return no("repeater tanpa komponen yang diizinkan")
     return { fillable: true, required }
   }
+  if (IMAGE_MEDIA_TYPES.has(field.type) && hasMediaIds) return { fillable: true, required }
   if (MEDIA_TYPES.has(field.type)) return no("butuh file atau media yang diunggah; belum bisa dibuat otomatis")
   if (field.type === "password" || field.type === "uid") return no(`tipe ${field.type} tidak diisi otomatis`)
   return { fillable: true, required }
@@ -151,6 +167,8 @@ interface Node {
 export function buildSamplePlan(schema: SampleSchema, options: PlanOptions): SamplePlan {
   const perType = clampPerType(options.perType)
   const existingCounts = options.existingCounts ?? {}
+  const mediaIds = (options.mediaIds ?? []).filter(Boolean)
+  const hasMediaIds = mediaIds.length > 0
   const wanted = options.contentTypes ? new Set(options.contentTypes) : null
   const skipped: PlanIssue[] = []
   const unfillable: PlanIssue[] = []
@@ -183,7 +201,7 @@ export function buildSamplePlan(schema: SampleSchema, options: PlanOptions): Sam
     const deps = new Set<string>()
     let blocked: string | undefined
     for (const field of node.fields) {
-      const v = judgeField(field, schema, collectionSlugs, existingCounts)
+      const v = judgeField(field, schema, collectionSlugs, existingCounts, hasMediaIds)
       if (!v.fillable) {
         if (v.required) blocked = blocked ?? `field wajib "${field.slug}" ${v.reason}`
         else unfillable.push({ contentType: node.slug, field: field.slug, reason: v.reason! })
@@ -263,7 +281,7 @@ export function buildSamplePlan(schema: SampleSchema, options: PlanOptions): Sam
   const selected = wanted ? [...wanted] : [...allCollections, ...allSingles].map((m) => m.slug)
   return {
     perType,
-    batchKey: batchKeyFor(schema, perType, selected),
+    batchKey: batchKeyFor(schema, perType, selected, mediaIds),
     steps,
     skipped,
     unfillable,

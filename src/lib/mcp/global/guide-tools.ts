@@ -7,7 +7,8 @@ import { schemaTemplateBundleSchema } from "@/lib/validations/schema-template"
 import { validateBundleReferences, splitIssuesBySeverity, remapIssuePathsToInput } from "@/lib/schema-template-validation"
 import { composeTemplateStarterSchema, protectedSchemaModelIssues } from "@/lib/infrastructure/template-starter-schema"
 import { serializeTenantSchema, type SchemaBlob } from "@/lib/schema-template-sync"
-import { DEMO_MEDIA_MAX_BYTES, DEMO_MEDIA_TYPES, DemoContentError, getDemoSingleTypeEntry, updateDemoSingleTypeEntry, listDemoContentEntries, saveDemoContentEntry, uploadDemoMedia, resetDemoContent } from "@/lib/infrastructure/demo-content"
+import { DEMO_MEDIA_MAX_BYTES, DEMO_MEDIA_TYPES, DemoContentError, getDemoSingleTypeEntry, updateDemoSingleTypeEntry, listDemoContentEntries, saveDemoContentEntry, uploadDemoMedia, importDemoMediaFromUrl, resetDemoContent } from "@/lib/infrastructure/demo-content"
+import { listDesignPresets, getDesignPreset } from "@/lib/mcp/design-presets"
 import { McpServer, authContext, UNAUTHORIZED, notFound, APPROVAL_OUTPUT, DEMO_IDENTITY, DEMO_SINGLE_ENTRY, DEMO_COLLECTION_ENTRY, DEMO_TEMPLATE_INPUT, DEMO_SINGLE_INPUT, DEMO_COLLECTION_INPUT, DEMO_ENTRY_DATA, demoFailure, runDemoOperation, describeSchemaDemoWorkspace, SCHEMA_TEMPLATE_OUTPUT_SHAPE, serializeSchemaTemplate, requiresPublishScope, queueApprovals, approvalNote, invalidSchema, warningsNote, referenceIssuesResponse, dedupeSlug, readWebsiteWorkflow, buildFieldTypeReference, buildBuilderGuide } from "./context"
 
 export function registerGuideTools(server: McpServer) {
@@ -51,6 +52,34 @@ export function registerGuideTools(server: McpServer) {
         return {
           content: [{ type: "text" as const, text: workflow }],
           structuredContent: { skill: "sacms-global-website" as const, workflow },
+        }
+      },
+    )
+
+    server.registerTool(
+      "get_design_presets",
+      {
+        title: "Get Curated Design System Presets",
+        description:
+          "Return curated, WCAG-tested OKLCH Light/Dark design system presets (typography pairs via next/font, CSS tokens for globals.css, hex values for site-settings, homepage section rhythm, and anti-patterns) matched to the Website Template's industry or mood. Call this BEFORE designing UI or writing globals.css.",
+        inputSchema: {
+          presetId: z.string().max(80).optional().describe("Exact preset ID, e.g. 'corporate-editorial', 'modern-saas', 'luxury-hospitality', 'healthcare-trust', 'artisan-fnb', 'news-magazine', 'creative-studio', 'gov-civic'."),
+          query: z.string().max(100).optional().describe("Industry, category, or mood keyword (e.g. 'coffee', 'clinic', 'news', 'hotel', 'saas')."),
+        },
+        outputSchema: {
+          total: z.number(),
+          presets: z.array(z.record(z.string(), z.any())),
+        },
+        annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      },
+      async ({ presetId, query }) => {
+        if (!authContext.getStore()) return UNAUTHORIZED
+        const exact = presetId ? getDesignPreset(presetId) : null
+        const presets = exact ? [exact] : listDesignPresets(query)
+        const structured = { total: presets.length, presets }
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+          structuredContent: structured,
         }
       },
     )
@@ -257,6 +286,30 @@ export function registerGuideTools(server: McpServer) {
         annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
       },
       async ({ schemaTemplateId, ...input }) => runDemoOperation(() => uploadDemoMedia(schemaTemplateId, input)),
+    )
+
+    server.registerTool(
+      "import_demo_media_from_url",
+      {
+        title: "Import a Demo Image from Public HTTPS URL",
+        description:
+          "Download a real image from a public HTTPS URL (e.g. images.unsplash.com or images.pexels.com) directly into the linked demo's media library without passing base64 bytes. Validates SSRF & magic bytes, blocks SVG/HTML, optimizes to WebP, and deduplicates by SHA-256. Use returned media IDs in seed_demo_sample_content(mediaIds), save_demo_content_entry, or update_demo_single_type_entry.",
+        inputSchema: {
+          ...DEMO_TEMPLATE_INPUT,
+          url: z.string().trim().url().max(2000).describe("Public HTTPS URL of the image (e.g. 'https://images.unsplash.com/photo-...')."),
+          filename: z.string().trim().min(1).max(150).optional().describe("Optional descriptive file name, e.g. 'hero-banner.webp'."),
+          alt: z.string().max(500).optional().describe("Descriptive alt text for accessibility."),
+          optimizeWebp: z.boolean().default(true).describe("Optimize JPEG/PNG images to WebP (default true)."),
+        },
+        outputSchema: {
+          demo: DEMO_IDENTITY,
+          reused: z.boolean(),
+          sourceUrl: z.string(),
+          media: z.object({ id: z.string(), url: z.string(), mimeType: z.string(), size: z.number() }),
+        },
+        annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      },
+      async ({ schemaTemplateId, ...input }) => runDemoOperation(() => importDemoMediaFromUrl(schemaTemplateId, input)),
     )
 
     server.registerTool(

@@ -105,50 +105,84 @@ describe("starter snapshot", () => {
   })
 })
 
-describe("starter lock", () => {
+describe("starter lock (zone-based)", () => {
   const files = [
     { path: "package.json", content: "{}" },
-    { path: "app/page.tsx", content: "export default null" },
+    { path: "src/app/globals.css", content: ":root {}" },
+    { path: "src/app/(site)/page.tsx", content: "export default null" },
+    { path: "src/lib/sacms/client.ts", content: "export const client = 1" },
+    { path: "src/lib/sanitize.ts", content: "export const clean = (s: string) => s" },
   ]
   const lock = starterLockFor({
-    repo: "zonggonau/sacms-nextjs-starter",
+    repo: "zonggonau/sacms-starter-template-site",
     commit: COMMIT,
-    files: [
-      { path: "package.json", content: "{}", encoding: "utf-8" },
-      { path: "app/page.tsx", content: "export default null", encoding: "utf-8" },
-    ],
+    files: files.map((f) => ({ ...f, encoding: "utf-8" as const })),
     schema: { groups: [], contentTypes: [], singleTypes: [], components: [] },
   })
 
-  it("allows new files and unchanged starter files", () => {
-    expect(starterLockViolations(lock, [...files, { path: "app/blog/page.tsx", content: "new" }])).toEqual([])
+  it("allows new files, unchanged locked files, AND full customization of UI/theme/package.json files", () => {
+    expect(
+      starterLockViolations(lock, [
+        { path: "package.json", content: '{"dependencies":{"lucide-react":"^0.475.0"}}' },
+        { path: "src/app/globals.css", content: ":root { --primary: oklch(0.45 0.16 250); }" },
+        { path: "src/app/(site)/page.tsx", content: "export default function CustomHome() { return <main /> }" },
+        files[3],
+        files[4],
+        { path: "src/app/blog/page.tsx", content: "new" },
+      ]),
+    ).toEqual([])
   })
 
-  it("reports a changed starter file", () => {
-    expect(starterLockViolations(lock, [{ path: "package.json", content: '{"x":1}' }, files[1]])).toEqual(["diubah: package.json"])
+  it("reports a changed locked core bridge file", () => {
+    expect(
+      starterLockViolations(lock, [
+        files[0],
+        files[1],
+        files[2],
+        { path: "src/lib/sacms/client.ts", content: "tampered" },
+        files[4],
+      ]),
+    ).toEqual(["diubah: src/lib/sacms/client.ts"])
   })
 
-  it("reports a removed starter file", () => {
-    expect(starterLockViolations(lock, [files[0]])).toEqual(["dihapus: app/page.tsx"])
+  it("reports a removed locked core bridge file", () => {
+    expect(starterLockViolations(lock, [files[0], files[1], files[2], files[3]])).toEqual(["dihapus: src/lib/sanitize.ts"])
   })
 
   it("returns no breach when no lock exists for the scope", async () => {
-    expect(await starterLockBreach(workspaceLockKey("tenant-1"), [{ path: "package.json", content: "changed" }])).toBeNull()
+    expect(await starterLockBreach(workspaceLockKey("tenant-1"), [{ path: "src/lib/sacms/client.ts", content: "changed" }])).toBeNull()
   })
 
-  it("returns an Indonesian breach message when a stored lock is violated", async () => {
+  it("returns an Indonesian breach message when a locked core bridge file is violated", async () => {
     settings.set(templateLockKey("tpl-1"), JSON.stringify(lock))
-    const breach = await starterLockBreach(templateLockKey("tpl-1"), [{ path: "package.json", content: "changed" }, files[1]])
+    const breach = await starterLockBreach(templateLockKey("tpl-1"), [
+      files[0],
+      files[1],
+      files[2],
+      { path: "src/lib/sacms/client.ts", content: "changed" },
+      files[4],
+    ])
     expect(breach).toMatch(/^Starter template terkunci/)
-    expect(breach).toContain("diubah: package.json")
+    expect(breach).toContain("diubah: src/lib/sacms/client.ts")
   })
 
-  it("judges only the files a partial write carries", async () => {
+  it("judges only locked files on partial writes and allows editing open/mergeable UI files", async () => {
     settings.set(workspaceLockKey("t-partial"), JSON.stringify(lock))
-    // A new file, and a locked file carried with its starter content, pass.
-    expect(await starterChangeBreach(workspaceLockKey("t-partial"), [{ path: "app/blog/page.tsx", content: "new" }, files[0]])).toBeNull()
-    // A locked file carried with different content is refused, even though the rest of the set is not sent.
-    expect(await starterChangeBreach(workspaceLockKey("t-partial"), [{ path: "app/page.tsx", content: "changed" }])).toMatch(/diubah: app\/page\.tsx/)
+    // Editing UI/theme/package.json or adding a new file passes freely.
+    expect(
+      await starterChangeBreach(workspaceLockKey("t-partial"), [
+        { path: "src/app/(site)/page.tsx", content: "custom hero" },
+        { path: "src/app/globals.css", content: "custom palette" },
+        { path: "app/blog/page.tsx", content: "new" },
+      ]),
+    ).toBeNull()
+    // Editing or deleting a locked core bridge file is refused.
+    expect(
+      await starterChangeBreach(workspaceLockKey("t-partial"), [{ path: "src/lib/sacms/client.ts", content: "changed" }]),
+    ).toMatch(/diubah: src\/lib\/sacms\/client\.ts/)
+    expect(
+      await starterChangeBreach(workspaceLockKey("t-partial"), [], ["src/lib/sanitize.ts"]),
+    ).toMatch(/dihapus: src\/lib\/sanitize\.ts/)
   })
 
   it("keeps workspace and Website Template locks in separate keys", () => {

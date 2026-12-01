@@ -15,6 +15,9 @@ const demoSampleShape = {
   schemaTemplateId: z.string().trim().min(1).max(150).describe("Schema Template ID or slug. Its demo workspace receives the sample entries."),
   perType: z.number().int().min(1).max(MAX_PER_TYPE).default(3).describe(`Entries per Content Type (1–${MAX_PER_TYPE}).`),
   contentTypes: z.array(z.string()).optional().describe("Only these Content Type slugs. Omit for all."),
+  mediaIds: z.array(z.string().trim().min(1).max(150)).max(50).optional().describe(
+    "Optional demo Media IDs (from import_demo_media_from_url or upload_demo_media). When supplied, `media` and `mediaMultiple` fields are automatically populated by rotating through these IDs.",
+  ),
 }
 
 async function loadDemoSample(templateId: string) {
@@ -58,14 +61,14 @@ export function registerSampleContentTools(server: McpServer) {
       inputSchema: demoSampleShape,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ schemaTemplateId, perType, contentTypes }) => {
+    async ({ schemaTemplateId, perType, contentTypes, mediaIds }) => {
       const auth = authContext.getStore()
       if (!auth) return UNAUTHORIZED
       if (!auth.scopes.includes("read")) return scopeDenied("plan_demo_sample_content", "read")
 
       return runDemoOperation(async () => {
         const { schema, existingCounts } = await loadDemoSample(schemaTemplateId)
-        const options: PlanOptions = { perType, contentTypes, existingCounts }
+        const options: PlanOptions = { perType, contentTypes, existingCounts, mediaIds }
         return buildSamplePlan(schema, options) as unknown as Record<string, unknown>
       })
     },
@@ -83,14 +86,14 @@ export function registerSampleContentTools(server: McpServer) {
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ schemaTemplateId, perType, contentTypes, status }) => {
+    async ({ schemaTemplateId, perType, contentTypes, mediaIds, status }) => {
       const auth = authContext.getStore()
       if (!auth) return UNAUTHORIZED
       if (!auth.scopes.includes("demo")) return scopeDenied("seed_demo_sample_content", "demo")
 
       return runDemoOperation(async () => {
         const { demo, schema, existingCounts } = await loadDemoSample(schemaTemplateId)
-        const plan = buildSamplePlan(schema, { perType, contentTypes, existingCounts })
+        const plan = buildSamplePlan(schema, { perType, contentTypes, existingCounts, mediaIds })
 
         const writer: EntryWriter = {
           create: async (slug, data) => {
@@ -150,6 +153,7 @@ export function registerSampleContentTools(server: McpServer) {
           writer,
           ledger,
           ledgerKey: `sample-batch:demo:${demo.id}:${plan.batchKey}`,
+          mediaIds,
         })
         return {
           ok: result.ok,

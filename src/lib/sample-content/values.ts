@@ -11,6 +11,8 @@ export interface ValueContext {
   contentTypeName: string
   /** Real entry ids already written for a relation target slug (or reused from the workspace). */
   relationIds: (targetSlug: string) => string[]
+  /** Uploaded media IDs rotated across `media` and `mediaMultiple` fields. */
+  mediaIds?: string[]
   schema: SampleSchema
 }
 
@@ -100,6 +102,16 @@ export function sampleFieldValue(field: SampleField, ctx: ValueContext, depth = 
       return { text: "Lihat selengkapnya", url: "/" }
     case "json":
       return {}
+    case "media": {
+      const ids = ctx.mediaIds?.filter(Boolean) ?? []
+      return ids.length ? ids[ctx.index % ids.length] : undefined
+    }
+    case "mediaMultiple": {
+      const ids = ctx.mediaIds?.filter(Boolean) ?? []
+      if (!ids.length) return undefined
+      if (ids.length === 1) return [ids[0]]
+      return [ids[ctx.index % ids.length], ids[(ctx.index + 1) % ids.length]]
+    }
     case "relation": {
       const ids = ctx.relationIds(field.relationSlug ?? "")
       if (ids.length === 0) return undefined

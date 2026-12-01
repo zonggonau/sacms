@@ -130,12 +130,14 @@ function getHandlerForProfile(profile: WorkspaceMcpProfile): McpHandlerFn {
           content: {
             type: "text" as const,
             text: `${goal ? `Tujuan: "${goal}".\n\n` : ""}` +
-              "Ikuti alur resmi SaCMS Workspace MCP:\n" +
-              "1. Baca `get_agent_playbook` (atau resource `sacms://workspace/playbook`) dan cek `get_project_status`.\n" +
-              "2. Panggil `start_website_build` lalu inspeksi skema aktual via `get_full_schema` dan konten nyata via `query_content` / `get_single_type` (termasuk `site-settings`).\n" +
-              "3. Kelola aset gambar melalui `list_media` / `upload_media`.\n" +
-              "4. Buka live sandbox dengan `start_preview`, edit dengan `apply_preview_changes`, cek `get_preview_logs`, lalu simpan dengan `save_preview_changes`.\n" +
-              "5. Berikan link pratinjau dan arahkan admin untuk merilis production di Infrastructure → Hosting.",
+              "Ikuti alur resmi SaCMS Workspace MCP (v5.3) agar hasil website berkelas agency:\n" +
+              "1. Baca `get_agent_playbook` (atau resource `sacms://workspace/playbook`), cek `get_project_status`, dan panggil `start_website_build`.\n" +
+              "2. Panggil `get_design_presets` untuk memilih palet OKLCH Light/Dark, pasangan font `next/font`, dan ritme 5–7 section beranda, lalu simpan arsitektur + `designSpec` via `save_build_plan`.\n" +
+              "3. Inspeksi skema aktual via `get_full_schema` & `list_field_types`, validasi perubahan lewat `plan_schema_migration`, lalu sinkronkan `site-settings` (brand, logo, warna hex preset).\n" +
+              "4. Impor foto nyata berlisensi via `import_media_from_url` (atau `upload_media`), lalu isi konten realistis via `seed_sample_content(mediaIds: [...])` / `create_content_entry`.\n" +
+              "5. Buka Sandbox via `start_preview`, cek struktur via `list_preview_files`, pasang komponen shadcn via `run_preview_command({ command: 'shadcn_add', args: [...] })`, dan terapkan desain bespoke di `apply_preview_changes`.\n" +
+              "6. WAJIB jalankan `verify_preview_build` (harus `visualClean: true`, 0 broken images/raw HTML leak) dan `audit_website_quality` (target Grade A/B) sebelum `save_preview_changes`, `tag_system_release`, dan `run_release_readiness_check`.\n" +
+              "7. Berikan link pratinjau dan arahkan admin untuk merilis production di Infrastructure → Hosting.",
           },
         }],
       }),
@@ -157,9 +159,9 @@ function getHandlerForProfile(profile: WorkspaceMcpProfile): McpHandlerFn {
             type: "text" as const,
             text: `${topic ? `Topik konten: "${topic}".\n\n` : ""}` +
               "1. Baca `get_full_schema` dan `list_field_types` agar bentuk setiap field akurat.\n" +
-              "2. Jalankan `plan_sample_content` untuk merencanakan batch data sampel.\n" +
-              "3. Unggah gambar pendukung lewat `upload_media` jika dibutuhkan field media.\n" +
-              "4. Isi konten dengan `seed_sample_content` dan verifikasi hasilnya lewat `verify_sample_batch`.",
+              "2. Impor gambar nyata berlisensi lewat `import_media_from_url` (atau `upload_media`) agar setiap entri memiliki foto nyata.\n" +
+              "3. Jalankan `plan_sample_content` dengan `mediaIds` untuk merencanakan batch data sampel.\n" +
+              "4. Isi konten dengan `seed_sample_content(mediaIds: [...])` dan verifikasi hasilnya lewat `verify_sample_batch`.",
           },
         }],
       }),

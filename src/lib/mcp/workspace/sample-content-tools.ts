@@ -16,6 +16,9 @@ import { registerSampleBatchTools } from "./sample-batch-tools"
 const sampleInputShape = {
   perType: z.number().int().min(1).max(MAX_PER_TYPE).default(3).describe(`Entries per Content Type (1–${MAX_PER_TYPE}).`),
   contentTypes: z.array(z.string()).optional().describe("Only these Content Type slugs. Omit for all."),
+  mediaIds: z.array(z.string().trim().min(1).max(150)).max(50).optional().describe(
+    "Optional uploaded Media IDs (from import_media_from_url or upload_media). When supplied, `media` and `mediaMultiple` fields are automatically populated by rotating through these IDs instead of being left empty.",
+  ),
 }
 
 async function loadWorkspaceSample(tenantId: string, tenantSlug: string) {
@@ -62,13 +65,13 @@ export function registerSampleContentTools(server: McpServer) {
       description: "Read-only. Analyzes this workspace's schema and returns the sample entries that would be created: order (relation targets first), entries per Content Type, Content Types left out and why, and optional fields that cannot be filled automatically (media, Member relations). Writes nothing. Call before seed_sample_content.",
       inputSchema: sampleInputShape,
     },
-    async ({ perType, contentTypes }) => {
+    async ({ perType, contentTypes, mediaIds }) => {
       const auth = authContext.getStore()
       if (!auth) return UNAUTHORIZED
       if (!hasScope(auth, "read")) return permissionDenied("read")
 
       const { schema, existingCounts } = await loadWorkspaceSample(auth.tenantId, auth.tenantSlug)
-      const options: PlanOptions = { perType, contentTypes, existingCounts }
+      const options: PlanOptions = { perType, contentTypes, existingCounts, mediaIds }
       return textResult(buildSamplePlan(schema, options))
     },
   )
@@ -85,7 +88,7 @@ export function registerSampleContentTools(server: McpServer) {
         status: z.enum(["DRAFT", "PUBLISHED"]).default("DRAFT").describe("Status for created entries. Use PUBLISHED only in a demo or staging workspace whose data may be public."),
       },
     },
-    async ({ perType, contentTypes, status }) => {
+    async ({ perType, contentTypes, mediaIds, status }) => {
       const auth = authContext.getStore()
       if (!auth) return UNAUTHORIZED
       if (!hasScope(auth, "write")) return permissionDenied("write")
@@ -95,7 +98,7 @@ export function registerSampleContentTools(server: McpServer) {
 
       const tenantDb = await getTenantDb(auth.tenantSlug)
       const { schema, existingCounts } = await loadWorkspaceSample(auth.tenantId, auth.tenantSlug)
-      const plan = buildSamplePlan(schema, { perType, contentTypes, existingCounts })
+      const plan = buildSamplePlan(schema, { perType, contentTypes, existingCounts, mediaIds })
       const { ctx, actor } = await mcpEntryContext(auth, tenantDb)
 
       const writer: EntryWriter = {
@@ -146,6 +149,7 @@ export function registerSampleContentTools(server: McpServer) {
         writer,
         ledger,
         ledgerKey: `sample-batch:${auth.tenantId}:${plan.batchKey}`,
+        mediaIds,
       })
 
       for (const slug of Object.keys(result.ids)) {

@@ -96,7 +96,7 @@ describe("Workspace MCP v5.1.0 — P0, P1, P2 improvements", () => {
 
     expect((content.match(/outputSchema:/g) || []).length).toBeGreaterThanOrEqual(4)
     expect((webhooks.match(/outputSchema:/g) || []).length).toBe(6)
-    expect((media.match(/outputSchema:/g) || []).length).toBe(3)
+    expect((media.match(/outputSchema:/g) || []).length).toBeGreaterThanOrEqual(4)
     expect(platform).toContain("canManageEnv")
   })
 })

@@ -387,6 +387,35 @@ export async function uploadDemoMedia(
   }
 }
 
+export async function importDemoMediaFromUrl(
+  templateId: string,
+  input: { url: string; filename?: string; alt?: string; optimizeWebp?: boolean },
+) {
+  const { fetchRemoteMediaSafely, MediaImportError } = await import("@/lib/infrastructure/media-url-import")
+  let fetched
+  try {
+    fetched = await fetchRemoteMediaSafely(input.url, {
+      filename: input.filename,
+      optimizeWebp: input.optimizeWebp ?? true,
+      maxBytes: DEMO_MEDIA_MAX_BYTES,
+      allowDocuments: false,
+    })
+  } catch (error) {
+    if (error instanceof MediaImportError) {
+      throw new DemoContentError(error.code, error.message)
+    }
+    throw new DemoContentError("FETCH_FAILED", error instanceof Error ? error.message : "Failed to import demo media from URL.")
+  }
+
+  const uploaded = await uploadDemoMedia(templateId, {
+    filename: fetched.filename,
+    mimeType: fetched.mimeType as DemoMimeType,
+    base64: fetched.buffer.toString("base64"),
+    alt: input.alt,
+  })
+  return { ...uploaded, sourceUrl: fetched.sourceUrl }
+}
+
 export async function resetDemoContent(templateId: string) {
   const reset = await db.$transaction(async (tx) => {
     const demo = await requireDemoWorkspace(templateId, tx)
