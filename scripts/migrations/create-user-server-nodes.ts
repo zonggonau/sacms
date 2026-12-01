@@ -8,7 +8,7 @@ async function main() {
       "host" TEXT NOT NULL,
       "sshPort" INTEGER NOT NULL DEFAULT 22,
       "sshUser" TEXT NOT NULL DEFAULT 'root',
-      "authMethod" TEXT NOT NULL DEFAULT 'PASSWORD',
+      "authMethod" TEXT NOT NULL DEFAULT 'KEY',
       "encryptedSecret" TEXT,
       "status" TEXT NOT NULL DEFAULT 'CONNECTED',
       "osInfo" TEXT,

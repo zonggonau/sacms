@@ -1,10 +1,11 @@
 import { describe, it, expect } from "vitest"
-import { encryptSecret, decryptSecret } from "@/lib/ssh-crypto"
+import { encryptSecret, decryptSecret, encryptValue, decryptValueIfNeeded } from "@/lib/ssh-crypto"
 import { buildProvisioningScript, parseProvisioningOutput } from "@/lib/provisioning-script"
+import { formatSshError, validatePrivateKey } from "@/lib/ssh-runner"
 
 describe("Infrastructure SSH & Provisioning Helpers", () => {
   it("should encrypt and decrypt SSH secrets with AES-256-GCM", () => {
-    const rawSecret = "super-secret-password-12345!@#"
+    const rawSecret = "-----BEGIN OPENSSH PRIVATE KEY-----\ntest-key\n-----END OPENSSH PRIVATE KEY-----\n"
     const encrypted = encryptSecret(rawSecret)
 
     expect(encrypted).not.toBe(rawSecret)
@@ -12,6 +13,16 @@ describe("Infrastructure SSH & Provisioning Helpers", () => {
 
     const decrypted = decryptSecret(encrypted)
     expect(decrypted).toBe(rawSecret)
+  })
+
+  it("should encrypt/decrypt versioned values and remain backwards-compatible with plaintext", () => {
+    const dbUrl = "postgresql://sacms_admin:pass123@139.190.109.141:5432/sacms_master"
+    const enc = encryptValue(dbUrl)
+    expect(enc.startsWith("enc:v1:")).toBe(true)
+    expect(enc).not.toContain("pass123")
+    expect(encryptValue(enc)).toBe(enc)
+    expect(decryptValueIfNeeded(enc)).toBe(dbUrl)
+    expect(decryptValueIfNeeded(dbUrl)).toBe(dbUrl)
   })
 
   it("should build provisioning script containing Docker, Postgres and MinIO", () => {
@@ -25,7 +36,8 @@ describe("Infrastructure SSH & Provisioning Helpers", () => {
 
     expect(res.script).toContain("docker")
     expect(res.script).toContain("postgres:17-alpine")
-    expect(res.script).toContain("minio/minio:latest")
+    expect(res.script).toContain("bitnamilegacy/minio:latest")
+    expect(res.script).toContain("bitnamilegacy/minio-client:latest")
     expect(res.script).toContain("===SACMS_PROVISION_SUCCESS===")
     expect(res.script).toContain("10.0.0.50")
   })
@@ -51,5 +63,23 @@ Done!
     expect(parsed?.storageConfig.accessKey).toBe("sacms_abc123")
     expect(parsed?.storageConfig.secretKey).toBe("secretxyz789")
     expect(parsed?.storageConfig.bucket).toBe("sacms-media")
+  })
+
+  it("should reject public keys or invalid strings in validatePrivateKey", () => {
+    expect(validatePrivateKey("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest user@host")).toContain("Public Key")
+    expect(validatePrivateKey("my-plain-password")).toContain("tidak valid")
+    expect(
+      validatePrivateKey("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----")
+    ).toBeNull()
+  })
+
+  it("should format SSH Private Key authentication failure clearly", () => {
+    const err = Object.assign(new Error("All configured authentication methods failed"), {
+      level: "client-authentication",
+    })
+    const key = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"
+    const msg = formatSshError(err, { host: "1.2.3.4", username: "root", privateKey: key }, ["publickey"])
+    expect(msg).toContain("authorized_keys")
+    expect(msg).toContain("root")
   })
 })

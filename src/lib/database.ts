@@ -333,11 +333,15 @@ export async function getOwnerMasterInfra(tenantId: string): Promise<OwnerMaster
           select: { masterDatabaseUrl: true, masterStorageConfig: true },
         })
         if (user) {
+          const { decryptValueIfNeeded } = await import('./ssh-crypto')
+          const rawDbUrl = user.masterDatabaseUrl ? decryptValueIfNeeded(user.masterDatabaseUrl) : null
           const sc = user.masterStorageConfig as any
           const hasStorage = sc && sc.endpoint && sc.accessKey && sc.secretKey && sc.bucket
           result = {
-            databaseUrl: user.masterDatabaseUrl || null,
-            storageConfig: hasStorage ? sc : null,
+            databaseUrl: rawDbUrl || null,
+            storageConfig: hasStorage
+              ? { ...sc, secretKey: decryptValueIfNeeded(sc.secretKey) }
+              : null,
           }
         }
       }

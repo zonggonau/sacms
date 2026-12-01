@@ -1,9 +1,9 @@
-import { exec } from "child_process"
+import { exec, execFile } from "child_process"
 import { promisify } from "util"
-import { PrismaClient } from "@prisma/client"
-import { db } from "./database"
+import { db, PrismaClient } from "./database"
 
 const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
 
 /**
  * Strict validation for database names.
@@ -112,6 +112,117 @@ export async function dropEnterpriseDb(databaseUrl: string) {
   } catch (error) {
     console.error(`[Enterprise Deletion Error]`, error)
     return false
+  }
+}
+
+/**
+ * Push the SaCMS Prisma schema onto an external / client-provisioned PostgreSQL
+ * database and sync the owner's User, Tenant, and TenantMember rows so every
+ * workspace immediately works without "table does not exist" or FK errors.
+ */
+export async function initializeExternalDatabase(
+  databaseUrl: string,
+  ownerId: string
+): Promise<{ success: boolean; syncedWorkspaces: number; message: string }> {
+  const envWithTargetDb = {
+    ...process.env,
+    DATABASE_URL: databaseUrl,
+    DIRECT_URL: databaseUrl,
+  }
+
+  // 1. Push Prisma schema idempotently to target database
+  await execFileAsync(
+    "bun",
+    ["x", "prisma", "db", "push", "--skip-generate", "--accept-data-loss"],
+    { env: envWithTargetDb }
+  )
+
+  // 2. Sync owner User + owned Tenants + TenantMembers into the dedicated DB
+  const separator = databaseUrl.includes("?") ? "&" : "?"
+  const targetClient = new PrismaClient({
+    datasources: { db: { url: `${databaseUrl}${separator}connection_limit=1&connect_timeout=10` } },
+  })
+
+  let syncedWorkspaces = 0
+  try {
+    const owner = await db.user.findUnique({
+      where: { id: ownerId },
+      select: { id: true, email: true, name: true, password: true, role: true, image: true, plan: true },
+    })
+
+    if (owner) {
+      await targetClient.user.upsert({
+        where: { id: owner.id },
+        update: {
+          email: owner.email,
+          name: owner.name,
+          password: owner.password,
+          role: owner.role,
+          image: owner.image,
+          plan: owner.plan,
+        },
+        create: {
+          id: owner.id,
+          email: owner.email,
+          name: owner.name,
+          password: owner.password,
+          role: owner.role,
+          image: owner.image,
+          plan: owner.plan,
+        },
+      })
+    }
+
+    const memberships = await db.tenantMember.findMany({
+      where: { userId: ownerId, role: "owner" },
+      include: { tenant: true },
+    })
+
+    for (const m of memberships) {
+      const t = m.tenant
+      await targetClient.tenant.upsert({
+        where: { id: t.id },
+        update: {
+          name: t.name,
+          slug: t.slug,
+          description: t.description,
+          logo: t.logo,
+          plan: t.plan,
+          status: t.status,
+          ownerId: t.ownerId,
+        },
+        create: {
+          id: t.id,
+          name: t.name,
+          slug: t.slug,
+          description: t.description,
+          logo: t.logo,
+          plan: t.plan,
+          status: t.status,
+          ownerId: t.ownerId,
+        },
+      })
+
+      await targetClient.tenantMember.upsert({
+        where: { tenantId_userId: { tenantId: t.id, userId: m.userId } },
+        update: { role: m.role },
+        create: {
+          id: m.id,
+          tenantId: t.id,
+          userId: m.userId,
+          role: m.role,
+        },
+      })
+      syncedWorkspaces++
+    }
+  } finally {
+    await targetClient.$disconnect().catch(() => {})
+  }
+
+  return {
+    success: true,
+    syncedWorkspaces,
+    message: `Skema database berhasil diinisialisasi (${syncedWorkspaces} workspace disinkronkan).`,
   }
 }
 

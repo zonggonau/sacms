@@ -42,24 +42,34 @@ export function buildProvisioningScript(opts: ProvisioningOptions): {
   const script = `#!/bin/bash
 set -e
 
+SUDO=""
+if [ "$(id -u)" -ne 0 ]; then
+  if command -v sudo &> /dev/null && sudo -n true 2>/dev/null; then
+    SUDO="sudo"
+  else
+    echo "[ERROR] User $(whoami) bukan root dan tidak memiliki akses sudo tanpa password (NOPASSWD)."
+    echo "Gunakan user root atau tambahkan '$(whoami) ALL=(ALL) NOPASSWD:ALL' di /etc/sudoers."
+    exit 1
+  fi
+fi
+
 echo "[1/5] Memeriksa & Menginstal Docker Engine..."
 if ! command -v docker &> /dev/null; then
   echo "Mengunduh dan memasang Docker..."
   curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
-  sh /tmp/get-docker.sh
+  $SUDO sh /tmp/get-docker.sh
   rm -f /tmp/get-docker.sh
-  systemctl enable --now docker || service docker start
+  $SUDO systemctl enable --now docker || $SUDO service docker start
 else
   echo "Docker sudah terpasang."
 fi
 
 echo "[2/5] Menyiapkan direktori penyimpanan SaCMS..."
-mkdir -p /opt/sacms/postgres_data /opt/sacms/minio_data
+$SUDO mkdir -p /opt/sacms/postgres_data /opt/sacms/minio_data
 cd /opt/sacms
 
 echo "[3/5] Membuat docker-compose.yml..."
-cat << 'EOF' > /opt/sacms/docker-compose.yml
-version: '3.8'
+$SUDO tee /opt/sacms/docker-compose.yml > /dev/null << 'EOF'
 services:
   postgres:
     image: postgres:17-alpine
@@ -75,8 +85,9 @@ services:
       - /opt/sacms/postgres_data:/var/lib/postgresql/data
 
   minio:
-    image: minio/minio:latest
+    image: bitnamilegacy/minio:latest
     container_name: sacms-minio
+    user: root
     restart: always
     command: server /data --console-address ":9001"
     environment:
@@ -90,27 +101,32 @@ services:
 EOF
 
 echo "[4/5] Menjalankan Container PostgreSQL & MinIO..."
-if docker compose version &> /dev/null; then
-  docker compose up -d
+if $SUDO docker compose version &> /dev/null; then
+  $SUDO docker compose up -d
 else
-  docker-compose up -d
+  $SUDO docker-compose up -d
 fi
 
-echo "[5/5] Menyiapkan Bucket SaCMS di MinIO..."
-sleep 4
+echo "[5/5] Menunggu MinIO siap & menyiapkan Bucket SaCMS..."
+for i in $(seq 1 15); do
+  if curl -sf "http://127.0.0.1:${storagePort}/minio/health/live" > /dev/null 2>&1; then
+    break
+  fi
+  sleep 2
+done
 
-docker run --rm --network host --entrypoint sh minio/mc -c "
+$SUDO docker run --rm --network host --entrypoint sh bitnamilegacy/minio-client:latest -c "
   mc alias set myminio http://127.0.0.1:${storagePort} ${minioAccess} ${minioSecret};
   mc mb --ignore-existing myminio/${bucket};
   mc anonymous set download myminio/${bucket};
 " || true
 
 # Verifikasi koneksi firewall sederhana
-if command -v ufw &> /dev/null && ufw status | grep -q "Status: active"; then
+if command -v ufw &> /dev/null && $SUDO ufw status | grep -q "Status: active"; then
   echo "Membuka port firewall UFW: ${dbPort}, ${storagePort}, ${consolePort}..."
-  ufw allow ${dbPort}/tcp || true
-  ufw allow ${storagePort}/tcp || true
-  ufw allow ${consolePort}/tcp || true
+  $SUDO ufw allow ${dbPort}/tcp || true
+  $SUDO ufw allow ${storagePort}/tcp || true
+  $SUDO ufw allow ${consolePort}/tcp || true
 fi
 
 echo ""

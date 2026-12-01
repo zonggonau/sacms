@@ -1,19 +1,21 @@
 import crypto from "crypto"
 
+const ENC_PREFIX = "enc:v1:"
+
 function getEncryptionKey(): Buffer {
   const secret = process.env.NEXTAUTH_SECRET || process.env.DATABASE_URL || "sacms-secure-default-encryption-salt-2026"
   return crypto.createHash("sha256").update(secret).digest()
 }
 
 /**
- * Encrypt a secret string (SSH password or private key) using AES-256-GCM.
+ * Encrypt a secret string (SSH private key, DB URL, S3 secret) using AES-256-GCM.
  */
 export function encryptSecret(plainText: string): string {
   if (!plainText) return ""
   const iv = crypto.randomBytes(12)
   const key = getEncryptionKey()
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv)
-  
+
   let encrypted = cipher.update(plainText, "utf8", "hex")
   encrypted += cipher.final("hex")
   const authTag = cipher.getAuthTag().toString("hex")
@@ -42,4 +44,23 @@ export function decryptSecret(encryptedPayload: string): string {
   let decrypted = decipher.update(encryptedText, "hex", "utf8")
   decrypted += decipher.final("utf8")
   return decrypted
+}
+
+/**
+ * Encrypt a value with a versioned prefix so encrypted and legacy plaintext
+ * values can be distinguished safely at read time.
+ */
+export function encryptValue(plainText: string): string {
+  if (!plainText) return ""
+  if (plainText.startsWith(ENC_PREFIX)) return plainText
+  return `${ENC_PREFIX}${encryptSecret(plainText)}`
+}
+
+/**
+ * Decrypt a prefixed encrypted value, or return legacy plaintext as-is.
+ */
+export function decryptValueIfNeeded(value: string | null | undefined): string {
+  if (!value) return ""
+  if (!value.startsWith(ENC_PREFIX)) return value
+  return decryptSecret(value.slice(ENC_PREFIX.length))
 }

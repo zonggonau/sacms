@@ -55,7 +55,7 @@ model UserServerNode {
   host            String
   sshPort         Int       @default(22)
   sshUser         String    @default("root")
-  authMethod      String    @default("PASSWORD") // "PASSWORD" | "KEY"
+  authMethod      String    @default("KEY") // "KEY" (SSH Private Key only)
   encryptedSecret String?   @db.Text
   status          String    @default("CONNECTED") // "CONNECTED" | "PROVISIONING" | "READY" | "FAILED"
   osInfo          String?

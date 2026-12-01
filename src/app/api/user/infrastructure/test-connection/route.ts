@@ -1,22 +1,22 @@
 /**
  * POST /api/user/infrastructure/test-connection
- * Tests an arbitrary, not-yet-saved Postgres connection string or MinIO
- * config the caller just typed into the Infrastruktur page — never persists
- * anything. Gated the same way as PUT /api/user/infrastructure (Enterprise/
- * Agency only, see isOwnerEligibleForByoInfra): connecting to an arbitrary
- * user-supplied host:port is an SSRF-shaped surface, so this stays behind
- * the same plan gate rather than being open to every signed-up account.
+ * Tests a Postgres connection string or MinIO config — supporting masked
+ * ("••••••••") placeholders by resolving the user's saved encrypted credentials
+ * server-side without ever exposing them to the browser.
  */
 import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
-import { isOwnerEligibleForByoInfra } from "@/lib/database"
+import { db, isOwnerEligibleForByoInfra } from "@/lib/database"
 import { apiError, readJson } from "@/lib/api/route-helpers"
-import { MinioConfigSchema, isValidPostgresUrl } from "@/lib/byo-infra-validation"
+import { MinioConfigSchema, isValidPostgresUrl, type MinioConfigInput } from "@/lib/byo-infra-validation"
 import { testDatabaseConnection, testStorageConnection } from "@/lib/byo-infra-test"
+import { decryptValueIfNeeded } from "@/lib/ssh-crypto"
 import { z } from "zod"
 
 export const dynamic = "force-dynamic"
+
+const MASK = "••••••••"
 
 const TestSchema = z.union([
   z.object({ type: z.literal("database"), url: z.string().min(1).max(2000) }),
@@ -35,11 +35,36 @@ export async function POST(request: NextRequest) {
   if (!body.ok) return body.response
 
   if (body.data.type === "database") {
-    if (!isValidPostgresUrl(body.data.url)) {
+    let urlToTest = body.data.url
+    if (urlToTest === MASK) {
+      const user = await db.user.findUnique({
+        where: { id: session.user.id },
+        select: { masterDatabaseUrl: true },
+      })
+      if (!user?.masterDatabaseUrl) {
+        return apiError("validation", { message: "URL database belum tersimpan." })
+      }
+      urlToTest = decryptValueIfNeeded(user.masterDatabaseUrl)
+    }
+
+    if (!isValidPostgresUrl(urlToTest)) {
       return apiError("validation", { message: "URL database harus dimulai dengan postgres:// atau postgresql://" })
     }
-    return NextResponse.json(await testDatabaseConnection(body.data.url))
+    return NextResponse.json(await testDatabaseConnection(urlToTest))
   }
 
-  return NextResponse.json(await testStorageConnection(body.data.config))
+  const config = { ...body.data.config }
+  if (config.secretKey === MASK) {
+    const user = await db.user.findUnique({
+      where: { id: session.user.id },
+      select: { masterStorageConfig: true },
+    })
+    const existingSc = user?.masterStorageConfig as Partial<MinioConfigInput> | null
+    if (!existingSc?.secretKey) {
+      return apiError("validation", { message: "Secret Key MinIO belum tersimpan." })
+    }
+    config.secretKey = decryptValueIfNeeded(existingSc.secretKey)
+  }
+
+  return NextResponse.json(await testStorageConnection(config))
 }

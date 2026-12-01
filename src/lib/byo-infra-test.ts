@@ -52,12 +52,44 @@ export async function testDatabaseConnection(url: string): Promise<{ success: bo
 export async function testStorageConnection(config: MinioConfigInput): Promise<{ success: boolean; message: string }> {
   const { endpoint, accessKey, secretKey, bucket } = config
   try {
-    const s3 = createS3Client(endpoint, accessKey, secretKey)
+    const s3 = createS3Client(endpoint, accessKey, secretKey, "us-east-1")
     await withTimeout(s3.send(new HeadBucketCommand({ Bucket: bucket })), "Koneksi storage timeout (8 detik).")
-  } catch (error) {
+  } catch (error: unknown) {
+    const err = error as {
+      name?: string
+      message?: string
+      code?: string
+      $metadata?: { httpStatusCode?: number }
+    }
+    const status = err?.$metadata?.httpStatusCode
+    if (status === 403) {
+      return {
+        success: false,
+        message: "Akses ditolak oleh MinIO/S3 (HTTP 403). Periksa kembali Access Key dan Secret Key.",
+      }
+    }
+    if (status === 404) {
+      return {
+        success: false,
+        message: `Bucket "${bucket}" tidak ditemukan di ${endpoint} (HTTP 404).`,
+      }
+    }
+    if (err?.code === "ECONNREFUSED") {
+      return {
+        success: false,
+        message: `Koneksi ditolak ke ${endpoint}. Pastikan service MinIO aktif dan port terbuka di firewall.`,
+      }
+    }
+    if (err?.code === "ENOTFOUND") {
+      return {
+        success: false,
+        message: `Host endpoint ${endpoint} tidak ditemukan.`,
+      }
+    }
+    const rawMsg = err?.message && err.message !== "UnknownError" ? err.message : null
     return {
       success: false,
-      message: error instanceof Error ? error.message : "Gagal terhubung ke storage atau bucket tidak ditemukan.",
+      message: rawMsg || `Gagal terhubung ke storage ${endpoint}${status ? ` (HTTP ${status})` : ""}.`,
     }
   }
   return { success: true, message: "Koneksi storage berhasil, bucket ditemukan." }

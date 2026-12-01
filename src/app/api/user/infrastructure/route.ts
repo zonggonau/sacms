@@ -14,6 +14,8 @@ import { authOptions } from "@/lib/auth"
 import { db, invalidateOwnerMasterInfraCache, isOwnerEligibleForByoInfra } from "@/lib/database"
 import { apiError, readJson } from "@/lib/api/route-helpers"
 import { MinioConfigSchema, isValidPostgresUrl, type MinioConfigInput } from "@/lib/byo-infra-validation"
+import { encryptValue } from "@/lib/ssh-crypto"
+import { initializeExternalDatabase } from "@/lib/enterprise-db"
 import { Prisma } from "@prisma/client"
 import { z } from "zod"
 
@@ -85,7 +87,14 @@ export async function PUT(request: NextRequest) {
       if (!isValidPostgresUrl(masterDatabaseUrl)) {
         return apiError("validation", { message: "URL database harus dimulai dengan postgres:// atau postgresql://" })
       }
-      data.masterDatabaseUrl = masterDatabaseUrl
+      // Ensure Prisma schema tables & owner workspaces exist on the external DB
+      try {
+        await initializeExternalDatabase(masterDatabaseUrl, session.user.id)
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Gagal menginisialisasi skema tabel pada database eksternal."
+        return apiError("validation", { message: `Gagal menyiapkan skema database: ${msg}` })
+      }
+      data.masterDatabaseUrl = encryptValue(masterDatabaseUrl)
     }
     // Echoed back unchanged (MASK) — leave the stored value alone.
   }
@@ -102,6 +111,8 @@ export async function PUT(request: NextRequest) {
           return apiError("validation", { message: "Secret Key MinIO wajib diisi." })
         }
         secretKey = existingSc.secretKey
+      } else {
+        secretKey = encryptValue(secretKey)
       }
       data.masterStorageConfig = { ...masterStorageConfig, secretKey }
     }

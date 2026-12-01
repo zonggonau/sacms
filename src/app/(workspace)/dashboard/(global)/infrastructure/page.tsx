@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { cn } from "@/lib/utils"
 import { useToast } from "@/hooks/use-toast"
 import { StorageAllocationSection } from "@/components/dashboard/enterprise-license-banner"
@@ -56,7 +57,7 @@ interface ServerNodeData {
   host: string
   sshPort: number
   sshUser: string
-  authMethod: "PASSWORD" | "KEY"
+  authMethod: "KEY"
   status: "CONNECTED" | "PROVISIONING" | "READY" | "FAILED"
   osInfo?: string | null
   cpuCores?: number | null
@@ -100,17 +101,18 @@ function InfrastructureShell() {
   const [sshHost, setSshHost] = useState("")
   const [sshPort, setSshPort] = useState(22)
   const [sshUser, setSshUser] = useState("root")
-  const [sshAuthMethod, setSshAuthMethod] = useState<"PASSWORD" | "KEY">("PASSWORD")
-  const [sshSecret, setSshSecret] = useState("")
+  const [sshPrivateKey, setSshPrivateKey] = useState("")
   const [testingSsh, setTestingSsh] = useState(false)
   const [connectingServer, setConnectingServer] = useState(false)
   const [sshTestResult, setSshTestResult] = useState<TestResult>({ status: "idle" })
   const [provisioning, setProvisioning] = useState(false)
   const [provisionLogs, setProvisionLogs] = useState<string>("")
+  const [provisionResult, setProvisionResult] = useState<TestResult>({ status: "idle" })
   const [disconnectingServer, setDisconnectingServer] = useState(false)
+  const [disconnectModalOpen, setDisconnectModalOpen] = useState(false)
 
-  const loadData = () => {
-    setLoading(true)
+  const loadData = (silent = false) => {
+    if (!silent) setLoading(true)
     Promise.all([
       fetch("/api/user/infrastructure").then((res) => (res.ok ? res.json() : null)),
       fetch("/api/user/infrastructure/server").then((res) => (res.ok ? res.json() : null)),
@@ -229,7 +231,7 @@ function InfrastructureShell() {
   }
 
   const handleTestDb = async () => {
-    if (!dbUrl.trim() || dbUrl === MASK) return
+    if (!dbUrl.trim()) return
     setTestingDb(true)
     setDbTestResult({ status: "idle" })
     try {
@@ -279,11 +281,11 @@ function InfrastructureShell() {
   // --- SSH VPS Handlers ---
 
   const handleTestSsh = async () => {
-    if (!sshHost.trim() || !sshSecret.trim()) {
+    if (!sshHost.trim() || !sshPrivateKey.trim()) {
       toast({
         variant: "destructive",
         title: "Data Belum Lengkap",
-        description: "Isi Host/IP dan Password atau Private Key SSH.",
+        description: "Isi Host/IP dan SSH Private Key terlebih dahulu.",
       })
       return
     }
@@ -297,8 +299,7 @@ function InfrastructureShell() {
           host: sshHost.trim(),
           sshPort: Number(sshPort) || 22,
           sshUser: sshUser.trim() || "root",
-          authMethod: sshAuthMethod,
-          secret: sshSecret,
+          privateKey: sshPrivateKey,
         }),
       })
       const body = await res.json()
@@ -314,11 +315,11 @@ function InfrastructureShell() {
   }
 
   const handleConnectServer = async () => {
-    if (!sshHost.trim() || !sshSecret.trim()) {
+    if (!sshHost.trim() || !sshPrivateKey.trim()) {
       toast({
         variant: "destructive",
         title: "Data Belum Lengkap",
-        description: "Isi Host/IP dan Password atau Private Key SSH.",
+        description: "Isi Host/IP dan SSH Private Key terlebih dahulu.",
       })
       return
     }
@@ -332,19 +333,22 @@ function InfrastructureShell() {
           host: sshHost.trim(),
           sshPort: Number(sshPort) || 22,
           sshUser: sshUser.trim() || "root",
-          authMethod: sshAuthMethod,
-          secret: sshSecret,
+          privateKey: sshPrivateKey,
         }),
       })
       const body = await res.json()
       if (res.ok && body.success) {
         setServer(body.server)
-        setSshSecret("")
+        setSshPrivateKey("")
         toast({
           title: "Server Terpasang",
           description: "VPS Client berhasil terhubung dan terverifikasi. Tombol provisioning sekarang aktif!",
         })
       } else {
+        setSshTestResult({
+          status: "error",
+          message: body.message || "Gagal menghubungkan server via SSH.",
+        })
         toast({
           variant: "destructive",
           title: "Gagal Menghubungkan Server",
@@ -362,8 +366,7 @@ function InfrastructureShell() {
     }
   }
 
-  const handleDisconnectServer = async () => {
-    if (!confirm("Apakah Anda yakin ingin memutuskan server VPS ini dari SaCMS?")) return
+  const executeDisconnectServer = async () => {
     setDisconnectingServer(true)
     try {
       const res = await fetch("/api/user/infrastructure/server", { method: "DELETE" })
@@ -381,14 +384,11 @@ function InfrastructureShell() {
     }
   }
 
-  const handleRunProvisioning = async () => {
+  const executeProvisioning = async () => {
     if (!server) return
-    const confirmed = confirm(
-      "Mulai instalasi otomatis?\n\nSaCMS akan menginstal Docker, PostgreSQL 17, dan MinIO S3 di server VPS Anda secara otomatis."
-    )
-    if (!confirmed) return
 
     setProvisioning(true)
+    setProvisionResult({ status: "idle" })
     setProvisionLogs("Memulai proses provisioning jarak jauh via SSH...\nMenghubungi " + server.host + "...\n")
 
     try {
@@ -399,25 +399,44 @@ function InfrastructureShell() {
 
       if (res.ok && body.success) {
         setProvisionLogs(body.logs || "Provisioning sukses!")
-        toast({
-          title: "🚀 Provisioning Berhasil!",
-          description: "Database PostgreSQL 17 dan MinIO Storage telah terinstal dan terhubung otomatis ke akun Anda.",
+        setProvisionResult({
+          status: "success",
+          message:
+            body.message ||
+            "Database PostgreSQL 17 & Storage MinIO terpasang otomatis secara terenkripsi.",
         })
-        loadData()
+        if (body.databaseUrl) setDbUrl(body.databaseUrl)
+        if (body.storageConfig) {
+          setEndpoint(body.storageConfig.endpoint || "")
+          setAccessKey(body.storageConfig.accessKey || "")
+          setSecretKey(body.storageConfig.secretKey || MASK)
+          setBucket(body.storageConfig.bucket || "")
+        }
+        setDbTestResult({ status: "idle" })
+        setStorageTestResult({ status: "idle" })
+        toast({
+          title: "Provisioning Berhasil",
+          description: "Database PostgreSQL 17 dan MinIO Storage telah terinstal dan terpasang otomatis secara terenkripsi.",
+        })
+        loadData(true)
       } else {
-        setProvisionLogs((prev) => prev + "\n[ERROR] " + (body.error || body.message || "Provisioning gagal."))
+        const errText = body.error || body.message || "Gagal menjalankan skrip instalasi di server."
+        setProvisionLogs(body.logs || ((prev) => prev + "\n[ERROR] " + errText))
+        setProvisionResult({ status: "error", message: errText })
         toast({
           variant: "destructive",
           title: "Provisioning Gagal",
-          description: body.message || body.error || "Gagal menjalankan skrip instalasi di server.",
+          description: errText,
         })
       }
     } catch {
-      setProvisionLogs((prev) => prev + "\n[ERROR] Koneksi terputus saat menjalankan provisioning.")
+      const errText = "Terjadi timeout atau koneksi terputus saat proses instalasi."
+      setProvisionLogs((prev) => prev + "\n[ERROR] " + errText)
+      setProvisionResult({ status: "error", message: errText })
       toast({
         variant: "destructive",
         title: "Koneksi Terputus",
-        description: "Terjadi timeout atau koneksi terputus saat proses instalasi.",
+        description: errText,
       })
     } finally {
       setProvisioning(false)
@@ -556,7 +575,7 @@ function InfrastructureShell() {
                       <div className="p-3.5 rounded-xl border border-border/80 bg-muted/30 text-xs text-muted-foreground flex items-start gap-2.5">
                         <KeyRound className="h-4 w-4 text-primary shrink-0 mt-0.5" />
                         <span>
-                          Masukkan detail koneksi SSH server VPS Anda. SaCMS akan menguji koneksi dan menyimpan kredensial dengan enkripsi AES-256-GCM aman.
+                          Koneksi server wajib menggunakan <strong>SSH Private Key</strong> (tanpa passphrase). SaCMS akan memverifikasi koneksi dan menyimpan private key Anda dengan enkripsi AES-256-GCM.
                         </span>
                       </div>
 
@@ -596,49 +615,26 @@ function InfrastructureShell() {
 
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <Label className="text-xs font-bold">Metode Otentikasi</Label>
-                          <div className="flex items-center gap-1 p-0.5 bg-muted rounded-lg text-xs">
-                            <button
-                              type="button"
-                              onClick={() => setSshAuthMethod("PASSWORD")}
-                              className={cn(
-                                "px-2.5 py-1 rounded-md text-[11px] font-medium transition-all",
-                                sshAuthMethod === "PASSWORD" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                              )}
-                            >
-                              Password
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setSshAuthMethod("KEY")}
-                              className={cn(
-                                "px-2.5 py-1 rounded-md text-[11px] font-medium transition-all",
-                                sshAuthMethod === "KEY" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                              )}
-                            >
-                              SSH Private Key
-                            </button>
-                          </div>
+                          <Label className="text-xs font-bold">SSH Private Key</Label>
+                          <span className="text-[11px] text-muted-foreground">Format OpenSSH / PEM (tanpa passphrase)</span>
                         </div>
 
-                        {sshAuthMethod === "PASSWORD" ? (
-                          <Input
-                            type="password"
-                            placeholder="Password root / user VPS"
-                            value={sshSecret}
-                            onChange={(e) => setSshSecret(e.target.value)}
-                            className="font-mono text-xs"
-                            disabled={testingSsh || connectingServer}
-                          />
-                        ) : (
-                          <Textarea
-                            placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"
-                            value={sshSecret}
-                            onChange={(e) => setSshSecret(e.target.value)}
-                            className="font-mono text-xs min-h-[90px]"
-                            disabled={testingSsh || connectingServer}
-                          />
-                        )}
+                        <Textarea
+                          placeholder={"-----BEGIN OPENSSH PRIVATE KEY-----\n...\n-----END OPENSSH PRIVATE KEY-----"}
+                          value={sshPrivateKey}
+                          onChange={(e) => {
+                            setSshPrivateKey(e.target.value)
+                            setSshTestResult({ status: "idle" })
+                          }}
+                          className="font-mono text-xs min-h-[110px]"
+                          disabled={testingSsh || connectingServer}
+                        />
+                        <p className="text-[11px] text-muted-foreground">
+                          Belum punya key khusus? Jalankan di VPS:{" "}
+                          <code className="px-1.5 py-0.5 rounded bg-muted font-mono text-[10px] text-foreground">
+                            ssh-keygen -t ed25519 -f ~/.ssh/sacms_key -N &quot;&quot; &amp;&amp; cat ~/.ssh/sacms_key.pub &gt;&gt; ~/.ssh/authorized_keys &amp;&amp; cat ~/.ssh/sacms_key
+                          </code>
+                        </p>
                       </div>
 
                       <TestResultBadge result={sshTestResult} />
@@ -648,7 +644,7 @@ function InfrastructureShell() {
                           variant="outline"
                           size="sm"
                           onClick={handleTestSsh}
-                          disabled={testingSsh || connectingServer || !sshHost.trim() || !sshSecret.trim() || !eligible}
+                          disabled={testingSsh || connectingServer || !sshHost.trim() || !sshPrivateKey.trim() || !eligible}
                         >
                           {testingSsh ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5 mr-1.5" />}
                           Tes Koneksi SSH
@@ -656,7 +652,7 @@ function InfrastructureShell() {
                         <Button
                           size="sm"
                           onClick={handleConnectServer}
-                          disabled={connectingServer || testingSsh || !sshHost.trim() || !sshSecret.trim() || !eligible}
+                          disabled={connectingServer || testingSsh || !sshHost.trim() || !sshPrivateKey.trim() || !eligible}
                         >
                           {connectingServer ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />}
                           Pasang Server VPS
@@ -714,7 +710,7 @@ function InfrastructureShell() {
                         </div>
                         <Button
                           size="default"
-                          onClick={handleRunProvisioning}
+                          onClick={executeProvisioning}
                           disabled={provisioning || !eligible}
                           className="shrink-0 bg-primary text-primary-foreground font-bold shadow-md shadow-primary/20 hover:shadow-lg transition-all"
                         >
@@ -732,7 +728,9 @@ function InfrastructureShell() {
                         </Button>
                       </div>
 
-                      {/* TERMINAL LOGS DISPLAY IF PROVISIONING OR HAS LOGS */}
+                      <TestResultBadge result={provisionResult} />
+
+                      {/* TERMINAL LOGS DISPLAY DIRECTLY BELOW BUTTON */}
                       {(provisioning || provisionLogs) && (
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between">
@@ -747,7 +745,7 @@ function InfrastructureShell() {
                               </span>
                             )}
                           </div>
-                          <div className="p-3.5 rounded-xl bg-slate-950 text-slate-100 font-mono text-[11px] max-h-56 overflow-y-auto whitespace-pre-wrap leading-relaxed border border-slate-800 shadow-inner">
+                          <div className="p-3.5 rounded-xl bg-slate-950 text-slate-100 font-mono text-[11px] max-h-64 overflow-y-auto whitespace-pre-wrap leading-relaxed border border-slate-800 shadow-inner">
                             {provisionLogs}
                           </div>
                         </div>
@@ -757,7 +755,7 @@ function InfrastructureShell() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={handleDisconnectServer}
+                          onClick={() => setDisconnectModalOpen(true)}
                           disabled={disconnectingServer || provisioning}
                           className="text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
                         >
@@ -780,9 +778,18 @@ function InfrastructureShell() {
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-bold">URL Database PostgreSQL</Label>
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs font-bold">URL Database PostgreSQL</Label>
+                      {dbUrl === MASK && (
+                        <Badge variant="outline" className="text-[10px] border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                          <Lock className="h-2.5 w-2.5 mr-1" />
+                          Terenkripsi &amp; Terpasang
+                        </Badge>
+                      )}
+                    </div>
                     <Input
-                      type="text"
+                      type="password"
+                      autoComplete="off"
                       placeholder="postgresql://user:password@host:5432/dbname"
                       value={dbUrl}
                       onChange={(e) => {
@@ -805,7 +812,7 @@ function InfrastructureShell() {
                       variant="outline"
                       size="sm"
                       onClick={handleTestDb}
-                      disabled={testingDb || !dbUrl.trim() || dbUrl === MASK || !eligible}
+                      disabled={testingDb || !dbUrl.trim() || !eligible}
                     >
                       {testingDb ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5 mr-1.5" />}
                       Tes Koneksi
@@ -901,6 +908,18 @@ function InfrastructureShell() {
           </>
         )}
       </main>
+
+      {/* Modal Konfirmasi Putuskan Server VPS */}
+      <ConfirmDialog
+        open={disconnectModalOpen}
+        onOpenChange={setDisconnectModalOpen}
+        title="Putuskan Server VPS?"
+        description="Koneksi SSH dan data server VPS ini akan dihapus dari SaCMS. Konfigurasi Database/Storage yang sudah tersimpan tidak akan ikut terhapus."
+        confirmLabel="Ya, Putuskan Server"
+        cancelLabel="Batal"
+        variant="destructive"
+        onConfirm={executeDisconnectServer}
+      />
     </div>
   )
 }

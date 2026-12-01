@@ -3,14 +3,30 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { db, isOwnerEligibleForByoInfra, invalidateOwnerMasterInfraCache } from "@/lib/database"
 import { apiError } from "@/lib/api/route-helpers"
-import { decryptSecret } from "@/lib/ssh-crypto"
+import { decryptSecret, encryptValue } from "@/lib/ssh-crypto"
 import { executeSshCommand } from "@/lib/ssh-runner"
 import { buildProvisioningScript, parseProvisioningOutput } from "@/lib/provisioning-script"
+import { initializeExternalDatabase } from "@/lib/enterprise-db"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300 // allow up to 5 minutes for docker pull & installation
 
-export async function POST(request: NextRequest) {
+const MASK = "••••••••"
+
+/**
+ * Strip raw database URLs and storage secrets from provisioning logs so
+ * credentials are never exposed in plaintext in the UI or stored logs.
+ */
+function redactProvisionLogs(rawLogs: string): string {
+  return rawLogs
+    .replace(
+      /===SACMS_PROVISION_SUCCESS===[\s\S]*?===SACMS_PROVISION_END===/g,
+      "[SaCMS] Kredensial Database (BYODB) & Storage (BYOS) berhasil dipasang dan dienkripsi."
+    )
+    .replace(/(DB_URL|POSTGRES_PASSWORD|MINIO_ROOT_PASSWORD|STORAGE_SECRET_KEY|STORAGE_ACCESS_KEY)=.*/g, "$1=••••••••")
+}
+
+export async function POST(_request: NextRequest) {
   const session = await getServerSession(authOptions)
   if (!session?.user) return apiError("unauthorized")
 
@@ -29,19 +45,19 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  if (!server.encryptedSecret) {
+  if (!server.encryptedSecret || server.authMethod !== "KEY") {
     return NextResponse.json(
-      { success: false, message: "Kredensial SSH tidak ditemukan. Silakan hubungkan ulang server Anda." },
+      { success: false, message: "SSH Private Key belum terpasang. Silakan hubungkan ulang server menggunakan SSH Private Key." },
       { status: 400 }
     )
   }
 
-  let secret = ""
+  let privateKey = ""
   try {
-    secret = decryptSecret(server.encryptedSecret)
+    privateKey = decryptSecret(server.encryptedSecret)
   } catch {
     return NextResponse.json(
-      { success: false, message: "Gagal mendekripsi kredensial SSH. Silakan hubungkan ulang server." },
+      { success: false, message: "Gagal mendekripsi SSH Private Key. Silakan hubungkan ulang server." },
       { status: 400 }
     )
   }
@@ -70,8 +86,7 @@ export async function POST(request: NextRequest) {
       host: server.host,
       port: server.sshPort,
       username: server.sshUser,
-      password: server.authMethod === "PASSWORD" ? secret : undefined,
-      privateKey: server.authMethod === "KEY" ? secret : undefined,
+      privateKey,
     },
     remoteCommand,
     (chunk) => {
@@ -80,48 +95,96 @@ export async function POST(request: NextRequest) {
   )
 
   const parsed = parseProvisioningOutput(sshResult.stdout)
+  const safeLogs = redactProvisionLogs(accumulatedLogs || sshResult.stdout)
 
   if (sshResult.success && parsed) {
-    // 1. Update User with new master Database URL & MinIO storage config
+    // 1. Push SaCMS Prisma schema & sync owner workspaces into the new VPS database
+    let schemaLog = "\n[6/6] Menginisialisasi skema tabel SaCMS di database VPS..."
+    try {
+      const initRes = await initializeExternalDatabase(parsed.databaseUrl, session.user.id)
+      schemaLog += `\n${initRes.message}`
+    } catch (initErr: unknown) {
+      const errMsg = initErr instanceof Error ? initErr.message : "Gagal menginisialisasi skema tabel di database VPS."
+      const failLogs = `${safeLogs}${schemaLog}\n[ERROR] ${errMsg}`
+      await db.userServerNode.update({
+        where: { id: server.id },
+        data: {
+          status: "FAILED",
+          provisionLogs: failLogs,
+          errorMessage: errMsg,
+        },
+      })
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Database & Storage berhasil diinstal, tetapi gagal inisialisasi skema tabel SaCMS.",
+          error: errMsg,
+          logs: failLogs,
+        },
+        { status: 500 }
+      )
+    }
+
+    const finalLogs = `${safeLogs}${schemaLog}`
+
+    // 2. Encrypt & save master Database URL and MinIO storage config directly to User
     await db.user.update({
       where: { id: session.user.id },
       data: {
-        masterDatabaseUrl: parsed.databaseUrl,
-        masterStorageConfig: parsed.storageConfig,
+        masterDatabaseUrl: encryptValue(parsed.databaseUrl),
+        masterStorageConfig: {
+          endpoint: parsed.storageConfig.endpoint,
+          accessKey: parsed.storageConfig.accessKey,
+          secretKey: encryptValue(parsed.storageConfig.secretKey),
+          bucket: parsed.storageConfig.bucket,
+        },
       },
     })
 
     // Invalidate owner master infra cache
     try {
-      invalidateOwnerMasterInfraCache(session.user.id)
+      await invalidateOwnerMasterInfraCache(session.user.id)
     } catch {}
 
-    // 2. Update Server status to READY
+    // 3. Update Server status to READY (saving only redacted logs)
     await db.userServerNode.update({
       where: { id: server.id },
       data: {
         status: "READY",
         lastProvisionAt: new Date(),
-        provisionLogs: accumulatedLogs || sshResult.stdout,
+        provisionLogs: finalLogs,
         errorMessage: null,
       },
     })
 
     return NextResponse.json({
       success: true,
-      message: "Provisioning berhasil! Database PostgreSQL dan Storage MinIO telah terinstal dan terhubung.",
-      databaseUrl: parsed.databaseUrl,
-      storageConfig: parsed.storageConfig,
-      logs: accumulatedLogs || sshResult.stdout,
+      message: "Provisioning berhasil! Database PostgreSQL (termasuk seluruh tabel SaCMS) dan Storage MinIO telah terpasang otomatis secara terenkripsi.",
+      databaseUrl: MASK,
+      storageConfig: {
+        endpoint: parsed.storageConfig.endpoint,
+        accessKey: parsed.storageConfig.accessKey,
+        secretKey: MASK,
+        bucket: parsed.storageConfig.bucket,
+      },
+      logs: finalLogs,
     })
   } else {
-    const errorMsg = sshResult.stderr || "Provisioning selesai tanpa output konfigurasi yang valid."
+    const stderrLines = (sshResult.stderr || "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+    const relevantLines = stderrLines.filter((l) => /error|fatal|denied|failed|permission|no such/i.test(l))
+    const conciseError =
+      (relevantLines.length > 0 ? relevantLines.slice(-2) : stderrLines.slice(-2)).join(" | ") ||
+      "Provisioning selesai tanpa output konfigurasi yang valid."
+
     await db.userServerNode.update({
       where: { id: server.id },
       data: {
         status: "FAILED",
-        provisionLogs: accumulatedLogs || sshResult.stdout,
-        errorMessage: errorMsg,
+        provisionLogs: safeLogs,
+        errorMessage: conciseError,
       },
     })
 
@@ -129,8 +192,8 @@ export async function POST(request: NextRequest) {
       {
         success: false,
         message: "Proses provisioning gagal di server client.",
-        error: errorMsg,
-        logs: accumulatedLogs || sshResult.stdout || errorMsg,
+        error: conciseError,
+        logs: safeLogs || conciseError,
       },
       { status: 500 }
     )
