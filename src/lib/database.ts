@@ -197,7 +197,13 @@ function acquireTenantClient(rawDbUrl: string, slug: string, forceFresh: boolean
   const handleConnectionError = (error: unknown): never => {
     if (!isConnectionError(error)) throw error
     unavailableConnections.set(dbUrl, Date.now() + DATABASE_RETRY_MS)
-    console.warn(`[Database] Dedicated database connection unavailable (workspace ${slug}).`)
+    const errObj = error as { code?: string; message?: string }
+    const reason = errObj?.code
+      ? errObj.code
+      : typeof errObj?.message === 'string' && errObj.message.includes('Authentication failed')
+        ? 'authentication_failed'
+        : 'connection_failed'
+    console.warn(`[Database] Dedicated database connection unavailable (workspace ${slug}, reason=${reason}).`)
     throw new TenantDatabaseUnavailableError()
   }
   const rawClient = new PrismaClient({
@@ -364,6 +370,24 @@ export async function getOwnerMasterInfra(tenantId: string): Promise<OwnerMaster
 
   ownerMasterInfraCache.set(tenantId, { ...result, expiresAt: Date.now() + MASTER_INFRA_CACHE_MS })
   return result
+}
+
+/**
+ * Clears the connection cooldown (and any broken pooled client) for a dedicated
+ * database URL after its credentials or availability are restored.
+ */
+export function clearTenantDatabaseCooldown(rawDbUrl?: string | null): void {
+  if (!rawDbUrl) {
+    unavailableConnections.clear()
+    return
+  }
+  const dbUrl = withConnectionLimit(rawDbUrl, TENANT_CONNECTION_LIMIT)
+  unavailableConnections.delete(dbUrl)
+  const existing = tenantClients.get(dbUrl)
+  if (existing) {
+    existing.client.$disconnect().catch(() => {})
+    tenantClients.delete(dbUrl)
+  }
 }
 
 /** Called after an Enterprise License activation provisions/saves the

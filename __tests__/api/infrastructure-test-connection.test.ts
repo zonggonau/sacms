@@ -15,6 +15,7 @@ vi.mock("@/lib/database", () => ({
     $disconnect = mockDisconnect
   },
   isOwnerEligibleForByoInfra: vi.fn(),
+  clearTenantDatabaseCooldown: vi.fn(),
 }))
 
 vi.mock("@/lib/s3-client", () => ({

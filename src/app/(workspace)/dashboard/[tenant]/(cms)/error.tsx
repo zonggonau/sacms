@@ -1,9 +1,14 @@
 "use client"
 
 import { useEffect } from "react"
+import { useParams } from "next/navigation"
 import { AlertTriangle, RefreshCw, ArrowLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
+import {
+  WorkspaceDbUnavailable,
+  isTenantDbUnavailableError,
+} from "@/components/dashboard/workspace-db-unavailable"
 
 export default function CmsError({
   error,
@@ -12,9 +17,19 @@ export default function CmsError({
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  const params = useParams()
+  const tenantSlug = typeof params?.tenant === "string" ? params.tenant : undefined
+  const isDbOutage = isTenantDbUnavailableError(error)
+
   useEffect(() => {
-    console.error("[CMS Error]", error)
-  }, [error])
+    if (!isDbOutage) {
+      console.error("[CMS Error]", error)
+    }
+  }, [error, isDbOutage])
+
+  if (isDbOutage) {
+    return <WorkspaceDbUnavailable tenantSlug={tenantSlug} onRetry={reset} />
+  }
 
   return (
     <div className="flex-1 flex flex-col items-center justify-center w-full min-h-[50vh] p-8 text-center">

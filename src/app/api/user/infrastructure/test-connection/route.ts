@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
-import { db, isOwnerEligibleForByoInfra } from "@/lib/database"
+import { clearTenantDatabaseCooldown, db, isOwnerEligibleForByoInfra } from "@/lib/database"
 import { apiError, readJson } from "@/lib/api/route-helpers"
 import {
   MinioConfigSchema,
@@ -59,7 +59,11 @@ export async function POST(request: NextRequest) {
       const msg = err instanceof SsrfError ? err.message : "URL database tidak valid atau tidak diizinkan."
       return apiError("validation", { message: msg })
     }
-    return NextResponse.json(await testDatabaseConnection(urlToTest))
+    const result = await testDatabaseConnection(urlToTest)
+    if (result.success) {
+      clearTenantDatabaseCooldown(urlToTest)
+    }
+    return NextResponse.json(result)
   }
 
   const config = { ...body.data.config }

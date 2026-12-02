@@ -1,6 +1,8 @@
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { db, getTenantDb } from "@/lib/database"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
+import { WorkspaceDbUnavailable } from "@/components/dashboard/workspace-db-unavailable"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { enforcePlanLimit } from "@/lib/plan-enforcement"
 import { getSingleTypesAction } from "@/actions/single-types"
@@ -17,7 +19,7 @@ export default async function TenantDashboardPage({
   params: Promise<{ tenant: string }>
 }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant: tenantSlug } = await params
   const access = await getTenantAccess(session, tenantSlug)
@@ -25,7 +27,25 @@ export default async function TenantDashboardPage({
   if (!access) redirect("/dashboard")
 
   const tenantId = access.tenantId
-  const tenantDb = await getTenantDb(tenantSlug)
+  let tenantDb: Awaited<ReturnType<typeof getTenantDb>>
+  try {
+    tenantDb = await getTenantDb(tenantSlug)
+    // Verify dedicated BYO DB is reachable up front so an outage renders a clear
+    // recovery card instead of cascading console errors or an empty all-zero dashboard.
+    if (tenantDb !== db) {
+      await tenantDb.$queryRaw`SELECT 1`
+    }
+  } catch (err) {
+    if (err instanceof TenantDatabaseUnavailableError) {
+      return (
+        <WorkspaceDbUnavailable
+          tenantSlug={access.tenant.slug}
+          canManageOwnerInfra={access.role === "owner"}
+        />
+      )
+    }
+    throw err
+  }
 
   // 1. Fetch Content Types (with safe fallback)
   const availableContentTypes = await tenantDb.contentType.findMany({

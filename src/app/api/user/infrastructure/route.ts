@@ -11,7 +11,12 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
-import { db, invalidateOwnerMasterInfraCache, isOwnerEligibleForByoInfra } from "@/lib/database"
+import {
+  clearTenantDatabaseCooldown,
+  db,
+  invalidateOwnerMasterInfraCache,
+  isOwnerEligibleForByoInfra,
+} from "@/lib/database"
 import { apiError, readJson } from "@/lib/api/route-helpers"
 import {
   MinioConfigSchema,
@@ -138,6 +143,9 @@ export async function PUT(request: NextRequest) {
   }
 
   await db.user.update({ where: { id: session.user.id }, data })
+  if (masterDatabaseUrl && masterDatabaseUrl !== MASK) {
+    clearTenantDatabaseCooldown(masterDatabaseUrl)
+  }
   await invalidateOwnerMasterInfraCache(session.user.id)
 
   return NextResponse.json({ success: true })
