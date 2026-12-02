@@ -6,9 +6,9 @@ const siteUrl = getSiteUrl()
 const docsUrl = `${siteUrl}/docs`
 
 export const metadata: Metadata = {
-  title: "API & Model Context Protocol (MCP) Documentation — SaCMS",
+  title: "Dokumentasi Workspace MCP, REST API & GraphQL — SaCMS",
   description:
-    "Dokumentasi lengkap REST API, Dynamic GraphQL, TypeScript SDK, dan Model Context Protocol (MCP) Server untuk Cursor, Claude, Windsurf, VS Code, dan AI Agents.",
+    "Panduan lengkap Workspace MCP Server v5.3 (104 tools, Live Sandbox Preview, OAuth 2.1, Tool Profiles), REST API, Dynamic GraphQL, dan TypeScript SDK untuk Antigravity, Cursor, VS Code Copilot, Claude, ChatGPT, dan Codex.",
   keywords: [
     "SaCMS Documentation",
     "Headless CMS API",
