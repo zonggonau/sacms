@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, use } from "react"
+import { serializeSchemaFieldOptions } from "@/lib/schema-field-serializer"
 import { useRouter, useParams } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -332,43 +333,7 @@ export default function EditContentTypeClient({
     }))
   }
 
-  const serializeFieldOptions = (field: Field) => {
-    let options: any = {}
-    
-    try {
-      if (typeof field.options === 'string') {
-        try {
-          options = JSON.parse(field.options)
-        } catch (e) {
-          if (field.type === 'select' || field.type === 'tags') {
-            options = { choices: field.options.split(',').map(v => v.trim()).filter(Boolean) }
-          } else {
-            options = field.options
-          }
-        }
-      } else if (typeof field.options === 'object' && field.options !== null) {
-        options = { ...field.options }
-      }
-    } catch (e) {}
-
-    if (typeof options !== 'object' || options === null) options = {}
-    options.showInCms = field.showInCms !== false
-
-    if (field.type === 'slug' && field.autoGenerate) {
-      options.autoGenerate = true
-      options.sourceField = field.sourceField
-    } else if (field.type === 'relation') {
-      options.relationType = field.relationType || "manyToOne"
-      options.targetModel = field.targetModel || "content-type"
-      options.targetSlug = field.targetSlug || field.relationSlug || ""
-      options.multiple = field.relationType === "oneToMany" || field.relationType === "manyToMany"
-    } else if (field.type === 'component') {
-      options.componentSlug = field.componentSlug || ""
-      options.repeatable = !!field.repeatable
-    }
-
-    return options
-  }
+  const serializeFieldOptions = (field: Field) => serializeSchemaFieldOptions(field)
 
   const handleUpdateSchema = async () => {
     if (!name) {
@@ -381,8 +346,8 @@ export default function EditContentTypeClient({
       const res = await updateContentTypeAction(tenantSlug, initialContentType!.id, {
         name,
         slug: contentTypeSlug,
-        description: description || undefined,
-        docxTemplateUrl: docxTemplateUrl || undefined,
+        description: description.trim(),
+        docxTemplateUrl: docxTemplateUrl.trim() || null,
         showInCms,
         groupId: groupId === NO_GROUP ? null : groupId,
         fields: fields.map((f, i) => ({

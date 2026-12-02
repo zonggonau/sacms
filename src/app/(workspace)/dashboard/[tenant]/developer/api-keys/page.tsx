@@ -4,16 +4,21 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { db } from "@/lib/database"
 import { getTenantAccess } from "@/lib/tenant-access"
+import { isPlatformStaff } from "@/lib/platform-roles"
 import { redirect } from "next/navigation"
 import { getWorkspaceApiPolicy } from "@/lib/workspace-api-policy"
 
 export default async function TenantApiKeysPage({ params }: { params: Promise<{ tenant: string }> }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant: tenantSlug } = await params
   const access = await getTenantAccess(session, tenantSlug)
   if (!access) redirect("/dashboard")
+
+  if (access.role !== "owner" && access.role !== "admin" && !isPlatformStaff(session.user.role)) {
+    redirect(`/dashboard/${encodeURIComponent(access.tenant.slug || access.tenant.id)}/cms`)
+  }
 
   const tenant = access.tenant
 

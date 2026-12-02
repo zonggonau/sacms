@@ -355,7 +355,7 @@ export function ContentTypesClient({ initialContentTypes, tenantSlug, limit = 3,
                                   <DropdownMenuItem onClick={() => router.push(`/dashboard/${tenantSlug}/cms/content/${ct.slug}`)} className="text-xs cursor-pointer rounded-lg">
                                     <Layout className="mr-2 h-3.5 w-3.5" /> Buka Entri CMS
                                   </DropdownMenuItem>
-                                  {canManageGroups && (
+                                  {canManageGroups && !ct.isGlobal && (
                                     <DropdownMenuItem onClick={() => handleOpenAssignGroup(ct)} className="text-xs cursor-pointer rounded-lg">
                                       <FolderInput className="mr-2 h-3.5 w-3.5" /> Pindahkan ke Grup
                                     </DropdownMenuItem>

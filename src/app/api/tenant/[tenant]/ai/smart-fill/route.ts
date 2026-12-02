@@ -56,12 +56,19 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
       },
     )
 
-    const generated = JSON.parse(result.text) as Record<string, unknown> | null
+    let generated: Record<string, unknown> | null = null
+    try {
+      generated = JSON.parse(result.text) as Record<string, unknown> | null
+    } catch {
+      generated = null
+    }
     const content = Object.fromEntries(fields.flatMap((field) => {
       const value = normalizeGeneratedField(field, generated?.[field.slug])
       return value === null ? [] : [[field.slug, value]]
     }))
     if (Object.keys(content).length === 0) {
+      const { refundUserAiCredits } = await import("@/lib/plan-enforcement")
+      await refundUserAiCredits(session.user.id, SMART_FILL_CREDIT_COST).catch(() => {})
       return apiError("validation", { message: "AI tidak menghasilkan saran yang sesuai. Tambahkan konteks yang lebih spesifik." })
     }
 

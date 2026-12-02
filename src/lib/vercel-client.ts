@@ -416,7 +416,7 @@ export async function getDeploymentStatus(
     return { state: "READY", deploymentUrl: `https://sacms-site.vercel.app`, productionUrl: null, simulated: true }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v13/deployments/${deploymentId}${await getTeamQuery()}`, {
+  const res = await fetch(`${VERCEL_API_BASE}/v13/deployments/${encodeURIComponent(deploymentId)}${await getTeamQuery()}`, {
     headers: await getVercelHeaders()
   })
 
@@ -600,7 +600,7 @@ export async function getDeploymentBuildLogs(
   const headers = await getVercelHeaders()
   const teamParam = (await getTeamQuery()).replace("?", "&")
 
-  const res = await fetch(`${VERCEL_API_BASE}/v2/deployments/${deploymentId}/events?limit=${limit}${teamParam}`, { headers })
+  const res = await fetch(`${VERCEL_API_BASE}/v2/deployments/${encodeURIComponent(deploymentId)}/events?limit=${limit}${teamParam}`, { headers })
   if (!res.ok) {
     const error = await res.json().catch(() => ({ message: res.statusText }))
     throw new Error(`Gagal mengambil build log dari Vercel: ${error.error?.message || error.message || res.statusText}`)

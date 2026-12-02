@@ -9,6 +9,11 @@ import { revalidatePath } from "next/cache"
 import { z } from "zod/v4"
 import { GLOBAL_MCP_SCOPES, resolveGlobalMcpScopes } from "@/lib/mcp-global-scopes"
 import { dropConnectionsForAccessToken } from "@/lib/mcp/oauth/service"
+import { logAudit, AuditAction } from "@/lib/audit-log"
+import { rateLimit } from "@/lib/rate-limit"
+
+const WORKSPACE_MCP_SCOPES = ["read", "write", "delete", "schema", "webhooks", "env"] as const
+const MAX_MCP_TOKENS_PER_TENANT = 25
 
 function generateMcpToken(): string {
   return `mcp_${randomBytes(24).toString("hex")}`
@@ -18,9 +23,29 @@ function generateGlobalSchemaMcpToken(): string {
   return `mcpglobal_${randomBytes(24).toString("hex")}`
 }
 
+function isWorkspaceAdmin(role: string, platformRole?: string): boolean {
+  return role === "admin" || role === "owner" || platformRole === "super_admin"
+}
+
+function extractScopes(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((s): s is string => typeof s === "string" && s !== "mcp")
+  }
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) return parsed.filter((s): s is string => typeof s === "string" && s !== "mcp")
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
 const createMcpTokenSchema = z.object({
   name: z.string().trim().min(1, "Nama token wajib diisi").max(100),
   description: z.string().trim().max(500).optional(),
+  scopes: z.array(z.enum(WORKSPACE_MCP_SCOPES)).min(1, "Pilih minimal satu scope").optional(),
 })
 
 export async function getMcpTokensAction(tenantSlug: string) {
@@ -31,9 +56,11 @@ export async function getMcpTokensAction(tenantSlug: string) {
     const access = await getTenantAccess(session, tenantSlug)
     if (!access) return { error: "Forbidden or Tenant not found" }
 
+    if (!isWorkspaceAdmin(access.role, session.user.role)) {
+      return { error: "Hanya Admin dan Owner yang dapat melihat token MCP" }
+    }
+
     const tokens = await db.apiToken.findMany({
-      // Only real MCP tokens: matching on the name used to list REST keys or
-      // internal tokens that merely mention "MCP".
       where: { tenantId: access.tenantId, type: "mcp" },
       orderBy: { createdAt: "desc" },
       select: {
@@ -46,21 +73,31 @@ export async function getMcpTokensAction(tenantSlug: string) {
         lastUsedAt: true,
         expiresAt: true,
         createdAt: true,
-        token: true,
       },
     })
 
+    const tokenIds = tokens.map((t) => t.id)
+    const oauthRows = tokenIds.length > 0
+      ? await db.oAuthToken.findMany({
+          where: { accessTokenId: { in: tokenIds } },
+          select: { accessTokenId: true },
+        })
+      : []
+    const oauthSet = new Set(oauthRows.map((r) => r.accessTokenId))
+
     return {
-      tokens: tokens.map(t => ({
+      tokens: tokens.map((t) => ({
         id: t.id,
         name: t.name,
         description: t.description,
         type: t.type,
+        permissions: extractScopes(t.permissions),
+        isOAuth: oauthSet.has(t.id),
         createdAt: t.createdAt.toISOString(),
         lastUsedAt: t.lastUsedAt ? t.lastUsedAt.toISOString() : null,
         expiresAt: t.expiresAt ? t.expiresAt.toISOString() : null,
         isExpired: t.expiresAt ? t.expiresAt < new Date() : false,
-      }))
+      })),
     }
   } catch (error) {
     console.error("Error fetching MCP tokens:", error)
@@ -79,8 +116,18 @@ export async function createMcpTokenAction(
     const access = await getTenantAccess(session, tenantSlug)
     if (!access) return { error: "Forbidden or Tenant not found" }
 
-    if (access.role !== "admin" && access.role !== "owner" && session.user.role !== "super_admin") {
+    if (!isWorkspaceAdmin(access.role, session.user.role)) {
       return { error: "Hanya Admin dan Owner yang dapat membuat token MCP" }
+    }
+
+    const rl = await rateLimit(`mcp_token_mutate:${access.tenantId}`, { limit: 20, windowSeconds: 60 })
+    if (!rl.success) {
+      return { error: "Terlalu banyak permintaan pembuatan token MCP. Coba lagi sebentar." }
+    }
+
+    const existingCount = await db.apiToken.count({ where: { tenantId: access.tenantId, type: "mcp" } })
+    if (existingCount >= MAX_MCP_TOKENS_PER_TENANT) {
+      return { error: `Maksimal ${MAX_MCP_TOKENS_PER_TENANT} token MCP per workspace.` }
     }
 
     const parsed = createMcpTokenSchema.safeParse(data)
@@ -88,10 +135,10 @@ export async function createMcpTokenAction(
       return { error: parsed.error.issues[0]?.message ?? "Validasi gagal" }
     }
 
-    const { name, description } = parsed.data
+    const { name, description, scopes } = parsed.data
+    const effectiveScopes = scopes && scopes.length > 0 ? Array.from(new Set(scopes)) : [...WORKSPACE_MCP_SCOPES]
     const token = generateMcpToken()
     const hashedToken = createHash("sha256").update(token).digest("hex")
-    // Default expiry: 90 days from now
     const expiresAt = new Date()
     expiresAt.setDate(expiresAt.getDate() + 90)
 
@@ -102,10 +149,19 @@ export async function createMcpTokenAction(
         description: description?.trim() || "MCP Server Integration Token",
         token: hashedToken,
         type: "mcp",
-        permissions: ["read", "write", "delete", "schema", "webhooks", "env", "mcp"],
+        permissions: [...effectiveScopes, "mcp"],
         createdBy: session.user.id,
         expiresAt,
       },
+    })
+
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: AuditAction.TOKEN_CREATED,
+      entity: "McpToken",
+      entityId: mcpToken.id,
+      data: { name: mcpToken.name, scopes: effectiveScopes },
     })
 
     revalidatePath(`/dashboard/${tenantSlug}/developer/mcp`)
@@ -118,10 +174,12 @@ export async function createMcpTokenAction(
         name: mcpToken.name,
         description: mcpToken.description,
         type: mcpToken.type,
+        permissions: effectiveScopes,
+        isOAuth: false,
         createdAt: mcpToken.createdAt.toISOString(),
         lastUsedAt: null,
         expiresAt: mcpToken.expiresAt ? mcpToken.expiresAt.toISOString() : null,
-      }
+      },
     }
   } catch (error) {
     console.error("Error creating MCP token:", error)
@@ -137,7 +195,7 @@ export async function deleteMcpTokenAction(tenantSlug: string, tokenId: string) 
     const access = await getTenantAccess(session, tenantSlug)
     if (!access) return { error: "Forbidden or Tenant not found" }
 
-    if (access.role !== "admin" && access.role !== "owner" && session.user.role !== "super_admin") {
+    if (!isWorkspaceAdmin(access.role, session.user.role)) {
       return { error: "Hanya Admin dan Owner yang dapat menghapus token MCP" }
     }
 
@@ -153,6 +211,15 @@ export async function deleteMcpTokenAction(tenantSlug: string, tokenId: string) 
       where: { id: tokenId },
     })
 
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: AuditAction.TOKEN_DELETED,
+      entity: "McpToken",
+      entityId: tokenId,
+      data: { name: token.name },
+    })
+
     revalidatePath(`/dashboard/${tenantSlug}/developer/mcp`)
 
     return { success: true }
@@ -163,10 +230,10 @@ export async function deleteMcpTokenAction(tenantSlug: string, tokenId: string) 
 }
 
 /**
- * Rotate a workspace MCP token: issue a new secret with the same name, scopes,
- * and description, then revoke the old one in the same transaction. Use this
- * when a token URL may have leaked (ChatGPT, Grok, and Claude.ai web connectors
- * carry the token in the URL). The new plain token is returned once.
+ * Rotate a manual workspace MCP token: issue a new secret with the same name,
+ * scopes, and description, then revoke the old one in the same transaction.
+ * Refuses OAuth-managed tokens (which should be disconnected & re-authorized
+ * by the client rather than converted into an orphaned static token).
  */
 export async function rotateMcpTokenAction(tenantSlug: string, tokenId: string) {
   try {
@@ -176,14 +243,27 @@ export async function rotateMcpTokenAction(tenantSlug: string, tokenId: string) 
     const access = await getTenantAccess(session, tenantSlug)
     if (!access) return { error: "Forbidden or Tenant not found" }
 
-    if (access.role !== "admin" && access.role !== "owner" && session.user.role !== "super_admin") {
+    if (!isWorkspaceAdmin(access.role, session.user.role)) {
       return { error: "Hanya Admin dan Owner yang dapat memutar token MCP" }
+    }
+
+    const rl = await rateLimit(`mcp_token_mutate:${access.tenantId}`, { limit: 20, windowSeconds: 60 })
+    if (!rl.success) {
+      return { error: "Terlalu banyak permintaan rotasi token MCP. Coba lagi sebentar." }
     }
 
     const old = await db.apiToken.findFirst({
       where: { id: tokenId, tenantId: access.tenantId, type: "mcp" },
     })
     if (!old) return { error: "Token MCP tidak ditemukan" }
+
+    const linkedOAuth = await db.oAuthToken.findFirst({
+      where: { accessTokenId: old.id },
+      select: { id: true },
+    })
+    if (linkedOAuth) {
+      return { error: "Koneksi OAuth 2.1 tidak bisa diputar manual — gunakan tombol Putuskan lalu hubungkan ulang dari client." }
+    }
 
     const token = generateMcpToken()
     const hashedToken = createHash("sha256").update(token).digest("hex")
@@ -203,13 +283,21 @@ export async function rotateMcpTokenAction(tenantSlug: string, tokenId: string) 
           expiresAt,
         },
       })
-      // Revoke the old secret only if it is still there (a concurrent delete is fine).
       await tx.apiToken.deleteMany({ where: { id: old.id, tenantId: access.tenantId, type: "mcp" } })
       return fresh
     })
 
-    // If the old token was an OAuth connection's access token, its refresh token goes too.
     await dropConnectionsForAccessToken(old.id)
+
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: AuditAction.TOKEN_ROTATED,
+      entity: "McpToken",
+      entityId: created.id,
+      data: { name: created.name, oldTokenId: old.id },
+    })
+
     revalidatePath(`/dashboard/${tenantSlug}/developer/mcp`)
 
     return {
@@ -221,6 +309,8 @@ export async function rotateMcpTokenAction(tenantSlug: string, tokenId: string) 
         name: created.name,
         description: created.description,
         type: created.type,
+        permissions: extractScopes(created.permissions),
+        isOAuth: false,
         createdAt: created.createdAt.toISOString(),
         lastUsedAt: null,
         expiresAt: created.expiresAt ? created.expiresAt.toISOString() : null,
@@ -233,14 +323,6 @@ export async function rotateMcpTokenAction(tenantSlug: string, tokenId: string) 
 }
 
 // ─── Platform "Schema Template" MCP tokens ─────────────────────────────────
-// A completely separate token type/server (src/app/api/mcp/global-schema)
-// from the regular per-workspace "mcp" token above — authenticates against
-// the Website/Schema Template catalog, which has no tenant owner at all
-// (see prisma/schema.prisma), so these tokens are stored with tenantId: null.
-// Gated directly on the platform super_admin role instead of tenant
-// membership. Several may exist, each with its own scopes (see
-// src/lib/mcp-global-scopes.ts) and optional expiry — e.g. a read-only
-// token for one agent and a full one for another.
 
 const createGlobalMcpTokenSchema = z.object({
   name: z.string().trim().min(1, "Nama token wajib diisi").max(100),
@@ -276,6 +358,15 @@ export async function getGlobalSchemaMcpTokensAction() {
     const tokens = await db.apiToken.findMany({
       where: { tenantId: null, type: "mcp-global-schema" },
       orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        createdAt: true,
+        lastUsedAt: true,
+        expiresAt: true,
+        permissions: true,
+      },
     })
     return { tokens: tokens.map(serializeGlobalMcpToken) }
   } catch (error) {
@@ -313,6 +404,14 @@ export async function createGlobalSchemaMcpTokenAction(
       },
     })
 
+    logAudit({
+      userId: session!.user.id,
+      action: AuditAction.TOKEN_CREATED,
+      entity: "GlobalMcpToken",
+      entityId: mcpToken.id,
+      data: { name: mcpToken.name, scopes: resolveGlobalMcpScopes(scopes) },
+    })
+
     revalidatePath("/admin/developer/mcp")
 
     return {
@@ -327,7 +426,7 @@ export async function createGlobalSchemaMcpTokenAction(
 }
 
 export async function regenerateGlobalSchemaMcpTokenAction(tokenId: string) {
-  const { error } = await requirePlatformSuperAdmin()
+  const { session, error } = await requirePlatformSuperAdmin()
   if (error) return { error }
 
   try {
@@ -338,10 +437,22 @@ export async function regenerateGlobalSchemaMcpTokenAction(tokenId: string) {
 
     const plainToken = generateGlobalSchemaMcpToken()
     const hashedToken = createHash("sha256").update(plainToken).digest("hex")
+    const refreshedExpiry =
+      token.expiresAt && token.expiresAt.getTime() <= Date.now()
+        ? new Date(Date.now() + 90 * 86400000)
+        : token.expiresAt
 
     const updated = await db.apiToken.update({
       where: { id: tokenId },
-      data: { token: hashedToken },
+      data: { token: hashedToken, expiresAt: refreshedExpiry, lastUsedAt: null },
+    })
+
+    logAudit({
+      userId: session!.user.id,
+      action: AuditAction.TOKEN_ROTATED,
+      entity: "GlobalMcpToken",
+      entityId: tokenId,
+      data: { name: updated.name },
     })
 
     revalidatePath("/admin/developer/mcp")
@@ -358,7 +469,7 @@ export async function regenerateGlobalSchemaMcpTokenAction(tokenId: string) {
 }
 
 export async function deleteGlobalSchemaMcpTokenAction(tokenId: string) {
-  const { error } = await requirePlatformSuperAdmin()
+  const { session, error } = await requirePlatformSuperAdmin()
   if (error) return { error }
 
   try {
@@ -368,6 +479,14 @@ export async function deleteGlobalSchemaMcpTokenAction(tokenId: string) {
     if (!token) return { error: "Token Schema Template MCP tidak ditemukan" }
 
     await db.apiToken.delete({ where: { id: tokenId } })
+
+    logAudit({
+      userId: session!.user.id,
+      action: AuditAction.TOKEN_DELETED,
+      entity: "GlobalMcpToken",
+      entityId: tokenId,
+      data: { name: token.name },
+    })
 
     revalidatePath("/admin/developer/mcp")
 

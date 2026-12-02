@@ -67,7 +67,9 @@ export function SchemaGeneratorClient({
       if (!res.ok) throw new Error(data?.error || "Gagal mereset schema")
       toast({ title: "Schema Direset", description: "Semua schema dihapus dan schema starter default sudah dimuat ulang." })
       setConfirmResetOpen(false)
+      setFinalized(true)
       setRefreshKey((k) => k + 1)
+      router.refresh()
     } catch (err: any) {
       toast({ variant: "destructive", title: "Gagal Mereset Schema", description: err.message })
     } finally {
@@ -158,17 +160,31 @@ export function SchemaGeneratorClient({
                 {isTogglingLock ? <Loader2 className="size-3.5 animate-spin" /> : <LockOpen className="size-3.5" />}
                 Kembalikan ke Draft
               </Button>
-            ) : !isGlobal ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setConfirmResetOpen(true)}
-                className="h-8 gap-1.5 text-xs font-bold text-destructive border-destructive/40 hover:bg-destructive/10"
-              >
-                <RotateCcw className="size-3.5" />
-                Reset Schema
-              </Button>
-            ) : null}
+            ) : (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleToggleLock}
+                  disabled={isTogglingLock}
+                  className="h-8 gap-1.5 text-xs font-bold"
+                >
+                  {isTogglingLock ? <Loader2 className="size-3.5 animate-spin" /> : <Lock className="size-3.5" />}
+                  Kunci / Finalkan
+                </Button>
+                {!isGlobal && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setConfirmResetOpen(true)}
+                    className="h-8 gap-1.5 text-xs font-bold text-destructive border-destructive/40 hover:bg-destructive/10"
+                  >
+                    <RotateCcw className="size-3.5" />
+                    Reset Schema
+                  </Button>
+                )}
+              </>
+            )}
         </>
         <Button
           size="sm"

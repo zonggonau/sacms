@@ -83,6 +83,16 @@ export function FieldConfigModal({
     return value.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")
   }
 
+  const formatChoicesInput = (opts: any): string => {
+    if (typeof opts === "string") return opts
+    const arr = Array.isArray(opts) ? opts : Array.isArray(opts?.choices) ? opts.choices : []
+    return arr
+      .map((c: any) => (typeof c === "string" ? c : c?.label ?? c?.value ?? ""))
+      .filter(Boolean)
+      .join(", ")
+  }
+
+  const isExistingField = fields.some(f => f.id === (editingField?.id || ""))
   const fieldTypeInfo = editingField ? FIELD_TYPES.find(ft => ft.type === editingField.type) : null
   const Icon = fieldTypeInfo?.icon
 
@@ -120,8 +130,18 @@ export function FieldConfigModal({
                 <Input 
                   value={editingField?.name || ""} 
                   onChange={e => {
-                    const slug = generateFieldSlug(e.target.value)
-                    setEditingField(prev => prev ? ({ ...prev, name: e.target.value, slug }) : null)
+                    const nextName = e.target.value
+                    setEditingField(prev => {
+                      if (!prev) return null
+                      const shouldAutoSlug =
+                        !isExistingField &&
+                        (!prev.slug || prev.slug === generateFieldSlug(prev.name || ""))
+                      return {
+                        ...prev,
+                        name: nextName,
+                        slug: shouldAutoSlug ? generateFieldSlug(nextName) : prev.slug,
+                      }
+                    })
                   }}
                   placeholder="Contoh: Format Surat"
                   className="bg-background border border-input h-9 rounded-xl text-xs"
@@ -176,8 +196,28 @@ export function FieldConfigModal({
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-foreground">Opsi Pilihan (Pisahkan dengan koma)</Label>
                 <Input 
-                  value={typeof editingField.options === 'string' ? editingField.options : (editingField.options?.choices?.join(', ') || (Array.isArray(editingField.options) ? editingField.options.join(', ') : ''))} 
-                  onChange={e => setEditingField(prev => prev ? ({ ...prev, options: e.target.value }) : null)}
+                  value={
+                    typeof editingField.options === "string"
+                      ? editingField.options
+                      : typeof editingField.options?._choicesInput === "string"
+                        ? editingField.options._choicesInput
+                        : formatChoicesInput(editingField.options)
+                  }
+                  onChange={e => {
+                    const raw = e.target.value
+                    const parsed = raw.split(",").map(s => s.trim()).filter(Boolean)
+                    setEditingField(prev => {
+                      if (!prev) return null
+                      const currentOpts =
+                        typeof prev.options === "object" && prev.options !== null && !Array.isArray(prev.options)
+                          ? { ...prev.options }
+                          : {}
+                      return {
+                        ...prev,
+                        options: { ...currentOpts, choices: parsed, _choicesInput: raw },
+                      }
+                    })
+                  }}
                   placeholder="Opsi A, Opsi B, Opsi C"
                   className="bg-background border border-input h-9 rounded-xl text-xs"
                 />

@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, use } from "react"
+import { serializeSchemaFieldOptions } from "@/lib/schema-field-serializer"
 import { useRouter, useParams } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -184,7 +185,7 @@ export default function EditComponentClient({
   )
 
   useEffect(() => {
-    if (status === "unauthenticated") router.push("/login")
+    if (status === "unauthenticated") router.push("/auth/login")
   }, [status, router])
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -246,44 +247,7 @@ export default function EditComponentClient({
     setFields(fields.filter(f => f.id !== id))
   }
 
-  const serializeFieldOptions = (field: Field) => {
-    let options: any = {}
-
-    try {
-      if (typeof field.options === 'string') {
-        try {
-          options = JSON.parse(field.options)
-        } catch (e) {
-          if (field.type === 'select' || field.type === 'tags') {
-            options = { choices: field.options.split(',').map(v => v.trim()).filter(Boolean) }
-          } else {
-            options = field.options
-          }
-        }
-      } else if (typeof field.options === 'object' && field.options !== null) {
-        options = field.options
-      }
-    } catch (e) {}
-
-    if (typeof options !== 'object' || options === null) options = {}
-
-    if (field.type === 'slug' && field.autoGenerate) {
-      options.autoGenerate = true
-      options.sourceField = field.sourceField
-    }
-
-    if (field.type === 'relation') {
-      // See the matching comment in edit-single-type-client.tsx — the
-      // target picker only updates the field's top-level state, so without
-      // this, a changed relation target never made it into the persisted
-      // options.
-      options.relationType = field.relationType || options.relationType
-      options.targetModel = field.targetModel || options.targetModel || "content-type"
-      options.targetSlug = field.targetSlug ?? options.targetSlug ?? ""
-    }
-
-    return options
-  }
+  const serializeFieldOptions = (field: Field) => serializeSchemaFieldOptions(field)
 
   const handleUpdateSchema = async () => {
     if (!name) {
@@ -297,7 +261,7 @@ export default function EditComponentClient({
         name,
         slug: componentSlug,
         category,
-        description: description || undefined,
+        description: description.trim(),
         fields: fields.map((f, i) => ({
           name: f.name,
           slug: f.slug,

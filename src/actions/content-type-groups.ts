@@ -5,6 +5,7 @@ import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { getTenantDb } from "@/lib/database"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
+import { assertSchemaEditable } from "@/lib/schema-lock"
 import { revalidatePath } from "next/cache"
 import {
   listContentTypeGroups,
@@ -57,6 +58,9 @@ export async function createContentTypeGroupAction(
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_TYPE_CREATE)
     if (!rbac.allowed) return { error: "Forbidden" }
 
+    const lockErr = await assertSchemaEditable(access.tenantId)
+    if (lockErr) return lockErr
+
     const tenantDb = await getTenantDb(tenantSlug)
     const result = await createContentTypeGroup(tenantDb, access.tenantId, data)
     if ("error" in result) return result
@@ -80,6 +84,9 @@ export async function renameContentTypeGroupAction(tenantSlug: string, id: strin
 
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_TYPE_UPDATE)
     if (!rbac.allowed) return { error: "Forbidden" }
+
+    const lockErr = await assertSchemaEditable(access.tenantId)
+    if (lockErr) return lockErr
 
     const tenantDb = await getTenantDb(tenantSlug)
     const result = await renameContentTypeGroup(tenantDb, access.tenantId, id, name)
@@ -109,6 +116,9 @@ export async function reparentContentTypeGroupAction(
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_TYPE_UPDATE)
     if (!rbac.allowed) return { error: "Forbidden" }
 
+    const lockErr = await assertSchemaEditable(access.tenantId)
+    if (lockErr) return lockErr
+
     const tenantDb = await getTenantDb(tenantSlug)
     const result = await reparentContentTypeGroup(tenantDb, access.tenantId, id, newParentId)
     if ("error" in result) return result
@@ -137,6 +147,9 @@ export async function reorderContentTypeGroupsAction(
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_TYPE_UPDATE)
     if (!rbac.allowed) return { error: "Forbidden" }
 
+    const lockErr = await assertSchemaEditable(access.tenantId)
+    if (lockErr) return lockErr
+
     const tenantDb = await getTenantDb(tenantSlug)
     const result = await reorderContentTypeGroups(tenantDb, access.tenantId, parentId, orderedIds)
     if ("error" in result) return result
@@ -160,6 +173,9 @@ export async function deleteContentTypeGroupAction(tenantSlug: string, id: strin
 
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_TYPE_DELETE)
     if (!rbac.allowed) return { error: "Forbidden" }
+
+    const lockErr = await assertSchemaEditable(access.tenantId)
+    if (lockErr) return lockErr
 
     const tenantDb = await getTenantDb(tenantSlug)
     const result = await deleteContentTypeGroup(tenantDb, access.tenantId, id)
@@ -188,6 +204,9 @@ export async function assignContentTypeToGroupAction(
 
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_TYPE_UPDATE)
     if (!rbac.allowed) return { error: "Forbidden" }
+
+    const lockErr = await assertSchemaEditable(access.tenantId)
+    if (lockErr) return lockErr
 
     const tenantDb = await getTenantDb(tenantSlug)
     const result = await assignContentTypeToGroup(tenantDb, access.tenantId, contentTypeId, groupId)

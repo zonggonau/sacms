@@ -176,7 +176,16 @@ export function WebhookLogsDialog({
                         <span className="text-[10px] font-black uppercase tracking-widest">Request Payload</span>
                       </div>
                       <div className="rounded-none border border-border bg-card p-4">
-                        <JsonViewer data={typeof selectedLog.payload === 'string' ? JSON.parse(selectedLog.payload) : selectedLog.payload} />
+                        <JsonViewer
+                          data={(() => {
+                            if (typeof selectedLog.payload !== "string") return selectedLog.payload
+                            try {
+                              return JSON.parse(selectedLog.payload)
+                            } catch {
+                              return { raw: selectedLog.payload }
+                            }
+                          })()}
+                        />
                       </div>
                     </div>
 
@@ -186,9 +195,11 @@ export function WebhookLogsDialog({
                         <span className="text-[10px] font-black uppercase tracking-widest">Server Response</span>
                       </div>
                       <div className="rounded-none border border-border bg-card p-4">
-                        {selectedLog.response ? (
+                        {selectedLog.response !== null && selectedLog.response !== undefined && selectedLog.response !== "" ? (
                           <div className="text-xs font-mono break-all text-foreground whitespace-pre-wrap">
-                            {selectedLog.response}
+                            {typeof selectedLog.response === "string"
+                              ? selectedLog.response
+                              : JSON.stringify(selectedLog.response, null, 2)}
                           </div>
                         ) : (
                           <p className="text-xs italic text-muted-foreground">No response body</p>

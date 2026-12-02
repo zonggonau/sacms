@@ -6,6 +6,7 @@ import { db } from "@/lib/database"
 import { redirect } from "next/navigation"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { isEnterpriseTenant } from "@/lib/license"
+import { isPlatformStaff } from "@/lib/platform-roles"
 import { SubscriptionGate } from "../(dashboard)/subscription-gate"
 
 export async function generateMetadata({
@@ -33,11 +34,19 @@ export default async function DeveloperLayout({
   params: Promise<{ tenant: string }>
 }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant } = await params
   const access = await getTenantAccess(session, tenant)
   if (!access) redirect("/dashboard")
+
+  const isDeveloperAllowed =
+    access.role === "owner" ||
+    access.role === "admin" ||
+    isPlatformStaff(session.user.role)
+  if (!isDeveloperAllowed) {
+    redirect(`/dashboard/${encodeURIComponent(access.tenant.slug || access.tenant.id)}/cms`)
+  }
 
   const tenantId = access.tenantId
   const enterprise = await isEnterpriseTenant(tenantId, session.user.id)

@@ -65,7 +65,11 @@ export async function createContentTypeGroup(
 
   if (parentDepth + 1 > MAX_DEPTH) return { error: "Grup tidak boleh lebih dari 3 tingkat" }
 
-  const order = await tenantDb.contentTypeGroup.count({ where: { tenantId, parentId: data.parentId ?? null } })
+  const maxOrderAgg = await tenantDb.contentTypeGroup.aggregate({
+    where: { tenantId, parentId: data.parentId ?? null },
+    _max: { order: true },
+  })
+  const order = (maxOrderAgg._max?.order ?? -1) + 1
 
   const group = await tenantDb.contentTypeGroup.create({
     data: { tenantId, name, parentId: data.parentId ?? null, order },
@@ -119,7 +123,11 @@ export async function reparentContentTypeGroup(
     }
   }
 
-  const order = await tenantDb.contentTypeGroup.count({ where: { tenantId, parentId: newParentId ?? null } })
+  const maxOrderAgg = await tenantDb.contentTypeGroup.aggregate({
+    where: { tenantId, parentId: newParentId ?? null },
+    _max: { order: true },
+  })
+  const order = (maxOrderAgg._max?.order ?? -1) + 1
 
   const group = await tenantDb.contentTypeGroup.update({
     where: { id },
@@ -202,7 +210,14 @@ export async function assignContentTypeToGroup(
     if (!group) return { error: "Grup tidak ditemukan" }
   }
 
-  const groupOrder = groupId ? await tenantDb.contentType.count({ where: { groupId } }) : 0
+  let groupOrder = 0
+  if (groupId) {
+    const maxOrderAgg = await tenantDb.contentType.aggregate({
+      where: { groupId },
+      _max: { groupOrder: true },
+    })
+    groupOrder = (maxOrderAgg._max?.groupOrder ?? -1) + 1
+  }
 
   const updated = await tenantDb.contentType.update({
     where: { id: contentTypeId },

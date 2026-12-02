@@ -67,6 +67,8 @@ export const AuditAction = {
 
   // API Tokens
   TOKEN_CREATED: "api_token.created",
+  TOKEN_UPDATED: "api_token.updated",
+  TOKEN_ROTATED: "api_token.rotated",
   TOKEN_DELETED: "api_token.deleted",
 
   // Webhooks

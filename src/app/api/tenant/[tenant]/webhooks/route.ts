@@ -5,32 +5,45 @@ import { createWebhookSchema } from "@/lib/validations"
 import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
 import { assertPublicUrl, SsrfError } from "@/lib/safe-url"
 import { logAudit, AuditAction } from "@/lib/audit-log"
+import { encryptValue } from "@/lib/ssh-crypto"
+import { redactSensitiveHeaders, sanitizeCustomWebhookHeaders } from "@/lib/webhooks"
 
-/** Fields safe to return — never the signing `secret` (matches [webhookId]/route.ts). */
-const WEBHOOK_SELECT = {
-  id: true, name: true, url: true, events: true, enabled: true, headers: true,
-  lastTriggeredAt: true, failureCount: true, createdAt: true, updatedAt: true,
+/** Internal select — `secret` is stripped via `serializeWebhook()` before sending to clients. */
+const WEBHOOK_INTERNAL_SELECT = {
+  id: true, name: true, url: true, events: true, enabled: true, headers: true, hookType: true,
+  secret: true, lastTriggeredAt: true, failureCount: true, createdAt: true, updatedAt: true,
 } as const
 
-/** GET /api/tenant/[tenant]/webhooks — list webhooks. */
-export const GET = withStaffAuth(async (_request, _context, { access }) => {
-  const webhooks = await db.webhook.findMany({
-    where: { tenantId: access.tenantId },
-    orderBy: { createdAt: "desc" },
-    select: {
-      id: true, name: true, url: true, events: true, enabled: true,
-      lastTriggeredAt: true, failureCount: true, createdAt: true,
-    },
-  })
-  return NextResponse.json({ webhooks })
-})
+function serializeWebhook<T extends { secret: string | null; headers: unknown }>(row: T) {
+  const { secret, headers, ...rest } = row
+  return {
+    ...rest,
+    hasSecret: Boolean(secret),
+    headers: redactSensitiveHeaders(headers),
+  }
+}
+
+/** GET /api/tenant/[tenant]/webhooks — list webhooks (admin/owner only). */
+export const GET = withStaffAuth(
+  async (_request, _context, { access }) => {
+    const webhooks = await db.webhook.findMany({
+      where: { tenantId: access.tenantId },
+      orderBy: { createdAt: "desc" },
+      select: WEBHOOK_INTERNAL_SELECT,
+    })
+    return NextResponse.json({
+      webhooks: webhooks.map(serializeWebhook),
+    })
+  },
+  { minRole: "admin" },
+)
 
 /** POST /api/tenant/[tenant]/webhooks — create a webhook (admin/owner only). */
 export const POST = withStaffAuth(
   async (request, _context, { access, session }) => {
     const result = await validateBody(request, createWebhookSchema)
     if ("error" in result) return result.error
-    const { name, url, secret, events, enabled } = result.data
+    const { name, url, secret, events, enabled, headers, hookType } = result.data
 
     try {
       await assertPublicUrl(url)
@@ -40,19 +53,19 @@ export const POST = withStaffAuth(
       })
     }
 
+    const sanitizedHeaders = headers ? sanitizeCustomWebhookHeaders(headers) : undefined
     const webhook = await db.webhook.create({
       data: {
         tenantId: access.tenantId,
         name,
         url,
-        secret: secret || null,
+        secret: secret ? encryptValue(secret) : null,
         events: events as any,
         enabled: enabled !== false,
+        headers: sanitizedHeaders && Object.keys(sanitizedHeaders).length > 0 ? sanitizedHeaders : undefined,
+        hookType: hookType || "async",
       },
-      // Never return the signing secret — the caller just set it and
-      // already knows it; echoing it back here was the one place webhook
-      // creation leaked it (every other webhook route already excludes it).
-      select: WEBHOOK_SELECT,
+      select: WEBHOOK_INTERNAL_SELECT,
     })
 
     logAudit({
@@ -64,7 +77,7 @@ export const POST = withStaffAuth(
       data: { name: webhook.name, url: webhook.url, events: webhook.events, hasSecret: !!secret },
     })
 
-    return NextResponse.json({ webhook })
+    return NextResponse.json({ webhook: serializeWebhook(webhook) })
   },
   { minRole: "admin" },
 )

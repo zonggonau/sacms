@@ -1,32 +1,36 @@
 import { NextResponse } from "next/server"
+import { z } from "zod/v4"
 import { getTenantDb } from "@/lib/database"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { invalidateContentCaches } from "@/lib/content/entry-service"
-import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
+import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
+
+const BulkActionSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1, "No IDs provided").max(200, "Max 200 entries per bulk request"),
+  action: z.enum(["publish", "unpublish", "delete"]),
+})
 
 /**
  * POST /api/tenant/[tenant]/content-types/slug/[slug]/entries/bulk
- * Bulk publish / unpublish / delete of entries.
+ * Bulk publish / unpublish / soft-delete of entries.
  */
 export const POST = withStaffAuth(async (request, context, { access, session }) => {
-  const { tenant: tenantSlug, slug: contentTypeSlug } = await context.params
-  const body = await request.json()
-  const { ids, action } = body
+  const { slug: contentTypeSlug } = await context.params
+  const parsed = await readJson(request, BulkActionSchema)
+  if (!parsed.ok) return parsed.response
+  const { ids, action } = parsed.data
 
-  if (!ids || !Array.isArray(ids) || ids.length === 0) {
-    return apiError("validation", { message: "No IDs provided" })
-  }
-
-  // Content-level RBAC (frozen map — Phase 3 will replace this).
-  const permission = action === "delete" ? PERMISSIONS.CONTENT_DELETE : PERMISSIONS.CONTENT_UPDATE
-  const rbac = await checkPermission(tenantSlug, permission)
+  const permission =
+    action === "delete" ? PERMISSIONS.CONTENT_DELETE : PERMISSIONS.CONTENT_PUBLISH
+  const rbac = await checkPermission(access.tenant.slug, permission)
   if (!rbac.allowed) return apiError("forbidden", { message: `Missing ${permission} permission` })
 
-  const tenantDb = await getTenantDb(tenantSlug)
+  const tenantDb = await getTenantDb(access.tenant.slug)
   const contentType = await tenantDb.contentType.findFirst({
     where: {
       slug: contentTypeSlug,
+      draftTemplateId: null,
       OR: [
         { tenantId: access.tenantId },
         { tenantId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } },
@@ -35,7 +39,12 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
   })
   if (!contentType) return apiError("not_found", { message: "Content type not found" })
 
-  const where = { id: { in: ids }, tenantId: access.tenantId, contentTypeId: contentType.id }
+  const where = {
+    id: { in: ids },
+    tenantId: access.tenantId,
+    contentTypeId: contentType.id,
+    deletedAt: null,
+  }
   let result: { count: number }
 
   switch (action) {
@@ -52,10 +61,11 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
       })
       break
     case "delete":
-      result = await tenantDb.contentEntry.deleteMany({ where })
+      result = await tenantDb.contentEntry.updateMany({
+        where,
+        data: { deletedAt: new Date(), updatedBy: session.user.id },
+      })
       break
-    default:
-      return apiError("validation", { message: "Invalid action" })
   }
 
   await invalidateContentCaches(access.tenant.slug, contentTypeSlug, access.tenantId)

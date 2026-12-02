@@ -63,7 +63,7 @@ export const POST = withStaffAuth(
       data: { restoredFromVersion: targetVersion.version, newVersion: newVersionNumber },
     })
 
-    await invalidateContentCaches(tenantSlug, slug, access.tenantId)
+    await invalidateContentCaches(access.tenant.slug, slug, access.tenantId)
     return NextResponse.json({ success: true, entry: updatedEntry })
   },
   { minRole: "editor" },

@@ -7,9 +7,13 @@ import { replayDeadLetter } from "@/lib/webhooks"
 export const GET = withAdminAuth(
   async (request) => {
     const { searchParams } = request.nextUrl
-    const webhooksPage = parseInt(searchParams.get("webhooksPage") || "1")
-    const logsPage = parseInt(searchParams.get("logsPage") || "1")
-    const dlqPage = parseInt(searchParams.get("dlqPage") || "1")
+    const parsePositiveInt = (val: string | null, fallback = 1) => {
+      const n = Number.parseInt(val || "", 10)
+      return Number.isFinite(n) && n >= 1 ? n : fallback
+    }
+    const webhooksPage = parsePositiveInt(searchParams.get("webhooksPage"), 1)
+    const logsPage = parsePositiveInt(searchParams.get("logsPage"), 1)
+    const dlqPage = parsePositiveInt(searchParams.get("dlqPage"), 1)
     // Paging one tab used to refetch and re-render the other two tabs' lists
     // too, since all three were always fetched together. `scope` lets the
     // client ask for just the tab whose page actually changed.

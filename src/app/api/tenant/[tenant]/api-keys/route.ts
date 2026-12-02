@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { db } from "@/lib/database"
 import { randomBytes, createHash } from "crypto"
 import { withStaffAuth } from "@/lib/api/route-helpers"
+import { logAudit, AuditAction } from "@/lib/audit-log"
 
 /**
  * GET /api/tenant/[tenant]/api-keys — list workspace API keys (admin/owner).
@@ -36,24 +37,26 @@ export const GET = withStaffAuth(
  * here, and never stored or retrievable again.
  */
 export const POST = withStaffAuth(
-  async (_request, _context, { access }) => {
+  async (_request, _context, { access, session }) => {
     const newApiKey = `sacms_${randomBytes(24).toString("hex")}`
     const hashedKey = createHash("sha256").update(newApiKey).digest("hex")
     const label = `API Key (${new Date().toLocaleDateString()})`
 
     const existingKeys = await db.apiKey.findMany({ where: { tenantId: access.tenantId } })
+    let rotatedKeyId: string
 
     if (existingKeys.length > 0) {
       const [firstKey, ...restKeys] = existingKeys
+      rotatedKeyId = firstKey.id
       await db.apiKey.update({
         where: { id: firstKey.id },
-        data: { key: hashedKey, name: label },
+        data: { key: hashedKey, name: label, expiresAt: null },
       })
       if (restKeys.length > 0) {
         await db.apiKey.deleteMany({ where: { id: { in: restKeys.map((k) => k.id) } } })
       }
     } else {
-      await db.apiKey.create({
+      const created = await db.apiKey.create({
         data: {
           tenantId: access.tenantId,
           name: label,
@@ -61,7 +64,17 @@ export const POST = withStaffAuth(
           permissions: { fullAccess: true },
         },
       })
+      rotatedKeyId = created.id
     }
+
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: AuditAction.TOKEN_ROTATED,
+      entity: "ApiKey",
+      entityId: rotatedKeyId,
+      data: { name: label },
+    })
 
     return NextResponse.json({ apiKey: newApiKey }, { status: 201 })
   },
@@ -77,7 +90,7 @@ export const POST = withStaffAuth(
  * key can be turned off without DB access.
  */
 export const DELETE = withStaffAuth(
-  async (request, _context, { access }) => {
+  async (request, _context, { access, session }) => {
     const id = new URL(request.url).searchParams.get("id")
     if (!id) return NextResponse.json({ error: "Missing id" }, { status: 400 })
 
@@ -85,6 +98,16 @@ export const DELETE = withStaffAuth(
     if (!existing) return NextResponse.json({ error: "API key not found" }, { status: 404 })
 
     await db.apiKey.delete({ where: { id } })
+
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: AuditAction.TOKEN_DELETED,
+      entity: "ApiKey",
+      entityId: id,
+      data: { name: existing.name },
+    })
+
     return NextResponse.json({ success: true })
   },
   { minRole: "admin" },

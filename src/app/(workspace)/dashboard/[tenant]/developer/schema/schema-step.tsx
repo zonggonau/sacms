@@ -626,6 +626,7 @@ export function SchemaStep({ tenantSlug, hasSchema, existingSchemaSummary, onSch
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault()
+                if (isPlanning || insufficientCredits || isParsingFile || !prompt.trim()) return
                 handlePlanSchema()
               }
             }}
@@ -743,7 +744,7 @@ export function SchemaStep({ tenantSlug, hasSchema, existingSchemaSummary, onSch
             </p>
           ) : (
             <p className="text-[10px] text-muted-foreground">
-              Ditenagai Vercel AI Gateway. Jika Gateway gagal merespons, otomatis memakai blueprint gratis (kredit tidak dipotong).
+              Ditenagai Vercel AI Gateway. Kredit dikembalikan otomatis jika AI gagal merespons atau mengembalikan struktur yang tidak valid.
             </p>
           )}
         </div>

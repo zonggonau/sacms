@@ -5,6 +5,7 @@ import { getServerSession } from "next-auth/next"
 import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { getTenantDb } from "@/lib/database"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { createSingleTypeSchema, updateSingleTypeSchema, saveSingleTypeDataSchema } from "@/lib/validations"
 import { processAutoSlugs } from "@/lib/slug"
@@ -91,6 +92,7 @@ export async function getSingleTypesAction(tenantSlug: string, scope?: "studio")
 
     return { singleTypes: Array.from(singleTypesMap.values()) }
   } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) return { error: error.message }
     console.error("Error fetching single types:", error)
     return { error: "Internal server error" }
   }
@@ -269,9 +271,11 @@ export async function updateSingleTypeAction(tenantSlug: string, id: string, dat
     }
 
     const updatedSingleType = await tenantDb.$transaction(async (tx) => {
-      await tx.schemaField.deleteMany({
-        where: { singleTypeId: id },
-      })
+      if (fields !== undefined) {
+        await tx.schemaField.deleteMany({
+          where: { singleTypeId: id },
+        })
+      }
 
       return await tx.singleType.update({
         where: { id },
@@ -280,21 +284,25 @@ export async function updateSingleTypeAction(tenantSlug: string, id: string, dat
           slug,
           description,
           showInCms: showInCms !== undefined ? showInCms : (existingSingleType as any).showInCms ?? true,
-          schemaFields: fields
-            ? {
-                create: fields.map((field: any, index: number) => ({
-                  name: field.name,
-                  slug: field.slug,
-                  type: field.type,
-                  required: field.required || false,
-                  unique: field.unique || false,
-                  options: field.options || {},
-                  jsonPath: field.jsonPath || null,
-                  relationSlug: field.relationSlug || null,
-                  order: index,
-                })),
-              }
-            : undefined,
+          schemaFields:
+            fields !== undefined
+              ? {
+                  create: fields.map((field: any, index: number) => ({
+                    name: field.name,
+                    slug: field.slug,
+                    type: field.type,
+                    required: field.required || false,
+                    unique: field.unique || false,
+                    options: field.options || {},
+                    jsonPath: field.jsonPath || null,
+                    relationSlug:
+                      field.type === "relation"
+                        ? (field.relationSlug || field.targetSlug || (typeof field.options === "object" ? field.options?.targetSlug : null) || null)
+                        : null,
+                    order: index,
+                  })),
+                }
+              : undefined,
         },
         include: {
           schemaFields: { orderBy: { order: 'asc' } },
@@ -352,12 +360,12 @@ export async function deleteSingleTypeAction(tenantSlug: string, id: string) {
         relationSlug: existingSingleType.slug,
         NOT: { singleTypeId: id },
         OR: [
-          { contentType: { tenantId: access.tenantId } },
-          { singleType: { tenantId: access.tenantId } },
-          { component: { tenantId: access.tenantId } },
-          { contentType: { tenantId: null } },
-          { singleType: { tenantId: null } },
-          { component: { tenantId: null } },
+          { contentType: { tenantId: access.tenantId, draftTemplateId: null } },
+          { singleType: { tenantId: access.tenantId, draftTemplateId: null } },
+          { component: { tenantId: access.tenantId, draftTemplateId: null } },
+          { contentType: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } } },
+          { singleType: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } } },
+          { component: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } } },
         ],
       },
       include: {

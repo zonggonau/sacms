@@ -27,7 +27,8 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/
 // them exactly — reusing the kebab-only SLUG_RE here made every such AI plan
 // fail this route's validation with a 400 on save, even though the plan
 // previewed fine.
-const FIELD_SLUG_RE = /^[a-z0-9][a-z0-9_-]*$/
+// Admits snake_case and verbatim uppercase .docx placeholder keys (e.g. {Nama_Lengkap}).
+const FIELD_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/
 
 const importFieldSchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -109,9 +110,27 @@ export const POST = withStaffAuth(
     // targets, since this save adds to what is there. Blocking issues stop
     // the save; advisory ones come back as warnings.
     const [existingCts, existingSts, existingComps] = await Promise.all([
-      tenantDb.contentType.findMany({ where: { tenantId: tenant.id }, select: { slug: true } }),
-      tenantDb.singleType.findMany({ where: { tenantId: tenant.id }, select: { slug: true } }),
-      tenantDb.component.findMany({ where: { tenantId: tenant.id }, select: { slug: true } }),
+      tenantDb.contentType.findMany({
+        where: {
+          draftTemplateId: null,
+          OR: [{ tenantId: tenant.id }, { tenantId: null, tenants: { some: { tenantId: tenant.id, enabled: true } } }],
+        },
+        select: { slug: true },
+      }),
+      tenantDb.singleType.findMany({
+        where: {
+          draftTemplateId: null,
+          OR: [{ tenantId: tenant.id }, { tenantId: null, tenants: { some: { tenantId: tenant.id, enabled: true } } }],
+        },
+        select: { slug: true },
+      }),
+      tenantDb.component.findMany({
+        where: {
+          draftTemplateId: null,
+          OR: [{ tenantId: tenant.id }, { tenantId: null, tenants: { some: { tenantId: tenant.id, enabled: true } } }],
+        },
+        select: { slug: true },
+      }),
     ])
     const stubsNotIncoming = (rows: { slug: string }[], incoming: { slug: string }[]) => {
       const incomingSlugs = new Set(incoming.map((m) => m.slug))

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import {
   Dialog,
   DialogContent,
@@ -56,6 +56,41 @@ export function WebhookTestDialog({
   const [customPayload, setCustomPayload] = useState<string>("")
   const [sending, setSending] = useState(false)
   const [testResult, setTestResult] = useState<any>(null)
+
+  useEffect(() => {
+    if (!open || !webhook) return
+    const supported = new Set([
+      "content.created",
+      "content.updated",
+      "content.deleted",
+      "content.published",
+      "content.unpublished",
+      "media.uploaded",
+      "media.deleted",
+    ])
+    const defaultEvent = webhook.events.find((e) => supported.has(e)) || "content.created"
+    setSelectedEvent(defaultEvent)
+    setCustomPayload(
+      JSON.stringify(
+        {
+          event: defaultEvent,
+          timestamp: new Date().toISOString(),
+          tenant: { slug: tenantSlug },
+          data: {
+            id: "test_entry_001",
+            contentType: "articles",
+            title: "Judul Berita Uji Coba Webhook SaCMS",
+            slug: "judul-berita-uji-coba-webhook",
+            status: "PUBLISHED",
+            author: "Admin SaCMS",
+          },
+        },
+        null,
+        2,
+      ),
+    )
+    setTestResult(null)
+  }, [webhook?.id, open, tenantSlug])
 
   // Initialize payload sample when event changes
   const resetPayloadSample = (eventKey: string) => {
@@ -177,6 +212,7 @@ export function WebhookTestDialog({
                   <SelectItem value="content.updated" className="text-xs">content.updated</SelectItem>
                   <SelectItem value="content.deleted" className="text-xs">content.deleted</SelectItem>
                   <SelectItem value="content.published" className="text-xs">content.published</SelectItem>
+                  <SelectItem value="content.unpublished" className="text-xs">content.unpublished</SelectItem>
                   <SelectItem value="media.uploaded" className="text-xs">media.uploaded</SelectItem>
                   <SelectItem value="media.deleted" className="text-xs">media.deleted</SelectItem>
                 </SelectContent>

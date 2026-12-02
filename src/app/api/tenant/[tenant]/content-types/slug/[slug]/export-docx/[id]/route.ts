@@ -3,7 +3,10 @@ import { getTenantDb } from "@/lib/database"
 import fs from "fs"
 import path from "path"
 import { withStaffAuth } from "@/lib/api/route-helpers"
-import { assertPublicUrl, resolveWithinBase, SsrfError } from "@/lib/safe-url"
+import { checkPermission, PERMISSIONS } from "@/lib/rbac"
+import { resolveWithinBase, safeFetch, SsrfError } from "@/lib/safe-url"
+
+const MAX_TEMPLATE_BYTES = 10 * 1024 * 1024 // 10 MB
 
 /**
  * Helper to clean HTML tags from rich text/textarea values
@@ -116,6 +119,11 @@ function generateOfficialDocxXml(title: string, entryData: Record<string, unknow
 }
 
 export const GET = withStaffAuth(async (_request, context, { access }) => {
+    const rbac = await checkPermission(access.tenant.slug, PERMISSIONS.CONTENT_READ)
+    if (!rbac.allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    }
+
     const { slug: contentTypeSlug, id: entryId } = await context.params
     const tenantDb = await getTenantDb(access.tenant.slug)
 
@@ -137,12 +145,13 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
       return NextResponse.json({ error: "Content type not found" }, { status: 404 })
     }
 
-    // 2. Fetch entry data
+    // 2. Fetch entry data (exclude soft-deleted rows)
     const entry = await tenantDb.contentEntry.findFirst({
       where: {
         id: entryId,
         contentTypeId: contentType.id,
         tenantId: access.tenantId,
+        deletedAt: null,
       },
     })
 
@@ -194,18 +203,45 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
         if (templateUrl.startsWith("/")) {
           // Only allow reads from public/upload/<this tenant>/ — no traversal,
           // no other tenants' files, no arbitrary server paths.
-          const rel = templateUrl.replace(/^\/+(upload\/)?/, "")
+          // Strip optional leading /upload/ and avoid double-nesting <tenantSlug>/<tenantSlug>/...
+          let rel = templateUrl.replace(/^\/+(upload\/)?/, "")
+          const tenantPrefix = `${access.tenant.slug}/`
+          if (rel.startsWith(tenantPrefix)) {
+            rel = rel.slice(tenantPrefix.length)
+          }
           const base = path.join(process.cwd(), "public", "upload", access.tenant.slug)
           const localPath = resolveWithinBase(base, rel)
           if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
-            templateBuffer = fs.readFileSync(localPath)
+            const stat = fs.statSync(localPath)
+            if (stat.size <= MAX_TEMPLATE_BYTES) {
+              templateBuffer = fs.readFileSync(localPath)
+            }
           }
         } else if (templateUrl.startsWith("http://") || templateUrl.startsWith("https://")) {
-          const safe = await assertPublicUrl(templateUrl, { allowHttp: true })
-          const res = await fetch(safe.toString(), { redirect: "error" })
+          const res = await safeFetch(templateUrl, { allowHttp: false, signal: AbortSignal.timeout(15_000) })
           if (res.ok) {
-            const arr = await res.arrayBuffer()
-            templateBuffer = Buffer.from(arr)
+            const contentLength = Number(res.headers.get("content-length") || "0")
+            if (contentLength > MAX_TEMPLATE_BYTES) {
+              return NextResponse.json({ error: "Template file exceeds 10MB limit" }, { status: 413 })
+            }
+            const reader = res.body?.getReader()
+            if (reader) {
+              const chunks: Uint8Array[] = []
+              let total = 0
+              while (true) {
+                const { done, value } = await reader.read()
+                if (done) break
+                if (value) {
+                  total += value.byteLength
+                  if (total > MAX_TEMPLATE_BYTES) {
+                    await reader.cancel().catch(() => {})
+                    return NextResponse.json({ error: "Template file exceeds 10MB limit" }, { status: 413 })
+                  }
+                  chunks.push(value)
+                }
+              }
+              templateBuffer = Buffer.concat(chunks)
+            }
           }
         }
       } catch (err) {

@@ -10,14 +10,21 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
     where: {
       slug: componentSlug,
       draftTemplateId: null,
-      OR: [{ tenantId: null }, { tenantId: access.tenantId }],
+      OR: [
+        { tenantId: access.tenantId },
+        { tenantId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } },
+        { tenantId: null, tenants: { none: {} } },
+      ],
     },
     include: { schemaFields: { orderBy: { order: "asc" } }, tenants: true },
+    orderBy: { tenantId: { sort: "desc", nulls: "last" } },
   })
   if (!component) return apiError("not_found", { message: "Component not found" })
 
   const hasAccess =
-    component.tenants.length === 0 || component.tenants.some((t) => t.tenantId === access.tenantId)
+    component.tenantId === access.tenantId ||
+    component.tenants.length === 0 ||
+    component.tenants.some((t) => t.tenantId === access.tenantId && t.enabled)
   if (!hasAccess) {
     return apiError("forbidden", { message: "Component belongs to another workspace" })
   }

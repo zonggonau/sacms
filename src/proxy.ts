@@ -1048,8 +1048,8 @@ function applySecurityHeaders(response: NextResponse, pathname?: string) {
     "Content-Security-Policy",
     [
       "default-src 'self' 'unsafe-inline' https:",
-      `script-src 'self' 'unsafe-inline' ${isDev ? "'unsafe-eval' " : ""}https://app.midtrans.com https://app.sandbox.midtrans.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.tailwindcss.com https://esm.sh https://embeddable-sandbox.cdn.apollographql.com`,
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.tailwindcss.com https://embeddable-sandbox.cdn.apollographql.com",
+      `script-src 'self' 'unsafe-inline' ${isDev ? "'unsafe-eval' " : ""}https://app.midtrans.com https://app.sandbox.midtrans.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.tailwindcss.com https://esm.sh`,
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com https://cdn.tailwindcss.com",
       "font-src 'self' data: https://fonts.gstatic.com",
       "img-src 'self' data: blob: https:",
       "media-src 'self' https:",

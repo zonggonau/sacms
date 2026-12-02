@@ -10,8 +10,13 @@ const { db } = vi.hoisted(() => ({
     apiToken: {
       findFirst: vi.fn(),
       findMany: vi.fn(),
+      count: vi.fn(),
       create: vi.fn(),
       delete: vi.fn(),
+    },
+    oAuthToken: {
+      findMany: vi.fn(),
+      deleteMany: vi.fn(),
     },
   },
 }))
@@ -30,6 +35,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   db.apiToken.create.mockImplementation(async ({ data }) => row({ id: "new", ...data }))
   db.apiToken.findMany.mockResolvedValue([])
+  db.apiToken.count.mockResolvedValue(0)
+  db.oAuthToken.findMany.mockResolvedValue([])
+  db.oAuthToken.deleteMany.mockResolvedValue({ count: 0 })
 })
 
 describe("API keys", () => {

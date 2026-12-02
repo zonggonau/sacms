@@ -129,8 +129,8 @@ export function buildOpenApiSpec(options: {
       properties: {
         page: { type: "integer", example: 1 },
         pageSize: { type: "integer", example: 25 },
-        pageCount: { type: "integer", example: 4 },
         total: { type: "integer", example: 85 },
+        totalPages: { type: "integer", example: 4 },
       },
     },
   }
@@ -657,10 +657,12 @@ export function buildOpenApiSpec(options: {
               schema: {
                 type: "object",
                 properties: {
-                  name: { type: "string", example: tenantName },
                   slug: { type: "string", example: tenantSlug },
-                  logoUrl: { type: "string", nullable: true },
+                  name: { type: "string", example: tenantName },
+                  logo: { type: "string", nullable: true },
                   primaryColor: { type: "string", example: "#4f46e5" },
+                  faviconUrl: { type: "string", nullable: true },
+                  customDomain: { type: "string", nullable: true },
                 },
               },
             },

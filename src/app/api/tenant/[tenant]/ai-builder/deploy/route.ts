@@ -12,6 +12,7 @@ import { workspaceLockKey } from "@/lib/infrastructure/starter-template"
 import { isDemoWorkspace, listWorkspacePreviews } from "@/lib/infrastructure/workspace-previews"
 import { assertPublicUrl, safeFetch, SsrfError } from "@/lib/safe-url"
 import { ROOT_DOMAIN } from "@/lib/portal-urls"
+import { isGlobalWorkspace } from "@/lib/global-workspace"
 
 function isTrustedDeploymentUrl(rawUrl: string): URL | null {
   try {
@@ -138,7 +139,7 @@ export const GET = withStaffAuth(async (_req, _context, { access, session }) => 
         txt: { type: "TXT", name: "_vercel", value: "vc-domain-verify", description: "TXT Record untuk verifikasi domain" },
       },
     })
-})
+}, { minRole: "admin" })
 
 export const POST = withStaffAuth(
   async (req, _context, { access, session }) => {
@@ -222,8 +223,11 @@ export const POST = withStaffAuth(
       const projectId = existingProjectId?.value || (tenant as any).vercelProjectId || null
       const requestedId = typeof body.deploymentId === "string" && body.deploymentId.trim() ? body.deploymentId.trim() : null
 
-      if (!projectId && !requestedId) {
+      if (!projectId) {
         return NextResponse.json({ success: false, error: "Belum ada project deployment untuk dibaca log-nya." }, { status: 404 })
+      }
+      if (requestedId && !/^dpl_[a-zA-Z0-9]+$/.test(requestedId)) {
+        return apiError("validation", { message: "Format deploymentId tidak valid." })
       }
 
       try {
@@ -233,9 +237,12 @@ export const POST = withStaffAuth(
 
         if (deploymentId) {
           const st = await getDeploymentStatus(deploymentId)
+          if (!st.simulated && (!st.projectId || st.projectId !== projectId)) {
+            return apiError("forbidden", { message: "Deployment ini bukan milik workspace Anda." })
+          }
           state = st.state || "UNKNOWN"
           url = st.productionUrl || st.deploymentUrl || null
-        } else if (projectId) {
+        } else {
           const latest = await getLatestDeployment(projectId)
           if (!latest) {
             return NextResponse.json({ success: true, deploymentId: null, state: "NONE", url: null, logs: [] })
@@ -345,6 +352,9 @@ export const POST = withStaffAuth(
     // fail against an external system — on failure nothing is written to
     // the DB yet, so a retry is always safe. ──────────────────────────────
     if (action === "reset-website") {
+      if (await isGlobalWorkspace(access.tenant)) {
+        return apiError("forbidden", { message: "Reset website tidak tersedia untuk workspace SaCMS Global." })
+      }
       const lockError = await assertSchemaEditable(tenantId)
       if (lockError) return apiError("forbidden", { message: lockError.error })
       const applying = await getWebsiteTemplateRun(tenantId)

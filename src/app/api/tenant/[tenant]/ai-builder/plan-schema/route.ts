@@ -1,26 +1,22 @@
 import { NextResponse } from "next/server"
+import { z } from "zod/v4"
 import { generateSystemSchema } from "@/lib/ai-schema-generator"
-import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
+import { withStaffAuth, readJson, apiError } from "@/lib/api/route-helpers"
 import { isAllowedSchemaModel, DEFAULT_SCHEMA_MODEL } from "@/lib/ai/schema-models"
 import { loadGlobalSchemaCatalog } from "@/lib/ai/global-schema-catalog"
 
+const planSchemaBody = z.object({
+  prompt: z.string().trim().min(1, "Prompt wajib diisi").max(30000, "Prompt maksimal 30.000 karakter"),
+  model: z.string().max(120).optional(),
+  documentPlaceholders: z.array(z.string().max(120)).max(100).optional(),
+})
+
 export const POST = withStaffAuth(async (req, _context, { access, session }) => {
-    const { prompt, model, documentPlaceholders } = await req.json()
+    const parsed = await readJson(req, planSchemaBody)
+    if (!parsed.ok) return parsed.response
+    const { prompt, model, documentPlaceholders } = parsed.data
     const tenant = access.tenant
-
-    if (!prompt) {
-      return apiError("validation", { message: "Prompt is required" })
-    }
-
-    // Exact {placeholder} keys detected from an attached .docx letter
-    // template (schema-step.tsx's attachment flow) — passed straight
-    // through so generateSystemSchema can restore them verbatim after its
-    // own kebab-case slug normalization, keeping the document_template
-    // merge's exact-slug-match working. Never trust an arbitrary array
-    // shape from the client beyond "list of strings".
-    const placeholderKeys: string[] | undefined = Array.isArray(documentPlaceholders)
-      ? documentPlaceholders.filter((k: unknown): k is string => typeof k === "string").slice(0, 100)
-      : undefined
+    const placeholderKeys = documentPlaceholders
 
     // The dropdown only ever offers SCHEMA_MODEL_OPTIONS — reject anything
     // else server-side too, since all tenants share one Vercel AI Gateway

@@ -4,6 +4,7 @@ vi.mock("next-auth/next", () => ({ getServerSession: vi.fn() }))
 vi.mock("@/lib/auth", () => ({ authOptions: {} }))
 vi.mock("@/lib/tenant-access", () => ({ getTenantAccess: vi.fn() }))
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
+vi.mock("@/lib/schema-lock", () => ({ assertSchemaEditable: vi.fn().mockResolvedValue(null) }))
 vi.mock("@/lib/database", () => {
   const mockDb = {
     contentTypeGroup: {
@@ -11,12 +12,14 @@ vi.mock("@/lib/database", () => {
       findFirst: vi.fn(),
       findUnique: vi.fn(),
       count: vi.fn(),
+      aggregate: vi.fn().mockResolvedValue({ _max: { order: -1 } }),
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
     },
     contentType: {
       count: vi.fn(),
+      aggregate: vi.fn().mockResolvedValue({ _max: { groupOrder: -1 } }),
       findUnique: vi.fn(),
       update: vi.fn(),
     },
@@ -190,7 +193,7 @@ describe("assignContentTypeToGroupAction", () => {
 
   it("assigns a content type to a group, appending to the end", async () => {
     mockDb.contentType.findUnique.mockResolvedValue({ id: "ct1", tenantId: "tenant1" })
-    mockDb.contentType.count.mockResolvedValue(2)
+    mockDb.contentType.aggregate.mockResolvedValueOnce({ _max: { groupOrder: 1 } })
     mockDb.contentType.update.mockResolvedValue({ id: "ct1", groupId: "g1", groupOrder: 2 })
 
     const res = await assignContentTypeToGroupAction("tenant1", "ct1", "g1")

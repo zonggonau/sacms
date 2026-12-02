@@ -184,8 +184,12 @@ export async function enforceAiQuota(config: AIConfig): Promise<void> {
       maxAiTokens += extraTokens
 
       const usedTokens = Number((tenant as any).aiTokensUsed || 0)
-      if (maxAiTokens > 0 && usedTokens >= maxAiTokens) {
-        const error: any = new Error(`AI Quota Exceeded. Used: ${usedTokens}, Limit: ${maxAiTokens}`)
+      if (maxAiTokens <= 0 || usedTokens >= maxAiTokens) {
+        const error: any = new Error(
+          maxAiTokens <= 0
+            ? "AI features are disabled for this workspace plan."
+            : `AI Quota Exceeded. Used: ${usedTokens}, Limit: ${maxAiTokens}`
+        )
         error.status = 429
         throw error
       }

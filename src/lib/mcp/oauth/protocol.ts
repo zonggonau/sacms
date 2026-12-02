@@ -35,12 +35,34 @@ export function mcpResource(origin: string, workspaceSlug?: string): string {
   return workspaceSlug ? `${origin}/api/mcp/w/${workspaceSlug}` : `${origin}/api/mcp`
 }
 
-/** Which MCP endpoint a resource URL names: shared (`workspaceSlug: null`), one workspace, or neither (`null`). */
+const ALLOWED_PROFILES = new Set(["full", "builder", "content", "ops"])
+
+/** Which MCP endpoint a resource URL names: shared (`workspaceSlug: null`), one workspace, or neither (`null`).
+ *  Tolerates an optional `?profile=builder|content|ops|full` query param (since the
+ *  dashboard MCP page defaults to `/api/mcp/w/<slug>?profile=builder`), while still
+ *  rejecting fragments, userinfo, or unexpected paths/params. */
 export function parseMcpResource(origin: string, resource: string): { workspaceSlug: string | null } | null {
-  if (resource === mcpResource(origin)) return { workspaceSlug: null }
-  const prefix = `${origin}/api/mcp/w/`
-  if (resource.startsWith(prefix)) {
-    const slug = resource.slice(prefix.length)
+  let parsed: URL
+  let expectedOrigin: URL
+  try {
+    parsed = new URL(resource)
+    expectedOrigin = new URL(origin)
+  } catch {
+    return null
+  }
+  if (parsed.origin !== expectedOrigin.origin) return null
+  if (parsed.hash || parsed.username || parsed.password) return null
+
+  for (const [k, v] of parsed.searchParams.entries()) {
+    if (k !== "profile" || !ALLOWED_PROFILES.has(v.trim().toLowerCase())) {
+      return null
+    }
+  }
+
+  if (parsed.pathname === "/api/mcp") return { workspaceSlug: null }
+  const prefix = "/api/mcp/w/"
+  if (parsed.pathname.startsWith(prefix)) {
+    const slug = parsed.pathname.slice(prefix.length)
     if (WORKSPACE_SLUG_PATTERN.test(slug)) return { workspaceSlug: slug }
   }
   return null

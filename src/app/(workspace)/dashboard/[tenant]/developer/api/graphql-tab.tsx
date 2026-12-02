@@ -1,5 +1,6 @@
 "use client"
 
+import { useState, useEffect } from "react"
 import { GraphiQLWrapper } from "@/components/cms/graphiql-wrapper"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -12,7 +13,12 @@ interface GraphQLTabProps {
 }
 
 export function GraphQLTab({ tenantSlug, selectedToken }: GraphQLTabProps) {
-  const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000"
+  const [origin, setOrigin] = useState("")
+
+  useEffect(() => {
+    setOrigin(window.location.origin)
+  }, [])
+
   const endpoint = `${origin}/api/public/${tenantSlug}/graphql`
   const headers = selectedToken?.trim() ? { Authorization: `Bearer ${selectedToken.trim()}` } : undefined
 

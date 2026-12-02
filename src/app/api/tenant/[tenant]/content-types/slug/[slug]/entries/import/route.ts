@@ -20,8 +20,9 @@ const MAX_IMPORT_ENTRIES = 500
  */
 export const POST = withStaffAuth(async (request, context, { access, session }) => {
   const { tenant: tenantSlug, slug: contentTypeSlug } = await context.params
+  const canonicalSlug = access.tenant?.slug ?? tenantSlug
 
-  const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_CREATE)
+  const rbac = await checkPermission(canonicalSlug, PERMISSIONS.CONTENT_CREATE)
   if (!rbac.allowed) return apiError("forbidden", { message: "Missing content.create permission" })
 
   const body = await request.json().catch(() => null)
@@ -35,7 +36,7 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
     return apiError("validation", { message: `Cannot import more than ${MAX_IMPORT_ENTRIES} entries at once` })
   }
 
-  const tenantDb = await getTenantDb(tenantSlug)
+  const tenantDb = await getTenantDb(canonicalSlug)
   const contentType = await tenantDb.contentType.findFirst({
     where: {
       slug: contentTypeSlug,
@@ -51,7 +52,7 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
   const ctx: EntryWriteContext = {
     client: tenantDb,
     tenantId: access.tenantId,
-    tenantSlug,
+    tenantSlug: canonicalSlug,
     enforcePlan: true,
   }
   const actor: ContentActor = { kind: "staff", userId: session.user.id, role: access.role }

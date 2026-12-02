@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useMemo } from "react"
+import { serializeSchemaFieldOptions } from "@/lib/schema-field-serializer"
 import { useRouter, useParams } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -190,47 +191,7 @@ export default function NewContentTypeClient({
     }))
   }
 
-  const serializeFieldOptions = (field: Field) => {
-    let options: any = {}
-    
-    try {
-      if (typeof field.options === 'string') {
-        try {
-          options = JSON.parse(field.options)
-        } catch (e) {
-          if (field.type === 'select' || field.type === 'tags') {
-            options = { choices: field.options.split(',').map(v => v.trim()).filter(Boolean) }
-          } else {
-            options = field.options
-          }
-        }
-      } else if (typeof field.options === 'object' && field.options !== null) {
-        options = { ...field.options }
-      } else {
-        options = {}
-      }
-    } catch (e) {
-      options = {}
-    }
-
-    if (typeof options !== 'object' || options === null) options = {}
-    options.showInCms = field.showInCms !== false
-
-    if (field.type === "relation") {
-      options.relationType = field.relationType || "manyToOne"
-      options.targetModel = field.targetModel || "content-type"
-      options.targetSlug = field.targetSlug || field.relationSlug || ""
-      options.multiple = field.relationType === "oneToMany" || field.relationType === "manyToMany"
-    } else if (field.type === "component") {
-      options.componentSlug = field.componentSlug || ""
-      options.repeatable = !!field.repeatable
-    } else if (field.type === "slug") {
-      options.autoGenerate = !!field.autoGenerate
-      options.sourceField = field.sourceField || ""
-    }
-    
-    return options
-  }
+  const serializeFieldOptions = (field: Field) => serializeSchemaFieldOptions(field)
 
   const handleSaveSchema = async () => {
     if (!name || !slug) {

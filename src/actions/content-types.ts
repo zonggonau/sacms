@@ -5,6 +5,7 @@ import { getServerSession } from "next-auth/next"
 import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { getTenantDb } from "@/lib/database"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { createContentTypeSchema, updateContentTypeSchema } from "@/lib/validations/admin"
 import { revalidatePath } from "next/cache"
@@ -77,6 +78,7 @@ export async function getContentTypesAction(tenantSlug: string) {
 
     return { contentTypes: contentTypesWithCounts }
   } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) return { error: error.message }
     console.error("Error fetching content types:", error)
     return { error: "Internal server error" }
   }
@@ -299,9 +301,11 @@ export async function updateContentTypeAction(tenantSlug: string, id: string, da
     }
 
     const updatedContentType = await tenantDb.$transaction(async (tx) => {
-      await tx.schemaField.deleteMany({
-        where: { contentTypeId: id }
-      })
+      if (fields !== undefined) {
+        await tx.schemaField.deleteMany({
+          where: { contentTypeId: id }
+        })
+      }
 
       return await tx.contentType.update({
         where: { id },
@@ -311,21 +315,25 @@ export async function updateContentTypeAction(tenantSlug: string, id: string, da
           showInCms: showInCms !== undefined ? showInCms : (existingContentType as any).showInCms ?? true,
           docxTemplateUrl: docxTemplateUrl !== undefined ? docxTemplateUrl : existingContentType.docxTemplateUrl,
           groupId: groupId !== undefined ? groupId : existingContentType.groupId,
-          schemaFields: {
-            create: fields?.map((field: any, index: number) => ({
-              name: field.name,
-              slug: field.slug,
-              type: field.type,
-              required: field.required || false,
-              unique: field.unique || false,
-              options: field.options || {},
-              jsonPath: field.jsonPath || null,
-              relationSlug: field.type === "relation" 
-                ? (field.relationSlug || field.targetSlug || (typeof field.options === 'object' ? field.options?.targetSlug : null) || null)
-                : null,
-              order: index,
-            })) || [],
-          },
+          ...(fields !== undefined
+            ? {
+                schemaFields: {
+                  create: fields.map((field: any, index: number) => ({
+                    name: field.name,
+                    slug: field.slug,
+                    type: field.type,
+                    required: field.required || false,
+                    unique: field.unique || false,
+                    options: field.options || {},
+                    jsonPath: field.jsonPath || null,
+                    relationSlug: field.type === "relation"
+                      ? (field.relationSlug || field.targetSlug || (typeof field.options === 'object' ? field.options?.targetSlug : null) || null)
+                      : null,
+                    order: index,
+                  })),
+                },
+              }
+            : {}),
         },
         include: {
           schemaFields: { orderBy: { order: 'asc' } },
@@ -386,12 +394,12 @@ export async function deleteContentTypeAction(tenantSlug: string, id: string) {
         relationSlug: existingContentType.slug,
         NOT: { contentTypeId: id },
         OR: [
-          { contentType: { tenantId: access.tenantId } },
-          { singleType: { tenantId: access.tenantId } },
-          { component: { tenantId: access.tenantId } },
-          { contentType: { tenantId: null } },
-          { singleType: { tenantId: null } },
-          { component: { tenantId: null } },
+          { contentType: { tenantId: access.tenantId, draftTemplateId: null } },
+          { singleType: { tenantId: access.tenantId, draftTemplateId: null } },
+          { component: { tenantId: access.tenantId, draftTemplateId: null } },
+          { contentType: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } } },
+          { singleType: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } } },
+          { component: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } } },
         ],
       },
       include: {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { sanitizePermissions, type ApiKeyPermission } from "@/lib/api-token-registry"
 import {
   buildSchema, execute, getOperationAST, parse, validate, specifiedRules,
   NoSchemaIntrospectionCustomRule, GraphQLError,
@@ -130,6 +131,7 @@ export async function POST(
     let resolvedTenantSlug = tenantSlug
 
     let allowMutations = false
+    let tokenPermissions: ApiKeyPermission[] | null = null
     let staff: { role: string; userId: string } | undefined
     let rateLimitResult = { success: true, limit: 100, remaining: 99 }
     let apiTokenId: string | null = null
@@ -164,6 +166,7 @@ export async function POST(
         tenantSlugFromDb = apiKey.tenant.slug
         expiresAt = apiKey.expiresAt
         apiTokenType = "full-access"
+        tokenPermissions = ["read", "write", "delete"]
         apiTokenId = apiKey.id
         isApiKey = true
       } else {
@@ -198,6 +201,17 @@ export async function POST(
         expiresAt = apiToken.expiresAt
         apiTokenType = apiToken.type
         apiTokenId = apiToken.id
+        let rawPerms: unknown = apiToken.permissions
+        if (typeof rawPerms === "string") {
+          try { rawPerms = JSON.parse(rawPerms) } catch { rawPerms = [] }
+        }
+        const sanitized = sanitizePermissions(rawPerms)
+        tokenPermissions =
+          sanitized.length > 0
+            ? sanitized
+            : apiToken.type === "full-access"
+              ? ["read", "write", "delete"]
+              : ["read"]
       }
 
       // Rate limit by hash
@@ -231,7 +245,9 @@ export async function POST(
         ))
       }
 
-      allowMutations = apiTokenType === "full-access"
+      allowMutations = tokenPermissions
+        ? tokenPermissions.includes("write") || tokenPermissions.includes("delete")
+        : apiTokenType === "full-access"
     } else {
       // Fallback: Check if session exists (e.g. for Apollo Sandbox/GraphiQL)
       const session = await getServerSession(authOptions)
@@ -318,6 +334,34 @@ export async function POST(
         { errors: [{ message: "Mutations require a full-access API token or an authorized workspace role" }] },
         { status: 403 }
       ))
+    }
+
+    if (tokenPermissions) {
+      if (!isMutation && !tokenPermissions.includes("read")) {
+        return logResponse(NextResponse.json(
+          { errors: [{ message: 'API token lacks "read" permission' }] },
+          { status: 403 }
+        ))
+      }
+      if (isMutation) {
+        const rootFields = operation.selectionSet.selections.flatMap((sel) =>
+          sel.kind === "Field" ? [sel.name.value] : [],
+        )
+        const wantsDelete = rootFields.some((name) => name.startsWith("delete"))
+        const wantsWrite = rootFields.some((name) => !name.startsWith("delete"))
+        if (wantsDelete && !tokenPermissions.includes("delete")) {
+          return logResponse(NextResponse.json(
+            { errors: [{ message: 'API token lacks "delete" permission' }] },
+            { status: 403 }
+          ))
+        }
+        if (wantsWrite && !tokenPermissions.includes("write")) {
+          return logResponse(NextResponse.json(
+            { errors: [{ message: 'API token lacks "write" permission' }] },
+            { status: 403 }
+          ))
+        }
+      }
     }
 
     // Build the schema and its root functions from the same workspace assignments.
@@ -412,10 +456,18 @@ export async function GET(
   const startTime = Date.now()
   const { tenant: tenantSlug } = await params
 
+  const tenant = await db.tenant.findFirst({
+    where: { OR: [{ id: tenantSlug }, { slug: tenantSlug }] },
+    select: { id: true, slug: true },
+  })
+  if (!tenant) {
+    return NextResponse.json({ error: "Workspace not found" }, { status: 404 })
+  }
+
   const logResponse = (res: NextResponse) => {
     const duration = Date.now() - startTime
     logApiRequest({
-      tenantId: tenantSlug,
+      tenantId: tenant.id,
       endpoint: request.nextUrl.pathname,
       method: request.method,
       statusCode: res.status,
@@ -425,10 +477,10 @@ export async function GET(
   }
 
   return logResponse(NextResponse.json({
-    message: `GraphQL endpoint for tenant: ${tenantSlug}`,
+    message: `GraphQL endpoint for tenant: ${tenant.slug}`,
     usage: "POST with { query, variables } and Authorization: Bearer <token> header",
     example: {
-      query: '{ articles(page: 1, limit: 10) { data { id } meta { total } } }',
+      query: '{ articles(page: 1, limit: 10) { data { id } meta { total page limit totalPages } } }',
     },
   }))
 }

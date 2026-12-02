@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { copyToClipboard } from "@/lib/clipboard"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -18,7 +18,11 @@ export function SdkTab({ tenantSlug }: SdkTabProps) {
   const { toast } = useToast()
   const [copiedBlock, setCopiedBlock] = useState<string | null>(null)
   const [packageManager, setPackageManager] = useState<"npm" | "pnpm" | "yarn" | "bun">("npm")
-  const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000"
+  const [origin, setOrigin] = useState("https://sacms.cloud")
+
+  useEffect(() => {
+    setOrigin(window.location.origin)
+  }, [])
 
   const handleCopy = async (text: string, id: string) => {
     try {
@@ -244,7 +248,7 @@ export const cms = new SaCMS({
                 code={`// Ambil daftar artikel dengan filter & relasi
 const articles = await cms.collection('articles')
   .query()
-  .where('status', 'eq', 'PUBLISHED')
+  .status('PUBLISHED')
   .populate(['author', 'category'])
   .sort('createdAt:desc')
   .page(1)
@@ -252,7 +256,7 @@ const articles = await cms.collection('articles')
   .fetch()
 
 console.log(articles.data) // Array entri artikel
-console.log(articles.meta.pagination) // { page: 1, pageSize: 10, total: 25 }`}
+console.log(articles.meta.pagination) // { page: 1, pageSize: 10, total: 25, totalPages: 3 }`}
               />
             </CardContent>
           </Card>
@@ -302,7 +306,7 @@ await cms.auth.logout(session.refreshToken)`}
                 id="native-fetch" 
                 title="utils/api.ts"
                 code={`async function getEntries(contentType: string) {
-  const res = await fetch('${origin}/api/public/${tenantSlug}/content/' + contentType + '?limit=10', {
+  const res = await fetch('${origin}/api/public/${tenantSlug}/content/' + contentType + '?pageSize=10', {
     headers: {
       'Authorization': 'Bearer ' + process.env.SACMS_API_KEY,
       'Content-Type': 'application/json'
@@ -335,10 +339,14 @@ await cms.auth.logout(session.refreshToken)`}
                 title="hooks/use-content.ts"
                 code={`import useSWR from 'swr'
 
-const fetcher = (url: string) => 
-  fetch(url, { 
-    headers: { 'Authorization': 'Bearer ' + process.env.NEXT_PUBLIC_SACMS_API_KEY } 
-  }).then(r => r.json())
+// Konten PUBLISHED publik bisa dibaca langsung tanpa API key di browser.
+// Untuk endpoint privat/terautentikasi, proksikan lewat Next.js Route Handler
+// agar SACMS_API_KEY tidak pernah terekspos ke bundle client.
+const fetcher = async (url: string) => {
+  const r = await fetch(url)
+  if (!r.ok) throw new Error(\`HTTP \${r.status}\`)
+  return r.json()
+}
 
 export function useArticles() {
   const { data, error, isLoading } = useSWR(

@@ -4,6 +4,7 @@ import { validateBody } from "@/lib/validate"
 import { updateTenantSettingsSchema } from "@/lib/validations"
 import { INSTANCE_LICENSE_ID, isEnterpriseTenant } from "@/lib/license"
 import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
+import { logAudit, AuditAction } from "@/lib/audit-log"
 import { parseCorsOrigins, readWorkspaceApiPolicy } from "@/lib/workspace-api-policy"
 
 // GET /api/tenant/[tenant]/settings - Get tenant settings
@@ -88,8 +89,8 @@ export const GET = withStaffAuth(async (_request, _context, { access, session })
         subscriptionStatus: sub?.status || null,
         daysRemaining,
         isEnterprise,
-        // API settings with defaults
-        apiKey: canSeeSecrets ? defaultApiKey : mask(defaultApiKey),
+        // API settings with defaults — never return the stored SHA-256 hash
+        apiKey: defaultApiKey ? mask(defaultApiKey) : "",
         apiVersion: "v1",
         rateLimiting: publicApi.rateLimiting,
         requestsPerMinute: publicApi.requestsPerMinute,
@@ -114,7 +115,7 @@ export const GET = withStaffAuth(async (_request, _context, { access, session })
 
 // PUT /api/tenant/[tenant]/settings - Update tenant settings
 export const PUT = withStaffAuth(
-  async (request, _context, { access }) => {
+  async (request, _context, { access, session }) => {
     const tenant = await db.tenant.findUnique({ where: { id: access.tenantId } })
     if (!tenant) {
       return apiError("not_found", { message: "Tenant not found" })
@@ -193,6 +194,17 @@ export const PUT = withStaffAuth(
           update: { value },
         })
       }
+    })
+
+    logAudit({
+      tenantId: tenant.id,
+      userId: session.user.id,
+      action: AuditAction.SETTINGS_UPDATED,
+      entity: "TenantSettings",
+      entityId: tenant.id,
+      data: {
+        updatedFields: [...Object.keys(tenantUpdateData), ...Object.keys(settingsToUpdate).filter((k) => k !== "smtpPassword")],
+      },
     })
 
     return NextResponse.json({ success: true })

@@ -17,6 +17,7 @@ export async function findEntryInTenant(
     where: {
       id: params.entryId,
       tenantId: params.tenantId,
+      deletedAt: null,
       ...(params.contentTypeSlug
         ? { contentType: { slug: params.contentTypeSlug } }
         : {}),

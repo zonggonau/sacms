@@ -68,8 +68,9 @@ function parseOptions(options: any): Record<string, any> {
  * Generates a comprehensive AI prompt for building a frontend
  * application based on this tenant's CMS schema.
  */
-export const GET = withStaffAuth(async (request, context, { access }) => {
-    const { tenant: tenantSlug } = await context.params
+export const GET = withStaffAuth(
+  async (request, _context, { access }) => {
+    const tenantSlug = access.tenant.slug
     const tenantId = access.tenantId
     const tenantDb = await getTenantDb(tenantSlug)
     const tenant = access.tenant
@@ -78,51 +79,89 @@ export const GET = withStaffAuth(async (request, context, { access }) => {
     const fullApiBaseUrl = `${baseUrl}/api/public/${tenantSlug}`
 
     // ─── Fetch all schema data ───
-    const [contentTypes, singleTypes, components] = await Promise.all([
+    const [contentTypesRaw, singleTypesRaw, componentsRaw] = await Promise.all([
       tenantDb.contentType.findMany({
         where: {
+          draftTemplateId: null,
           OR: [
             { tenantId },
-            { tenants: { some: { tenantId, enabled: true } } }
-          ]
+            { tenants: { some: { tenantId, enabled: true } } },
+          ],
         },
         include: { schemaFields: { orderBy: { order: "asc" } } },
       }),
       tenantDb.singleType.findMany({
         where: {
+          draftTemplateId: null,
           OR: [
             { tenantId },
-            { tenantId: null, tenants: { some: { tenantId, enabled: true } } }
-          ]
+            { tenantId: null, tenants: { some: { tenantId, enabled: true } } },
+          ],
         },
         include: { schemaFields: { orderBy: { order: "asc" } } },
       }),
       tenantDb.component.findMany({
         where: {
+          draftTemplateId: null,
           OR: [
             { tenantId },
-            { tenantId: null, tenants: { some: { tenantId, enabled: true } } }
-          ]
+            { tenantId: null, tenants: { some: { tenantId, enabled: true } } },
+          ],
         },
         include: { schemaFields: { orderBy: { order: "asc" } } },
       }),
     ])
 
-    // ─── Fetch sample data (1 entry per Collection, all Single Type data) ───
+    // Strip write-only password fields from exported schema & sample payloads
+    const stripPasswordFields = <T extends { schemaFields: Array<{ type: string; slug: string }> }>(
+      models: T[],
+    ) => models.map((m) => ({ ...m, schemaFields: m.schemaFields.filter((f) => f.type !== "password") }))
+
+    const contentTypes = stripPasswordFields(contentTypesRaw)
+    const singleTypes = stripPasswordFields(singleTypesRaw)
+    const components = stripPasswordFields(componentsRaw)
+
+    const passwordSlugsByCt = new Map(
+      contentTypesRaw.map((m) => [
+        m.slug,
+        new Set(m.schemaFields.filter((f) => f.type === "password").map((f) => f.slug)),
+      ]),
+    )
+    const passwordSlugsBySt = new Map(
+      singleTypesRaw.map((m) => [
+        m.slug,
+        new Set(m.schemaFields.filter((f) => f.type === "password").map((f) => f.slug)),
+      ]),
+    )
+
+    const redactPasswordKeys = (obj: Record<string, unknown>, hidden: Set<string> | undefined) => {
+      if (!hidden || hidden.size === 0) return obj
+      const out: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(obj)) {
+        if (!hidden.has(k)) out[k] = v
+      }
+      return out
+    }
+
+    // ─── Fetch sample data (1 published entry per Collection, published Single Type data only) ───
     const sampleContentData: Record<string, any> = {}
     for (const ct of contentTypes) {
       try {
         const entry = await tenantDb.contentEntry.findFirst({
-          where: { contentTypeId: ct.id, tenantId, status: "PUBLISHED" },
+          where: { contentTypeId: ct.id, tenantId, status: "PUBLISHED", deletedAt: null },
           orderBy: { createdAt: "desc" },
         })
         if (entry) {
+          const safeData =
+            entry.data && typeof entry.data === "object"
+              ? redactPasswordKeys(entry.data as Record<string, unknown>, passwordSlugsByCt.get(ct.slug))
+              : {}
           sampleContentData[ct.slug] = {
             id: entry.id,
             status: entry.status,
             createdAt: entry.createdAt,
             updatedAt: entry.updatedAt,
-            ...(typeof entry.data === "object" ? entry.data as any : {}),
+            ...safeData,
           }
         }
       } catch { /* skip if no data */ }
@@ -132,10 +171,13 @@ export const GET = withStaffAuth(async (request, context, { access }) => {
     for (const st of singleTypes) {
       try {
         const assignment = await tenantDb.tenantSingleTypeAssignment.findFirst({
-          where: { singleTypeId: st.id, tenantId },
+          where: { singleTypeId: st.id, tenantId, publishedAt: { not: null } },
         })
-        if (assignment?.data) {
-          sampleSingleData[st.slug] = typeof assignment.data === "object" ? assignment.data : {}
+        if (assignment?.data && typeof assignment.data === "object") {
+          sampleSingleData[st.slug] = redactPasswordKeys(
+            assignment.data as Record<string, unknown>,
+            passwordSlugsBySt.get(st.slug),
+          )
         }
       } catch { /* skip */ }
     }
@@ -188,7 +230,7 @@ description: Integrates frontend applications with SaCMS headless CMS via REST A
     ln(`NEXT_PUBLIC_CMS_BASE_URL="${baseUrl}"`)
     ln(`NEXT_PUBLIC_CMS_TENANT="${tenantSlug}"`)
     ln(`NEXT_PUBLIC_CMS_WORKSPACE_ID="${tenantId}"`)
-    ln(`NEXT_PUBLIC_CMS_API_KEY= # Insert your SaCMS API token manually here`)
+    ln(`SACMS_API_KEY= # Server-only API token (NEVER prefix with NEXT_PUBLIC_)`)
     ln("```")
     ln()
     ln(`| Environment Variable | Pre-filled Value | Description |`)
@@ -196,13 +238,13 @@ description: Integrates frontend applications with SaCMS headless CMS via REST A
     ln(`| \`NEXT_PUBLIC_CMS_BASE_URL\` | \`${baseUrl}\` | Base URL of the SaCMS instance |`)
     ln(`| \`NEXT_PUBLIC_CMS_TENANT\` | \`${tenantSlug}\` | Workspace / Tenant slug |`)
     ln(`| \`NEXT_PUBLIC_CMS_WORKSPACE_ID\` | \`${tenantId}\` | Unique Workspace ID |`)
-    ln(`| \`NEXT_PUBLIC_CMS_API_KEY\` | *Manual Input Required* | Obtain from SaCMS Dashboard > Settings > API Keys |`)
+    ln(`| \`SACMS_API_KEY\` | *Server-Only Secret* | Obtain from SaCMS Dashboard > Developer > API Keys (use only in Server Components / Route Handlers) |`)
     ln()
     ln(`### API Endpoints Overview`)
     ln(`- **REST Base URL**: \`${fullApiBaseUrl}\` (\`\${NEXT_PUBLIC_CMS_BASE_URL}/api/public/\${NEXT_PUBLIC_CMS_TENANT}\`)`)
     ln(`- **GraphQL Endpoint**: \`${fullApiBaseUrl}/graphql\``)
     ln(`- **Brand API**: \`${fullApiBaseUrl}/brand\` (no auth required)`)
-    ln(`- **Authorization Header**: \`Authorization: Bearer \${NEXT_PUBLIC_CMS_API_KEY}\``)
+    ln(`- **Authorization Header**: \`Authorization: Bearer \${SACMS_API_KEY}\` (server-side only)`)
     ln()
 
     // ─── 2. Schema Definition ───
@@ -227,7 +269,7 @@ description: Integrates frontend applications with SaCMS headless CMS via REST A
         ln(`**GraphQL Queries:**`)
         ln("```graphql")
         ln(`# List`)
-        ln(`query { ${ct.slug.replace(/-/g, "_")}(page: 1, limit: 10) { data { id ${ct.schemaFields.filter(f => f.type !== "component").map(f => f.slug).join(" ")} } meta { total page pageSize pageCount } } }`)
+        ln(`query { ${ct.slug.replace(/-/g, "_")}(page: 1, limit: 10) { data { id ${ct.schemaFields.filter(f => f.type !== "component").map(f => f.slug).join(" ")} } meta { page limit total totalPages } } }`)
         ln()
         ln(`# Detail by ID`)
         ln(`query { ${ct.slug.replace(/-/g, "_")}ById(id: "entry-id") { id ${ct.schemaFields.filter(f => f.type !== "component").map(f => f.slug).join(" ")} } }`)
@@ -362,7 +404,7 @@ description: Integrates frontend applications with SaCMS headless CMS via REST A
     // API response types
     ln(`export interface ApiCollectionResponse<T> {`)
     ln(`  data: T[]`)
-    ln(`  meta: { total: number; page: number; pageSize: number; pageCount: number }`)
+    ln(`  meta: { pagination: { page: number; pageSize: number; total: number; totalPages: number } }`)
     ln(`}`)
     ln()
     ln(`export interface ApiSingleResponse<T> {`)
@@ -557,7 +599,7 @@ description: Integrates frontend applications with SaCMS headless CMS via REST A
     ln(`│   ├── rich-text.tsx           ← Rich text renderer (react-markdown)`)
     ln(`│   └── loading-skeleton.tsx    ← Skeleton loading states`)
     ln(`├── .env.example                ← Pre-filled configuration template`)
-    ln(`└── .env.local                  ← Pre-filled envs (insert NEXT_PUBLIC_CMS_API_KEY manually)`)
+    ln(`└── .env.local                  ← Pre-filled envs (insert SACMS_API_KEY manually — server-only)`)
     ln("```")
     ln()
 
@@ -568,22 +610,23 @@ description: Integrates frontend applications with SaCMS headless CMS via REST A
     ln(`- **Framework**: Next.js 14+ (App Router, Server Components)`)
     ln(`- **Styling**: Tailwind CSS v3+`)
     ln(`- **Icons**: Lucide React (\`lucide-react\`)`)
-    ln(`- **Rich Text**: \`react-markdown\` + \`rehype-raw\` + \`remark-gfm\``)
+    ln(`- **Rich Text**: \`react-markdown\` + \`rehype-raw\` + \`rehype-sanitize\` + \`remark-gfm\``)
     ln(`- **Images**: \`next/image\` with remote patterns configured`)
     ln()
     ln(`### Data Fetching Strategy`)
     ln(`- Use **Server Components** with \`fetch()\` and \`next: { revalidate: 60 }\` for ISR`)
-    ln(`- Store \`NEXT_PUBLIC_CMS_API_KEY\` in \`.env.local\` — never expose confidential keys client-side`)
+    ln(`- Store \`SACMS_API_KEY\` in \`.env.local\` (without \`NEXT_PUBLIC_\`) — never expose API tokens in client bundles`)
     ln(`- All API calls should go through the \`src/lib/api.ts\` client`)
     ln()
     ln(`### Rendering Rules`)
     ln(`1. **\`text\`** fields → Render as plain text or headings`)
     ln(`2. **\`textarea\`** fields → Render with \`whitespace-pre-wrap\` or as paragraphs`)
-    ln(`3. **\`richText\`** fields → Render with \`react-markdown\`:`)
+    ln(`3. **\`richText\`** fields → Render safely with \`react-markdown\` + \`rehype-sanitize\`:`)
     ln("   ```tsx")
     ln(`   import ReactMarkdown from 'react-markdown'`)
     ln(`   import rehypeRaw from 'rehype-raw'`)
-    ln(`   <ReactMarkdown rehypePlugins={[rehypeRaw]}>{content}</ReactMarkdown>`)
+    ln(`   import rehypeSanitize from 'rehype-sanitize'`)
+    ln(`   <ReactMarkdown rehypePlugins={[rehypeRaw, rehypeSanitize]}>{content}</ReactMarkdown>`)
     ln("   ```")
     ln(`4. **\`media\`** fields → These are URLs. Render with \`next/image\`:`)
     ln("   ```tsx")
@@ -621,13 +664,12 @@ description: Integrates frontend applications with SaCMS headless CMS via REST A
     ln()
     ln("```json")
     ln(`{`)
-    ln(`  "id": "${tenantId}",`)
-    ln(`  "name": "${tenant.name}",`)
     ln(`  "slug": "${tenantSlug}",`)
-    ln(`  "brandName": "...",`)
-    ln(`  "brandLogo": "...",`)
-    ln(`  "primaryColor": "#...",`)
-    ln(`  "faviconUrl": "..."`)
+    ln(`  "name": "${tenant.name}",`)
+    ln(`  "logo": "https://...",`)
+    ln(`  "primaryColor": "#4f46e5",`)
+    ln(`  "faviconUrl": "https://...",`)
+    ln(`  "customDomain": null`)
     ln(`}`)
     ln("```")
     ln()
@@ -639,11 +681,14 @@ description: Integrates frontend applications with SaCMS headless CMS via REST A
     ln(`*Generated by SaCMS • ${new Date().toISOString()}*`)
 
     const prompt = lines.join("\n")
+    const safeFileSlug = tenantSlug.replace(/[^a-zA-Z0-9._-]/g, "_")
 
     return new NextResponse(prompt, {
       headers: {
         "Content-Type": "text/markdown; charset=utf-8",
-        "Content-Disposition": `attachment; filename="${tenantSlug}-ai-skill.md"`,
+        "Content-Disposition": `attachment; filename="${safeFileSlug}-ai-skill.md"`,
       },
     })
-})
+  },
+  { minRole: "admin" },
+)

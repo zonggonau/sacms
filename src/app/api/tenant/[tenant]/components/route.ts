@@ -7,30 +7,31 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
   const { tenant: tenantSlug } = await context.params
   const tenantDb = await getTenantDb(tenantSlug)
 
-  // Scope in the query — global components, this tenant's own, or ones
-  // assigned to it. Don't load every tenant's components into memory.
   const components = await tenantDb.component.findMany({
     where: {
-      // Excludes in-progress SchemaTemplate draft materializations — see
-      // Component.draftTemplateId in schema.prisma. actions/components.ts'
-      // getComponentsAction (used by the dashboard Components list) already
-      // filters this; this route serves the content editor's Dynamic Zone
-      // picker and was missing the same guard.
       draftTemplateId: null,
       OR: [
-        { tenantId: null },
         { tenantId: access.tenantId },
-        { tenants: { some: { tenantId: access.tenantId } } },
+        { tenantId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } },
+        { tenantId: null, tenants: { none: {} } },
       ],
     },
     include: { schemaFields: { orderBy: { order: "asc" } }, tenants: true },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ tenantId: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
   })
 
-  // A global component with explicit assignments is only "available" to the
-  // tenants it was assigned to.
-  const available = components.filter(
-    (c) => c.tenants.length === 0 || c.tenants.some((t) => t.tenantId === access.tenantId) || c.tenantId === access.tenantId,
-  )
-  return NextResponse.json(available)
+  // A global component with explicit assignments is only "available" to enabled tenants;
+  // tenant-owned overrides win over global components with the same slug.
+  const bySlug = new Map<string, (typeof components)[number]>()
+  for (const c of components) {
+    const allowed =
+      c.tenantId === access.tenantId ||
+      c.tenants.length === 0 ||
+      c.tenants.some((t) => t.tenantId === access.tenantId && t.enabled)
+    if (!allowed) continue
+    if (!bySlug.has(c.slug) || c.tenantId === access.tenantId) {
+      bySlug.set(c.slug, c)
+    }
+  }
+  return NextResponse.json(Array.from(bySlug.values()))
 })

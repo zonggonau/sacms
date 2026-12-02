@@ -22,7 +22,7 @@ const instructions = {
   seo: "Suggest concise and accurate search metadata using the supplied source.",
 }
 
-export const POST = withStaffAuth(async (request, _context, { access }) => {
+export const POST = withStaffAuth(async (request, _context, { access, session }) => {
   const parsed = await readJson(request, assistSchema)
   if (!parsed.ok) return parsed.response
   const { action, form, fieldSlug, tone, prompt, content } = parsed.data
@@ -71,6 +71,9 @@ export const POST = withStaffAuth(async (request, _context, { access }) => {
       JSON.stringify({ field: field?.name, tone, prompt: polishOnly ? undefined : prompt, content, context: polishOnly ? undefined : context }),
       {
         tenantId: access.tenantId,
+        userId: session.user.id,
+        creditsCost: 1,
+        refundOnFailure: true,
         action: "content_assist_" + action,
         responseFormat: seo || titleAlternatives ? "json_object" : "text",
         maxTokens: seo || titleAlternatives ? 500 : 2500,
@@ -78,7 +81,16 @@ export const POST = withStaffAuth(async (request, _context, { access }) => {
     )
 
     if (!field) return NextResponse.json({ success: true, result: result.text.trim() })
-    const modelOutput = seo || titleAlternatives ? JSON.parse(result.text) : result.text
+    let modelOutput: any = result.text
+    if (seo || titleAlternatives) {
+      try {
+        modelOutput = JSON.parse(result.text)
+      } catch {
+        const { refundUserAiCredits } = await import("@/lib/plan-enforcement")
+        await refundUserAiCredits(session.user.id, 1).catch(() => {})
+        return apiError("validation", { message: "AI tidak menghasilkan format yang valid. Coba ulangi lagi." })
+      }
+    }
     const choices: unknown[] = titleAlternatives && Array.isArray(modelOutput?.suggestions)
       ? modelOutput.suggestions.slice(0, 3)
       : [modelOutput]
@@ -87,6 +99,8 @@ export const POST = withStaffAuth(async (request, _context, { access }) => {
       return value === null ? [] : [value]
     })
     if (suggestions.length === 0) {
+      const { refundUserAiCredits } = await import("@/lib/plan-enforcement")
+      await refundUserAiCredits(session.user.id, 1).catch(() => {})
       return apiError("validation", { message: "AI tidak menghasilkan saran yang sesuai. Coba tambahkan informasi sumber." })
     }
 

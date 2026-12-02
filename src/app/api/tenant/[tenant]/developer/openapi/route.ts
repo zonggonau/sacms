@@ -3,33 +3,55 @@ import { getTenantDb } from "@/lib/database"
 import { withStaffAuth } from "@/lib/api/route-helpers"
 import { EXCLUDE_PLATFORM_CONTENT_TYPES } from "@/lib/platform-content-types"
 import { buildOpenApiSpec } from "@/lib/openapi-generator"
-import { resolveApiOrigin } from "@/lib/infrastructure/frontend-env"
 
-export const GET = withStaffAuth(async (_request, context, { access }) => {
-    const { tenant: tenantSlug } = await context.params
+export const GET = withStaffAuth(
+  async (request, _context, { access }) => {
     const tenantDb = await getTenantDb(access.tenant.slug)
 
-    // Exclude platform-internal types only among the *global* (tenantId:
-    // null) rows — never hide a tenant's own content type just because its
-    // slug happens to match a platform one.
     const [contentTypesRaw, singleTypesRaw] = await Promise.all([
       tenantDb.contentType.findMany({
-        where: { OR: [{ tenantId: access.tenantId }, { tenantId: null, ...EXCLUDE_PLATFORM_CONTENT_TYPES }] },
-        include: { schemaFields: true }
+        where: {
+          draftTemplateId: null,
+          OR: [
+            { tenantId: access.tenantId },
+            { tenantId: null, ...EXCLUDE_PLATFORM_CONTENT_TYPES, tenants: { some: { tenantId: access.tenantId, enabled: true } } },
+          ],
+        },
+        include: { schemaFields: { orderBy: { order: "asc" } } },
       }),
       tenantDb.singleType.findMany({
-        where: { tenantId: access.tenantId },
-        include: { schemaFields: true }
-      })
+        where: {
+          draftTemplateId: null,
+          OR: [
+            { tenantId: access.tenantId },
+            { tenantId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } },
+          ],
+        },
+        include: { schemaFields: { orderBy: { order: "asc" } } },
+      }),
     ])
+
+    // Use the interactive request origin so Swagger "Try it out" works on local,
+    // custom domains, and production without leaking local tokens to sacms.cloud.
+    const apiOrigin = request.nextUrl.origin
 
     const spec = buildOpenApiSpec({
       tenantName: access.tenant.name,
-      tenantSlug,
-      apiOrigin: resolveApiOrigin(),
-      contentTypes: contentTypesRaw.map((ct) => ({ slug: ct.slug, name: ct.name, fields: ct.schemaFields })),
-      singleTypes: singleTypesRaw.map((st) => ({ slug: st.slug, name: st.name, fields: st.schemaFields })),
+      tenantSlug: access.tenant.slug,
+      apiOrigin,
+      contentTypes: contentTypesRaw.map((ct) => ({
+        slug: ct.slug,
+        name: ct.name,
+        fields: ct.schemaFields.filter((f) => f.type !== "password"),
+      })),
+      singleTypes: singleTypesRaw.map((st) => ({
+        slug: st.slug,
+        name: st.name,
+        fields: st.schemaFields.filter((f) => f.type !== "password"),
+      })),
     })
 
     return NextResponse.json(spec)
-})
+  },
+  { minRole: "admin" },
+)

@@ -334,7 +334,7 @@ export async function handleMcpRequest(req: Request, opts: { workspaceSlug?: str
     return await authContext.run({ ...auth, profile }, () => activeHandler(patchedReq))
   } catch (error: any) {
     console.error("MCP Error:", error)
-    return NextResponse.json({ error: "Internal Server Error", details: error.message }, { status: 500 })
+    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 })
   }
 }
 

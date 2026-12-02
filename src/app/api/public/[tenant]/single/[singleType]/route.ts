@@ -125,9 +125,10 @@ async function resolvePublicToken(request: NextRequest, tenantSlug: string): Pro
       try { perms = JSON.parse(apiToken.permissions) } catch { perms = [] }
     }
 
-    const isFullAccess =
-      apiToken.type === "full-access" ||
-      (apiToken.type !== "read-only" && (perms.includes("write") || perms.includes("all") || perms.includes("*")))
+    const hasExplicitPerms = perms.length > 0
+    const isFullAccess = hasExplicitPerms
+      ? perms.includes("write") || perms.includes("all") || perms.includes("*")
+      : apiToken.type === "full-access"
 
     // Update lastUsedAt async
     db.apiToken.update({ where: { id: apiToken.id }, data: { lastUsedAt: new Date() } }).catch(() => {})

@@ -9,7 +9,7 @@ import { SchemaGeneratorClient } from "./schema-generator-client"
 
 export default async function SchemaGeneratorPage({ params }: { params: Promise<{ tenant: string }> }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant: tenantSlug } = await params
 
@@ -28,8 +28,8 @@ export default async function SchemaGeneratorPage({ params }: { params: Promise<
   try {
     const tenantDb = await getTenantDb(tenant.id)
     const [contentTypesRaw, singleTypesRaw] = await Promise.all([
-      tenantDb.contentType.findMany({ where: { tenantId: tenant.id }, include: { schemaFields: true } }),
-      tenantDb.singleType.findMany({ where: { tenantId: tenant.id }, include: { schemaFields: true } }),
+      tenantDb.contentType.findMany({ where: { tenantId: tenant.id, draftTemplateId: null }, include: { schemaFields: true } }),
+      tenantDb.singleType.findMany({ where: { tenantId: tenant.id, draftTemplateId: null }, include: { schemaFields: true } }),
     ])
     const isOnlyDefaultBoilerplate =
       contentTypesRaw.length > 0 &&

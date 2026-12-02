@@ -40,12 +40,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Plus, Key, Copy, Check, Trash2, Loader2, ShieldCheck,
   Save, Terminal, Settings2, Sliders,
-  AlertTriangle, Pencil, Plug
+  AlertTriangle, Pencil, Plug, RefreshCw
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 import { useConfirm } from "@/components/ui/confirm-dialog"
-import { createApiTokenAction, deleteApiTokenAction, updateApiTokenPermissionsAction } from "@/actions/api-keys"
+import { createApiTokenAction, deleteApiTokenAction, rotateApiTokenAction, updateApiTokenPermissionsAction } from "@/actions/api-keys"
 import { rememberApiTokenPlain, forgetApiTokenPlain } from "@/lib/api-token-storage"
 
 interface ApiToken {
@@ -100,6 +100,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [newTokenName, setNewTokenName] = useState("")
   const [newTokenPermissions, setNewTokenPermissions] = useState<string[]>(["read"])
+  const [newTokenExpiryDays, setNewTokenExpiryDays] = useState<string>("90")
   const [createdPlainToken, setCreatedPlainToken] = useState<string | null>(null)
   const [showTokenDialog, setShowTokenDialog] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -187,12 +188,15 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
 
     const hasWriteOrDelete = newTokenPermissions.includes("write") || newTokenPermissions.includes("delete")
     const calculatedType = hasWriteOrDelete ? "full-access" : "read-only"
+    const days = Math.min(365, Math.max(1, Number(newTokenExpiryDays) || 90))
+    const expiresAtIso = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
 
     startTransition(async () => {
       const res = await createApiTokenAction(tenantSlug, {
         name: newTokenName.trim(),
         type: calculatedType,
-        permissions: newTokenPermissions,
+        permissions: newTokenPermissions as ("read" | "write" | "delete")[],
+        expiresAt: expiresAtIso,
       })
 
       if (res.error) {
@@ -205,6 +209,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
         setShowCreateDialog(false)
         setNewTokenName("")
         setNewTokenPermissions(["read"])
+        setNewTokenExpiryDays("90")
         setCreatedPlainToken(res.plainToken || null)
         if (res.token) {
           setTokensList(prev => [res.token as any, ...prev])
@@ -215,6 +220,41 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
         toast({
           title: "Berhasil",
           description: "API Key baru berhasil dibuat",
+        })
+      }
+    })
+  }
+
+  const handleRotateToken = async (token: ApiToken) => {
+    if (
+      !(await confirm({
+        title: `Putar API key "${token.name}"?`,
+        description: "Key lama akan langsung dicabut dan diganti key baru berlaku 90 hari. Perbarui .env aplikasi Anda segera setelah diputar.",
+        confirmLabel: "Putar API key",
+        variant: "destructive",
+      }))
+    )
+      return
+
+    startTransition(async () => {
+      const res = await rotateApiTokenAction(tenantSlug, token.id)
+      if (res.error) {
+        toast({
+          variant: "destructive",
+          title: "Terjadi Kesalahan",
+          description: res.error,
+        })
+      } else {
+        if (res.token) {
+          setTokensList(prev => prev.map(t => (t.id === token.id ? (res.token as any) : t)))
+          setRevealedTokenId(res.token.id)
+          if (res.plainToken) rememberApiTokenPlain(tenantId, res.token.id, res.plainToken)
+        }
+        setCreatedPlainToken(res.plainToken || null)
+        setShowTokenDialog(true)
+        toast({
+          title: "API Key Diputar",
+          description: "Key lama sudah tidak berlaku. Salin key baru sekarang.",
         })
       }
     })
@@ -241,7 +281,10 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
         })
       } else {
         setTokensList(prev => prev.filter(t => t.id !== tokenId))
-        setRevealedTokenId(prev => (prev === tokenId ? null : prev))
+        if (revealedTokenId === tokenId) {
+          setRevealedTokenId(null)
+          setCreatedPlainToken(null)
+        }
         forgetApiTokenPlain(tenantId, tokenId)
         toast({
           title: "Berhasil",
@@ -413,6 +456,20 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
                         ))}
                       </div>
                     </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold text-foreground">Masa Berlaku Token</Label>
+                      <Select value={newTokenExpiryDays} onValueChange={setNewTokenExpiryDays}>
+                        <SelectTrigger className="rounded-xl h-9 text-xs bg-background border-border/80">
+                          <SelectValue placeholder="Pilih masa berlaku" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="30">30 Hari</SelectItem>
+                          <SelectItem value="90">90 Hari (Direkomendasikan)</SelectItem>
+                          <SelectItem value="180">180 Hari</SelectItem>
+                          <SelectItem value="365">365 Hari (Maksimal)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
                   </div>
                   <DialogFooter className="gap-2 sm:gap-0 pt-2">
                     <Button variant="outline" onClick={() => setShowCreateDialog(false)} disabled={isPending} className="rounded-xl text-xs font-bold h-9">
@@ -568,7 +625,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
                           <TableHead className="font-bold text-xs pl-6">Nama Kunci</TableHead>
                           <TableHead className="font-bold text-xs">Token</TableHead>
                           <TableHead className="font-bold text-xs">Hak Akses</TableHead>
-                          <TableHead className="font-bold text-xs">Dibuat</TableHead>
+                          <TableHead className="font-bold text-xs">Masa Berlaku</TableHead>
                           <TableHead className="font-bold text-xs">Terakhir Dipakai</TableHead>
                           <TableHead className="text-right pr-6 font-bold text-xs">Aksi</TableHead>
                         </TableRow>
@@ -606,7 +663,22 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
                               </div>
                             </TableCell>
                             <TableCell className="text-xs text-muted-foreground py-3">
-                              {formatDate(apiKey.createdAt)}
+                              {(() => {
+                                const expired = !!apiKey.expiresAt && new Date(apiKey.expiresAt) < new Date()
+                                return (
+                                  <div className="flex flex-col gap-0.5">
+                                    <div className="flex items-center gap-1.5">
+                                      <span>{apiKey.expiresAt ? formatDate(apiKey.expiresAt) : "Tidak terbatas"}</span>
+                                      {expired && (
+                                        <Badge variant="outline" className="text-[9px] border-destructive/40 text-destructive px-1.5 py-0">
+                                          Kedaluwarsa
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    <span className="text-[10px] text-muted-foreground/70">Dibuat {formatDate(apiKey.createdAt)}</span>
+                                  </div>
+                                )
+                              })()}
                             </TableCell>
                             <TableCell className="text-xs text-muted-foreground py-3">
                               {formatDate(apiKey.lastUsedAt)}
@@ -618,10 +690,6 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
                                   return (
                                     <Tooltip>
                                       <TooltipTrigger asChild>
-                                        {/* Button's own `disabled:pointer-events-none` would block hover
-                                            from ever reaching it when !canCopy — the exact state this
-                                            tooltip most needs to explain — so the trigger is this
-                                            always-hoverable span, not the (possibly disabled) Button. */}
                                         <span tabIndex={0} className="inline-flex">
                                           <Button
                                             variant="ghost"
@@ -637,10 +705,20 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
                                           </Button>
                                         </span>
                                       </TooltipTrigger>
-                                      <TooltipContent>{canCopy ? "Salin API Key" : "Token hanya ditampilkan sekali saat dibuat. Buat key baru jika salinannya hilang, lalu hapus key ini."}</TooltipContent>
+                                      <TooltipContent>{canCopy ? "Salin API Key" : "Token hanya ditampilkan sekali saat dibuat atau diputar."}</TooltipContent>
                                     </Tooltip>
                                   )
                                 })()}
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => handleRotateToken(apiKey)}
+                                  className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
+                                  disabled={isPending}
+                                  title="Putar Kunci API (Ganti Secret)"
+                                >
+                                  <RefreshCw className="h-3.5 w-3.5" />
+                                </Button>
                                 <Button
                                   variant="ghost"
                                   size="icon"
@@ -842,7 +920,16 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
           </Dialog>
 
           {/* Token Created Success Dialog */}
-          <Dialog open={showTokenDialog} onOpenChange={setShowTokenDialog}>
+          <Dialog
+            open={showTokenDialog}
+            onOpenChange={(open) => {
+              setShowTokenDialog(open)
+              if (!open) {
+                setCreatedPlainToken(null)
+                setRevealedTokenId(null)
+              }
+            }}
+          >
             <DialogContent className="sm:max-w-md rounded-2xl border-border/80 bg-card">
               <DialogHeader>
                 <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center mb-1">
@@ -877,8 +964,15 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
                 </div>
               </div>
               <DialogFooter>
-                <Button onClick={() => setShowTokenDialog(false)} className="w-full rounded-xl text-xs font-bold h-9">
-                  Selesai & Tutup
+                <Button
+                  onClick={() => {
+                    setShowTokenDialog(false)
+                    setCreatedPlainToken(null)
+                    setRevealedTokenId(null)
+                  }}
+                  className="w-full rounded-xl text-xs font-bold h-9"
+                >
+                  Selesai &amp; Tutup
                 </Button>
               </DialogFooter>
             </DialogContent>

@@ -27,6 +27,7 @@ import {
   SYSTEM_ROLES,
   type ContentAction,
 } from "@/lib/permissions-engine"
+import { sanitizePermissions, type ApiKeyPermission } from "@/lib/api-token-registry"
 
 export type PublicApiActor =
   | {
@@ -35,6 +36,8 @@ export type PublicApiActor =
       tenantSlug: string
       /** "full-access" tokens may read/write non-published content */
       accessLevel: "read-only" | "full-access"
+      /** Granular permissions ("read" | "write" | "delete") when available. */
+      permissions?: ApiKeyPermission[]
       tokenId: string
       /** true when the credential is an `ApiKey` row (vs `ApiToken`) */
       isApiKey: boolean
@@ -146,6 +149,7 @@ export async function resolvePublicApiActor(
         tenantId: tenant.id,
         tenantSlug: tenant.slug,
         accessLevel: "full-access",
+        permissions: ["read", "write", "delete"],
         tokenId: apiKey.id,
         isApiKey: true,
       },
@@ -163,7 +167,7 @@ export async function resolvePublicApiActor(
     // leak handing out a directly-usable bearer credential isn't a risk worth
     // keeping around for a code path nothing writes to.
     where: { token: hashedToken, type: { not: "mcp" } },
-    select: { id: true, tenantId: true, type: true, expiresAt: true },
+    select: { id: true, tenantId: true, type: true, permissions: true, expiresAt: true },
   })
   if (apiToken) {
     if (apiToken.tenantId !== tenant.id) {
@@ -172,13 +176,33 @@ export async function resolvePublicApiActor(
     if (apiToken.expiresAt && apiToken.expiresAt < new Date()) {
       return { ok: false, status: 401, error: "API token expired" }
     }
+    let rawPerms: unknown = apiToken.permissions
+    if (typeof rawPerms === "string") {
+      try {
+        rawPerms = JSON.parse(rawPerms)
+      } catch {
+        rawPerms = []
+      }
+    }
+    const sanitized = sanitizePermissions(rawPerms)
+    const effectivePerms: ApiKeyPermission[] =
+      sanitized.length > 0
+        ? sanitized
+        : apiToken.type === "full-access"
+          ? ["read", "write", "delete"]
+          : ["read"]
+    const accessLevel: "read-only" | "full-access" =
+      effectivePerms.includes("write") || effectivePerms.includes("delete")
+        ? "full-access"
+        : "read-only"
     return {
       ok: true,
       actor: {
         kind: "api-token",
         tenantId: tenant.id,
         tenantSlug: tenant.slug,
-        accessLevel: apiToken.type === "full-access" ? "full-access" : "read-only",
+        accessLevel,
+        permissions: effectivePerms,
         tokenId: apiToken.id,
         isApiKey: false,
       },
@@ -203,6 +227,20 @@ export async function authorizeActor(
   action: ContentAction,
 ): Promise<{ status: number; error: string } | null> {
   if (actor.kind === "api-token") {
+    const perms = actor.permissions
+    if (perms && perms.length > 0) {
+      const required: ApiKeyPermission =
+        action === "find" || action === "findOne"
+          ? "read"
+          : action === "delete"
+            ? "delete"
+            : "write"
+      if (perms.includes(required)) return null
+      return {
+        status: 403,
+        error: `API token lacks "${required}" permission for "${action}"`,
+      }
+    }
     const isRead = action === "find" || action === "findOne"
     if (actor.accessLevel === "full-access" || isRead) return null
     return { status: 403, error: "A full-access API token is required for write operations" }

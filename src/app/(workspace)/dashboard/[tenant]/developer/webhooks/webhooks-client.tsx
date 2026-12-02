@@ -45,6 +45,7 @@ interface WebhookType {
   url: string
   events: string[]
   enabled: boolean
+  hasSecret?: boolean
   lastTriggeredAt: Date | string | null
   failureCount: number
   createdAt: Date | string
@@ -107,6 +108,7 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
     setEditingWebhook(webhook)
     setName(webhook.name)
     setUrl(webhook.url)
+    setSecret("")
     setSelectedEvents(webhook.events)
     setEnabled(webhook.enabled)
     setShowDialog(true)
@@ -265,6 +267,11 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
                           <div className="flex items-center gap-2">
                             <Webhook className="h-3.5 w-3.5 text-primary" />
                             <span className="text-xs font-bold text-foreground">{webhook.name}</span>
+                            {webhook.hasSecret && (
+                              <Badge variant="outline" className="text-[9px] h-4 px-1.5 font-mono text-emerald-600 border-emerald-500/30 bg-emerald-500/10">
+                                HMAC
+                              </Badge>
+                            )}
                           </div>
                         </TableCell>
                         <TableCell className="py-3">
@@ -353,7 +360,13 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
           )}
 
           {/* Create/Edit Dialog */}
-          <Dialog open={showDialog} onOpenChange={setShowDialog}>
+          <Dialog
+            open={showDialog}
+            onOpenChange={(open) => {
+              setShowDialog(open)
+              if (!open) resetForm()
+            }}
+          >
             <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border-border/80 bg-card">
               <DialogHeader>
                 <DialogTitle className="text-base font-bold text-foreground">
@@ -425,6 +438,7 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
                         </div>
                         <Switch
                           checked={selectedEvents.includes(event.id)}
+                          onClick={(e) => e.stopPropagation()}
                           onCheckedChange={() => handleToggleEvent(event.id)}
                         />
                       </div>

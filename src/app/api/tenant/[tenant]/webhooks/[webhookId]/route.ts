@@ -5,22 +5,33 @@ import { updateWebhookSchema } from "@/lib/validations"
 import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
 import { assertPublicUrl, SsrfError } from "@/lib/safe-url"
 import { logAudit, AuditAction } from "@/lib/audit-log"
+import { encryptValue } from "@/lib/ssh-crypto"
+import { redactSensitiveHeaders, sanitizeCustomWebhookHeaders } from "@/lib/webhooks"
 
-/** Fields safe to return — never the signing `secret`. */
-const WEBHOOK_SELECT = {
-  id: true, name: true, url: true, events: true, enabled: true, headers: true,
-  lastTriggeredAt: true, failureCount: true, createdAt: true, updatedAt: true,
+/** Internal select — `secret` is stripped via `serializeWebhook()` before sending to clients. */
+const WEBHOOK_INTERNAL_SELECT = {
+  id: true, name: true, url: true, events: true, enabled: true, headers: true, hookType: true,
+  secret: true, lastTriggeredAt: true, failureCount: true, createdAt: true, updatedAt: true,
 } as const
+
+function serializeWebhook<T extends { secret: string | null; headers: unknown }>(row: T) {
+  const { secret, headers, ...rest } = row
+  return {
+    ...rest,
+    hasSecret: Boolean(secret),
+    headers: redactSensitiveHeaders(headers),
+  }
+}
 
 /** GET /api/tenant/[tenant]/webhooks/[webhookId] — single webhook (no secret). */
 export const GET = withStaffAuth(async (_request, context, { access }) => {
   const { webhookId } = await context.params
   const webhook = await db.webhook.findFirst({
     where: { id: webhookId, tenantId: access.tenantId },
-    select: WEBHOOK_SELECT,
+    select: WEBHOOK_INTERNAL_SELECT,
   })
   if (!webhook) return apiError("not_found", { message: "Webhook not found" })
-  return NextResponse.json({ webhook })
+  return NextResponse.json({ webhook: serializeWebhook(webhook) })
 }, { minRole: "admin" })
 
 /** PUT /api/tenant/[tenant]/webhooks/[webhookId] — update (admin/owner only). */
@@ -32,8 +43,7 @@ export const PUT = withStaffAuth(
 
     const result = await validateBody(request, updateWebhookSchema)
     if ("error" in result) return result.error
-    const { name, url, secret, events, enabled } = result.data
-    const headers = (result.data as Record<string, unknown>).headers
+    const { name, url, secret, events, enabled, headers, hookType } = result.data
 
     const updateData: Record<string, unknown> = {}
     if (name !== undefined) updateData.name = name
@@ -47,15 +57,19 @@ export const PUT = withStaffAuth(
         })
       }
     }
-    if (secret !== undefined) updateData.secret = secret || null
+    if (secret !== undefined) updateData.secret = secret ? encryptValue(secret) : null
     if (events !== undefined) updateData.events = events
     if (enabled !== undefined) updateData.enabled = enabled
-    if (headers !== undefined) updateData.headers = headers || null
+    if (hookType !== undefined) updateData.hookType = hookType
+    if (headers !== undefined) {
+      const sanitized = sanitizeCustomWebhookHeaders(headers)
+      updateData.headers = Object.keys(sanitized).length > 0 ? sanitized : null
+    }
 
     const updated = await db.webhook.update({
       where: { id: webhookId },
       data: updateData,
-      select: WEBHOOK_SELECT,
+      select: WEBHOOK_INTERNAL_SELECT,
     })
 
     logAudit({
@@ -72,7 +86,7 @@ export const PUT = withStaffAuth(
       },
     })
 
-    return NextResponse.json({ webhook: updated })
+    return NextResponse.json({ webhook: serializeWebhook(updated) })
   },
   { minRole: "admin" },
 )

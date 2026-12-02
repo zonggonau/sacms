@@ -66,6 +66,9 @@ vi.mock("@/lib/infrastructure/site-settings", () => ({ ensureSiteSettings: vi.fn
 vi.mock("@/lib/schema-lock", () => ({ finalizeSchema: vi.fn(async () => {}),
   assertSchemaEditable: vi.fn().mockResolvedValue(null),
 }))
+vi.mock("@/lib/global-workspace", () => ({
+  isGlobalWorkspace: vi.fn().mockResolvedValue(false),
+}))
 
 import { getServerSession } from "next-auth"
 import { getTenantAccess } from "@/lib/tenant-access"

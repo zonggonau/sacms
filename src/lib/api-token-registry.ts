@@ -78,7 +78,7 @@ export async function updateApiTokenPermissions(
   tenantId: string,
   tokenId: string,
   permissions: unknown
-): Promise<{ error: string } | { apiToken: Awaited<ReturnType<typeof db.apiToken.update>> }> {
+) {
   const token = await db.apiToken.findFirst({ where: { id: tokenId, ...userApiKeyWhere(tenantId) } })
   if (!token) return { error: "API key not found" }
 
@@ -90,6 +90,18 @@ export async function updateApiTokenPermissions(
     data: {
       permissions: perms,
       type: perms.includes("write") || perms.includes("delete") ? "full-access" : "read-only",
+    },
+    select: {
+      id: true,
+      tenantId: true,
+      name: true,
+      description: true,
+      type: true,
+      permissions: true,
+      lastUsedAt: true,
+      expiresAt: true,
+      createdAt: true,
+      updatedAt: true,
     },
   })
 

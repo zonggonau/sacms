@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, use } from "react"
+import { serializeSchemaFieldOptions } from "@/lib/schema-field-serializer"
 import { useRouter, useParams } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -129,35 +130,7 @@ export default function NewComponentClient({
     setFields(fields.filter(f => f.id !== id))
   }
 
-  const serializeFieldOptions = (field: Field) => {
-    let options: any = {}
-    
-    try {
-      if (typeof field.options === 'string') {
-        try {
-          options = JSON.parse(field.options)
-        } catch (e) {
-          if (field.type === 'select' || field.type === 'tags') {
-            options = { choices: field.options.split(',').map(v => v.trim()).filter(Boolean) }
-          } else {
-            options = field.options
-          }
-        }
-      } else {
-        options = field.options || {}
-      }
-    } catch (e) {
-      options = {}
-    }
-
-    if (field.type === "relation") {
-      return JSON.stringify({ relationType: field.relationType, targetModel: field.targetModel, targetSlug: field.targetSlug })
-    }
-    if (field.type === "component") {
-      return JSON.stringify({ componentSlug: field.componentSlug, repeatable: field.repeatable })
-    }
-    return field.options
-  }
+  const serializeFieldOptions = (field: Field) => serializeSchemaFieldOptions(field)
 
   const handleSave = async () => {
     if (!name || !slug) {
