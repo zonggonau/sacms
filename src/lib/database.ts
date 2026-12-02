@@ -279,30 +279,26 @@ const MASTER_INFRA_CACHE_MS = 60_000
 const ownerMasterInfraCache = new Map<string, OwnerMasterInfraCacheEntry>()
 
 /**
- * BYODB/BYOS (the owner's own Postgres/MinIO, set via the
- * /api/user/infrastructure settings modal) is restricted to Enterprise and
- * Agency plan owners — re-checked live, same reasoning as the license
- * re-validation above, so a downgrade stops being honored immediately
- * rather than only at the next save.
+ * BYODB/BYOS (the owner's own Postgres/MinIO/VPS, set via /dashboard/infrastructure
+ * & /api/user/infrastructure) is restricted exclusively to Enterprise plan owners
+ * or active Enterprise License holders — Starter, Pro, Business/Bisnis, and Agency
+ * stay on SaCMS's managed database & storage. Re-checked live so a downgrade stops
+ * being honored immediately rather than only at the next save.
  */
 export async function isOwnerEligibleForByoInfra(ownerId: string): Promise<boolean> {
   const user = await db.user.findUnique({ where: { id: ownerId }, select: { plan: true } })
-  if (user?.plan === 'enterprise' || user?.plan === 'agency') return true
+  if ((user?.plan || "").trim().toLowerCase() === 'enterprise') return true
   const { INSTANCE_LICENSE_ID, isEnterpriseTenant } = await import('./license')
   return isEnterpriseTenant(INSTANCE_LICENSE_ID, ownerId)
 }
 
-const WORKSPACE_BYO_PLANS = new Set(["business", "bisnis", "enterprise"])
+const WORKSPACE_BYO_PLANS = new Set(["enterprise"])
 
 /**
- * A second, independent BYODB/BYOS gate — this one driven by the WORKSPACE's
- * own plan (Tenant.plan), not its owner's account plan, since one account
- * can own workspaces on different plans. Deliberately narrower than
- * isOwnerEligibleForByoInfra's license fallback: it requires an actual
- * valid Enterprise License (isEnterpriseTenant), not just
- * User.plan === 'enterprise'/'agency' on its own — confirmed with the user.
- * Live DB check, no caching (same reasoning as isOwnerEligibleForByoInfra —
- * this is only called on the infrequent settings-page GET/PUT path).
+ * A second, independent BYODB/BYOS gate — driven by the WORKSPACE's own plan
+ * (Tenant.plan === "enterprise" with an active paid subscription) or a valid
+ * Enterprise License (isEnterpriseTenant). Starter, Pro, Business/Bisnis, and
+ * Agency workspaces always use SaCMS's managed database & storage.
  */
 export async function isWorkspaceEligibleForByoInfra(tenantId: string): Promise<boolean> {
   const tenant = await db.tenant.findUnique({ where: { id: tenantId }, select: { plan: true, ownerId: true } })

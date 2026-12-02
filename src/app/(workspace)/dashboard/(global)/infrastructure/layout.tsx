@@ -6,7 +6,7 @@ import { isOwnerEligibleForByoInfra } from "@/lib/database"
 /**
  * Server-side gate for /dashboard/infrastructure — hiding the sidebar nav
  * item (see global-sidebar.tsx's canUseByoInfra) isn't enough on its own,
- * since a regular user without an Enterprise/Agency plan could still open
+ * since a regular user without an Enterprise plan or license could still open
  * the URL directly. Redirect before the client page ever renders, rather
  * than rendering it and relying on a client-side check.
  */

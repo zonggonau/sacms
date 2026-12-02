@@ -34,8 +34,9 @@ interface GlobalSidebarProps {
   isEnterpriseMode?: boolean
   session?: any
   brandName?: string
-  /** Shows "Infrastruktur" (BYODB/BYOS) only for an Enterprise/Agency owner
-   *  — see isOwnerEligibleForByoInfra in src/lib/database.ts, checked
+  /** Shows "Infrastruktur" (BYODB/BYOS) only for an Enterprise owner
+   *  (Enterprise plan or active Enterprise License) — see
+   *  isOwnerEligibleForByoInfra in src/lib/database.ts, checked
    *  server-side in the layout that renders this sidebar. */
   canUseByoInfra?: boolean
 }

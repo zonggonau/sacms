@@ -52,7 +52,7 @@ describe("PATCH /api/tenant/[tenant]/infrastructure", () => {
     expect(db.tenant.update).not.toHaveBeenCalled()
   })
 
-  it("rejects turning the switch ON when the owner's plan isn't Enterprise/Agency, even with infra fields set", async () => {
+  it("rejects turning the switch ON when the owner's plan isn't Enterprise, even with infra fields set", async () => {
     vi.mocked(db.tenantMember.findFirst).mockResolvedValue({ userId: "owner1" } as any)
     vi.mocked(isOwnerEligibleForByoInfra).mockResolvedValue(false)
     vi.mocked(db.user.findUnique).mockResolvedValue({ masterDatabaseUrl: "postgresql://x", masterStorageConfig: null } as any)

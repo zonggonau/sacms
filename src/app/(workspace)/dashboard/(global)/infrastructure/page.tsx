@@ -474,7 +474,7 @@ function InfrastructureShell() {
               <div className="flex items-center gap-2.5">
                 <h1 className="text-xl lg:text-2xl font-black tracking-tight text-foreground">Infrastruktur</h1>
                 <Badge variant="outline" className="text-[10px] font-bold uppercase tracking-wider text-primary border-primary/30 bg-primary/5">
-                  Enterprise &amp; Agency
+                  Enterprise Only
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground mt-0.5">
@@ -521,7 +521,7 @@ function InfrastructureShell() {
               <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 text-xs text-amber-700 dark:text-amber-400">
                 <Lock className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                 <span>
-                  Database &amp; storage sendiri khusus plan <strong>Enterprise</strong> atau <strong>Agency</strong>. Anda tetap bisa menghapus konfigurasi lama di bawah, tapi tidak bisa menyimpan atau menguji yang baru sampai upgrade plan.
+                  Infrastruktur VPS, database, &amp; storage sendiri hanya tersedia di plan <strong>Enterprise</strong>. Paket Starter, Profesional, Bisnis, dan Agency tetap menggunakan database &amp; storage terkelola SaCMS. Anda tetap bisa menghapus konfigurasi lama di bawah, tapi tidak bisa menyimpan atau menguji yang baru sampai upgrade ke Enterprise.
                 </span>
               </div>
             )}

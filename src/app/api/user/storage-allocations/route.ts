@@ -11,7 +11,7 @@
 import { NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
-import { db } from "@/lib/database"
+import { db, isOwnerEligibleForByoInfra } from "@/lib/database"
 import { apiError } from "@/lib/api/route-helpers"
 import {
   getOwnerStorageLicense,
@@ -30,7 +30,9 @@ export async function GET() {
   const ownerId = session.user.id
 
   const ownerLicense = await getOwnerStorageLicense(ownerId)
-  const byos = ownerLicense.licensed ? false : await hasOwnerByos(ownerId)
+  const byos = ownerLicense.licensed
+    ? false
+    : (await isOwnerEligibleForByoInfra(ownerId)) && (await hasOwnerByos(ownerId))
   if (!ownerLicense.licensed && !byos) {
     return NextResponse.json({ licensed: false })
   }

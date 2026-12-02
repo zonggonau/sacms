@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
   if (!session?.user) return apiError("unauthorized")
 
   if (!(await isOwnerEligibleForByoInfra(session.user.id))) {
-    return apiError("forbidden", { message: "Tes koneksi hanya tersedia untuk plan Enterprise atau Agency." })
+    return apiError("forbidden", { message: "Tes koneksi hanya tersedia untuk plan Enterprise." })
   }
 
   const body = await readJson(request, TestSchema)

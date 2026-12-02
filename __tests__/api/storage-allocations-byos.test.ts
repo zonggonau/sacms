@@ -11,10 +11,11 @@ vi.mock("@/lib/database", () => ({
     tenantMember: { findFirst: vi.fn() },
     enterpriseStorageAllocation: { findMany: vi.fn(), upsert: vi.fn() },
   },
+  isOwnerEligibleForByoInfra: vi.fn(),
 }))
 
 import { getServerSession } from "next-auth"
-import { db } from "@/lib/database"
+import { db, isOwnerEligibleForByoInfra } from "@/lib/database"
 import { getOwnerStorageLicense, hasOwnerByos } from "@/lib/plan-enforcement"
 import { PUT } from "@/app/api/user/storage-allocations/[tenantId]/route"
 
@@ -33,6 +34,7 @@ describe("PUT /api/user/storage-allocations/[tenantId] — BYOS owners", () => {
 
   it("rejects a non-Enterprise, non-BYOS owner (no infra to back the allocation)", async () => {
     vi.mocked(getOwnerStorageLicense).mockResolvedValue({ licensed: false, limitBytes: 0 })
+    vi.mocked(isOwnerEligibleForByoInfra).mockResolvedValue(false)
     vi.mocked(hasOwnerByos).mockResolvedValue(false)
 
     const res = await PUT(jsonReq({ allocatedGb: 15 }), ctx("tenant-a"))
@@ -41,8 +43,20 @@ describe("PUT /api/user/storage-allocations/[tenantId] — BYOS owners", () => {
     expect(db.enterpriseStorageAllocation.upsert).not.toHaveBeenCalled()
   })
 
-  it("allows a BYOS owner to set an allocation with no pool-ceiling check", async () => {
+  it("rejects a non-Enterprise owner even if stale BYOS config exists", async () => {
     vi.mocked(getOwnerStorageLicense).mockResolvedValue({ licensed: false, limitBytes: 0 })
+    vi.mocked(isOwnerEligibleForByoInfra).mockResolvedValue(false)
+    vi.mocked(hasOwnerByos).mockResolvedValue(true)
+
+    const res = await PUT(jsonReq({ allocatedGb: 50 }), ctx("tenant-a"))
+
+    expect(res.status).toBe(403)
+    expect(db.enterpriseStorageAllocation.upsert).not.toHaveBeenCalled()
+  })
+
+  it("allows an Enterprise BYOS owner to set an allocation with no pool-ceiling check", async () => {
+    vi.mocked(getOwnerStorageLicense).mockResolvedValue({ licensed: false, limitBytes: 0 })
+    vi.mocked(isOwnerEligibleForByoInfra).mockResolvedValue(true)
     vi.mocked(hasOwnerByos).mockResolvedValue(true)
 
     const res = await PUT(jsonReq({ allocatedGb: 500 }), ctx("tenant-a"))

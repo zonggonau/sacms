@@ -3,8 +3,8 @@
  * The caller's own "bring your own infrastructure" settings — a Postgres
  * connection string (BYODB) and/or MinIO/S3-compatible storage credentials
  * (BYOS), consulted by getOwnerMasterInfra() for every workspace the caller
- * owns (see src/lib/database.ts). Restricted to Enterprise/Agency plan
- * owners (see isOwnerEligibleForByoInfra) — a non-eligible owner may still
+ * owns (see src/lib/database.ts). Restricted exclusively to Enterprise plan
+ * owners or active Enterprise License holders (see isOwnerEligibleForByoInfra) — a non-eligible owner may still
  * GET (to see/clear a stale value from a past downgrade) and clear an
  * existing value to null, just not set a new one.
  */
@@ -73,12 +73,12 @@ export async function PUT(request: NextRequest) {
   const { masterDatabaseUrl, masterStorageConfig } = body.data
 
   // Clearing a stale value (from a past downgrade) is always allowed;
-  // setting a NEW value requires Enterprise/Agency.
+  // setting a NEW value requires Enterprise.
   const isSettingNewValue =
     (masterDatabaseUrl !== undefined && masterDatabaseUrl !== null && masterDatabaseUrl !== "") ||
     (masterStorageConfig !== undefined && masterStorageConfig !== null)
   if (isSettingNewValue && !(await isOwnerEligibleForByoInfra(session.user.id))) {
-    return apiError("forbidden", { message: "Database/storage sendiri hanya tersedia untuk plan Enterprise atau Agency." })
+    return apiError("forbidden", { message: "Database/storage sendiri hanya tersedia untuk plan Enterprise." })
   }
 
   const data: {

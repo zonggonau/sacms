@@ -29,7 +29,7 @@ const TestSchema = z.union([
 export const POST = withStaffAuth(
   async (request, _context, { access }) => {
     if (!(await isWorkspaceEligibleForByoInfra(access.tenantId))) {
-      return apiError("forbidden", { message: "Tes koneksi hanya tersedia untuk workspace plan Business atau lisensi Enterprise." })
+      return apiError("forbidden", { message: "Tes koneksi hanya tersedia untuk plan Enterprise atau lisensi Enterprise." })
     }
 
     const body = await readJson(request, TestSchema)

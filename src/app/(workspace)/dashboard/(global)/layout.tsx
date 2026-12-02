@@ -21,8 +21,8 @@ export default async function GlobalDashboardLayout({
   }
 
   // "Infrastruktur" (BYODB/BYOS) nav item only shows for an owner who can
-  // actually use it — Enterprise/Agency plan or an active enterprise
-  // license (see isOwnerEligibleForByoInfra). The page itself still blocks
+  // actually use it — Enterprise plan or an active enterprise license
+  // (see isOwnerEligibleForByoInfra). The page itself still blocks
   // writes server-side for a direct URL visit either way.
   const canUseByoInfra = await isOwnerEligibleForByoInfra(session.user.id).catch(() => false)
 

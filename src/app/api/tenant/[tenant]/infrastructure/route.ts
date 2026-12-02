@@ -148,7 +148,7 @@ export const PUT = withStaffAuth(
         data.databaseUrl = null
       } else {
         if (!(await isWorkspaceEligibleForByoInfra(access.tenantId))) {
-          return apiError("forbidden", { message: "Database sendiri hanya tersedia untuk workspace plan Business atau lisensi Enterprise." })
+          return apiError("forbidden", { message: "Database sendiri hanya tersedia untuk plan Enterprise atau lisensi Enterprise." })
         }
         try {
           await assertSafeExternalPostgresUrl(databaseUrl)
@@ -165,7 +165,7 @@ export const PUT = withStaffAuth(
         data.storageConfig = null
       } else {
         if (!(await isWorkspaceEligibleForByoInfra(access.tenantId))) {
-          return apiError("forbidden", { message: "Storage sendiri hanya tersedia untuk workspace plan Business atau lisensi Enterprise." })
+          return apiError("forbidden", { message: "Storage sendiri hanya tersedia untuk plan Enterprise atau lisensi Enterprise." })
         }
         try {
           await assertSafeMinioEndpoint(storageConfig.endpoint)

@@ -33,7 +33,7 @@ export async function POST(_request: NextRequest) {
   if (!session?.user) return apiError("unauthorized")
 
   if (!(await isOwnerEligibleForByoInfra(session.user.id))) {
-    return apiError("forbidden", { message: "Provisioning hanya tersedia untuk plan Enterprise atau Agency." })
+    return apiError("forbidden", { message: "Provisioning hanya tersedia untuk plan Enterprise." })
   }
 
   const server = await db.userServerNode.findUnique({
