@@ -17,44 +17,24 @@ import { db, isOwnerEligibleForByoInfra, isWorkspaceEligibleForByoInfra } from "
 import { isEnterpriseTenant } from "@/lib/license"
 
 describe("isOwnerEligibleForByoInfra", () => {
-  let userFindUniqueSpy: ReturnType<typeof vi.spyOn>
-
   beforeEach(() => {
     vi.clearAllMocks()
-    userFindUniqueSpy = vi.spyOn(db.user, "findUnique")
   })
 
-  afterEach(() => {
-    userFindUniqueSpy.mockRestore()
-  })
-
-  it("returns true for an enterprise-plan owner", async () => {
-    userFindUniqueSpy.mockResolvedValue({ plan: "enterprise" } as any)
-    expect(await isOwnerEligibleForByoInfra("owner1")).toBe(true)
-    expect(isEnterpriseTenant).not.toHaveBeenCalled()
-  })
-
-  it("normalizes whitespace/case on the enterprise plan string", async () => {
-    userFindUniqueSpy.mockResolvedValue({ plan: " Enterprise " } as any)
-    expect(await isOwnerEligibleForByoInfra("owner1")).toBe(true)
-    expect(isEnterpriseTenant).not.toHaveBeenCalled()
-  })
-
-  it("returns false for starter, pro, business, bisnis, and agency owners without an Enterprise License", async () => {
-    vi.mocked(isEnterpriseTenant).mockResolvedValue(false)
-
-    for (const plan of ["free", "starter", "pro", "business", "bisnis", "agency", null]) {
-      userFindUniqueSpy.mockResolvedValue({ plan } as any)
-      expect(await isOwnerEligibleForByoInfra("owner1")).toBe(false)
-    }
-  })
-
-  it("returns true for a non-enterprise owner who holds a valid Enterprise License", async () => {
-    userFindUniqueSpy.mockResolvedValue({ plan: "starter" } as any)
+  it("returns true ONLY when the owner or instance has a valid Enterprise License", async () => {
     vi.mocked(isEnterpriseTenant).mockResolvedValue(true)
 
     expect(await isOwnerEligibleForByoInfra("owner1")).toBe(true)
     expect(isEnterpriseTenant).toHaveBeenCalledWith("globalId", "owner1")
+  })
+
+  it("returns false when there is no active Enterprise License — even if User.plan is 'enterprise' (legacy slug for Akun Bisnis & Agensi)", async () => {
+    const userFindUniqueSpy = vi.spyOn(db.user, "findUnique").mockResolvedValue({ plan: "enterprise" } as any)
+    vi.mocked(isEnterpriseTenant).mockResolvedValue(false)
+
+    expect(await isOwnerEligibleForByoInfra("owner1")).toBe(false)
+    expect(isEnterpriseTenant).toHaveBeenCalledWith("globalId", "owner1")
+    userFindUniqueSpy.mockRestore()
   })
 })
 

@@ -280,14 +280,19 @@ const ownerMasterInfraCache = new Map<string, OwnerMasterInfraCacheEntry>()
 
 /**
  * BYODB/BYOS (the owner's own Postgres/MinIO/VPS, set via /dashboard/infrastructure
- * & /api/user/infrastructure) is restricted exclusively to Enterprise plan owners
- * or active Enterprise License holders — Starter, Pro, Business/Bisnis, and Agency
- * stay on SaCMS's managed database & storage. Re-checked live so a downgrade stops
- * being honored immediately rather than only at the next save.
+ * & /api/user/infrastructure) is restricted exclusively to accounts with an active
+ * Enterprise License (or a self-hosted Enterprise instance license).
+ *
+ * IMPORTANT: Do NOT trust `User.plan === "enterprise"` here. In the AccountPlan
+ * catalog (`seed-pricing-catalog.ts` / `/dashboard/billing`), slug `"enterprise"`
+ * is the legacy slug for the regular "Akun Bisnis & Agensi" subscription tier,
+ * NOT Enterprise. Regular account plans (Gratis, Standar/Starter, Profesional,
+ * Bisnis & Agensi) must always stay on SaCMS's managed database & storage.
+ *
+ * Re-checked live so a revoked/expired license stops being honored immediately
+ * rather than only at the next save.
  */
 export async function isOwnerEligibleForByoInfra(ownerId: string): Promise<boolean> {
-  const user = await db.user.findUnique({ where: { id: ownerId }, select: { plan: true } })
-  if ((user?.plan || "").trim().toLowerCase() === 'enterprise') return true
   const { INSTANCE_LICENSE_ID, isEnterpriseTenant } = await import('./license')
   return isEnterpriseTenant(INSTANCE_LICENSE_ID, ownerId)
 }

@@ -521,7 +521,7 @@ function InfrastructureShell() {
               <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 text-xs text-amber-700 dark:text-amber-400">
                 <Lock className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                 <span>
-                  Infrastruktur VPS, database, &amp; storage sendiri hanya tersedia di plan <strong>Enterprise</strong>. Paket Starter, Profesional, Bisnis, dan Agency tetap menggunakan database &amp; storage terkelola SaCMS. Anda tetap bisa menghapus konfigurasi lama di bawah, tapi tidak bisa menyimpan atau menguji yang baru sampai upgrade ke Enterprise.
+                  Infrastruktur VPS, database, &amp; storage sendiri hanya tersedia untuk akun dengan <strong>Lisensi Enterprise</strong> aktif. Paket Akun Gratis, Standar, Profesional, dan Bisnis &amp; Agensi tetap menggunakan database &amp; storage terkelola SaCMS. Anda tetap bisa menghapus konfigurasi lama di bawah, tapi tidak bisa menyimpan atau menguji yang baru sampai mengaktifkan Lisensi Enterprise.
                 </span>
               </div>
             )}
