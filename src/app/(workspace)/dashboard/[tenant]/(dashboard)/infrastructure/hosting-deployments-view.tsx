@@ -118,19 +118,57 @@ interface DomainItem {
   }
 }
 
+interface WorkspaceReleaseItem {
+  id: string
+  version: string
+  changelog: string | null
+  sourceRevision: string | null
+  createdAt: string
+  deployedAt: string | null
+}
+
+const REGION_LABELS: Record<string, string> = {
+  sin1: "Singapore",
+  hnd1: "Tokyo",
+  hkg1: "Hong Kong",
+  syd1: "Sydney",
+  bom1: "Mumbai",
+  icn1: "Seoul",
+  iad1: "Washington DC",
+  sfo1: "San Francisco",
+  pdx1: "Portland",
+  cle1: "Cleveland",
+  cdg1: "Paris",
+  fra1: "Frankfurt",
+  lhr1: "London",
+  arn1: "Stockholm",
+  dub1: "Dublin",
+  gru1: "São Paulo",
+}
+
+function formatEdgeRegion(regionCode: string | null | undefined): string {
+  if (!regionCode) return "—"
+  const clean = regionCode.toLowerCase().trim()
+  const city = REGION_LABELS[clean]
+  return city ? `${clean.toUpperCase()} (${city})` : clean.toUpperCase()
+}
+
 export function HostingDeploymentsView({
   tenantSlug,
   visibleSection,
   onNavigate,
+  onTelemetrySync,
 }: {
   tenantSlug: string
   visibleSection: "hosting" | "domains"
   onNavigate?: (tab: string) => void
+  onTelemetrySync?: (patch: { hasProduction?: boolean; hasSource?: boolean; domainsCount?: number }) => void
 }) {
   const { data: session, status: authStatus } = useSession()
   const router = useRouter()
 
   const [loading, setLoading] = useState(true)
+  const [resolvedSlug, setResolvedSlug] = useState(tenantSlug)
   const [vercelDeployment, setVercelDeployment] = useState<VercelDeploymentData | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
@@ -145,12 +183,25 @@ export function HostingDeploymentsView({
   const [linkProjectIdInput, setLinkProjectIdInput] = useState("")
   const [isSavingLink, setIsSavingLink] = useState(false)
 
-  // Redeploy (re-run the existing hosting project, no new files)
+  // Redeploy, Releases & Build Logs state
   const [sourceRevision, setSourceRevision] = useState<string | null>(null)
+  const [sourceUpdatedAt, setSourceUpdatedAt] = useState<string | null>(null)
   const [hasProduction, setHasProduction] = useState(false)
   const [isDemoWorkspace, setIsDemoWorkspace] = useState(false)
   const [previews, setPreviews] = useState<PreviewEntry[]>([])
+  const [releases, setReleases] = useState<WorkspaceReleaseItem[]>([])
   const [isRedeploying, setIsRedeploying] = useState(false)
+  const [activeBuildPoll, setActiveBuildPoll] = useState<{ deploymentId: string; state: string } | null>(null)
+  const [buildLogsOpen, setBuildLogsOpen] = useState(false)
+  const [loadingLogs, setLoadingLogs] = useState(false)
+  const [buildLogsData, setBuildLogsData] = useState<{
+    deploymentId: string | null
+    state: string
+    logs: Array<{ type?: string; text?: string; created?: number }>
+  } | null>(null)
+
+  // Confirm delete custom domain modal (replaces ephemeral toast confirmation)
+  const [confirmDeleteDomain, setConfirmDeleteDomain] = useState<string | null>(null)
 
   // Delete project (irreversible — wipes the Vercel project; no auto-redeploy)
   const [isDeleteProjectDialogOpen, setIsDeleteProjectDialogOpen] = useState(false)
@@ -239,15 +290,28 @@ export function HostingDeploymentsView({
 
       if (deployRes.ok) {
         const deployData = await deployRes.json()
+        if (deployData.tenantSlug) setResolvedSlug(deployData.tenantSlug)
         setSourceRevision(deployData.sourceRevision ?? null)
+        setSourceUpdatedAt(deployData.sourceUpdatedAt ?? null)
         setHasProduction(deployData.hasProduction === true)
         setIsDemoWorkspace(deployData.isDemoWorkspace === true)
         setPreviews(Array.isArray(deployData.previews) ? deployData.previews : [])
+        setReleases(Array.isArray(deployData.releases) ? deployData.releases : [])
         const domainData = domainRes?.ok ? await domainRes.json() : null
+        if (domainData && Array.isArray(domainData.domains)) {
+          setDomains(domainData.domains)
+          setDomainsLoading(false)
+        }
 
         const activeVercelUrl = deployData.vercelDeploymentUrl || domainData?.vercelDeployment?.url || null
         const activeProjectId = deployData.vercelProjectId || domainData?.vercelDeployment?.projectId || null
         const activeCustomDomain = deployData.customDomain || domainData?.vercelDeployment?.customDomain || null
+
+        onTelemetrySync?.({
+          hasProduction: Boolean(activeVercelUrl && deployData.hasProduction),
+          hasSource: Boolean(deployData.sourceRevision),
+          ...(domainData && Array.isArray(domainData.domains) ? { domainsCount: domainData.domains.length } : {}),
+        })
 
         if (activeVercelUrl && deployData.hasProduction) {
           const formattedUrl = activeVercelUrl.startsWith("http") ? activeVercelUrl : `https://${activeVercelUrl}`
@@ -267,6 +331,7 @@ export function HostingDeploymentsView({
           setLinkProjectIdInput(activeProjectId || "")
         } else {
           setVercelDeployment(null)
+          setPingMetrics(null)
         }
       }
     } catch {
@@ -274,7 +339,7 @@ export function HostingDeploymentsView({
     } finally {
       setLoading(false)
     }
-  }, [tenantSlug])
+  }, [tenantSlug, onTelemetrySync])
 
   useEffect(() => {
     if (tenantSlug && session?.user) {
@@ -342,7 +407,10 @@ export function HostingDeploymentsView({
       })
       const data = await res.json()
       if (res.ok && data.success) {
-        toast.success("Deploy production dimulai — perubahan akan aktif setelah build selesai.", { id: toastId })
+        toast.success("Deploy production dimulai — memantau progres build otomatis...", { id: toastId })
+        if (data.deploymentId && data.hostType !== "simulation") {
+          setActiveBuildPoll({ deploymentId: data.deploymentId, state: "BUILDING" })
+        }
         await fetchDeploymentData()
         if (data.url) runHealthPing(data.url)
       } else {
@@ -352,6 +420,80 @@ export function HostingDeploymentsView({
       toast.error("Terjadi kesalahan koneksi saat redeploy", { id: toastId })
     } finally {
       setIsRedeploying(false)
+    }
+  }
+
+  // Auto-poll build status after triggering Deploy/Redeploy Production
+  const pollDeploymentId = activeBuildPoll?.deploymentId ?? null
+  useEffect(() => {
+    if (!pollDeploymentId || !tenantSlug) return
+    let cancelled = false
+    let ticks = 0
+    const poll = async () => {
+      if (cancelled) return
+      ticks++
+      try {
+        const res = await fetch(`/api/tenant/${tenantSlug}/ai-builder/deploy`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "deploy-status", deploymentId: pollDeploymentId }),
+        })
+        const data = await res.json()
+        if (!cancelled && res.ok && data.success) {
+          const state = String(data.state || "BUILDING").toUpperCase()
+          if (state === "READY") {
+            setActiveBuildPoll(null)
+            toast.success("Deploy production selesai & LIVE!")
+            await fetchDeploymentData()
+            if (data.url) runHealthPing(data.url.startsWith("http") ? data.url : `https://${data.url}`)
+            return
+          }
+          if (state === "ERROR" || state === "CANCELED") {
+            setActiveBuildPoll(null)
+            toast.error(`Build deployment berakhir dengan status ${state}. Buka Build Logs untuk melihat penyebabnya.`)
+            return
+          }
+          setActiveBuildPoll((prev) => (prev ? { ...prev, state } : null))
+        }
+      } catch {
+        // ignore transient network errors
+      }
+      if (!cancelled && ticks < 30) {
+        setTimeout(poll, 4000)
+      } else if (!cancelled) {
+        setActiveBuildPoll(null)
+      }
+    }
+    const timer = setTimeout(poll, 4000)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [pollDeploymentId, tenantSlug, fetchDeploymentData, runHealthPing])
+
+  const handleLoadBuildLogs = async () => {
+    setBuildLogsOpen(true)
+    setLoadingLogs(true)
+    try {
+      const res = await fetch(`/api/tenant/${tenantSlug}/ai-builder/deploy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "build-logs", deploymentId: activeBuildPoll?.deploymentId }),
+      })
+      const data = await res.json()
+      if (res.ok && data.success) {
+        setBuildLogsData({
+          deploymentId: data.deploymentId ?? null,
+          state: data.state ?? "UNKNOWN",
+          logs: Array.isArray(data.logs) ? data.logs : [],
+        })
+      } else {
+        toast.error(data.error || "Gagal membaca build logs")
+      }
+    } catch {
+      toast.error("Terjadi kesalahan koneksi saat memuat build logs")
+    } finally {
+      setLoadingLogs(false)
     }
   }
 
@@ -446,7 +588,9 @@ export function HostingDeploymentsView({
       const res = await fetch(`/api/tenant/${tenantSlug}/white-label/domain`)
       if (res.ok) {
         const data = await res.json()
-        setDomains(data.domains || [])
+        const list = data.domains || []
+        setDomains(list)
+        onTelemetrySync?.({ domainsCount: list.length })
       } else {
         toast.error("Gagal memuat daftar domain kustom")
       }
@@ -455,13 +599,10 @@ export function HostingDeploymentsView({
     } finally {
       setDomainsLoading(false)
     }
-  }, [tenantSlug])
+  }, [tenantSlug, onTelemetrySync])
 
-  useEffect(() => {
-    if (tenantSlug && session?.user) {
-      fetchDomains()
-    }
-  }, [tenantSlug, session, fetchDomains])
+  // Note: fetchDeploymentData already hydrates domains on mount to avoid
+  // duplicate GET /white-label/domain calls on initial page load.
 
   const handleAddDomain = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
@@ -566,40 +707,33 @@ export function HostingDeploymentsView({
     }
   }
 
-  const handleDeleteDomain = (domainName: string) => {
-    toast(`Hapus domain ${domainName}?`, {
-      description: "Routing API dan web via domain ini akan dinonaktifkan.",
-      action: {
-        label: "Hapus",
-        onClick: async () => {
-          setDeletingDomain(domainName)
-          const toastId = toast.loading(`Menghapus domain ${domainName}...`)
-          try {
-            const res = await fetch(`/api/tenant/${tenantSlug}/white-label/domain`, {
-              method: "DELETE",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ customDomain: domainName }),
-            })
+  const executeDeleteDomain = async (domainName: string) => {
+    setConfirmDeleteDomain(null)
+    setDeletingDomain(domainName)
+    const toastId = toast.loading(`Menghapus domain ${domainName}...`)
+    try {
+      const res = await fetch(`/api/tenant/${tenantSlug}/white-label/domain`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customDomain: domainName }),
+      })
 
-            if (res.ok) {
-              toast.success(`Domain ${domainName} berhasil dihapus.`, { id: toastId })
-              await fetchDomains()
-            } else {
-              const data = await res.json()
-              toast.error(data.error || "Gagal menghapus domain", { id: toastId })
-            }
-          } catch {
-            toast.error("Terjadi kesalahan saat menghapus domain", { id: toastId })
-          } finally {
-            setDeletingDomain(null)
-          }
-        },
-      },
-      cancel: {
-        label: "Batal",
-        onClick: () => {},
-      },
-    })
+      if (res.ok) {
+        toast.success(`Domain ${domainName} berhasil dihapus.`, { id: toastId })
+        await fetchDomains()
+      } else {
+        const data = await res.json()
+        toast.error(data.error || "Gagal menghapus domain", { id: toastId })
+      }
+    } catch {
+      toast.error("Terjadi kesalahan saat menghapus domain", { id: toastId })
+    } finally {
+      setDeletingDomain(null)
+    }
+  }
+
+  const handleDeleteDomain = (domainName: string) => {
+    setConfirmDeleteDomain(domainName)
   }
 
   if (loading) {
@@ -666,6 +800,16 @@ export function HostingDeploymentsView({
               <Button
                 variant="outline"
                 size="sm"
+                onClick={handleLoadBuildLogs}
+                disabled={!vercelDeployment && !activeBuildPoll}
+                className="rounded-xl h-9 px-3.5 text-xs font-semibold border-border/80 cursor-pointer"
+              >
+                <Terminal className="h-3.5 w-3.5 mr-1.5 text-muted-foreground" />
+                Build Logs
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={handleRedeploy}
                 disabled={isDemoWorkspace || isRedeploying || (!sourceRevision && !hasProduction)}
                 title={isDemoWorkspace ? "Workspace demo tidak di-deploy ke production" : "Rilis versi source tersimpan ke production"}
@@ -705,6 +849,20 @@ export function HostingDeploymentsView({
               </Button>
             </div>
           </div>
+
+              {activeBuildPoll && (
+                <div className="rounded-2xl border border-primary/30 bg-primary/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 text-xs font-semibold text-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin text-primary shrink-0" />
+                    <span>
+                      Deploy Production sedang berjalan (Status: <code className="font-mono font-bold text-primary">{activeBuildPoll.state}</code>) — memeriksa otomatis setiap 4 detik...
+                    </span>
+                  </div>
+                  <Button variant="outline" size="sm" onClick={handleLoadBuildLogs} className="h-7 text-xs rounded-lg cursor-pointer">
+                    <Terminal className="h-3 w-3 mr-1" /> Lihat Build Logs
+                  </Button>
+                </div>
+              )}
 
               <PreviewSessionsCard previews={previews} />
 
@@ -856,7 +1014,7 @@ export function HostingDeploymentsView({
                           Belum Ada Deployment Frontend Aktif
                         </h3>
                         <p className="text-xs text-muted-foreground leading-relaxed max-w-2xl">
-                          Website frontend belum dipublikasikan ke cloud hosting. Kembangkan frontend-nya di IDE, lalu deploy otomatis dengan mengeksekusi tool <code className="font-mono text-primary">deploy_to_sacms</code> dari AI IDE (Antigravity / VS Code) atau AI agent apa pun yang terhubung lewat MCP.
+                          Website frontend belum dipublikasikan ke cloud hosting. Bangun &amp; uji website melalui Sandbox MCP (<code className="font-mono text-primary">start_preview</code> → <code className="font-mono text-primary">verify_preview_build</code> → <code className="font-mono text-primary">audit_website_quality</code> → <code className="font-mono text-primary">save_preview_changes</code>), lalu klik <strong>Deploy Production</strong> di atas saat siap rilis.
                         </p>
                       </div>
                     </div>
@@ -885,89 +1043,191 @@ export function HostingDeploymentsView({
                 </Card>
               )}
 
-              {/* REAL-TIME MONITORING & PERFORMANCE DIAGNOSTICS */}
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Activity className="h-4 w-4 text-emerald-500" />
-                    <h2 className="text-base font-bold text-foreground">
-                      Monitoring Performa & Status Edge Live
-                    </h2>
+              {/* REAL-TIME MONITORING & PERFORMANCE DIAGNOSTICS — only shown when a live deployment exists */}
+              {vercelDeployment && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-emerald-500" />
+                      <h2 className="text-base font-bold text-foreground">
+                        Monitoring Performa &amp; Status Edge Live
+                      </h2>
+                    </div>
+                    {pingMetrics?.checkedAt && (
+                      <span className="text-[11px] text-muted-foreground flex items-center gap-1 font-mono">
+                        <Clock className="h-3 w-3" />
+                        Dicek: {new Date(pingMetrics.checkedAt).toLocaleTimeString()}
+                      </span>
+                    )}
                   </div>
-                  {pingMetrics?.checkedAt && (
-                    <span className="text-[11px] text-muted-foreground flex items-center gap-1 font-mono">
-                      <Clock className="h-3 w-3" />
-                      Dicek: {new Date(pingMetrics.checkedAt).toLocaleTimeString()}
-                    </span>
-                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+                    {/* Card 1: HTTP Status */}
+                    <Card className="rounded-2xl border border-border/70 bg-card p-4 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-muted-foreground">HTTP Status</span>
+                        {pingMetrics && pingMetrics.status >= 200 && pingMetrics.status < 400 ? (
+                          <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] font-bold">
+                            ● {pingMetrics.status} {pingMetrics.statusText}
+                          </Badge>
+                        ) : pingMetrics ? (
+                          <Badge variant="destructive" className="text-[10px] font-bold">
+                            {pingMetrics.status || "ERR"} {pingMetrics.statusText}
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="text-[10px]">
+                            {isPinging ? "Memeriksa..." : "Belum dicek"}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="text-xl font-mono font-black text-foreground">
+                        {pingMetrics
+                          ? pingMetrics.status > 0
+                            ? `${pingMetrics.status} ${pingMetrics.statusText}`
+                            : "Offline"
+                          : "—"}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">Status respons server global</p>
+                    </Card>
+
+                    {/* Card 2: Response Latency */}
+                    <Card className="rounded-2xl border border-border/70 bg-card p-4 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-muted-foreground">Latency (Ping)</span>
+                        <Radio className={`h-3.5 w-3.5 ${isPinging ? "animate-pulse text-primary" : pingMetrics?.status ? "text-emerald-500" : "text-muted-foreground"}`} />
+                      </div>
+                      <div className="flex items-baseline gap-1.5">
+                        <span className="text-xl font-mono font-black text-foreground">
+                          {pingMetrics && pingMetrics.status > 0 ? pingMetrics.latencyMs : "—"}
+                        </span>
+                        {pingMetrics && pingMetrics.status > 0 && (
+                          <>
+                            <span className="text-xs font-bold text-muted-foreground">ms</span>
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded ml-auto ${
+                                pingMetrics.latencyMs < 400
+                                  ? "text-emerald-600 bg-emerald-500/10"
+                                  : pingMetrics.latencyMs < 1000
+                                    ? "text-amber-600 bg-amber-500/10"
+                                    : "text-rose-600 bg-rose-500/10"
+                              }`}
+                            >
+                              {pingMetrics.latencyMs < 400 ? "Sangat Cepat" : pingMetrics.latencyMs < 1000 ? "Normal" : "Lambat"}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">Round-trip time ke Anycast Edge</p>
+                    </Card>
+
+                    {/* Card 3: Edge Datacenter */}
+                    <Card className="rounded-2xl border border-border/70 bg-card p-4 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-muted-foreground">Edge Datacenter</span>
+                        <Globe className="h-3.5 w-3.5 text-primary" />
+                      </div>
+                      <div className="text-base font-mono font-bold text-foreground truncate">
+                        {formatEdgeRegion(pingMetrics?.regionCode)}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {pingMetrics?.server ? `Server: ${pingMetrics.server}` : "SaCMS Anycast Edge Network"}
+                      </p>
+                    </Card>
+
+                    {/* Card 4: SSL & Security */}
+                    <Card className="rounded-2xl border border-border/70 bg-card p-4 space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-muted-foreground">SSL / TLS Enforced</span>
+                        <ShieldCheck className={`h-3.5 w-3.5 ${pingMetrics?.ssl && pingMetrics.status > 0 ? "text-emerald-500" : "text-muted-foreground"}`} />
+                      </div>
+                      <div
+                        className={`text-base font-bold flex items-center gap-1 ${
+                          pingMetrics?.ssl && pingMetrics.status > 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-muted-foreground"
+                        }`}
+                      >
+                        {pingMetrics ? (
+                          pingMetrics.ssl && pingMetrics.status > 0 ? (
+                            <>
+                              <CheckCircle2 className="h-4 w-4" /> HTTPS Active
+                            </>
+                          ) : (
+                            <>
+                              <AlertTriangle className="h-4 w-4 text-amber-500" /> Tidak Terdeteksi
+                            </>
+                          )
+                        ) : (
+                          "—"
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">Sertifikat SSL otomatis diperpanjang</p>
+                    </Card>
+                  </div>
                 </div>
+              )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-                  {/* Card 1: HTTP Status */}
-                  <Card className="rounded-2xl border border-border/70 bg-card p-4 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-muted-foreground">HTTP Status</span>
-                      {pingMetrics?.status === 200 ? (
-                        <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] font-bold">
-                          ● 200 OK
-                        </Badge>
-                      ) : pingMetrics ? (
-                        <Badge variant="destructive" className="text-[10px] font-bold">
-                          {pingMetrics.status} {pingMetrics.statusText}
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="text-[10px]">Checking...</Badge>
-                      )}
+              {/* SEMANTIC RELEASES & SAVED REVISION PANEL (P2) */}
+              {(releases.length > 0 || sourceRevision) && (
+                <Card className="rounded-2xl border border-border/80 bg-card overflow-hidden shadow-xs">
+                  <CardHeader className="p-5 pb-3 border-b border-border/60 bg-muted/20 flex flex-row items-center justify-between gap-3">
+                    <div>
+                      <CardTitle className="text-sm font-bold text-foreground flex items-center gap-2">
+                        <Clock className="h-4 w-4 text-primary" />
+                        Riwayat Rilis &amp; Revisi Source
+                      </CardTitle>
+                      <CardDescription className="text-xs text-muted-foreground mt-0.5">
+                        {sourceRevision
+                          ? `Revisi source tersimpan terbaru: ${sourceRevision.slice(0, 12)}${sourceUpdatedAt ? ` · ${new Date(sourceUpdatedAt).toLocaleString("id-ID")}` : ""}`
+                          : "Versi semantik yang ditandai melalui MCP (tag_system_release)."}
+                      </CardDescription>
                     </div>
-                    <div className="text-xl font-mono font-black text-foreground">
-                      {pingMetrics?.status ? `${pingMetrics.status} ${pingMetrics.statusText}` : "200 OK"}
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">Status respons server global</p>
-                  </Card>
-
-                  {/* Card 2: Response Latency */}
-                  <Card className="rounded-2xl border border-border/70 bg-card p-4 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-muted-foreground">Latency (Ping)</span>
-                      <Radio className={`h-3.5 w-3.5 ${isPinging ? "animate-pulse text-primary" : "text-emerald-500"}`} />
-                    </div>
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="text-xl font-mono font-black text-emerald-600 dark:text-emerald-400">
-                        {pingMetrics?.latencyMs ?? 269}
-                      </span>
-                      <span className="text-xs font-bold text-muted-foreground">ms</span>
-                      <span className="text-[10px] font-bold text-emerald-600 bg-emerald-500/10 px-1.5 py-0.5 rounded ml-auto">
-                        {(pingMetrics?.latencyMs ?? 269) < 400 ? "Sangat Cepat" : "Normal"}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">Round-trip time ke Anycast Edge</p>
-                  </Card>
-
-                  {/* Card 3: Edge Datacenter */}
-                  <Card className="rounded-2xl border border-border/70 bg-card p-4 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-muted-foreground">Edge Datacenter</span>
-                      <Globe className="h-3.5 w-3.5 text-primary" />
-                    </div>
-                    <div className="text-base font-mono font-bold text-foreground truncate">
-                      {pingMetrics?.regionCode ? `${pingMetrics.regionCode.toUpperCase()} (Singapore)` : "SIN1 (Singapore)"}
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">SaCMS Anycast Edge Network</p>
-                  </Card>
-
-                  {/* Card 4: SSL & Security */}
-                  <Card className="rounded-2xl border border-border/70 bg-card p-4 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-muted-foreground">SSL / TLS Enforced</span>
-                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-                    </div>
-                    <div className="text-base font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                      <CheckCircle2 className="h-4 w-4" /> TLS 1.3 Active
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">Sertifikat SSL otomatis diperpanjang</p>
-                  </Card>
-                </div>
-              </div>
+                    {vercelDeployment && (
+                      <Button variant="outline" size="sm" onClick={handleLoadBuildLogs} className="h-8 text-xs font-semibold rounded-xl cursor-pointer shrink-0">
+                        <Terminal className="h-3.5 w-3.5 mr-1.5" /> Build Logs
+                      </Button>
+                    )}
+                  </CardHeader>
+                  <CardContent className="p-5 pt-3">
+                    {releases.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        Source tersimpan siap dirilis ke production. Gunakan tool MCP <code className="font-mono text-primary">tag_system_release</code> untuk memberi nomor versi semantik (<code className="font-mono">v1.0.0</code>) dan catatan changelog.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-border/60">
+                        {releases.slice(0, 5).map((rel, idx) => (
+                          <div key={rel.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="flex items-center gap-2">
+                                <Badge variant={idx === 0 ? "default" : "outline"} className="font-mono text-[10px] font-bold">
+                                  v{rel.version}
+                                </Badge>
+                                {rel.sourceRevision && (
+                                  <code className="text-[10px] font-mono text-muted-foreground">
+                                    rev: {rel.sourceRevision.slice(0, 10)}
+                                  </code>
+                                )}
+                              </div>
+                              {rel.changelog && (
+                                <p className="text-xs text-muted-foreground line-clamp-2">{rel.changelog}</p>
+                              )}
+                            </div>
+                            <span className="text-[11px] text-muted-foreground font-mono shrink-0">
+                              {new Date(rel.createdAt).toLocaleString("id-ID", {
+                                day: "numeric",
+                                month: "short",
+                                year: "numeric",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
 
               {/* QUICK DEVELOPER & MCP INSTRUCTIONS CARD */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -977,23 +1237,23 @@ export function HostingDeploymentsView({
                     <div className="w-8 h-8 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
                       <Terminal className="h-4 w-4" />
                     </div>
-                    <h3 className="font-bold text-sm text-foreground">Deploy Otomatis via MCP Server di IDE</h3>
+                    <h3 className="font-bold text-sm text-foreground">Alur Build &amp; Rilis via MCP (ChatGPT / IDE)</h3>
                   </div>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    Anda dapat meminta AI IDE Anda (Antigravity atau VS Code) untuk men-deploy website Next.js langsung ke SaCMS Cloud Hosting secara otomatis menggunakan tool <code className="font-mono text-primary font-bold">deploy_to_sacms</code>.
+                    Alur resmi MCP v5.3: bangun di Sandbox (<code className="font-mono text-primary font-bold">start_preview</code>), lolos audit (<code className="font-mono text-primary font-bold">verify_preview_build</code> &amp; <code className="font-mono text-primary font-bold">audit_website_quality</code>), simpan (<code className="font-mono text-primary font-bold">save_preview_changes</code>), lalu rilis ke production melalui tombol <strong>Deploy / Redeploy Production</strong> di halaman ini.
                   </p>
                   <div className="p-3 rounded-xl bg-muted/40 border border-border/60 space-y-1.5">
                     <div className="flex items-center justify-between text-[11px] font-bold text-muted-foreground">
-                      <span>Contoh Prompt AI di IDE:</span>
+                      <span>Contoh Prompt AI di ChatGPT / IDE:</span>
                       <button
-                        onClick={() => copyText("Deploy project frontend website ini ke SaCMS Cloud Hosting menggunakan MCP tool deploy_to_sacms.", "prompt-copy")}
+                        onClick={() => copyText("Jalankan prompt build-website di SaCMS Workspace MCP: pilih preset desain, impor media nyata, bangun & verifikasi di Sandbox hingga Grade A/B, lalu simpan revisi untuk dirilis di Hosting.", "prompt-copy")}
                         className="text-primary hover:underline cursor-pointer flex items-center gap-1"
                       >
                         {copiedId === "prompt-copy" ? "Tersalin!" : "Salin Prompt"}
                       </button>
                     </div>
                     <code className="text-[11px] font-mono text-foreground block bg-background p-2 rounded-lg border border-border/50">
-                      Deploy project frontend website ini ke SaCMS Cloud Hosting menggunakan MCP tool deploy_to_sacms.
+                      Jalankan prompt build-website di SaCMS Workspace MCP: pilih preset desain, impor media nyata, bangun &amp; verifikasi di Sandbox hingga Grade A/B, lalu simpan revisi untuk dirilis di Hosting.
                     </code>
                   </div>
                 </Card>
@@ -1004,10 +1264,10 @@ export function HostingDeploymentsView({
                     <div className="w-8 h-8 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
                       <Globe className="h-4 w-4" />
                     </div>
-                    <h3 className="font-bold text-sm text-foreground">Domain Kustom & Edge Proxy SaCMS</h3>
+                    <h3 className="font-bold text-sm text-foreground">Domain Website Publik vs Portal CMS</h3>
                   </div>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    Jika ingin mengarahkan domain utama ke SaCMS Edge Gateway (<code className="font-mono text-primary">{PUBLIC_GATEWAY_IP}</code> & <code className="font-mono text-primary">{PUBLIC_CNAME_TARGET}</code>), kelola secara terpusat di tab Domains.
+                    Kelola <strong>Domain Website Publik</strong> (frontend) maupun <strong>Domain Portal Admin CMS White-Label</strong> (<code className="font-mono text-primary">{PUBLIC_GATEWAY_IP}</code> / <code className="font-mono text-primary">{PUBLIC_CNAME_TARGET}</code>) secara terpisah dan jelas di tab Domains.
                   </p>
                   <Button
                     variant="outline"
@@ -1033,13 +1293,74 @@ export function HostingDeploymentsView({
                 </div>
               ) : (
                 <>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 -mt-2">
-                    <p className="text-xs text-muted-foreground max-w-2xl">
-                      Hubungkan nama domain institusi/perusahaan Anda (Apex Domain <code className="font-mono text-primary">@</code> atau Subdomain <code className="font-mono text-primary">CNAME</code>) untuk akses langsung ke REST/GraphQL API dan frontend CMS.
-                    </p>
+                  {/* SECTION 1: WEBSITE PUBLIC FRONTEND DOMAIN (VERCEL) */}
+                  <Card className="rounded-2xl border border-primary/25 bg-primary/5 shadow-xs overflow-hidden">
+                    <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="outline" className="text-[10px] font-bold bg-primary/15 text-primary border-primary/30">
+                            1. Domain Website Publik
+                          </Badge>
+                          <h3 className="text-sm font-bold text-foreground">
+                            Domain Frontend Website (Pengunjung Umum)
+                          </h3>
+                        </div>
+                        <p className="text-xs text-muted-foreground max-w-2xl">
+                          Domain utama tempat pengunjung membuka website Anda (mis. <code className="font-mono text-foreground">perusahaan.com</code>). Mengarah ke SaCMS Cloud Hosting (<code className="font-mono">76.76.21.21</code> / <code className="font-mono">cname.vercel-dns.com</code>).
+                        </p>
+                        {vercelDeployment ? (
+                          <div className="pt-1 flex flex-wrap items-center gap-2 text-xs">
+                            <span className="text-muted-foreground">Aktif saat ini:</span>
+                            {vercelDeployment.customDomain ? (
+                              <a
+                                href={`https://${vercelDeployment.customDomain}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-mono font-bold text-primary hover:underline inline-flex items-center gap-1"
+                              >
+                                {vercelDeployment.customDomain} <ExternalLink className="h-3 w-3" />
+                              </a>
+                            ) : (
+                              <code className="font-mono text-foreground">{vercelDeployment.url}</code>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-amber-700 dark:text-amber-400 pt-1">
+                            Deploy website Anda di Tab Hosting terlebih dahulu untuk menghubungkan domain website publik.
+                          </p>
+                        )}
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={!vercelDeployment}
+                        onClick={openDeployDomainDialog}
+                        className="rounded-xl h-9 px-4 text-xs font-bold border-primary/30 bg-background shrink-0 cursor-pointer"
+                      >
+                        <Globe className="h-3.5 w-3.5 mr-1.5 text-primary" />
+                        {vercelDeployment?.customDomain ? "Ubah Domain Website" : "Atur Domain Website"}
+                      </Button>
+                    </CardContent>
+                  </Card>
+
+                  {/* SECTION 2: WHITE-LABEL CMS / WORKSPACE PORTAL DOMAINS */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline" className="text-[10px] font-bold">
+                          2. Domain Portal Admin White-Label
+                        </Badge>
+                        <h3 className="text-sm font-bold text-foreground">
+                          Domain Login CMS, Workspace Hub &amp; REST/GraphQL API
+                        </h3>
+                      </div>
+                      <p className="text-xs text-muted-foreground max-w-2xl">
+                        Hubungkan subdomain/domain khusus admin (mis. <code className="font-mono text-primary">cms.perusahaan.com</code>) yang mengarah ke SaCMS Edge Gateway (<code className="font-mono text-primary">{PUBLIC_GATEWAY_IP}</code> / <code className="font-mono text-primary">{PUBLIC_CNAME_TARGET}</code>) untuk login editor/admin white-label dan akses API publik.
+                      </p>
+                    </div>
                     <Button
                       onClick={() => setShowBuyDialog(true)}
-                      className="rounded-xl h-9 px-4 text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs flex items-center gap-1.5 shrink-0"
+                      className="rounded-xl h-9 px-4 text-xs font-bold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs flex items-center gap-1.5 shrink-0 cursor-pointer"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       Beli Domain Baru
@@ -1170,8 +1491,8 @@ export function HostingDeploymentsView({
                       )}
                     </div>
 
-                    {/* UNIFIED ALL-IN-ONE DNS MASTER TABLE CARD */}
-                    {domains.length > 0 && (
+                    {/* UNIFIED ALL-IN-ONE DNS MASTER TABLE CARD — shown only when 2+ domains exist to avoid duplicating a single-domain table */}
+                    {domains.length > 1 && (
                       <Card className="rounded-2xl border-2 border-primary/20 bg-gradient-to-b from-primary/5 via-card to-card shadow-sm overflow-hidden">
                         <CardHeader className="p-5 pb-3 border-b border-border/60 bg-muted/20">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1209,7 +1530,9 @@ export function HostingDeploymentsView({
                                 const diagnostics = diagnosticsMap[dom.domain]
 
                                 return expectedRecords.map((rec, recIdx) => {
-                                  const diagRec = diagnostics?.records?.find((r) => r.type === rec.type)
+                                  const diagRec =
+                                    diagnostics?.records?.find((r) => r.type === rec.type && r.name === rec.name) ??
+                                    diagnostics?.records?.find((r) => r.type === rec.type)
                                   const status = diagRec?.status || (dom.status === "verified" ? "valid" : "pending")
                                   const rowId = `unified-${dom.id}-${recIdx}`
 
@@ -1451,7 +1774,9 @@ export function HostingDeploymentsView({
                                       </TableHeader>
                                       <TableBody className="divide-y divide-border/60">
                                         {expectedRecords.map((rec, i) => {
-                                          const diagRec = diagnostics?.records.find((r) => r.type === rec.type)
+                                          const diagRec =
+                                            diagnostics?.records.find((r) => r.type === rec.type && r.name === rec.name) ??
+                                            diagnostics?.records.find((r) => r.type === rec.type)
                                           const status = diagRec?.status || (dom.status === "verified" ? "valid" : "pending")
 
                                           return (
@@ -1575,8 +1900,17 @@ export function HostingDeploymentsView({
                                 {/* SSL & Target URL Footer */}
                                 <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-muted-foreground border-t border-border/60">
                                   <div className="flex items-center gap-1.5">
-                                    <ShieldCheck className="h-4 w-4 text-emerald-500" />
-                                    <span>SSL Certificate: <strong>Auto Let&apos;s Encrypt / On-Demand TLS Aktif</strong></span>
+                                    <ShieldCheck
+                                      className={`h-4 w-4 ${dom.status === "verified" ? "text-emerald-500" : "text-muted-foreground"}`}
+                                    />
+                                    <span>
+                                      SSL Certificate:{" "}
+                                      <strong>
+                                        {dom.status === "verified"
+                                          ? "Auto Let's Encrypt / On-Demand TLS Aktif"
+                                          : "Menunggu Verifikasi DNS (otomatis terbit setelah valid)"}
+                                      </strong>
+                                    </span>
                                   </div>
 
                                   <a
@@ -1682,14 +2016,14 @@ export function HostingDeploymentsView({
                   <Trash2 className="h-4 w-4" /> Hapus Project Vercel?
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground">
-                  Tindakan ini akan menghapus project <strong className="text-foreground font-bold">sacms-{tenantSlug}</strong> beserta seluruh riwayat deployment-nya secara permanen di Vercel. Tidak bisa dibatalkan. Website Anda akan offline sampai Anda men-deploy ulang (lewat MCP/IDE atau Website Template).
+                  Tindakan ini akan menghapus project <strong className="text-foreground font-bold">sacms-{resolvedSlug}</strong> beserta seluruh riwayat deployment-nya secara permanen di Vercel. Tidak bisa dibatalkan. Website Anda akan offline sampai Anda men-deploy ulang (lewat MCP/IDE atau Website Template).
                 </DialogDescription>
               </DialogHeader>
 
               <div className="space-y-3 py-2">
                 <div className="p-3 bg-destructive/10 rounded-xl border border-destructive/20 text-xs">
                   <p className="font-semibold text-destructive">Ketik nama project persis untuk konfirmasi:</p>
-                  <p className="font-mono font-bold mt-1 text-foreground">sacms-{tenantSlug}</p>
+                  <p className="font-mono font-bold mt-1 text-foreground">sacms-{resolvedSlug}</p>
                 </div>
                 <Input
                   value={deleteProjectConfirmText}
@@ -1711,7 +2045,7 @@ export function HostingDeploymentsView({
                 <Button
                   type="button"
                   variant="destructive"
-                  disabled={isDeletingProject || deleteProjectConfirmText !== `sacms-${tenantSlug}`}
+                  disabled={isDeletingProject || deleteProjectConfirmText !== `sacms-${resolvedSlug}`}
                   onClick={handleDeleteProject}
                   className="rounded-xl h-9 text-xs font-bold cursor-pointer"
                 >
@@ -1795,6 +2129,89 @@ export function HostingDeploymentsView({
                   </Button>
                 </DialogFooter>
               </form>
+            </DialogContent>
+          </Dialog>
+
+          {/* BUILD LOGS DIALOG (P2) */}
+          <Dialog open={buildLogsOpen} onOpenChange={setBuildLogsOpen}>
+            <DialogContent className="rounded-2xl sm:max-w-2xl">
+              <DialogHeader>
+                <DialogTitle className="text-base font-bold flex items-center gap-2">
+                  <Terminal className="h-4 w-4 text-primary" />
+                  Deployment Build Logs
+                  {buildLogsData?.state && (
+                    <Badge variant="outline" className="font-mono text-[10px] ml-1">
+                      {buildLogsData.state}
+                    </Badge>
+                  )}
+                </DialogTitle>
+                <DialogDescription className="text-xs text-muted-foreground">
+                  {buildLogsData?.deploymentId
+                    ? `Deployment ID: ${buildLogsData.deploymentId}`
+                    : "Output build terbaru dari SaCMS Cloud Hosting."}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="rounded-xl border border-border bg-muted/40 p-3 max-h-[380px] overflow-y-auto font-mono text-[11px] leading-relaxed">
+                {loadingLogs ? (
+                  <div className="flex items-center gap-2 text-muted-foreground py-8 justify-center">
+                    <Loader2 className="h-4 w-4 animate-spin" /> Memuat build logs...
+                  </div>
+                ) : !buildLogsData || buildLogsData.logs.length === 0 ? (
+                  <p className="text-muted-foreground text-center py-8">
+                    Belum ada baris log build tersedia untuk deployment ini.
+                  </p>
+                ) : (
+                  <div className="space-y-1">
+                    {buildLogsData.logs.map((line, idx) => (
+                      <div
+                        key={idx}
+                        className={
+                          line.type === "stderr"
+                            ? "text-rose-600 dark:text-rose-400 break-all"
+                            : "text-foreground break-all"
+                        }
+                      >
+                        {line.text || ""}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <DialogFooter>
+                <Button variant="outline" size="sm" onClick={handleLoadBuildLogs} disabled={loadingLogs} className="rounded-xl text-xs cursor-pointer">
+                  <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${loadingLogs ? "animate-spin" : ""}`} /> Refresh Logs
+                </Button>
+                <Button size="sm" onClick={() => setBuildLogsOpen(false)} className="rounded-xl text-xs font-bold cursor-pointer">
+                  Tutup
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          {/* CONFIRM DELETE CUSTOM DOMAIN DIALOG (P1) */}
+          <Dialog open={confirmDeleteDomain !== null} onOpenChange={(open) => { if (!open) setConfirmDeleteDomain(null) }}>
+            <DialogContent className="rounded-2xl border border-border bg-card sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle className="text-base font-bold text-destructive flex items-center gap-2">
+                  <Trash2 className="h-4 w-4" /> Hapus Domain Kustom?
+                </DialogTitle>
+                <DialogDescription className="text-xs text-muted-foreground">
+                  Domain <code className="font-mono font-bold text-foreground">{confirmDeleteDomain}</code> akan dilepas dari workspace ini. Routing portal CMS/Workspace dan API melalui domain ini akan berhenti bekerja.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter className="gap-2 sm:gap-0">
+                <Button variant="outline" size="sm" onClick={() => setConfirmDeleteDomain(null)} className="rounded-xl text-xs cursor-pointer">
+                  Batal
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => confirmDeleteDomain && executeDeleteDomain(confirmDeleteDomain)}
+                  className="rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Ya, Hapus Domain
+                </Button>
+              </DialogFooter>
             </DialogContent>
           </Dialog>
 

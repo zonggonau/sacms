@@ -41,7 +41,13 @@ import { cn } from "@/lib/utils"
 const MASK = "••••••••"
 type TestResult = { status: "idle" | "success" | "error"; message?: string }
 
-export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
+export function DatabaseStorageView({
+  tenantSlug,
+  onDatabaseLabelChange,
+}: {
+  tenantSlug: string
+  onDatabaseLabelChange?: (label: string) => void
+}) {
   const { data: session, status: authStatus } = useSession()
   const router = useRouter()
 
@@ -74,12 +80,19 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
   const [storageAddons, setStorageAddons] = useState<
     { id: string; bytes: number; startsAt: string; expiresAt: string; renewed: boolean }[]
   >([])
+  const [storageQuota, setStorageQuota] = useState<{
+    usedBytes: number
+    limitBytes: number | null
+    planBytes: number
+    addonBytes: number
+  } | null>(null)
   useEffect(() => {
     if (!tenantSlug || !session?.user) return
     fetch(`/api/tenant/${tenantSlug}/billing/services`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         setStorageAddons(data?.storageAddons ?? [])
+        setStorageQuota(data?.storageQuota ?? null)
       })
       .catch(() => {})
   }, [tenantSlug, session])
@@ -106,10 +119,13 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
   // when the owner actually has infra configured (see
   // GET /api/tenant/[tenant]/infrastructure's ownerHasInfraConfigured).
   const tenantMembership = (session?.user as any)?.tenants?.find((t: any) => t.slug === tenantSlug || t.id === tenantSlug)
-  const isOwner = tenantMembership?.role === "owner"
+  const isOwner = tenantMembership?.role === "owner" || (session?.user as any)?.role === "super_admin"
+  const [isCustomDbConfigured, setIsCustomDbConfigured] = useState(false)
+  const [isCustomStorageConfigured, setIsCustomStorageConfigured] = useState(false)
   const [ownerHasInfraConfigured, setOwnerHasInfraConfigured] = useState(false)
   const [useOwnerInfra, setUseOwnerInfra] = useState(true)
   const [switchingInfra, setSwitchingInfra] = useState(false)
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<"database" | "storage" | null>(null)
 
   // Workspace-plan-gated BYODB/BYOS for THIS tenant directly (Tenant.databaseUrl
   // / storageConfig) — distinct from the owner's account-level BYODB above.
@@ -130,11 +146,13 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
   const [tenantStorageTestResult, setTenantStorageTestResult] = useState<TestResult>({ status: "idle" })
 
   useEffect(() => {
-    if (!tenantSlug || !session?.user || !isOwner) return
+    if (!tenantSlug || !session?.user) return
     fetch(`/api/tenant/${tenantSlug}/infrastructure`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!data) return
+        setIsCustomDbConfigured(!!data.isCustomDbConfigured)
+        setIsCustomStorageConfigured(!!data.isCustomStorageConfigured)
         setOwnerHasInfraConfigured(!!data.ownerHasInfraConfigured)
         setUseOwnerInfra(data.useOwnerInfra !== false)
         setWorkspaceEligible(!!data.workspaceEligibleForByoInfra)
@@ -147,7 +165,7 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
         }
       })
       .catch(() => {})
-  }, [tenantSlug, session, isOwner])
+  }, [tenantSlug, session])
 
   const saveTenantDbUrl = async (value: string | null) => {
     setSavingTenantDb(true)
@@ -159,8 +177,16 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
       })
       const body = await res.json()
       if (res.ok) {
-        setTenantDbUrl(value || "")
+        setTenantDbUrl(value ? MASK : "")
+        setIsCustomDbConfigured(Boolean(value) || (ownerHasInfraConfigured && useOwnerInfra))
         setTenantDbTestResult({ status: "idle" })
+        onDatabaseLabelChange?.(
+          value
+            ? "Database Sendiri (BYODB)"
+            : isEnterpriseWorkspace
+              ? "Dedicated Enterprise"
+              : "Database Bersama (Shared)",
+        )
         toast.success(value ? "URL database workspace berhasil disimpan." : "Database sendiri dihapus — workspace kembali ke sumber infrastruktur lain.")
       } else {
         toast.error(body.error || "Gagal menyimpan URL database.")
@@ -189,7 +215,10 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
           setTenantAccessKey("")
           setTenantSecretKey("")
           setTenantBucket("")
+        } else {
+          setTenantSecretKey(MASK)
         }
+        setIsCustomStorageConfigured(Boolean(value))
         setTenantStorageTestResult({ status: "idle" })
         toast.success(value ? "Konfigurasi storage workspace berhasil disimpan." : "Storage sendiri dihapus — workspace kembali ke sumber infrastruktur lain.")
       } else {
@@ -237,6 +266,10 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
   const handleTestTenantStorage = async () => {
     if (!tenantEndpoint.trim() || !tenantAccessKey.trim() || !tenantSecretKey.trim() || !tenantBucket.trim()) {
       toast.error("Isi Endpoint, Access Key, Secret Key, dan Bucket sebelum tes koneksi.")
+      return
+    }
+    if (tenantSecretKey === MASK) {
+      toast.error("Masukkan Secret Key asli untuk mengetes ulang koneksi storage.")
       return
     }
     setTestingTenantStorage(true)
@@ -288,7 +321,17 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
       const body = await res.json()
       if (res.ok) {
         setUseOwnerInfra(next)
-        setIsEnterpriseWorkspace(await checkEnterpriseModeAction(tenantSlug).catch(() => false))
+        const ent = await checkEnterpriseModeAction(tenantSlug).catch(() => false)
+        setIsEnterpriseWorkspace(ent)
+        onDatabaseLabelChange?.(
+          next || isCustomDbConfigured
+            ? ent
+              ? "Dedicated Enterprise"
+              : "Database Sendiri (BYODB)"
+            : ent
+              ? "Dedicated Enterprise"
+              : "Database Bersama (Shared)",
+        )
         toast.success(next ? "Workspace ini kini memakai server Anda sendiri." : "Workspace ini kini memakai SaCMS kembali.")
       } else {
         toast.error(body.error || "Gagal mengubah sumber infrastruktur")
@@ -300,25 +343,18 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
     }
   }
 
-  // Safety gate for turning "Sumber Infrastruktur Workspace Ini" ON: the
-  // user must have already clicked "Tes Koneksi" and gotten success for
-  // BOTH the database and storage fields in the BYODB card below (editing
-  // either field resets its result to "idle", so a stale pass doesn't
-  // count), then type an exact confirmation phrase — so a careless click
-  // can never silently move this workspace onto someone else's server.
-  // Turning it OFF (back to SaCMS) stays unconditional, same as before.
+  // Safety gate for turning "Sumber Infrastruktur Workspace Ini" ON:
+  // Master BYODB/BYOS is configured & verified at /dashboard/infrastructure.
+  // Require an explicit typed confirmation phrase so a careless click cannot
+  // silently route this workspace to a different server, without deadlocking
+  // workspaces whose own BYO card below is locked or empty.
   const CONFIRM_PHRASE = "GUNAKAN SERVER SENDIRI"
-  const bothTenantTestsPassed = tenantDbTestResult.status === "success" && tenantStorageTestResult.status === "success"
   const [confirmSwitchOpen, setConfirmSwitchOpen] = useState(false)
   const [confirmPhraseInput, setConfirmPhraseInput] = useState("")
 
   const handleSwitchChange = (next: boolean) => {
     if (!next) {
       handleToggleOwnerInfra(false)
-      return
-    }
-    if (!bothTenantTestsPassed) {
-      toast.error("Tes Koneksi Database dan Storage pada card di bawah harus sukses terlebih dahulu sebelum mengaktifkan ini.")
       return
     }
     setConfirmPhraseInput("")
@@ -411,31 +447,39 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
               <div className="p-3.5 rounded-xl bg-background border border-border/80 space-y-1">
                 <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Tipe Database</span>
                 <p className="text-xs font-bold text-foreground">
-                  {isEnterpriseWorkspace ? "Database Terisolasi" : "Database Bersama"}
+                  {isCustomDbConfigured || isEnterpriseWorkspace ? "Database Terisolasi" : "Database Bersama"}
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  {isEnterpriseWorkspace ? "Dedicated Enterprise Engine" : "Shared Multi-Tenant Engine"}
+                  {isCustomDbConfigured && !isEnterpriseWorkspace
+                    ? "Dedicated BYODB PostgreSQL"
+                    : isEnterpriseWorkspace
+                      ? "Dedicated Enterprise Engine"
+                      : "Shared Multi-Tenant Engine"}
                 </p>
               </div>
               <div className="p-3.5 rounded-xl bg-background border border-border/80 space-y-1">
                 <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Object Storage</span>
-                <p className="text-xs font-bold text-foreground">Storage Bersama SaCMS</p>
-                <p className="text-[11px] text-muted-foreground">Kuota dihitung per workspace</p>
+                <p className="text-xs font-bold text-foreground">
+                  {isCustomStorageConfigured ? "Storage Sendiri (BYOS MinIO/S3)" : "Storage Bersama SaCMS"}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {isCustomStorageConfigured ? "Terkoneksi ke bucket eksternal Anda" : "Kuota dihitung per workspace"}
+                </p>
               </div>
               <div className="p-3.5 rounded-xl bg-background border border-border/80 space-y-1">
                 <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Isolasi Keamanan</span>
                 <p className="text-xs font-bold text-foreground">
-                  {isEnterpriseWorkspace ? "Physical & Logical Isolation" : "Tenant Logical Scoping"}
+                  {isCustomDbConfigured || isEnterpriseWorkspace ? "Physical & Logical Isolation" : "Tenant Logical Scoping"}
                 </p>
                 <p className="text-[11px] text-muted-foreground">Enkripsi Data In-Transit &amp; At-Rest</p>
               </div>
               <div className="p-3.5 rounded-xl bg-background border border-border/80 space-y-1">
                 <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Alokasi Resource</span>
                 <p className="text-xs font-bold text-foreground">
-                  {isEnterpriseWorkspace ? "Dedicated Hardware" : "Shared Pool SaCMS"}
+                  {isCustomDbConfigured || isEnterpriseWorkspace ? "Dedicated Hardware" : "Shared Pool SaCMS"}
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  {isEnterpriseWorkspace ? "Zero Noisy Neighbor" : "Aplikasi dan API SaCMS bersama"}
+                  {isCustomDbConfigured || isEnterpriseWorkspace ? "Zero Noisy Neighbor" : "Aplikasi dan API SaCMS bersama"}
                 </p>
               </div>
             </div>
@@ -458,11 +502,6 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
                   {tenantDbUrl && (
                     <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1.5 max-w-md">
                       Workspace ini memakai database sendiri langsung (di bawah) — switch ini tidak berpengaruh selama database sendiri tersebut aktif.
-                    </p>
-                  )}
-                  {!useOwnerInfra && !bothTenantTestsPassed && (
-                    <p className="text-[11px] text-muted-foreground mt-1.5 max-w-md italic">
-                      Tes Koneksi Database &amp; Storage pada card di bawah harus sukses dulu sebelum switch ini bisa diaktifkan.
                     </p>
                   )}
                 </div>
@@ -565,7 +604,7 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
                     />
                     <TenantTestResultBadge result={tenantDbTestResult} />
                     <div className="flex justify-end gap-2">
-                      <Button variant="outline" size="sm" onClick={() => saveTenantDbUrl(null)} disabled={savingTenantDb || tenantDbUrl === ""}>
+                      <Button variant="outline" size="sm" onClick={() => setConfirmDeleteTarget("database")} disabled={savingTenantDb || tenantDbUrl === ""}>
                         <Trash2 className="h-3.5 w-3.5 mr-1.5" />
                         Hapus
                       </Button>
@@ -599,24 +638,59 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
                       </div>
                       <div className="space-y-1.5">
                         <Label className="text-[11px] font-semibold text-muted-foreground">Access Key</Label>
-                        <Input value={tenantAccessKey} onChange={(e) => setTenantAccessKey(e.target.value)} className="text-xs" disabled={savingTenantStorage || testingTenantStorage} />
+                        <Input
+                          value={tenantAccessKey}
+                          onChange={(e) => {
+                            setTenantAccessKey(e.target.value)
+                            setTenantStorageTestResult({ status: "idle" })
+                          }}
+                          className="text-xs"
+                          disabled={savingTenantStorage || testingTenantStorage}
+                        />
                       </div>
                       <div className="space-y-1.5">
                         <Label className="text-[11px] font-semibold text-muted-foreground">Secret Key</Label>
-                        <Input type="password" value={tenantSecretKey} onChange={(e) => setTenantSecretKey(e.target.value)} className="text-xs" disabled={savingTenantStorage || testingTenantStorage} />
+                        <Input
+                          type="password"
+                          value={tenantSecretKey}
+                          onChange={(e) => {
+                            setTenantSecretKey(e.target.value)
+                            setTenantStorageTestResult({ status: "idle" })
+                          }}
+                          className="text-xs"
+                          disabled={savingTenantStorage || testingTenantStorage}
+                        />
                       </div>
                       <div className="space-y-1.5 col-span-2">
                         <Label className="text-[11px] font-semibold text-muted-foreground">Nama Bucket</Label>
-                        <Input value={tenantBucket} onChange={(e) => setTenantBucket(e.target.value)} className="text-xs" disabled={savingTenantStorage || testingTenantStorage} />
+                        <Input
+                          value={tenantBucket}
+                          onChange={(e) => {
+                            setTenantBucket(e.target.value)
+                            setTenantStorageTestResult({ status: "idle" })
+                          }}
+                          className="text-xs"
+                          disabled={savingTenantStorage || testingTenantStorage}
+                        />
                       </div>
                     </div>
                     <TenantTestResultBadge result={tenantStorageTestResult} />
+                    {tenantSecretKey === MASK && (
+                      <p className="text-[11px] text-muted-foreground italic">
+                        Secret Key disamarkan. Ketik Secret Key asli jika ingin menjalankan Tes Koneksi ulang.
+                      </p>
+                    )}
                     <div className="flex justify-end gap-2">
-                      <Button variant="outline" size="sm" onClick={() => saveTenantStorageConfig(null)} disabled={savingTenantStorage || !tenantEndpoint}>
+                      <Button variant="outline" size="sm" onClick={() => setConfirmDeleteTarget("storage")} disabled={savingTenantStorage || !tenantEndpoint}>
                         <Trash2 className="h-3.5 w-3.5 mr-1.5" />
                         Hapus
                       </Button>
-                      <Button variant="outline" size="sm" onClick={handleTestTenantStorage} disabled={testingTenantStorage}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleTestTenantStorage}
+                        disabled={testingTenantStorage || !tenantEndpoint.trim() || !tenantAccessKey.trim() || !tenantSecretKey.trim() || tenantSecretKey === MASK || !tenantBucket.trim()}
+                      >
                         {testingTenantStorage ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5 mr-1.5" />}
                         Tes Koneksi
                       </Button>
@@ -632,18 +706,93 @@ export function DatabaseStorageView({ tenantSlug }: { tenantSlug: string }) {
           </Card>
         )}
 
-        {/* 2. STORAGE ADD-ON CARD */}
+        {/* Confirm Delete Workspace BYO Database / Storage Dialog */}
+        <Dialog open={confirmDeleteTarget !== null} onOpenChange={(open) => { if (!open) setConfirmDeleteTarget(null) }}>
+          <DialogContent className="rounded-2xl border border-border bg-card sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-destructive flex items-center gap-2">
+                <Trash2 className="h-4 w-4" />
+                {confirmDeleteTarget === "database" ? "Hapus Database Sendiri?" : "Hapus Storage Sendiri?"}
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground">
+                {confirmDeleteTarget === "database"
+                  ? "Workspace ini akan berhenti menggunakan URL PostgreSQL eksternal Anda dan kembali ke infrastruktur default SaCMS/owner. Data di server eksternal Anda tidak dihapus, tetapi tidak akan dibaca lagi."
+                  : "Workspace ini akan berhenti menggunakan bucket MinIO/S3 eksternal Anda dan kembali ke storage default SaCMS/owner."}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="gap-2 sm:gap-0">
+              <Button variant="outline" size="sm" className="text-xs rounded-xl" onClick={() => setConfirmDeleteTarget(null)}>
+                Batal
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                className="text-xs font-bold rounded-xl"
+                onClick={async () => {
+                  const target = confirmDeleteTarget
+                  setConfirmDeleteTarget(null)
+                  if (target === "database") await saveTenantDbUrl(null)
+                  else if (target === "storage") await saveTenantStorageConfig(null)
+                }}
+              >
+                Ya, Hapus Konfigurasi
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* 2. STORAGE ADD-ON CARD + LIVE QUOTA METER */}
         <Card className="rounded-2xl border border-border/80 shadow-xs bg-card overflow-hidden">
           <CardHeader className="p-5 pb-3 border-b border-border/60 bg-muted/20">
             <CardTitle className="text-sm font-bold text-foreground flex items-center gap-2">
               <HardDrive className="h-4 w-4 text-primary" />
-              Tambah Kapasitas Storage
+              Kuota &amp; Kapasitas Storage
             </CardTitle>
             <CardDescription className="text-xs text-muted-foreground mt-0.5">
-              Butuh ruang lebih untuk media workspace ini? Tambah kapasitas langsung dari SaCMS, berlaku 1 tahun dan aktif seketika setelah pembayaran.
+              Pantau pemakaian media workspace ini atau tambah kapasitas langsung dari SaCMS (berlaku 1 tahun, aktif seketika).
             </CardDescription>
           </CardHeader>
-          <CardContent className="p-5 space-y-3">
+          <CardContent className="p-5 space-y-4">
+            {storageQuota && (
+              <div className="p-3.5 rounded-xl bg-muted/30 border border-border/60 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-foreground">Pemakaian Storage Media</span>
+                  <span className="font-mono font-bold text-foreground">
+                    {storageQuota.usedBytes >= 1024 ** 3
+                      ? `${(storageQuota.usedBytes / 1024 ** 3).toFixed(2)} GB`
+                      : `${(storageQuota.usedBytes / 1024 ** 2).toFixed(1)} MB`}
+                    {" / "}
+                    {storageQuota.limitBytes === null
+                      ? "Unlimited"
+                      : storageQuota.limitBytes >= 1024 ** 3
+                        ? `${(storageQuota.limitBytes / 1024 ** 3).toFixed(1)} GB`
+                        : `${Math.round(storageQuota.limitBytes / 1024 ** 2)} MB`}
+                  </span>
+                </div>
+                {storageQuota.limitBytes !== null && storageQuota.limitBytes > 0 && (() => {
+                  const pct = Math.min(100, Math.round((storageQuota.usedBytes / storageQuota.limitBytes) * 100))
+                  return (
+                    <div className="space-y-1">
+                      <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                        <div
+                          className={cn(
+                            "h-full rounded-full transition-all",
+                            pct >= 90 ? "bg-rose-500" : pct >= 75 ? "bg-amber-500" : "bg-primary",
+                          )}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <p className="text-[11px] text-muted-foreground flex items-center justify-between">
+                        <span>{pct}% terpakai</span>
+                        {storageQuota.addonBytes > 0 && (
+                          <span>Termasuk +{Math.round(storageQuota.addonBytes / 1024 ** 3)} GB add-on</span>
+                        )}
+                      </p>
+                    </div>
+                  )
+                })()}
+              </div>
+            )}
             <p className="text-xs text-foreground">
               Mulai dari <span className="font-bold">5 GB</span> hingga <span className="font-bold">1 TB</span>, sekali bayar untuk <span className="font-bold">1 tahun</span> &middot; bisa dibeli berkali-kali
             </p>

@@ -2,7 +2,7 @@ import { getLatestDeploymentSource } from "@/lib/infrastructure/mcp-deployment-s
 import { NextResponse } from "next/server"
 import { getWebsiteTemplateRun, websiteTemplateRunKey } from "@/lib/infrastructure/website-template-run"
 import { db } from "@/lib/database"
-import { hasReadyProduction, addDomainToProject, deleteVercelProject, getDomainConfig, removeDomainFromProject } from "@/lib/vercel-client"
+import { hasReadyProduction, addDomainToProject, deleteVercelProject, getDomainConfig, removeDomainFromProject, getLatestDeployment, getDeploymentBuildLogs, getDeploymentStatus } from "@/lib/vercel-client"
 import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
 import { isTenantPlanPaid } from "@/lib/infrastructure/hosting-plan"
 import { deployTenantFrontend, redeployTenantFrontend } from "@/lib/infrastructure/deploy-frontend"
@@ -86,16 +86,51 @@ export const GET = withStaffAuth(async (_req, _context, { access, session }) => 
     const isEnterprise = Boolean(tenant.plan?.toLowerCase().includes("enterprise") || session.user.role === "super_admin")
     const isHostingActive = isEnterprise || Boolean(hostingStatus === "active" && hostingExpiresAt && new Date(hostingExpiresAt) > new Date())
 
+    const [latestSource, releases, recentSources] = await Promise.all([
+      db.mcpDeploymentSource.findFirst({ where: { tenantId }, orderBy: { createdAt: "desc" }, select: { id: true, createdAt: true } }),
+      db.workspaceRelease
+        .findMany({
+          where: { tenantId },
+          orderBy: { createdAt: "desc" },
+          take: 10,
+          select: { id: true, version: true, title: true, releaseNotes: true, sourceRevisionId: true, status: true, createdAt: true, deployedAt: true },
+        })
+        .catch(() => []),
+      db.mcpDeploymentSource
+        .findMany({
+          where: { tenantId },
+          orderBy: { createdAt: "desc" },
+          take: 5,
+          select: { id: true, createdAt: true },
+        })
+        .catch(() => []),
+    ])
+
     return NextResponse.json({
+      tenantSlug: tenant.slug,
       hostingStatus,
       hostingExpiresAt,
       isHostingActive,
-      sourceRevision: (await db.mcpDeploymentSource.findFirst({ where: { tenantId }, orderBy: { createdAt: "desc" }, select: { id: true } }))?.id ?? null,
+      sourceRevision: latestSource?.id ?? null,
+      sourceUpdatedAt: latestSource?.createdAt?.toISOString() ?? null,
       hasProduction: vercelProjectId ? (await hasReadyProduction(vercelProjectId)) ?? Boolean(vercelUrl) : false,
       vercelDeploymentUrl: vercelUrl,
       vercelProjectId,
       customDomain,
       plan: tenant.plan,
+      releases: releases.map((r) => ({
+        id: r.id,
+        version: r.version,
+        changelog: r.releaseNotes || r.title || null,
+        sourceRevision: r.sourceRevisionId,
+        status: r.status,
+        createdAt: r.createdAt.toISOString(),
+        deployedAt: r.deployedAt?.toISOString() ?? null,
+      })),
+      recentSources: recentSources.map((s) => ({
+        id: s.id,
+        createdAt: s.createdAt.toISOString(),
+      })),
       ...(await listWorkspacePreviews(tenantId, tenant.slug)),
       dnsTemplate: {
         apex: { type: "A", name: "@", value: "76.76.21.21", description: "A-Record untuk root domain (@)" },
@@ -116,7 +151,20 @@ export const POST = withStaffAuth(
 
     // ── ACTION: LIVE HEALTH PING MONITORING ──────────────────────────────────
     if (action === "ping") {
-      const targetUrl = body.url?.trim() || (tenant as any).vercelDeploymentUrl || "https://kabnabire.vercel.app"
+      const targetUrl = body.url?.trim() || (tenant as any).vercelDeploymentUrl || ""
+      if (!targetUrl) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Belum ada URL deployment aktif untuk diperiksa.",
+            status: 0,
+            statusText: "Belum Di-deploy",
+            latencyMs: 0,
+            checkedAt: new Date().toISOString(),
+          },
+          { status: 400 },
+        )
+      }
       const formattedUrl = targetUrl.startsWith("http") ? targetUrl : `https://${targetUrl}`
       const startTime = performance.now()
 
@@ -165,6 +213,51 @@ export const POST = withStaffAuth(
           statusText: "Offline / Timeout",
           checkedAt: new Date().toISOString(),
         })
+      }
+    }
+
+    // ── ACTION: READ DEPLOYMENT STATUS / BUILD LOGS ──────────────────────────
+    if (action === "deploy-status" || action === "build-logs") {
+      const existingProjectId = await db.setting.findUnique({ where: { key: `${tenantId}_vercelProjectId` } })
+      const projectId = existingProjectId?.value || (tenant as any).vercelProjectId || null
+      const requestedId = typeof body.deploymentId === "string" && body.deploymentId.trim() ? body.deploymentId.trim() : null
+
+      if (!projectId && !requestedId) {
+        return NextResponse.json({ success: false, error: "Belum ada project deployment untuk dibaca log-nya." }, { status: 404 })
+      }
+
+      try {
+        let deploymentId = requestedId
+        let state = "UNKNOWN"
+        let url: string | null = null
+
+        if (deploymentId) {
+          const st = await getDeploymentStatus(deploymentId)
+          state = st.state || "UNKNOWN"
+          url = st.productionUrl || st.deploymentUrl || null
+        } else if (projectId) {
+          const latest = await getLatestDeployment(projectId)
+          if (!latest) {
+            return NextResponse.json({ success: true, deploymentId: null, state: "NONE", url: null, logs: [] })
+          }
+          deploymentId = latest.id
+          state = latest.state || "UNKNOWN"
+          url = latest.productionUrl || latest.deploymentUrl || null
+        }
+
+        if (action === "deploy-status") {
+          return NextResponse.json({ success: true, deploymentId, state, url })
+        }
+
+        const logResult = deploymentId ? await getDeploymentBuildLogs(deploymentId) : { lines: [], errorLines: [] }
+        const errorSet = new Set(logResult.errorLines)
+        const logs = logResult.lines.map((line) => ({
+          type: errorSet.has(line) ? "stderr" : "stdout",
+          text: line,
+        }))
+        return NextResponse.json({ success: true, deploymentId, state, url, logs })
+      } catch (err: any) {
+        return NextResponse.json({ success: false, error: err?.message || "Gagal mengambil status/log deployment." }, { status: 500 })
       }
     }
 
