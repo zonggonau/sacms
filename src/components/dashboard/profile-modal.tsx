@@ -164,10 +164,10 @@ export function ProfileModal({ open, onOpenChange, userRole }: ProfileModalProps
     e.preventDefault()
 
     if (password) {
-      if (password.length < 6) {
+      if (password.length < 8) {
         toast({
           title: "Password Terlalu Pendek",
-          description: "Password baru harus memiliki minimal 6 karakter.",
+          description: "Password baru harus memiliki minimal 8 karakter.",
           variant: "destructive",
         })
         return
@@ -427,11 +427,11 @@ export function ProfileModal({ open, onOpenChange, userRole }: ProfileModalProps
                 <Input
                   id="profile-new-password"
                   type="password"
-                  placeholder="Minimal 6 karakter"
+                  placeholder="Minimal 8 karakter"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="h-9 bg-background border-border rounded-xl text-xs"
-                  minLength={6}
+                  minLength={8}
                 />
               </div>
 
@@ -446,7 +446,7 @@ export function ProfileModal({ open, onOpenChange, userRole }: ProfileModalProps
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   className="h-9 bg-background border-border rounded-xl text-xs"
-                  minLength={6}
+                  minLength={8}
                 />
               </div>
             </TabsContent>

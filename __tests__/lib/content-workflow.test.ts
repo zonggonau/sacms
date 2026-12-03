@@ -12,8 +12,8 @@ import {
 } from "../../src/lib/content-workflow"
 import { db } from "../../src/lib/database"
 
-vi.mock("../../src/lib/database", () => ({
-  db: {
+vi.mock("../../src/lib/database", () => {
+  const mockDb: any = {
     contentReviewAssignment: {
       deleteMany: vi.fn(),
       createMany: vi.fn(),
@@ -24,8 +24,10 @@ vi.mock("../../src/lib/database", () => ({
       count: vi.fn(),
       findMany: vi.fn(),
     },
-  },
-}))
+  }
+  mockDb.$transaction = vi.fn(async (cb: (tx: any) => Promise<any>) => cb(mockDb))
+  return { db: mockDb }
+})
 
 describe("Content Workflow", () => {
   describe("State Machine", () => {

@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { cn } from "@/lib/utils"
 import { Database, Settings, ChevronRight, ChevronDown } from "lucide-react"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -23,9 +23,14 @@ interface RowProps {
   href: (path: string) => string
 }
 
+/** Exact segment-boundary match so `/content/post` never highlights `/content/posts`. */
+export function isPathActive(pathname: string, target: string): boolean {
+  return pathname === target || pathname.startsWith(`${target}/`)
+}
+
 export function ContentTypeRow({ ct, ...props }: RowProps & { ct: SidebarContentType }) {
   const { tenantId, pathname, canGoBack, href } = props
-  const active = pathname.startsWith(href(`/content/${ct.slug}`))
+  const active = isPathActive(pathname, href(`/content/${ct.slug}`))
   return (
     <div className="relative group">
       <Link href={href(`/content/${ct.slug}`)}>
@@ -47,8 +52,9 @@ export function ContentTypeRow({ ct, ...props }: RowProps & { ct: SidebarContent
           <TooltipTrigger asChild>
             <Link
               href={`/dashboard/${tenantId}/developer/content-types/edit/${ct.slug}`}
+              aria-label={`Edit Skema ${ct.name}`}
               className={cn(
-                "absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition-all opacity-0 group-hover:opacity-100",
+                "absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition-all opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
                 active
                   ? "text-primary-foreground/80 hover:text-primary-foreground hover:bg-primary-foreground/20"
                   : "text-muted-foreground hover:text-primary hover:bg-muted"
@@ -72,7 +78,7 @@ function groupContainsActivePath(
   contentTypesByGroup: Map<string, SidebarContentType[]>,
 ): boolean {
   const own = contentTypesByGroup.get(group.id) || []
-  if (own.some((ct) => pathname.startsWith(href(`/content/${ct.slug}`)))) return true
+  if (own.some((ct) => isPathActive(pathname, href(`/content/${ct.slug}`)))) return true
   return group.children.some((child) => groupContainsActivePath(child, pathname, href, contentTypesByGroup))
 }
 
@@ -81,9 +87,14 @@ export function GroupNode({
   contentTypesByGroup,
   ...props
 }: RowProps & { group: ContentTypeGroupNode; contentTypesByGroup: Map<string, SidebarContentType[]> }) {
-  const { tenantId, pathname, canGoBack, href } = props
-  const [open, setOpen] = useState(() => groupContainsActivePath(group, pathname, href, contentTypesByGroup))
+  const { pathname, href } = props
+  const containsActive = groupContainsActivePath(group, pathname, href, contentTypesByGroup)
+  const [open, setOpen] = useState(containsActive)
   const ownContentTypes = (contentTypesByGroup.get(group.id) || []).slice().sort((a, b) => a.groupOrder - b.groupOrder)
+
+  useEffect(() => {
+    if (containsActive) setOpen(true)
+  }, [containsActive])
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>

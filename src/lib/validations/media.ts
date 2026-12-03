@@ -55,13 +55,26 @@ export function validateMagicBytes(buffer: Buffer, mimeType: string): boolean {
     case "image/webp":
       // WebP: RIFF (bytes 0-3 = 52494646) + 4-byte size + WEBP (bytes 8-11 = 57454250)
       return buffer.length >= 12 && hex.startsWith("52494646") && hex.substring(16, 24) === "57454250"
-    case "image/avif":
-      // AVIF: ftypavif in bytes 4-11
-      return hex.substring(8, 24).includes("66747970")
+    case "image/avif": {
+      // AVIF: ISO BMFF box with `ftyp` at bytes 4-7 and brand `avif`, `avis`, or `mif1`
+      if (buffer.length < 16 || hex.substring(8, 16) !== "66747970") return false
+      const brandAscii = buffer.subarray(8, 24).toString("ascii")
+      return brandAscii.includes("avif") || brandAscii.includes("avis") || brandAscii.includes("mif1")
+    }
     case "video/mp4":
-    case "video/quicktime":
-      // MP4/MOV: bytes 4-7 = ftyp (66747970) or moov (6D6F6F76)
-      return hex.substring(8, 16) === "66747970" || hex.substring(8, 16) === "6D6F6F76" || hex.startsWith("000000")
+    case "video/quicktime": {
+      // MP4/MOV: ISO BMFF box marker at bytes 4-7 (ftyp, moov, mdat, wide, free, skip)
+      if (buffer.length < 8) return false
+      const boxType = hex.substring(8, 16)
+      return (
+        boxType === "66747970" || // ftyp
+        boxType === "6D6F6F76" || // moov
+        boxType === "6D646174" || // mdat
+        boxType === "77696465" || // wide
+        boxType === "66726565" || // free
+        boxType === "736B6970"    // skip
+      )
+    }
     case "video/webm":
       // WebM: EBML header 1A 45 DF A3
       return hex.startsWith("1A45DFA3")
@@ -88,19 +101,34 @@ export function validateMagicBytes(buffer: Buffer, mimeType: string): boolean {
 
 /**
  * Strict full-buffer SVG validation: scans the entire document (not just the
- * first 4 KB) and rejects script tags, inline event handlers, javascript:/data:
- * URIs, foreignObject/iframe/embed/object, SMIL animation tags, and DTD entities.
+ * first 4 KB) and rejects script tags (including XML-namespaced scripts),
+ * inline event handlers (including slash-delimited `<svg/onload=...>`),
+ * XML character-entity obfuscation, javascript:/vbscript:/non-raster data:
+ * URIs, external `<use>` references, foreignObject/iframe/embed/object,
+ * SMIL animation tags, and DTD entities.
  */
 function looksLikeSvg(buffer: Buffer): boolean {
   const head = buffer.subarray(0, 1024).toString("utf8").trimStart().toLowerCase()
   if (!(head.includes("<svg") || head.includes("<?xml"))) return false
   const fullText = buffer.toString("utf8").toLowerCase()
   if (!fullText.includes("<svg")) return false
-  if (/<script[\s>/]/.test(fullText)) return false
-  if (/\son[a-z0-9_-]+\s*=/.test(fullText)) return false
+  // Reject <script> and XML-namespaced <foo:script>
+  if (/<(?:[a-z0-9_-]+:)?script[\s>/]/.test(fullText)) return false
+  // Reject any inline event handler (`onload=`, `<svg/onload=`, `"onload=`, etc.)
+  if (/[\s/"'>]on[a-z0-9_-]+\s*=/.test(fullText)) return false
+  // Reject XML numeric/hex character entities that can hide javascript: or tag syntax
+  if (/&#x?[0-9a-f]+;/.test(fullText)) return false
   if (/(?:javascript|vbscript)\s*:/.test(fullText)) return false
-  if (/data\s*:\s*text\/html/.test(fullText)) return false
-  if (/<(?:foreignobject|iframe|embed|object|applet|animate|animatetransform|set|handler)[\s>/]/.test(fullText)) {
+  // Reject data: URIs unless explicitly a safe base64 raster image
+  const dataUris = fullText.match(/data\s*:[^"'\s)>]*/g)
+  if (dataUris && dataUris.some((uri) => !/^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(uri))) {
+    return false
+  }
+  if (/<(?:[a-z0-9_-]+:)?(?:foreignobject|iframe|embed|object|applet|animate|animatetransform|set|handler|base|meta)[\s>/]/.test(fullText)) {
+    return false
+  }
+  // Reject <use> referencing external URLs or data URIs (only fragment `#id` allowed)
+  if (/<(?:[a-z0-9_-]+:)?use\b[^>]*\b(?:xlink:)?href\s*=\s*["']?\s*(?!#)/.test(fullText)) {
     return false
   }
   if (/<!(?:entity|doctype)/.test(fullText)) return false

@@ -12,7 +12,7 @@ import type { PrismaClient } from "@/lib/database"
 export async function findEntryInTenant(
   client: PrismaClient,
   params: { entryId: string; tenantId: string | null; contentTypeSlug?: string },
-): Promise<{ id: string; contentTypeId: string; tenantId: string | null } | null> {
+): Promise<{ id: string; contentTypeId: string; tenantId: string | null; status: string } | null> {
   const entry = await client.contentEntry.findFirst({
     where: {
       id: params.entryId,
@@ -22,7 +22,7 @@ export async function findEntryInTenant(
         ? { contentType: { slug: params.contentTypeSlug } }
         : {}),
     },
-    select: { id: true, contentTypeId: true, tenantId: true },
+    select: { id: true, contentTypeId: true, tenantId: true, status: true },
   })
   return entry
 }

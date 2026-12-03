@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic"
 const RichTextEditor = dynamic(() => import("@/components/rich-text-editor").then(mod => mod.RichTextEditor), { ssr: false })
 import { Label } from "@/components/ui/label"
+import type { AiFormTarget } from "@/lib/content/field-ai"
 
 interface RichTextFieldProps {
   value: string
@@ -11,21 +12,27 @@ interface RichTextFieldProps {
   placeholder?: string
   required?: boolean
   error?: string
+  disabled?: boolean
   tenantSlug?: string
   documentId?: string
   fieldSlug?: string
+  formTarget?: AiFormTarget
+  aiContext?: Record<string, string>
 }
 
 export function RichTextField({
   value,
   onChange,
   label,
-  placeholder = "Enter content...",
+  placeholder = "Mulai menulis konten...",
   required = false,
   error,
+  disabled = false,
   tenantSlug,
   documentId,
   fieldSlug,
+  formTarget,
+  aiContext,
 }: RichTextFieldProps) {
   return (
     <div className="space-y-2">
@@ -41,9 +48,12 @@ export function RichTextField({
           onChange={onChange}
           placeholder={placeholder}
           minHeight={300}
+          disabled={disabled}
           tenantSlug={tenantSlug}
           documentId={documentId}
           fieldSlug={fieldSlug}
+          formTarget={formTarget}
+          aiContext={aiContext}
         />
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}

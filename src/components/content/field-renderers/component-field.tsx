@@ -7,10 +7,12 @@ import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { Plus, Trash2, ChevronDown, ChevronUp, GripVertical, Loader2 } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { Plus, Trash2, ChevronDown, ChevronUp, ArrowUp, ArrowDown, Loader2 } from "lucide-react"
 import { AIAssistantDialog } from "@/components/content/ai-assistant-dialog"
 import { aiFormContext, applyAiFieldValue, fieldAiActions, visibleAiFields } from "@/lib/content/field-ai"
+import { isFieldVisible, isStudioFieldEnabled } from "@/lib/field-visibility"
+import { TagsField } from "./tags-field"
+import { MediaMultipleField } from "./media-multiple-field"
 
 import { TextField } from "./text-field"
 import { TextareaField } from "./textarea-field"
@@ -50,7 +52,7 @@ interface FieldDefinition {
   options?: any
 }
 
-interface ComponentDefinition {
+export interface ComponentDefinition {
   id: string
   name: string
   slug: string
@@ -60,11 +62,12 @@ interface ComponentDefinition {
 interface ComponentFieldProps {
   tenantSlug: string
   componentSlug: string
-  value: any 
+  value: any
   onChange: (val: any) => void
   label: React.ReactNode
   repeatable?: boolean
   allowAi?: boolean
+  prefetchedDefinition?: ComponentDefinition
 }
 
 export function ComponentField({
@@ -75,35 +78,44 @@ export function ComponentField({
   label,
   repeatable = false,
   allowAi = false,
- 
+  prefetchedDefinition,
 }: ComponentFieldProps) {
-  const [definition, setDefinition] = useState<ComponentDefinition | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [definition, setDefinition] = useState<ComponentDefinition | null>(prefetchedDefinition ?? null)
+  const [loading, setLoading] = useState(!prefetchedDefinition)
   const [expandedIndices, setExpandedIndices] = useState<Set<number>>(new Set([0]))
 
   useEffect(() => {
+    if (prefetchedDefinition) {
+      setDefinition(prefetchedDefinition)
+      setLoading(false)
+      return
+    }
+    let active = true
     async function fetchDefinition() {
       if (!componentSlug || componentSlug === "undefined") {
         setLoading(false)
         return
       }
       try {
-        const res = await fetch(`/api/tenant/${tenantSlug}/components/slug/${componentSlug}`)
-        if (res.ok) {
+        const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/components/slug/${encodeURIComponent(componentSlug)}`)
+        if (res.ok && active) {
           const data = await res.json()
           setDefinition(data)
         }
       } catch (err) {
         console.error("Failed to fetch component definition:", err)
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     }
     fetchDefinition()
-  }, [tenantSlug, componentSlug])
+    return () => {
+      active = false
+    }
+  }, [tenantSlug, componentSlug, prefetchedDefinition])
 
   const handleAddField = () => {
-    const newItem = {}
+    const newItem = { _uid: `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}` }
     const newValue = Array.isArray(value) ? [...value, newItem] : [newItem]
     onChange(newValue)
     setExpandedIndices(new Set(expandedIndices).add(newValue.length - 1))
@@ -113,6 +125,16 @@ export function ComponentField({
     if (!Array.isArray(value)) return
     const newValue = [...value]
     newValue.splice(index, 1)
+    onChange(newValue)
+  }
+
+  const handleMoveField = (index: number, direction: -1 | 1) => {
+    if (!Array.isArray(value)) return
+    const target = index + direction
+    if (target < 0 || target >= value.length) return
+    const newValue = [...value]
+    const [moved] = newValue.splice(index, 1)
+    newValue.splice(target, 0, moved)
     onChange(newValue)
   }
 
@@ -165,7 +187,7 @@ export function ComponentField({
       case "icon":
         return <IconField value={fieldValue as string} onChange={onFieldChange} required={field.required} />
       case "seo":
-        return <SeoField value={fieldValue as any} onChange={onFieldChange} required={field.required} />
+        return <SeoField value={fieldValue as any} onChange={onFieldChange} required={field.required} tenantSlug={tenantSlug} />
       case "code":
         return <CodeField value={fieldValue as any} onChange={onFieldChange} required={field.required} />
       case "boolean": 
@@ -180,14 +202,22 @@ export function ComponentField({
         return <DateRangeField value={fieldValue as any} onChange={onFieldChange} required={field.required} />
       case "select": 
         return <SelectField value={fieldValue as string} onChange={onFieldChange} options={selectOptions} required={field.required} />
-      case "component":
+      case "tags":
+        return <TagsField value={fieldValue as any} onChange={onFieldChange} />
+      case "email":
+        return <Input type="email" value={(fieldValue as string) || ""} onChange={(e) => onFieldChange(e.target.value)} required={field.required} placeholder={field.name} />
+      case "component": {
         let compOpts: any = {}
         try { compOpts = typeof field.options === 'string' ? JSON.parse(field.options) : field.options } catch { compOpts = {} }
         return <ComponentField label={null} tenantSlug={tenantSlug} componentSlug={compOpts?.componentSlug} value={fieldValue} onChange={onFieldChange} repeatable={compOpts?.repeatable} allowAi={allowAi} />
+      }
       case "repeater":
+      case "dynamicZone":
+      case "dynamic_zone":
         return <DynamicZoneField label={null} tenantSlug={tenantSlug} value={fieldValue as any[]} onChange={onFieldChange} allowAi={allowAi} />
-      case "relation":
-        const relOpts = typeof field.options === 'string' ? JSON.parse(field.options) : field.options
+      case "relation": {
+        let relOpts: any = {}
+        try { relOpts = typeof field.options === 'string' ? JSON.parse(field.options) : field.options } catch { relOpts = {} }
         const isMultiple = relOpts?.relationType === 'oneToMany' || relOpts?.relationType === 'manyToMany'
         return (
           <RelationSelectField
@@ -200,8 +230,12 @@ export function ComponentField({
             multiple={isMultiple}
           />
         )
+      }
       case "media": 
         return <MediaField value={fieldValue as string} onChange={onFieldChange} tenantSlug={tenantSlug} type="image" />
+      case "mediaMultiple":
+      case "media_multiple":
+        return <MediaMultipleField value={fieldValue as any} onChange={onFieldChange} tenantSlug={tenantSlug} />
       case "file":
         return <MediaField value={fieldValue as string} onChange={onFieldChange} tenantSlug={tenantSlug} type="file" />
       case "slug":
@@ -234,11 +268,14 @@ export function ComponentField({
   const renderInnerFields = (data: any, index: number | null = null) => {
     const form = { kind: "component", slug: definition.slug } as const
     const values = data ?? {}
-    const assistFields = allowAi ? visibleAiFields(definition.fields, values) : []
-    const context = allowAi ? aiFormContext(definition.fields, values, form) : {}
+    const visibleFields = definition.fields.filter(
+      (field) => isStudioFieldEnabled(field) && isFieldVisible(field, values),
+    )
+    const assistFields = allowAi ? visibleAiFields(visibleFields, values) : []
+    const context = allowAi ? aiFormContext(visibleFields, values, form) : {}
     return (
       <div className="space-y-6 py-2">
-        {definition.fields.map((field) => (
+        {visibleFields.map((field) => (
           <div key={field.id} className="space-y-2">
             <div className="flex items-center gap-2">
               <Label className="text-[11px] font-black uppercase tracking-widest text-muted-foreground/60">
@@ -280,28 +317,51 @@ export function ComponentField({
           renderInnerFields(value)
         ) : (
           <div className="space-y-3">
-            {(Array.isArray(value) ? value : []).map((item, idx) => (
-              <Card key={idx} className="border border-border/70 shadow-xs overflow-hidden bg-card rounded-xl">
-                <div 
+            {(Array.isArray(value) ? value : []).map((item, idx, arr) => (
+              <Card key={item?._uid || item?.id || idx} className="border border-border/70 shadow-xs overflow-hidden bg-card rounded-xl">
+                <div
                   className="flex items-center justify-between px-4 py-2 bg-muted/20 cursor-pointer hover:bg-muted/40 transition-colors"
                   onClick={() => toggleExpand(idx)}
                 >
                   <div className="flex items-center gap-2">
-                    <GripVertical className="h-3.5 w-3.5 text-muted-foreground/40" />
                     <span className="text-xs font-bold text-muted-foreground">
                       {definition.name} #{idx + 1}
                     </span>
                   </div>
                   <div className="flex items-center gap-1">
-                    <Button 
-                      variant="ghost" 
-                      size="icon" 
-                      className="h-7 w-7 text-destructive hover:bg-destructive/10 rounded-lg cursor-pointer" 
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Pindah ke atas"
+                      disabled={idx === 0}
+                      className="h-7 w-7 rounded-lg cursor-pointer"
+                      onClick={(e) => { e.stopPropagation(); handleMoveField(idx, -1) }}
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Pindah ke bawah"
+                      disabled={idx === arr.length - 1}
+                      className="h-7 w-7 rounded-lg cursor-pointer"
+                      onClick={(e) => { e.stopPropagation(); handleMoveField(idx, 1) }}
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Hapus ${definition.name} #${idx + 1}`}
+                      className="h-7 w-7 text-destructive hover:bg-destructive/10 rounded-lg cursor-pointer"
                       onClick={(e) => { e.stopPropagation(); handleRemoveField(idx) }}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
-                    <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg cursor-pointer">
+                    <Button type="button" variant="ghost" size="icon" className="h-7 w-7 rounded-lg cursor-pointer">
                       {expandedIndices.has(idx) ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                     </Button>
                   </div>
@@ -313,8 +373,9 @@ export function ComponentField({
                 )}
               </Card>
             ))}
-            <Button 
-              variant="outline" 
+            <Button
+              type="button"
+              variant="outline"
               className="w-full border-dashed border-2 hover:bg-primary/5 hover:border-primary/50 text-muted-foreground hover:text-primary transition-all rounded-xl h-10 cursor-pointer text-xs font-semibold"
               onClick={handleAddField}
             >

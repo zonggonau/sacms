@@ -20,7 +20,6 @@
  */
 
 import { randomUUID } from "crypto"
-import bcrypt from "bcrypt"
 import type { PrismaClient, ContentEntry } from "@/lib/database"
 import { db } from "@/lib/database"
 import { validateContentEntry } from "@/lib/content-validations"
@@ -33,6 +32,7 @@ import { isWorkflowStatus, type WorkflowStatus } from "@/lib/content-workflow-ru
 import { executeSyncHooks, triggerWebhooks, WebhookEvents } from "@/lib/webhooks"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { invalidatePattern } from "@/lib/cache"
+import { hashPasswordFieldsRecursive } from "@/lib/content/password-redaction"
 
 // ── Actor ────────────────────────────────────────────────────────────────
 
@@ -179,6 +179,59 @@ function timestampsFor(status: WorkflowStatus, prevStatus: WorkflowStatus | null
   return out
 }
 
+function filterDeclaredStudioData(
+  incoming: Record<string, unknown>,
+  fields: any[],
+  existingData?: Record<string, unknown>,
+): Record<string, unknown> {
+  const allowed = new Set<string>()
+  const hidden = new Set<string>()
+  for (const field of fields) {
+    if (isStudioFieldEnabled(field)) allowed.add(field.slug)
+    else hidden.add(field.slug)
+  }
+  const out: Record<string, unknown> = {}
+  if (existingData) {
+    for (const key of Object.keys(existingData)) {
+      if (hidden.has(key) || allowed.has(key)) out[key] = existingData[key]
+    }
+  }
+  for (const [key, value] of Object.entries(incoming)) {
+    if (allowed.has(key)) out[key] = value
+  }
+  return out
+}
+
+function buildChangeSummary(
+  changeType: "created" | "updated",
+  fields: Array<{ slug: string; name?: string }>,
+  prevData: Record<string, unknown> | null,
+  nextData: Record<string, unknown> | null,
+  statusChange?: { from: string; to: string },
+): string {
+  if (changeType === "created") return "Entri dibuat"
+  const changedLabels: string[] = []
+  if (prevData && nextData) {
+    const labelBySlug = new Map(fields.map((f) => [f.slug, f.name || f.slug]))
+    const keys = new Set([...Object.keys(prevData), ...Object.keys(nextData)])
+    for (const key of keys) {
+      if (JSON.stringify(prevData[key]) !== JSON.stringify(nextData[key])) {
+        changedLabels.push(labelBySlug.get(key) || key)
+      }
+    }
+  }
+  const parts: string[] = []
+  if (changedLabels.length > 0) {
+    const preview = changedLabels.slice(0, 3).join(", ")
+    const extra = changedLabels.length > 3 ? ` (+${changedLabels.length - 3} lainnya)` : ""
+    parts.push(`Memperbarui ${preview}${extra}`)
+  }
+  if (statusChange && statusChange.from !== statusChange.to) {
+    parts.push(`Status: ${statusChange.from} → ${statusChange.to}`)
+  }
+  return parts.length > 0 ? parts.join(" • ") : "Pembaruan konten"
+}
+
 export async function snapshotVersion(
   tx: PrismaClient,
   contentEntryId: string,
@@ -186,6 +239,7 @@ export async function snapshotVersion(
   changeType: "created" | "updated",
   changedBy: string | null,
   publishedAt: Date | null = null,
+  changeSummary?: string,
 ) {
   const last = await tx.contentVersion.findFirst({
     where: { contentEntryId },
@@ -200,6 +254,7 @@ export async function snapshotVersion(
       changeType,
       changedBy,
       publishedAt,
+      ...(changeSummary ? { changeSummary } : {}),
     },
   })
 }
@@ -214,8 +269,9 @@ export async function invalidateContentCaches(tenantSlug: string, contentTypeSlu
 /** Dashboard paths a mutation should revalidate. Callers pass these to `revalidatePath`. */
 export function contentRevalidatePaths(tenantSlug: string, contentTypeSlug: string): string[] {
   return [
-    `/dashboard/${tenantSlug}/content-types/${contentTypeSlug}`,
-    `/dashboard/${tenantSlug}/single-types/${contentTypeSlug}`,
+    `/dashboard/${tenantSlug}/cms/content/${contentTypeSlug}`,
+    `/dashboard/${tenantSlug}/cms/single-types/${contentTypeSlug}`,
+    `/dashboard/${tenantSlug}/cms`,
   ]
 }
 
@@ -310,12 +366,13 @@ export async function createContentEntry(
 
   const enforceRequired = targetStatus !== "DRAFT"
 
+  const sanitizedInputData = ctx.studio ? filterDeclaredStudioData(input.data, fields) : input.data
   const validationFields = ctx.studio ? fields.map((field) => ({ ...field, required: field.required && isStudioFieldEnabled(field) })) : fields
-  const schemaValidation = await validateContentEntry(validationFields as any, input.data, { enforceRequired })
+  const schemaValidation = await validateContentEntry(validationFields as any, sanitizedInputData, { enforceRequired })
   if (!schemaValidation.success) {
     return fail("validation", "Validation failed", schemaValidation.errors ?? undefined)
   }
-  const validatedData: Record<string, unknown> = { ...input.data, ...(schemaValidation.data ?? {}) }
+  const validatedData: Record<string, unknown> = { ...sanitizedInputData, ...(schemaValidation.data ?? {}) }
 
   if (tenantId) {
     const dynamic = await validateDynamicContent(contentType.id, tenantId, validatedData, undefined, {
@@ -336,15 +393,11 @@ export async function createContentEntry(
     client,
   )
 
-  let finalData: Record<string, unknown> = { ...dataWithSlugs }
-  for (const field of fields) {
-    if (field.type === "password") {
-      const val = finalData[field.slug]
-      if (typeof val === "string" && val.length > 0 && !/^\$2[aby]\$\d{2}\$/.test(val)) {
-        finalData[field.slug] = await bcrypt.hash(val, 10)
-      }
-    }
-  }
+  let finalData: Record<string, unknown> = await hashPasswordFieldsRecursive(
+    { ...dataWithSlugs },
+    null,
+    fields,
+  )
   if (tenantId) {
     const beforeCreate = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_CREATE, finalData as Record<string, unknown>)
     if (!beforeCreate.allowed) return fail("rejected_by_hook", beforeCreate.rejectMessage || "Rejected by hook")
@@ -379,7 +432,15 @@ export async function createContentEntry(
       where: { id: created.id },
       data: { documentId: created.id },
     })
-    await snapshotVersion(tx as PrismaClient, created.id, finalData, "created", uid, ts.publishedAt ?? null)
+    await snapshotVersion(
+      tx as PrismaClient,
+      created.id,
+      finalData,
+      "created",
+      uid,
+      ts.publishedAt ?? null,
+      buildChangeSummary("created", fields, null, finalData),
+    )
     return withDoc
   })
 
@@ -511,12 +572,14 @@ export async function updateContentEntry(
   // this call touches), not only what this particular call happens to
   // send.
   let mergedData: Record<string, unknown> | undefined
+  const existingData =
+    existingEntry?.data && typeof existingEntry.data === "object"
+      ? (existingEntry.data as Record<string, unknown>)
+      : {}
   if (input.data || enforceRequired) {
-    const existingData =
-      existingEntry?.data && typeof existingEntry.data === "object"
-        ? (existingEntry.data as Record<string, unknown>)
-        : {}
-    const candidate = { ...existingData, ...(input.data || {}) }
+    const candidate = input.data
+      ? (ctx.studio ? filterDeclaredStudioData(input.data, fields, existingData) : { ...existingData, ...input.data })
+      : { ...existingData }
     const withSlugs = await processAutoSlugs(
       tenantId,
       contentType.id,
@@ -547,15 +610,11 @@ export async function updateContentEntry(
     // transition must not silently rewrite `data` just because
     // validation needed to run against it.
     if (input.data) {
-      mergedData = { ...withSlugs, ...(schemaValidation.data ?? {}) }
-      for (const field of fields) {
-        if (field.type === "password") {
-          const val = mergedData[field.slug]
-          if (typeof val === "string" && val.length > 0 && !/^\$2[aby]\$\d{2}\$/.test(val)) {
-            mergedData[field.slug] = await bcrypt.hash(val, 10)
-          }
-        }
-      }
+      mergedData = await hashPasswordFieldsRecursive(
+        { ...withSlugs, ...(schemaValidation.data ?? {}) },
+        existingData,
+        fields,
+      )
     }
   }
 
@@ -603,12 +662,21 @@ export async function updateContentEntry(
     }
 
     const updated = await tx.contentEntry.findUnique({ where: { id: targetEntryId } })
+    const summary = buildChangeSummary(
+      "updated",
+      fields,
+      existingData,
+      (updated?.data && typeof updated.data === "object" ? (updated.data as Record<string, unknown>) : null),
+      { from: prevStatus, to: targetStatus },
+    )
     await snapshotVersion(
       tx as PrismaClient,
       targetEntryId,
       updated?.data,
       "updated",
       uid,
+      targetStatus === "PUBLISHED" ? updated?.publishedAt ?? new Date() : null,
+      summary,
     )
     return updated!
   })
@@ -783,7 +851,12 @@ export async function restoreContentEntry(
   const authFailure = checkDeletionAuthority(actor, entry)
   if (authFailure) return authFailure
 
-  await client.contentEntry.update({ where: { id: entry.id }, data: { deletedAt: null } })
+  // Restore safely as DRAFT so an archived/trashed entry never silently
+  // republishes live on the public API without an explicit review/publish step.
+  await client.contentEntry.update({
+    where: { id: entry.id },
+    data: { deletedAt: null, status: "DRAFT", publishedAt: null, scheduledAt: null },
+  })
 
   await invalidateContentCaches(tenantSlug, input.contentTypeSlug, tenantId)
   logAudit({

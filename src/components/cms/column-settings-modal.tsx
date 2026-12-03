@@ -266,6 +266,7 @@ export function ColumnSettingsModal({
                         >
                           <Checkbox
                             checked={isChecked}
+                            onClick={(e) => e.stopPropagation()}
                             onCheckedChange={() => handleToggle(col.key)}
                             className="rounded-md"
                           />

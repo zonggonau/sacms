@@ -22,9 +22,11 @@ import {
   permanentlyDeleteContentEntry,
   transitionContentEntryStatus,
   contentRevalidatePaths,
+  invalidateContentCaches,
   type ContentActor,
   type EntryWriteContext,
 } from "@/lib/content/entry-service"
+import { redactPasswordFields } from "@/lib/content/password-redaction"
 
 /**
  * Build the service context + actor for a dashboard request.
@@ -387,14 +389,19 @@ export async function getEntriesAction(
       contentType.fields
     )
 
+    const sanitizedEntries = entries.map((entry) => ({
+      ...entry,
+      data: redactPasswordFields(entry.data, contentType.fields),
+    }))
+
     return { 
-      entries, 
+      entries: sanitizedEntries, 
       relationLabels,
       meta: { pagination: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) } } 
     }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error fetching entries:", error)
-    return { error: error.message || "Internal server error" }
+    return { error: "Gagal memuat daftar entri konten." }
   }
 }
 
@@ -446,7 +453,10 @@ export async function getEntryAction(tenantSlug: string, contentTypeSlug: string
           OR: tenantScope,
         },
       })
-      return { entry, contentType }
+      return {
+        entry: entry ? { ...entry, data: redactPasswordFields(entry.data, contentType.fields) } : null,
+        contentType,
+      }
     }
 
     const baseEntry = await tenantDb.contentEntry.findFirst({
@@ -461,10 +471,13 @@ export async function getEntryAction(tenantSlug: string, contentTypeSlug: string
 
     if (!baseEntry) return { error: "Entry not found" }
 
-    return { entry: baseEntry, contentType }
-  } catch (error: any) {
+    return {
+      entry: { ...baseEntry, data: redactPasswordFields(baseEntry.data, contentType.fields) },
+      contentType,
+    }
+  } catch (error) {
     console.error("Error fetching entry:", error)
-    return { error: error.message || "Internal server error" }
+    return { error: "Gagal memuat detail entri konten." }
   }
 }
 
@@ -492,9 +505,9 @@ export async function createEntryAction(tenantSlug: string, contentTypeSlug: str
 
     for (const path of contentRevalidatePaths(tenantSlug, contentTypeSlug)) revalidatePath(path)
     return actionOk(result.data)
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error creating entry:", error)
-    return actionError(error.message || "Internal server error")
+    return actionError("Gagal membuat entri konten.")
   }
 }
 
@@ -502,9 +515,6 @@ export async function createEntryAction(tenantSlug: string, contentTypeSlug: str
  * Duplicate an existing entry as a brand-new DRAFT with the same data.
  * Always lands as DRAFT regardless of the source's status — a clone of a
  * PUBLISHED/SCHEDULED entry should never silently go live on its own.
- * Slug-type fields are safe to copy verbatim: createContentEntry already
- * runs processAutoSlugs, which detects the collision against the source
- * entry and appends a disambiguating suffix automatically.
  */
 export async function duplicateEntryAction(tenantSlug: string, contentTypeSlug: string, entryId: string) {
   try {
@@ -516,8 +526,29 @@ export async function duplicateEntryAction(tenantSlug: string, contentTypeSlug: 
       if (!canCreate) return actionError("Forbidden: Missing content.create permission")
     }
 
+    // Scope source strictly to this contentTypeSlug & non-deleted entries (prevents cross-collection IDOR)
+    const contentType = await resolved.ctx.client.contentType.findFirst({
+      where: {
+        slug: contentTypeSlug,
+        draftTemplateId: null,
+        OR: resolved.ctx.tenantId === null
+          ? [{ tenantId: null }]
+          : [
+              { tenantId: resolved.ctx.tenantId },
+              { tenantId: null, tenants: { some: { tenantId: resolved.ctx.tenantId, enabled: true } } },
+            ],
+      },
+      select: { id: true },
+    })
+    if (!contentType) return actionError("Koleksi konten tidak ditemukan")
+
     const source = await resolved.ctx.client.contentEntry.findFirst({
-      where: { id: entryId, tenantId: resolved.ctx.tenantId },
+      where: {
+        id: entryId,
+        contentTypeId: contentType.id,
+        tenantId: resolved.ctx.tenantId,
+        deletedAt: null,
+      },
     })
     if (!source) return actionError("Entri sumber tidak ditemukan")
 
@@ -536,9 +567,9 @@ export async function duplicateEntryAction(tenantSlug: string, contentTypeSlug: 
 
     for (const path of contentRevalidatePaths(tenantSlug, contentTypeSlug)) revalidatePath(path)
     return actionOk(result.data)
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error duplicating entry:", error)
-    return actionError(error.message || "Internal server error")
+    return actionError("Gagal menduplikasi entri konten.")
   }
 }
 
@@ -683,14 +714,35 @@ export async function bulkContentAction(
 
     if (tenantSlug === "admin") {
       if (session.user.role !== "super_admin") return { error: "Forbidden: Not Super Admin" }
+      const globalType = await db.contentType.findFirst({
+        where: { slug: contentTypeSlug, tenantId: null, draftTemplateId: null },
+        select: { id: true },
+      })
+      if (!globalType) return { error: "Content type not found" }
+
       if (action === "delete") {
-        await db.contentEntry.deleteMany({ where: { id: { in: entryIds }, tenantId: null } })
+        await db.contentEntry.updateMany({
+          where: { id: { in: entryIds }, contentTypeId: globalType.id, tenantId: null, deletedAt: null },
+          data: { deletedAt: new Date() },
+        })
       } else if (["DRAFT", "PUBLISHED", "ARCHIVED"].includes(action)) {
         const updateData: any = { status: action }
         if (action === "PUBLISHED") updateData.publishedAt = new Date()
         else updateData.publishedAt = null
-        await db.contentEntry.updateMany({ where: { id: { in: entryIds }, tenantId: null }, data: updateData })
+        await db.contentEntry.updateMany({
+          where: { id: { in: entryIds }, contentTypeId: globalType.id, tenantId: null, deletedAt: null },
+          data: updateData,
+        })
+      } else {
+        return { error: "Invalid action" }
       }
+      logAudit({
+        userId: session.user.id,
+        action: AuditAction.CONTENT_UPDATED,
+        entity: "content_entry_bulk",
+        entityId: globalType.id,
+        data: { contentType: contentTypeSlug, action, count: entryIds.length },
+      })
       revalidatePath(`/admin/content/${contentTypeSlug}`)
       return { success: true }
     }
@@ -823,7 +875,7 @@ export async function assignReviewersAction(tenantSlug: string, entryId: string,
 
     const tenantDb = await getTenantDb(tenantSlug)
     const entry = await tenantDb.contentEntry.findFirst({
-      where: { id: entryId, tenantId: access.tenantId },
+      where: { id: entryId, tenantId: access.tenantId, deletedAt: null },
       select: { id: true, status: true },
     })
     if (!entry) return { error: "Entry not found" }
@@ -855,11 +907,11 @@ export async function assignReviewersAction(tenantSlug: string, entryId: string,
     }
 
     await assignReviewers(entry.id, normalizedReviewers, session.user.id, tenantDb)
-    revalidatePath(`/dashboard/${tenantSlug}/content`)
+    revalidatePath(`/dashboard/${tenantSlug}/cms/content`)
     return { success: true }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error assigning reviewers:", error)
-    return { error: error.message || "Internal server error" }
+    return { error: "Gagal menetapkan reviewer." }
   }
 }
 
@@ -877,8 +929,8 @@ export async function submitReviewAction(tenantSlug: string, entryId: string, de
 
     const tenantDb = await getTenantDb(tenantSlug)
     const entry = await tenantDb.contentEntry.findFirst({
-      where: { id: entryId, tenantId: access.tenantId },
-      select: { id: true, status: true, contentTypeId: true },
+      where: { id: entryId, tenantId: access.tenantId, deletedAt: null },
+      select: { id: true, status: true, contentTypeId: true, contentType: { select: { slug: true } } },
     })
     if (!entry) return { error: "Entry not found" }
     if (entry.status !== "IN_REVIEW") {
@@ -892,12 +944,19 @@ export async function submitReviewAction(tenantSlug: string, entryId: string, de
     if (result.allApproved || result.rejected) {
       const status: ContentStatus = result.allApproved ? "APPROVED" : "REJECTED"
       
-      const updated = await tenantDb.contentEntry.update({
-        where: { id: entryId },
-        data: { status, reviewComment: normalizedComment }
+      const updated = await tenantDb.contentEntry.updateMany({
+        where: { id: entryId, status: "IN_REVIEW", deletedAt: null },
+        data: { status, reviewComment: normalizedComment },
       })
 
-      triggerWebhooks(access.tenantId, WebhookEvents.CONTENT_UPDATED, { entry: updated })
+      if (updated.count > 0) {
+        triggerWebhooks(access.tenantId, WebhookEvents.CONTENT_UPDATED, {
+          entry: { id: entry.id, contentType: entry.contentType?.slug ?? entry.contentTypeId, status },
+        }).catch(() => {})
+        if (entry.contentType?.slug) {
+          await invalidateContentCaches(access.tenant.slug, entry.contentType.slug, access.tenantId)
+        }
+      }
       logAudit({
         tenantId: access.tenantId,
         userId: session.user.id,
@@ -908,10 +967,14 @@ export async function submitReviewAction(tenantSlug: string, entryId: string, de
       })
     }
 
-    revalidatePath(`/dashboard/${tenantSlug}/content`)
+    revalidatePath(`/dashboard/${tenantSlug}/cms/content`)
     return { success: true, ...result }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error submitting review:", error)
-    return { error: error.message || "Internal server error" }
+    const msg = error instanceof Error ? error.message : ""
+    if (msg.includes("turn") || msg.includes("pending review") || msg.includes("already been decided")) {
+      return { error: msg }
+    }
+    return { error: "Gagal mengirim keputusan review." }
   }
 }

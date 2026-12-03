@@ -13,6 +13,8 @@ import { revalidatePath } from "next/cache"
 import { parseSchemaFieldOptions } from "./content-pipeline"
 import { validateContentEntry } from "@/lib/content-validations"
 import { assertSchemaEditable } from "@/lib/schema-lock"
+import { logAudit } from "@/lib/audit-log"
+import { hashPasswordFieldsRecursive, redactPasswordFields } from "@/lib/content/password-redaction"
 import {
   invalidateSingleTypePublication,
   readSingleTypeAssignment,
@@ -78,7 +80,9 @@ export async function getSingleTypesAction(tenantSlug: string, scope?: "studio")
       const mappedSt = {
         ...st,
         fields: formattedFields,
-        data: assignment ? readSingleTypeAssignment(assignment, true).data : {},
+        data: assignment
+          ? redactPasswordFields(readSingleTypeAssignment(assignment, true).data, formattedFields)
+          : {},
         publishedAt: assignment?.publishedAt || null,
         hasPendingDraft: assignment?.draftData != null,
         ...(scope === "studio" ? { updatedAt: assignment?.updatedAt ?? null } : {}),
@@ -145,7 +149,9 @@ export async function getSingleTypeBySlugAction(tenantSlug: string, slug: string
       singleType: {
         ...singleType,
         fields: formattedFields,
-        data: assignment ? readSingleTypeAssignment(assignment, true).data : {},
+        data: assignment
+          ? redactPasswordFields(readSingleTypeAssignment(assignment, true).data, formattedFields)
+          : {},
         hasPendingDraft: assignment?.draftData != null,
         publishedAt: assignment?.publishedAt || null,
         isGlobal: singleType.tenantId === null,
@@ -217,6 +223,15 @@ export async function createSingleTypeAction(tenantSlug: string, data: any) {
         }
       },
       include: { schemaFields: true }
+    })
+
+    logAudit({
+      userId: session.user.id,
+      tenantId,
+      action: "single_type.create",
+      entity: "SingleType",
+      entityId: singleType.id,
+      data: { slug: singleType.slug, name: singleType.name },
     })
 
     revalidatePath(`/dashboard/${tenantSlug}/developer/single-types`)
@@ -312,6 +327,15 @@ export async function updateSingleTypeAction(tenantSlug: string, id: string, dat
 
     const formattedFields = parseSchemaFieldOptions(updatedSingleType.schemaFields)
 
+    logAudit({
+      userId: session.user.id,
+      tenantId: access.tenantId,
+      action: "single_type.update",
+      entity: "SingleType",
+      entityId: updatedSingleType.id,
+      data: { slug: updatedSingleType.slug, name: updatedSingleType.name },
+    })
+
     revalidatePath(`/dashboard/${tenantSlug}/developer/single-types`)
     revalidatePath(`/dashboard/${tenantSlug}/developer/single-types/${updatedSingleType.slug}/edit`)
     revalidatePath(`/dashboard/${tenantSlug}/cms/single-types/${updatedSingleType.slug}`)
@@ -384,6 +408,15 @@ export async function deleteSingleTypeAction(tenantSlug: string, id: string) {
 
     await tenantDb.singleType.delete({ where: { id } })
 
+    logAudit({
+      userId: session.user.id,
+      tenantId: access.tenantId,
+      action: "single_type.delete",
+      entity: "SingleType",
+      entityId: id,
+      data: { slug: existingSingleType.slug, name: existingSingleType.name },
+    })
+
     revalidatePath(`/dashboard/${tenantSlug}/developer/single-types`)
     revalidatePath(`/dashboard/${tenantSlug}/cms`)
     return { success: true }
@@ -442,6 +475,15 @@ export async function unpublishSingleTypeAction(tenantSlug: string, singleTypeId
     })
     await invalidateSingleTypePublication(tenantId, singleType.slug)
 
+    logAudit({
+      userId: session.user.id,
+      tenantId,
+      action: "single_type.unpublish",
+      entity: "SingleType",
+      entityId: singleType.id,
+      data: { slug: singleType.slug },
+    })
+
     revalidatePath(`/dashboard/${tenantSlug}/developer/single-types`)
     revalidatePath(`/dashboard/${tenantSlug}/cms/single-types/${singleType.slug}`)
     revalidatePath(`/dashboard/${tenantSlug}/cms/single-types`)
@@ -449,6 +491,70 @@ export async function unpublishSingleTypeAction(tenantSlug: string, singleTypeId
     return { success: true }
   } catch (error) {
     console.error("Error unpublishing tenant single type:", error)
+    return { error: "Internal server error" }
+  }
+}
+
+export async function discardSingleTypeDraftAction(tenantSlug: string, singleTypeId: string) {
+  try {
+    const session = await getServerSession(authOptions)
+    if (!session?.user) return { error: "Unauthorized" }
+
+    const access = await getTenantAccess(session, tenantSlug)
+    if (!access) return { error: "Forbidden" }
+    if (!isStaticPageManager(access.role)) return { error: "Forbidden" }
+
+    const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_UPDATE)
+    if (!rbac.allowed) return { error: "Forbidden" }
+
+    const tenantId = access.tenantId
+    const tenantDb = await getTenantDb(tenantSlug)
+    const singleType = await tenantDb.singleType.findFirst({
+      where: {
+        id: singleTypeId,
+        draftTemplateId: null,
+        OR: [
+          { tenantId },
+          { tenantId: null, tenants: { some: { tenantId, enabled: true } } },
+        ],
+      },
+      include: { schemaFields: true },
+    })
+    if (!singleType) return { error: "Single type not found" }
+
+    const assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
+      where: { tenantId_singleTypeId: { tenantId, singleTypeId } },
+    })
+    if (!assignment || assignment.draftData == null) {
+      return { error: "Tidak ada draft perubahan untuk dibuang." }
+    }
+
+    const updated = await tenantDb.tenantSingleTypeAssignment.update({
+      where: { id: assignment.id },
+      data: { draftData: null as any },
+    })
+
+    logAudit({
+      userId: session.user.id,
+      tenantId,
+      action: "single_type.discard_draft",
+      entity: "SingleType",
+      entityId: singleType.id,
+      data: { slug: singleType.slug },
+    })
+
+    revalidatePath(`/dashboard/${tenantSlug}/cms/single-types/${singleType.slug}`)
+    revalidatePath(`/dashboard/${tenantSlug}/cms/single-types`)
+
+    const schemaFields = parseSchemaFieldOptions(singleType.schemaFields)
+    return {
+      success: true,
+      data: redactPasswordFields(readSingleTypeAssignment(updated, true).data, schemaFields),
+      publishedAt: updated.publishedAt,
+      hasPendingDraft: false,
+    }
+  } catch (error) {
+    console.error("Error discarding single type draft:", error)
     return { error: "Internal server error" }
   }
 }
@@ -479,6 +585,11 @@ export async function saveSingleTypeDataAction(
     if (!result.data) return { error: "Data konten wajib diisi" }
     const shouldPublish = publish === true
 
+    if (shouldPublish) {
+      const pubRbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_PUBLISH)
+      if (!pubRbac.allowed) return { error: "Forbidden" }
+    }
+
     const tenantId = access.tenantId
     const tenantDb = await getTenantDb(tenantSlug)
     const singleType = await tenantDb.singleType.findFirst({
@@ -497,25 +608,42 @@ export async function saveSingleTypeDataAction(
     if (!singleType) return { error: "Single type not found" }
 
     const schemaFields = parseSchemaFieldOptions(singleType.schemaFields)
+    const existingAssignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
+      where: { tenantId_singleTypeId: { tenantId, singleTypeId } },
+    })
+    const existingData = existingAssignment ? readSingleTypeAssignment(existingAssignment, true).data : {}
+
+    // In studio scope, preserve hidden fields (`showInCms === false`) so studio
+    // edits can't accidentally wipe technical fields managed by developers.
+    const mergedIncoming: Record<string, unknown> = { ...(result.data as Record<string, unknown>) }
+    if (scope === "studio") {
+      for (const f of schemaFields) {
+        if (!f.showInCms && f.slug in existingData) {
+          mergedIncoming[f.slug] = existingData[f.slug]
+        }
+      }
+    }
+
     const fieldsForValidation = scope === "studio"
       ? schemaFields.map((field) => field.showInCms ? field : { ...field, required: false })
       : schemaFields
-    const schemaValidation = await validateContentEntry(fieldsForValidation, result.data, {
+    const schemaValidation = await validateContentEntry(fieldsForValidation, mergedIncoming, {
       enforceRequired: shouldPublish,
     })
     if (!schemaValidation.success) {
       return { error: "Validasi gagal", details: schemaValidation.errors }
     }
 
-    const processedData = await processAutoSlugs(
+    const slugProcessed = await processAutoSlugs(
       tenantId,
       singleTypeId,
       schemaFields,
-      result.data,
+      mergedIncoming,
       undefined,
       "single",
       tenantDb,
     )
+    const processedData = await hashPasswordFieldsRecursive(slugProcessed, existingData, schemaFields)
     const content = singleTypeContentWrite(processedData, shouldPublish)
     const assignment = await tenantDb.tenantSingleTypeAssignment.upsert({
       where: { tenantId_singleTypeId: { tenantId, singleTypeId } },
@@ -525,6 +653,15 @@ export async function saveSingleTypeDataAction(
 
     if (shouldPublish) await invalidateSingleTypePublication(tenantId, singleType.slug)
 
+    logAudit({
+      userId: session.user.id,
+      tenantId,
+      action: shouldPublish ? "single_type.publish" : "single_type.save_draft",
+      entity: "SingleType",
+      entityId: singleType.id,
+      data: { slug: singleType.slug, published: shouldPublish },
+    })
+
     revalidatePath(`/dashboard/${tenantSlug}/developer/single-types`)
     revalidatePath(`/dashboard/${tenantSlug}/cms/single-types/${singleType.slug}`)
     revalidatePath(`/dashboard/${tenantSlug}/cms/single-types`)
@@ -533,7 +670,7 @@ export async function saveSingleTypeDataAction(
     return {
       singleType: {
         ...singleType,
-        data: readSingleTypeAssignment(assignment, true).data,
+        data: redactPasswordFields(readSingleTypeAssignment(assignment, true).data, schemaFields),
         publishedAt: assignment.publishedAt,
         hasPendingDraft: assignment.draftData != null,
       }

@@ -1,6 +1,6 @@
 import { z } from "zod/v4"
 import { db } from "@/lib/database"
-import { isStudioFieldEnabled } from "@/lib/field-visibility"
+import { isFieldVisible, isStudioFieldEnabled } from "@/lib/field-visibility"
 import type { PrismaClient } from "../../../prisma/generated-client"
 
 /**
@@ -37,8 +37,13 @@ export async function validateDynamicContent(
   for (const field of fields) {
     const value = data[field.slug]
 
-    // Check Required
-    if (enforceRequired && field.required && (!options.studio || isStudioFieldEnabled(field))) {
+    // Check Required (skip fields hidden by conditional visibility `options.showIf`)
+    if (
+      enforceRequired &&
+      field.required &&
+      isFieldVisible(field, data) &&
+      (!options.studio || isStudioFieldEnabled(field))
+    ) {
       if (value === undefined || value === null || value === "") {
         errors[field.slug] = `${field.name} is required`
         continue

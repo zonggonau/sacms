@@ -8,5 +8,5 @@ export default async function ContentIndexRedirect({
   params: Promise<{ tenant: string }>
 }) {
   const { tenant } = await params
-  redirect(`/dashboard/${tenant}/cms`)
+  redirect(`/dashboard/${encodeURIComponent(tenant)}/cms`)
 }

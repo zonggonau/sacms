@@ -2,20 +2,44 @@
 
 import { db } from "@/lib/database"
 import { getServerSession } from "next-auth"
-import { authOptions } from "@/lib/auth"
+import { authOptions, verifyPassword } from "@/lib/auth"
 import bcrypt from "bcrypt"
 import { z } from "zod/v4"
-import { revalidatePath } from "next/cache"
 import { rateLimit } from "@/lib/rate-limit"
+import { logAudit, AuditAction } from "@/lib/audit-log"
 
 // Matches SALT_ROUNDS in src/lib/auth.ts / src/lib/member-auth.ts (SEC-001).
 const SALT_ROUNDS = 12
 
+function isValidAvatarUrl(raw: string): boolean {
+  const val = raw.trim()
+  if (val.length === 0 || val.length > 512) return false
+  if (val.startsWith("/upload/") || val.startsWith("/api/media/serve?") || val.startsWith("/api/public/media?")) {
+    return !val.includes("..")
+  }
+  try {
+    const parsed = new URL(val)
+    return parsed.protocol === "https:"
+  } catch {
+    return false
+  }
+}
+
 const updateProfileSchema = z.object({
-  name: z.string().min(1, "Name is required").optional(),
-  password: z.string().min(8, "Password must be at least 8 characters").optional(),
-  currentPassword: z.string().optional(),
-  image: z.string().optional().nullable(),
+  name: z.string().trim().min(1, "Nama wajib diisi").max(100, "Nama maksimal 100 karakter").optional(),
+  password: z
+    .string()
+    .min(8, "Password minimal 8 karakter")
+    .max(128, "Password maksimal 128 karakter")
+    .optional(),
+  currentPassword: z.string().max(128).optional(),
+  image: z
+    .union([
+      z.null(),
+      z.literal(""),
+      z.string().max(512).refine(isValidAvatarUrl, "URL foto profil harus berupa path upload yang valid atau HTTPS"),
+    ])
+    .optional(),
 })
 
 export async function getProfileAction() {
@@ -53,14 +77,12 @@ export async function updateProfileAction(data: { name?: string; password?: stri
       return { error: parsed.error.issues[0]?.message ?? "Validation failed" }
     }
 
-    const updateData: any = {}
+    const updateData: Record<string, unknown> = {}
     if (parsed.data.name) updateData.name = parsed.data.name
-    if (parsed.data.image !== undefined) updateData.image = parsed.data.image
+    if (parsed.data.image !== undefined) {
+      updateData.image = parsed.data.image === "" ? null : parsed.data.image
+    }
     if (parsed.data.password) {
-      // A stolen/hijacked session shouldn't be enough on its own to take
-      // permanent ownership of the account — require the current password
-      // (same as every other "change password" flow) and throttle attempts
-      // the same way login itself is throttled.
       const limited = await rateLimit(`profile-password:${session.user.id}`, { limit: 5, windowSeconds: 900 })
       if (!limited.success) {
         return { error: "Terlalu banyak percobaan ganti password. Coba lagi beberapa menit lagi." }
@@ -72,7 +94,7 @@ export async function updateProfileAction(data: { name?: string; password?: stri
       })
       if (currentUser?.password) {
         const matches = parsed.data.currentPassword
-          ? await bcrypt.compare(parsed.data.currentPassword, currentUser.password)
+          ? await verifyPassword(parsed.data.currentPassword, currentUser.password)
           : false
         if (!matches) {
           return { error: "Password saat ini salah" }
@@ -88,7 +110,16 @@ export async function updateProfileAction(data: { name?: string; password?: stri
       select: { id: true, name: true, email: true, role: true, image: true }
     })
 
-    revalidatePath("/dashboard/settings/profile") // or wherever it's used
+    logAudit({
+      userId: session.user.id,
+      action: AuditAction.SETTINGS_UPDATED,
+      entity: "user_profile",
+      entityId: session.user.id,
+      data: {
+        updatedFields: Object.keys(updateData).filter((k) => k !== "password"),
+        passwordChanged: Boolean(parsed.data.password),
+      },
+    })
     
     return { success: true, user: updatedUser }
   } catch (error) {

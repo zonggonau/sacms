@@ -1,10 +1,11 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import { useTheme } from "next-themes"
 import { 
   History, Clock, RotateCcw, User, 
-  CheckCircle2, FileText, AlertCircle, Loader2,
-  ChevronRight, Calendar, ArrowLeft, GitCompare
+  FileText, Loader2,
+  Calendar, ArrowLeft, GitCompare
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -27,6 +28,7 @@ interface Version {
   version: number
   changeType: string
   changedBy: string | null
+  changedByName?: string | null
   changeSummary: string | null
   createdAt: string
   publishedAt: string | null
@@ -47,6 +49,7 @@ export function ContentHistorySidebar({
   currentData = {},
   onRestoreSuccess
 }: ContentHistorySidebarProps) {
+  const { resolvedTheme } = useTheme()
   const { confirm, dialog: confirmDialog } = useConfirm()
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -202,7 +205,7 @@ export function ContentHistorySidebar({
                         splitView={true}
                         leftTitle={`Versi Arsip`}
                         rightTitle={`Data Saat Ini`}
-                        useDarkTheme={false}
+                        useDarkTheme={resolvedTheme === "dark"}
                       />
                     </div>
                     <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
@@ -275,7 +278,7 @@ export function ContentHistorySidebar({
                         </p>
                         <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground font-medium">
                           <User className="h-3 w-3 text-muted-foreground/70" />
-                          <span>Pengubah: <strong className="text-foreground">{v.changedBy ? v.changedBy.substring(0, 12) : 'Sistem'}</strong></span>
+                          <span>Pengubah: <strong className="text-foreground">{v.changedByName || (v.changedBy ? v.changedBy.substring(0, 12) : "Sistem")}</strong></span>
                         </div>
                       </div>
                       

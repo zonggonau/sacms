@@ -183,11 +183,18 @@ export async function batchFetchRelationLabels(
       labelMap[re.id] = { label, subtitle: subtitle || undefined, data: parsedData }
     }
 
-    // 2. Fallback check for singleTypes if any id wasn't in contentEntry
+    // 2. Fallback check for singleTypes scoped strictly to this tenant (or enabled globals)
     const missingAfterEntries = ids.filter((id) => !labelMap[id])
     if (missingAfterEntries.length > 0) {
       const singleTypes = await tenantDb.singleType.findMany({
-        where: { id: { in: missingAfterEntries } },
+        where: {
+          id: { in: missingAfterEntries },
+          draftTemplateId: null,
+          OR: [
+            { tenantId },
+            { tenantId: null, tenants: { some: { tenantId, enabled: true } } },
+          ],
+        },
         include: { tenants: { where: { tenantId } } },
       })
       for (const st of singleTypes) {

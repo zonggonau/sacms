@@ -4,6 +4,7 @@ import { processAutoSlugs } from "@/lib/slug"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { canTransition, canUserTransition, isWorkflowStatus } from "@/lib/content-workflow-rules"
 import { resolveContentData } from "@/lib/content-resolver"
+import { rewritePublicMediaUrls } from "@/lib/public-media-url"
 import { triggerWebhooks, executeSyncHooks, WebhookEvents } from "@/lib/webhooks"
 import { snapshotVersion } from "@/lib/content/entry-service"
 import { validateContentEntry } from "@/lib/content-validations"
@@ -520,9 +521,10 @@ async function resolveSingleType(
   if (!assignment) return null
 
   const snapshot = readSingleTypeAssignment(assignment, includeDraft)
-  const data = await resolveContentData(tenantId, snapshot.data, singleType.schemaFields, {
+  const resolved = await resolveContentData(tenantId, snapshot.data, singleType.schemaFields, {
     client, includeUnpublished: includeDraft, includeSingleTypeDraft: includeDraft,
   })
+  const data = includeDraft ? resolved : rewritePublicMediaUrls(resolved)
 
   return {
     ...graphQLData(data),

@@ -1,31 +1,197 @@
 import { getServerSession } from "next-auth"
 import { redirect, notFound } from "next/navigation"
 import { authOptions } from "@/lib/auth"
-import { getTenantDb } from "@/lib/database"
+import { db, getTenantDb } from "@/lib/database"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
+import { isWorkspaceAdmin } from "@/lib/rbac/staff"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
+import { WorkspaceDbUnavailable } from "@/components/dashboard/workspace-db-unavailable"
+import { parseSchemaFieldOptions } from "@/actions/content-pipeline"
+import { isStudioFieldEnabled } from "@/lib/field-visibility"
+import { redactPasswordFields } from "@/lib/content/password-redaction"
+import { CmsPreviewClient, type PreviewFieldItem } from "@/components/cms/cms-preview-client"
 
-export default async function ContentPreview({ params }: {
+function parseJsonRecord(raw: unknown): Record<string, unknown> {
+  if (!raw) return {}
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw)
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {}
+    } catch {
+      return {}
+    }
+  }
+  return typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+}
+
+export default async function ContentPreview({
+  params,
+}: {
   params: Promise<{ tenant: string; kind: string; id: string }>
 }) {
   const session = await getServerSession(authOptions)
   if (!session?.user) redirect("/login")
+
   const { tenant, kind, id } = await params
   const access = await getTenantAccess(session, tenant)
   if (!access || !(await checkPermission(tenant, PERMISSIONS.CONTENT_READ)).allowed) notFound()
-  const tenantDb = await getTenantDb(tenant)
-  const item = kind === "entry"
-    ? await tenantDb.contentEntry.findFirst({ where: { tenantId: access.tenantId, id, deletedAt: null }, select: { data: true, contentType: { select: { name: true } } } })
-    : kind === "single" ? await tenantDb.tenantSingleTypeAssignment.findFirst({
-      where: { tenantId: access.tenantId, enabled: true, singleType: { slug: id, draftTemplateId: null } },
-      select: { data: true, draftData: true, singleType: { select: { name: true } } },
-    }) : null
-  if (!item) notFound()
-  return <main className="mx-auto max-w-3xl space-y-6 p-8">
-    <h1 className="text-2xl font-semibold">Pratinjau {kind === "entry" ? (item as { contentType: { name: string } }).contentType.name : (item as { singleType: { name: string } }).singleType.name}</h1>
-    <dl className="space-y-4">{Object.entries(("draftData" in item ? item.draftData ?? item.data : item.data) ?? {}).map(([key, value]) => <div key={key}>
-      <dt className="font-medium">{key}</dt>
-      <dd className="whitespace-pre-wrap break-words">{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</dd>
-    </div>)}</dl>
-  </main>
+
+  // Single Types preview is restricted to workspace admins/owners
+  if (kind === "single" && !isWorkspaceAdmin(access.role)) {
+    notFound()
+  }
+
+  let tenantDb: Awaited<ReturnType<typeof getTenantDb>>
+  try {
+    tenantDb = await getTenantDb(tenant)
+  } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) {
+      return (
+        <WorkspaceDbUnavailable
+          tenantSlug={access.tenant.slug || tenant}
+          canManageOwnerInfra={isWorkspaceAdmin(access.role)}
+        />
+      )
+    }
+    throw error
+  }
+
+  // Optional live site URL from verified custom domain or latest site deployment
+  const [verifiedDomain, tenantMeta] = await Promise.all([
+    db.customDomain
+      .findFirst({
+        where: { tenantId: access.tenantId, verifiedAt: { not: null } },
+        select: { domain: true },
+        orderBy: { createdAt: "desc" },
+      })
+      .catch(() => null),
+    db.tenant
+      .findUnique({
+        where: { id: access.tenantId },
+        select: { settings: true },
+      })
+      .catch(() => null),
+  ])
+  const settingsObj = parseJsonRecord(tenantMeta?.settings)
+  const liveSiteUrl =
+    (verifiedDomain?.domain ? `https://${verifiedDomain.domain}` : null) ||
+    (typeof settingsObj.previewUrl === "string" ? settingsObj.previewUrl : null) ||
+    (typeof settingsObj.vercelDeploymentUrl === "string" ? settingsObj.vercelDeploymentUrl : null)
+
+  const tenantSlug = access.tenant.slug || tenant
+
+  try {
+    if (kind === "entry") {
+      const entry = await tenantDb.contentEntry.findFirst({
+        where: {
+          tenantId: access.tenantId,
+          id,
+          deletedAt: null,
+          contentType: { draftTemplateId: null, showInCms: true },
+        },
+        select: {
+          id: true,
+          data: true,
+          status: true,
+          updatedAt: true,
+          contentType: {
+            select: {
+              name: true,
+              slug: true,
+              schemaFields: { orderBy: { order: "asc" } },
+            },
+          },
+        },
+      })
+      if (!entry) notFound()
+
+      const schemaFields = parseSchemaFieldOptions(entry.contentType.schemaFields)
+      const visibleFields = schemaFields.filter((f) => isStudioFieldEnabled(f) && f.type !== "password")
+      const cleanData = redactPasswordFields(parseJsonRecord(entry.data), schemaFields)
+
+      const fields: PreviewFieldItem[] = visibleFields.map((f) => ({
+        slug: f.slug,
+        label: f.name || f.slug,
+        type: f.type,
+        value: cleanData[f.slug],
+      }))
+
+      return (
+        <CmsPreviewClient
+          title={`Pratinjau ${entry.contentType.name}`}
+          subtitle={`Koleksi: ${entry.contentType.slug}`}
+          status={entry.status}
+          updatedAt={entry.updatedAt.toISOString()}
+          editHref={`/dashboard/${tenantSlug}/cms/content/${entry.contentType.slug}/edit/${entry.id}`}
+          backHref={`/dashboard/${tenantSlug}/cms/content/${entry.contentType.slug}`}
+          fields={fields}
+          liveSiteUrl={liveSiteUrl}
+        />
+      )
+    }
+
+    if (kind === "single") {
+      const assignment = await tenantDb.tenantSingleTypeAssignment.findFirst({
+        where: {
+          tenantId: access.tenantId,
+          enabled: true,
+          singleType: { slug: id, draftTemplateId: null, showInCms: true },
+        },
+        select: {
+          data: true,
+          draftData: true,
+          publishedAt: true,
+          updatedAt: true,
+          singleType: {
+            select: {
+              name: true,
+              slug: true,
+              schemaFields: { orderBy: { order: "asc" } },
+            },
+          },
+        },
+      })
+      if (!assignment) notFound()
+
+      const schemaFields = parseSchemaFieldOptions(assignment.singleType.schemaFields)
+      const visibleFields = schemaFields.filter((f) => isStudioFieldEnabled(f) && f.type !== "password")
+      const rawData = parseJsonRecord(assignment.draftData ?? assignment.data)
+      const cleanData = redactPasswordFields(rawData, schemaFields)
+
+      const fields: PreviewFieldItem[] = visibleFields.map((f) => ({
+        slug: f.slug,
+        label: f.name || f.slug,
+        type: f.type,
+        value: cleanData[f.slug],
+      }))
+
+      return (
+        <CmsPreviewClient
+          title={`Pratinjau ${assignment.singleType.name}`}
+          subtitle={`Halaman Statis: ${assignment.singleType.slug}`}
+          status={assignment.publishedAt ? "PUBLISHED" : "DRAFT"}
+          updatedAt={assignment.updatedAt.toISOString()}
+          editHref={`/dashboard/${tenantSlug}/cms/single-types/${assignment.singleType.slug}`}
+          backHref={`/dashboard/${tenantSlug}/cms/single-types`}
+          fields={fields}
+          liveSiteUrl={liveSiteUrl}
+        />
+      )
+    }
+  } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) {
+      return (
+        <WorkspaceDbUnavailable
+          tenantSlug={tenantSlug}
+          canManageOwnerInfra={isWorkspaceAdmin(access.role)}
+        />
+      )
+    }
+    throw error
+  }
+
+  notFound()
 }

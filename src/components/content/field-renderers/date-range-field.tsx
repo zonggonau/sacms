@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { format } from "date-fns"
 import { Calendar as CalendarIcon } from "lucide-react"
 import { DateRange } from "react-day-picker"
@@ -30,14 +30,26 @@ export function DateRangeField({
   required = false,
   error
 }: DateRangeFieldProps) {
+  const triggerId = useId()
   const [date, setDate] = useState<DateRange | undefined>(
-    value?.from 
-      ? { 
-          from: new Date(value.from), 
-          to: value.to ? new Date(value.to) : undefined 
-        } 
-      : undefined
+    value?.from
+      ? {
+          from: new Date(value.from),
+          to: value.to ? new Date(value.to) : undefined,
+        }
+      : undefined,
   )
+
+  useEffect(() => {
+    if (value?.from) {
+      setDate({
+        from: new Date(value.from),
+        to: value.to ? new Date(value.to) : undefined,
+      })
+    } else {
+      setDate(undefined)
+    }
+  }, [value?.from, value?.to])
 
   const handleSelect = (range: DateRange | undefined) => {
     setDate(range)
@@ -63,7 +75,8 @@ export function DateRangeField({
         <Popover>
           <PopoverTrigger asChild>
             <Button
-              id="date"
+              type="button"
+              id={triggerId}
               variant={"outline"}
               className={cn(
                 "w-full justify-start text-left font-medium rounded-xl h-10 border-border/80 bg-background text-xs cursor-pointer",

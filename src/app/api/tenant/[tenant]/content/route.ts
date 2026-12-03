@@ -4,16 +4,17 @@ import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { getTenantDb } from "@/lib/database"
 import { logAudit, AuditAction } from "@/lib/audit-log"
+import { invalidatePattern } from "@/lib/cache"
+import { isPlatformStaff } from "@/lib/platform-roles"
 import { z } from "zod/v4"
-import { validateBody } from "@/lib/validate"
 
 const purgeContentSchema = z.object({
-  confirm: z.string().optional(),
+  confirm: z.literal("PURGE_ALL_CONTENT"),
 })
 
 /**
  * DELETE /api/tenant/[tenant]/content
- * Purges all content entries for the tenant
+ * Purges all content entries for the tenant (Owner-only + explicit confirmation token)
  */
 export async function DELETE(
   request: NextRequest,
@@ -27,8 +28,17 @@ export async function DELETE(
 
     const { tenant } = await params
     const access = await getTenantAccess(session, tenant)
-    if (!access || !["owner", "admin"].includes(access.role)) {
-      return NextResponse.json({ error: "Forbidden - Owner or Admin role required" }, { status: 403 })
+    if (!access || (access.role !== "owner" && !isPlatformStaff(session.user.role))) {
+      return NextResponse.json({ error: "Forbidden - Workspace Owner role required" }, { status: 403 })
+    }
+
+    const rawBody = await request.json().catch(() => null)
+    const parsed = purgeContentSchema.safeParse(rawBody)
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: 'Konfirmasi wajib dikirim dengan body { "confirm": "PURGE_ALL_CONTENT" }.' },
+        { status: 400 },
+      )
     }
 
     const tenantDb = await getTenantDb(access.tenantId)
@@ -37,6 +47,11 @@ export async function DELETE(
     const deleteResult = await tenantDb.contentEntry.deleteMany({
       where: { tenantId: access.tenantId },
     })
+
+    await Promise.allSettled([
+      invalidatePattern(`public_api*:${access.tenant.slug}:*`),
+      invalidatePattern(`graphql:${access.tenantId}:*`),
+    ])
 
     logAudit({
       tenantId: access.tenantId,

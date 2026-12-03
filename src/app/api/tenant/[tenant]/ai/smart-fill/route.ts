@@ -3,6 +3,8 @@ import { z } from "zod/v4"
 import { withStaffAuth, readJson, apiError } from "@/lib/api/route-helpers"
 import { getFieldAiMode, SMART_FILL_CREDIT_COST, smartFillFields } from "@/lib/content/field-ai"
 import { aiFormContextSchema, aiFormTargetSchema, filterAiContext, isAiQuotaError, loadAiFormSchema, normalizeGeneratedField } from "@/lib/content/ai-form-schema"
+import { formatBrandVoicePrompt, getTenantBrandVoice } from "@/lib/content/brand-voice"
+import { rateLimit } from "@/lib/rate-limit"
 
 const smartFillSchema = z.object({
   form: aiFormTargetSchema,
@@ -14,6 +16,11 @@ const smartFillSchema = z.object({
 const factsRule = "Use only facts explicitly supplied in the brief or the existing content. Never invent prices, dates, places, provenance, names or certification. Omit a field if there is insufficient information."
 
 export const POST = withStaffAuth(async (request, _context, { access, session }) => {
+  const rl = await rateLimit(`ai:smart-fill:${session.user.id}`, { limit: 15, windowSeconds: 60 })
+  if (!rl.success) {
+    return apiError("rate_limited", { message: "Terlalu banyak permintaan Smart Fill. Tunggu sebentar lalu coba lagi." })
+  }
+
   const parsed = await readJson(request, smartFillSchema)
   if (!parsed.ok) return parsed.response
   const { form, fieldSlugs, prompt } = parsed.data
@@ -32,6 +39,9 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
     return apiError("validation", { message: "Tambahkan informasi sumber sebelum menjalankan Smart Fill." })
   }
 
+  const brandVoice = await getTenantBrandVoice(access.tenantId)
+  const brandVoiceRule = formatBrandVoicePrompt(brandVoice)
+
   try {
     const { safeGenerateContent } = await import("@/lib/ai")
     const fieldsGuide = fields.map((field) => ({
@@ -42,8 +52,12 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
         : field.type === "richText" ? "simple HTML with paragraphs, headings and lists" : field.type === "text" ? "short single line" : field.type,
     }))
     const result = await safeGenerateContent(
-      "You assist a human CMS editor. Return a JSON object with only the requested field slugs as keys. " + factsRule +
-        " Keep existing editorial tone. Write in the language of the brief and the existing content. Do not include external links or embedded media.",
+      [
+        "You assist a human CMS editor. Return a JSON object with only the requested field slugs as keys.",
+        factsRule,
+        brandVoiceRule,
+        "Keep existing editorial tone. Write in the language of the brief and the existing content. Do not include external links or embedded media.",
+      ].filter(Boolean).join(" "),
       JSON.stringify({ model: definition.name, fields: fieldsGuide, source: context, brief: prompt }),
       {
         tenantId: access.tenantId,

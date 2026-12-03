@@ -1,8 +1,8 @@
 "use client"
 
-import dynamic from "next/dynamic"
-const RichTextEditor = dynamic(() => import("@/components/rich-text-editor").then(mod => mod.RichTextEditor), { ssr: false })
+import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
+import { cn } from "@/lib/utils"
 
 interface TextareaFieldProps {
   value: string
@@ -11,6 +11,8 @@ interface TextareaFieldProps {
   placeholder?: string
   label?: string
   error?: string
+  disabled?: boolean
+  rows?: number
 }
 
 export function TextareaField({
@@ -20,6 +22,8 @@ export function TextareaField({
   placeholder,
   label,
   error,
+  disabled,
+  rows = 4,
 }: TextareaFieldProps) {
   return (
     <div className="space-y-2">
@@ -29,15 +33,18 @@ export function TextareaField({
           {required && <span className="text-destructive ml-1">*</span>}
         </Label>
       )}
-      <div className={`border border-border/80 rounded-xl overflow-hidden shadow-xs ${error ? "border-destructive" : ""}`}>
-        <RichTextEditor
-          value={value || ""}
-          onChange={onChange}
-          placeholder={placeholder || "Enter content..."}
-          minHeight={140}
-          simple
-        />
-      </div>
+      <Textarea
+        value={value ?? ""}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder || "Tulis teks..."}
+        required={required}
+        disabled={disabled}
+        rows={rows}
+        className={cn(
+          "rounded-xl border-border/80 bg-background text-sm leading-relaxed resize-y min-h-[100px]",
+          error && "border-destructive focus-visible:ring-destructive",
+        )}
+      />
       {error && <p className="text-sm text-destructive">{error}</p>}
     </div>
   )

@@ -19,18 +19,13 @@ import {
   Clock,
   CheckCircle2,
   Archive,
-  AlertCircle,
+  XCircle,
   MoreHorizontal,
   Edit,
   Eye,
   Trash2,
   Plus,
   Calendar,
-  User,
-  ExternalLink,
-  Sparkles,
-  GripVertical,
-  Check,
   ChevronRight,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -49,6 +44,8 @@ import { useConfirm } from "@/components/ui/confirm-dialog"
 import { cn } from "@/lib/utils"
 import { updateContentEntryStatusAction, deleteEntryAction } from "@/actions/content"
 import { allowedUserTransitions, isWorkflowStatus, WorkflowStatus } from "@/lib/content-workflow-rules"
+import { roleHasPermission, PERMISSIONS } from "@/lib/rbac/staff"
+import { safeHrefOrUndefined } from "@/lib/safe-href"
 
 export const KANBAN_COLUMNS: {
   id: WorkflowStatus
@@ -105,6 +102,15 @@ export const KANBAN_COLUMNS: {
     icon: CheckCircle2,
   },
   {
+    id: "REJECTED",
+    label: "Rejected",
+    color: "text-red-600 dark:text-red-400",
+    badgeColor: "bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30",
+    headerBg: "bg-red-500/5",
+    borderColor: "border-red-500/20",
+    icon: XCircle,
+  },
+  {
     id: "ARCHIVED",
     label: "Archived",
     color: "text-muted-foreground",
@@ -122,16 +128,21 @@ function extractCardTitle(entry: any): string {
   return extractEntryLabel(data, entry.id)
 }
 
+function isImageUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false
+  const safe = safeHrefOrUndefined(raw)
+  if (!safe) return false
+  return /\.(jpg|jpeg|png|webp|gif|avif)(\?|$)/i.test(safe)
+}
+
 function extractCardImage(entry: any): string | null {
   const data = entry.data || {}
-  for (const [key, val] of Object.entries(data)) {
-    if (typeof val === "string" && (val.startsWith("http") || val.startsWith("/api/tenant")) && /\.(jpg|jpeg|png|webp|gif|svg)/i.test(val)) {
-      return val
-    }
-    if (typeof val === "object" && val !== null && (val as any).url) {
+  for (const val of Object.values(data)) {
+    if (isImageUrl(val)) return val
+    if (typeof val === "object" && val !== null && isImageUrl((val as any).url)) {
       return (val as any).url
     }
-    if (Array.isArray(val) && val.length > 0 && typeof val[0] === "string" && /\.(jpg|jpeg|png|webp|gif|svg)/i.test(val[0])) {
+    if (Array.isArray(val) && val.length > 0 && isImageUrl(val[0])) {
       return val[0]
     }
   }
@@ -344,6 +355,7 @@ export function ContentKanbanBoard({
                 } else {
                   setEntries((prev) => prev.map((e) => (e.id === entryId ? { ...e, status: newStatus } : e)))
                   toast({ title: "Status Berubah", description: `Dipindahkan ke ${newStatus}` })
+                  if (onStatusChange) onStatusChange(entryId, newStatus)
                 }
               }}
             />
@@ -425,7 +437,7 @@ function KanbanColumnDroppable({
           </Badge>
         </div>
 
-        {column.id === "DRAFT" && (
+        {column.id === "DRAFT" && roleHasPermission(userRole, PERMISSIONS.CONTENT_CREATE) && (
           <Button
             variant="ghost"
             size="icon"
@@ -591,8 +603,16 @@ function KanbanCardItem({
                   <DropdownMenuItem onClick={() => router.push(`${navBasePath}/content/${contentTypeSlug}/edit/${entry.id}`)}>
                     <Edit className="h-3.5 w-3.5 mr-2 text-primary" /> Edit Konten
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => window.open(`/preview/${tenantSlug}/${contentTypeSlug}/${entry.id}`, "_blank")}>
-                    <Eye className="h-3.5 w-3.5 mr-2 text-blue-500" /> Preview Live
+                  <DropdownMenuItem
+                    onClick={() =>
+                      window.open(
+                        `/dashboard/${encodeURIComponent(tenantSlug)}/cms/preview/entry/${encodeURIComponent(entry.id)}`,
+                        "_blank",
+                        "noopener,noreferrer",
+                      )
+                    }
+                  >
+                    <Eye className="h-3.5 w-3.5 mr-2 text-blue-500" /> Pratinjau Konten
                   </DropdownMenuItem>
 
                   {availableTransitions.length > 0 && onDirectStatusChange && (
@@ -609,7 +629,9 @@ function KanbanCardItem({
                     </>
                   )}
 
-                  {onDeleteCard && (
+                  {onDeleteCard &&
+                    (roleHasPermission(userRole, PERMISSIONS.CONTENT_DELETE) ||
+                      roleHasPermission(userRole, PERMISSIONS.CONTENT_DELETE_OWN)) && (
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem

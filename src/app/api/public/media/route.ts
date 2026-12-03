@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
-import { db } from "@/lib/database"
+import { db, getTenantDb } from "@/lib/database"
 import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
 import { resolveWithinBase, SsrfError } from "@/lib/safe-url"
 import { readFromStorage } from "@/lib/r2"
+import { buildMediaResponse } from "@/lib/media-http"
 import { getClientIp } from "@/lib/client-ip"
 import path from "path"
 
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
     const parts = key.split("/").filter(Boolean)
     const isLegacyKey = parts[0] === "upload"
     const tenantRef = isLegacyKey ? parts[1] : parts[0]
-    if (!tenantRef || !/^[a-z0-9-]+$/i.test(tenantRef) || parts.some((p) => p === ".." || p === ".")) {
+    if (!tenantRef || !/^[a-z0-9_-]+$/i.test(tenantRef) || parts.some((p) => p === ".." || p === ".")) {
       return NextResponse.json({ error: "Invalid key format" }, { status: 400 })
     }
 
@@ -65,37 +66,39 @@ export async function GET(request: NextRequest) {
       throw e
     }
 
+    // Enforce Media.isPrivate — private assets (and their _thumb/_medium variants)
+    // must never be served through the unauthenticated public media endpoint.
+    try {
+      const tenantDb = await getTenantDb(tenant.id)
+      const baseKey = key.replace(/_(thumb|medium)(\.[^.]+)$/, "$2")
+      const mediaRecord = await tenantDb.media.findFirst({
+        where: {
+          tenantId: tenant.id,
+          storageKey: { in: key === baseKey ? [key] : [key, baseKey] },
+        },
+        select: { isPrivate: true },
+      })
+      if (mediaRecord?.isPrivate) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+      }
+    } catch (err) {
+      // Fail closed if checking privacy fails unexpectedly
+      console.error("Failed to verify media privacy flag:", err)
+      return NextResponse.json({ error: "Media temporarily unavailable" }, { status: 503 })
+    }
+
     const stored = await readFromStorage(key, tenant.id)
     if (!stored) {
       return NextResponse.json({ error: "File not found" }, { status: 404 })
     }
 
-    const ext = path.extname(key).toLowerCase()
-    const contentTypeMap: Record<string, string> = {
-      ".jpg": "image/jpeg",
-      ".jpeg": "image/jpeg",
-      ".png": "image/png",
-      ".gif": "image/gif",
-      ".webp": "image/webp",
-      ".svg": "image/svg+xml",
-      ".pdf": "application/pdf",
-      ".mp4": "video/mp4",
-    }
-    const contentType = stored.contentType || contentTypeMap[ext] || "application/octet-stream"
-    const isSvgOrHtml = ext === ".svg" || contentType.toLowerCase().includes("svg") || contentType.toLowerCase().includes("html")
-
-    return new NextResponse(new Uint8Array(stored.buffer), {
-      headers: {
-        "Content-Type": contentType,
-        "X-Content-Type-Options": "nosniff",
-        ...(isSvgOrHtml ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } : {}),
-        // Every upload gets a fresh, timestamped key (see generateStorageKey
-        // in r2.ts) — the bytes at a given key never change, so unlike the
-        // private proxy's short-lived cache, this is safe to cache for a
-        // long time (avoids re-serving old cached bytes under a reused key).
-        "Cache-Control": "public, max-age=31536000, immutable",
-      },
-    })
+    return buildMediaResponse(
+      request,
+      stored.buffer,
+      key,
+      stored.contentType,
+      "public, max-age=31536000, immutable",
+    )
   } catch (error) {
     console.error("Error serving public media:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })

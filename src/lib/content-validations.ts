@@ -16,7 +16,9 @@ function parseChoiceValues(options: unknown): string[] | null {
     const parsed = typeof options === "string" ? JSON.parse(options) : options
     const choices = (parsed as any)?.choices
     if (Array.isArray(choices) && choices.length > 0) {
-      return choices.map((c: any) => String(c?.value)).filter((v) => v !== "undefined")
+      return choices
+        .map((c: any) => (typeof c === "string" ? c : c?.value !== undefined ? String(c.value) : ""))
+        .filter((v) => v !== "" && v !== "undefined")
     }
   } catch {}
   return null

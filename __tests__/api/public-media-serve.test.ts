@@ -12,8 +12,13 @@ import { GET } from "../../src/app/api/public/media/route"
 // must serve the exact same bytes without requiring a login, since a real
 // visitor's browser has no SaCMS session to present.
 
+const { mediaFindFirst } = vi.hoisted(() => ({
+  mediaFindFirst: vi.fn(),
+}))
+
 vi.mock("@/lib/database", () => ({
   db: { tenant: { findUnique: vi.fn() } },
+  getTenantDb: vi.fn(async () => ({ media: { findFirst: mediaFindFirst } })),
 }))
 vi.mock("@/lib/rate-limit", () => ({
   rateLimit: vi.fn(),
@@ -31,6 +36,7 @@ describe("GET /api/public/media", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(rateLimit).mockResolvedValue({ success: true, remaining: 999, limit: 1000, resetAt: Date.now() + 60000 })
+    mediaFindFirst.mockResolvedValue({ isPrivate: false })
   })
 
   it("requires a key", async () => {
@@ -82,6 +88,14 @@ describe("GET /api/public/media", () => {
     const res = await GET(req("http://localhost/api/public/media?key=" + encodeURIComponent("not valid!/png/x.png")))
     expect(res.status).toBe(400)
     expect(db.tenant.findUnique).not.toHaveBeenCalled()
+  })
+
+  it("403s when the asset is marked isPrivate: true", async () => {
+    vi.mocked(db.tenant.findUnique).mockResolvedValue({ id: "tenant-1", slug: "sela-coffee" } as any)
+    mediaFindFirst.mockResolvedValue({ isPrivate: true })
+    const res = await GET(req("http://localhost/api/public/media?key=tenant-1/png/secret.png"))
+    expect(res.status).toBe(403)
+    expect(readFromStorage).not.toHaveBeenCalled()
   })
 
   it("429s when the IP rate limit is exceeded", async () => {

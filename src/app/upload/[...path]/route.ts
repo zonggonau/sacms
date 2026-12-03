@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { resolveWithinBase, SsrfError } from "@/lib/safe-url"
+import { buildMediaResponse } from "@/lib/media-http"
+import { db } from "@/lib/database"
 import fs from "fs"
 import path from "path"
 
@@ -36,7 +38,7 @@ import path from "path"
  * not like the tenant-membership-gated `/api/media/serve` fallback, which
  * exists for a different case (MinIO configured without a public URL).
  */
-export async function GET(_req: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+export async function GET(req: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const { path: segments } = await context.params
   if (!segments || segments.length === 0) {
     return new NextResponse("Not found", { status: 404 })
@@ -51,33 +53,22 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ path: 
     throw e
   }
 
+  // Respect tenant suspension for tenant-scoped local uploads
+  const tenantSlug = segments[0]
+  if (tenantSlug && tenantSlug !== "global" && tenantSlug !== "avatars") {
+    const tenant = await db.tenant.findUnique({
+      where: { slug: tenantSlug },
+      select: { status: true },
+    }).catch(() => null)
+    if (tenant?.status === "suspended") {
+      return new NextResponse("Not found", { status: 404 })
+    }
+  }
+
   if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
     return new NextResponse("Not found", { status: 404 })
   }
 
   const buffer = fs.readFileSync(fullPath)
-  const ext = path.extname(fullPath).toLowerCase()
-  const contentTypeMap: Record<string, string> = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".svg": "image/svg+xml",
-    ".pdf": "application/pdf",
-    ".mp4": "video/mp4",
-  }
-  const contentType = contentTypeMap[ext] || "application/octet-stream"
-  const isSvgOrHtml = ext === ".svg" || contentType.includes("svg") || contentType.includes("html")
-
-  return new NextResponse(new Uint8Array(buffer), {
-    headers: {
-      "Content-Type": contentType,
-      "X-Content-Type-Options": "nosniff",
-      ...(isSvgOrHtml ? { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } : {}),
-      // Filenames are timestamp-suffixed and never reused/overwritten, so
-      // a given URL's bytes never change once written — safe to cache hard.
-      "Cache-Control": "public, max-age=31536000, immutable",
-    },
-  })
+  return buildMediaResponse(req, buffer, fullPath, undefined, "public, max-age=31536000, immutable")
 }

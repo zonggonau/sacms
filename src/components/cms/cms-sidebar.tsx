@@ -12,27 +12,24 @@ import {
   Sun,
   LogOut,
   Layers,
-  PenTool,
   FileText,
-  Clock,
-  ArrowLeft,
   ArrowRight,
   Plus,
   Settings,
-  Sparkles,
-  Sliders,
-  Bot
+  Bot,
+  Search,
 } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useState, useEffect } from "react"
-import { signOut } from "next-auth/react"
+import { signOut, useSession } from "next-auth/react"
 import { usePathname } from "next/navigation"
-import { Logo } from "@/components/ui/logo"
 import { NestedSidebarHeader } from "@/components/dashboard/nested-sidebar-header"
 import { MobilePortalMenu } from "@/components/dashboard/mobile-portal-menu"
 import { ProfileModal } from "@/components/dashboard/profile-modal"
 import { buildGroupTree, pruneEmptyGroups, type FlatContentTypeGroup } from "@/lib/content-type-groups"
-import { GroupNode, ContentTypeRow, type SidebarContentType } from "@/components/cms/cms-sidebar-group-node"
+import { GroupNode, ContentTypeRow, isPathActive, type SidebarContentType } from "@/components/cms/cms-sidebar-group-node"
+import { CmsCommandPalette } from "@/components/cms/cms-command-palette"
+import { isWorkspaceAdmin } from "@/lib/rbac/staff"
 
 interface CMSSidebarProps {
   tenantId: string
@@ -43,24 +40,43 @@ interface CMSSidebarProps {
   userRole?: string
 }
 
-export function CMSSidebar({ tenantId, contentTypes = [], contentTypeGroups = [], singleTypes = [], user, userRole }: CMSSidebarProps) {
+export function CMSSidebar({
+  tenantId,
+  contentTypes = [],
+  contentTypeGroups = [],
+  singleTypes = [],
+  user,
+  userRole,
+}: CMSSidebarProps) {
   const pathname = usePathname()
-  const { theme, setTheme } = useTheme()
+  const { data: sessionData } = useSession()
+  const { resolvedTheme, setTheme } = useTheme()
   const [mounted, setMounted] = useState(false)
   const [isProfileOpen, setIsProfileOpen] = useState(false)
+  const [isCommandOpen, setIsCommandOpen] = useState(false)
+
+  const liveUser = {
+    name: sessionData?.user?.name ?? user?.name,
+    email: sessionData?.user?.email ?? user?.email,
+    image: sessionData?.user?.image ?? user?.image,
+  }
 
   const href = (path: string) => `/dashboard/${tenantId}/cms${path}`
-  const canGoBack = userRole === "owner" || userRole === "admin" || userRole === "super_admin"
+  const canGoBack = isWorkspaceAdmin(userRole ?? "")
 
-  const ungroupedContentTypes = contentTypes.filter((ct) => !ct.groupId)
+  const validGroupIds = new Set(contentTypeGroups.map((g) => g.id))
+  const ungroupedContentTypes = contentTypes.filter((ct) => !ct.groupId || !validGroupIds.has(ct.groupId))
   const contentTypesByGroup = new Map<string, SidebarContentType[]>()
   for (const ct of contentTypes) {
-    if (!ct.groupId) continue
+    if (!ct.groupId || !validGroupIds.has(ct.groupId)) continue
     const list = contentTypesByGroup.get(ct.groupId) || []
     list.push(ct)
     contentTypesByGroup.set(ct.groupId, list)
   }
-  const groupTree = pruneEmptyGroups(buildGroupTree(contentTypeGroups), (groupId) => (contentTypesByGroup.get(groupId)?.length || 0) > 0)
+  const groupTree = pruneEmptyGroups(
+    buildGroupTree(contentTypeGroups),
+    (groupId) => (contentTypesByGroup.get(groupId)?.length || 0) > 0,
+  )
 
   useEffect(() => {
     setMounted(true)
@@ -75,7 +91,24 @@ export function CMSSidebar({ tenantId, contentTypes = [], contentTypeGroups = []
       {/* CMS Header */}
       <NestedSidebarHeader tenantId={tenantId} logoHref={href("")} showBackBtn={canGoBack} portalBadge="Studio" />
 
-      <div className="flex-1 min-h-0 overflow-y-auto py-4">
+      {/* Quick Jump Command Palette Trigger */}
+      <div className="px-3 pt-3 pb-1">
+        <button
+          type="button"
+          onClick={() => setIsCommandOpen(true)}
+          className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border border-border/80 bg-muted/30 hover:bg-muted/60 text-xs text-muted-foreground transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2 truncate">
+            <Search className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Cari cepat...</span>
+          </span>
+          <kbd className="text-[10px] font-mono bg-background border border-border/80 px-1.5 py-0.5 rounded text-muted-foreground shrink-0">
+            Ctrl K
+          </kbd>
+        </button>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto py-3">
         <div className="px-3 space-y-6">
           {/* General */}
           <div className="space-y-1">
@@ -94,11 +127,11 @@ export function CMSSidebar({ tenantId, contentTypes = [], contentTypeGroups = []
             <Link href={href("/media")}>
               <div className={cn(
                 "flex items-center gap-2.5 px-3 py-2 text-xs font-semibold transition-all rounded-xl",
-                pathname.startsWith(href("/media"))
+                isPathActive(pathname, href("/media"))
                   ? "bg-primary text-primary-foreground font-bold shadow-xs"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
               )}>
-                <ImageIcon className={cn("h-4 w-4 shrink-0 transition-transform", pathname.startsWith(href("/media")) ? "text-primary-foreground" : "text-muted-foreground")} />
+                <ImageIcon className={cn("h-4 w-4 shrink-0 transition-transform", isPathActive(pathname, href("/media")) ? "text-primary-foreground" : "text-muted-foreground")} />
                 <span>Media Library</span>
               </div>
             </Link>
@@ -109,9 +142,10 @@ export function CMSSidebar({ tenantId, contentTypes = [], contentTypeGroups = []
             <div className="flex items-center justify-between px-3 mb-1.5">
               <p className="text-[10px] font-black tracking-widest text-muted-foreground/60 uppercase">Koleksi Konten</p>
               {canGoBack && (
-                <Link 
+                <Link
                   href={`/dashboard/${tenantId}/developer/content-types/new`}
                   title="Tambah Skema Koleksi Baru"
+                  aria-label="Tambah Skema Koleksi Baru"
                   className="text-muted-foreground hover:text-primary transition-colors p-0.5 rounded"
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -122,10 +156,10 @@ export function CMSSidebar({ tenantId, contentTypes = [], contentTypeGroups = []
               <p className="px-3 text-xs text-muted-foreground/60 italic">Belum ada skema</p>
             ) : (
               <div className={cn("space-y-1", canGoBack && "max-h-64 overflow-y-auto pr-1")}>
-                {ungroupedContentTypes.map(ct => (
+                {ungroupedContentTypes.map((ct) => (
                   <ContentTypeRow key={ct.id} ct={ct} tenantId={tenantId} pathname={pathname} canGoBack={canGoBack} href={href} />
                 ))}
-                {groupTree.map(group => (
+                {groupTree.map((group) => (
                   <GroupNode
                     key={group.id}
                     group={group}
@@ -140,75 +174,70 @@ export function CMSSidebar({ tenantId, contentTypes = [], contentTypeGroups = []
             )}
           </div>
 
-          {/* Single Pages — content is entered by the workspace owner/admin
-              only (see isStaticPageManager in actions/single-types.ts), so
-              regular members don't see this section at all. */}
+          {/* Single Pages — workspace owner/admin only */}
           {canGoBack && (
-          <div className="space-y-1">
-            <div className="flex items-center justify-between px-3 mb-1.5">
-              <p className="text-[10px] font-black tracking-widest text-muted-foreground/60 uppercase">Halaman Statis</p>
-              {canGoBack && (
-                <Link 
+            <div className="space-y-1">
+              <div className="flex items-center justify-between px-3 mb-1.5">
+                <p className="text-[10px] font-black tracking-widest text-muted-foreground/60 uppercase">Halaman Statis</p>
+                <Link
                   href={`/dashboard/${tenantId}/developer/single-types/new`}
                   title="Tambah Single Type Baru"
+                  aria-label="Tambah Single Type Baru"
                   className="text-muted-foreground hover:text-primary transition-colors p-0.5 rounded"
                 >
                   <Plus className="h-3.5 w-3.5" />
                 </Link>
+              </div>
+
+              <Link href={href("/single-types")}>
+                <div className={cn(
+                  "flex items-center gap-2.5 px-3 py-2 text-xs font-semibold transition-all rounded-xl group",
+                  pathname === href("/single-types")
+                    ? "bg-primary text-primary-foreground font-bold shadow-xs"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                )}>
+                  <Layers className={cn("h-4 w-4 shrink-0", pathname === href("/single-types") ? "text-primary-foreground" : "text-muted-foreground group-hover:text-foreground")} />
+                  <span className="truncate flex-1">Semua Halaman</span>
+                </div>
+              </Link>
+
+              {singleTypes.length > 0 && (
+                <div className="max-h-64 overflow-y-auto space-y-1 pr-1">
+                  {singleTypes.map((st) => {
+                    const active = isPathActive(pathname, href(`/single-types/${st.slug}`))
+                    return (
+                      <div key={st.id} className="relative group ml-3">
+                        <Link href={href(`/single-types/${st.slug}`)}>
+                          <div className={cn(
+                            "flex items-center gap-2.5 px-3 py-1.5 text-xs transition-all rounded-lg",
+                            active
+                              ? "bg-muted text-foreground font-bold"
+                              : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                          )}>
+                            <FileText className={cn("h-3.5 w-3.5 shrink-0", active ? "text-primary" : "text-muted-foreground group-hover:text-foreground")} />
+                            <span className="truncate flex-1 pr-6">{st.name}</span>
+                          </div>
+                        </Link>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Link
+                              href={`/dashboard/${tenantId}/developer/single-types/${st.slug}/edit`}
+                              aria-label={`Edit Skema ${st.name}`}
+                              className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-md transition-all opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-primary hover:bg-muted"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <Settings className="h-3 w-3" />
+                            </Link>
+                          </TooltipTrigger>
+                          <TooltipContent>{`Edit Skema ${st.name}`}</TooltipContent>
+                        </Tooltip>
+                      </div>
+                    )
+                  })}
+                </div>
               )}
             </div>
-            
-            <Link href={href("/single-types")}>
-              <div className={cn(
-                "flex items-center gap-2.5 px-3 py-2 text-xs font-semibold transition-all rounded-xl group",
-                pathname === href("/single-types")
-                  ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
-              )}>
-                <Layers className={cn("h-4 w-4 shrink-0", pathname === href("/single-types") ? "text-primary-foreground" : "text-muted-foreground group-hover:text-foreground")} />
-                <span className="truncate flex-1">Semua Halaman</span>
-              </div>
-            </Link>
-
-            {singleTypes.length > 0 && (
-              <div className="max-h-64 overflow-y-auto space-y-1 pr-1">
-              {singleTypes.map(st => {
-              const active = pathname.startsWith(href(`/single-types/${st.slug}`))
-              return (
-                <div key={st.id} className="relative group ml-3">
-                  <Link href={href(`/single-types/${st.slug}`)}>
-                    <div className={cn(
-                      "flex items-center gap-2.5 px-3 py-1.5 text-xs transition-all rounded-lg",
-                      active
-                        ? "bg-muted text-foreground font-bold"
-                        : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-                    )}>
-                      <FileText className={cn("h-3.5 w-3.5 shrink-0", active ? "text-primary" : "text-muted-foreground group-hover:text-foreground")} />
-                      <span className="truncate flex-1 pr-6">{st.name}</span>
-                    </div>
-                  </Link>
-                  {canGoBack && (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Link
-                          href={`/dashboard/${tenantId}/developer/single-types/${st.slug}/edit`}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-md transition-all opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-primary hover:bg-muted"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <Settings className="h-3 w-3" />
-                        </Link>
-                      </TooltipTrigger>
-                      <TooltipContent>{`Edit Skema ${st.name}`}</TooltipContent>
-                    </Tooltip>
-                  )}
-                </div>
-              )
-              })}
-              </div>
-            )}
-          </div>
           )}
-
         </div>
       </div>
 
@@ -233,26 +262,32 @@ export function CMSSidebar({ tenantId, contentTypes = [], contentTypeGroups = []
       {/* Footer User Info */}
       <div className="border-t p-3 space-y-2 bg-card">
         <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-muted/40 border border-border/60">
-          <button 
+          <button
             type="button"
             onClick={() => setIsProfileOpen(true)}
             className="flex items-center gap-2.5 flex-1 min-w-0 hover:opacity-80 transition-opacity text-left cursor-pointer"
           >
             <div className="w-8 h-8 rounded-lg overflow-hidden bg-gradient-to-br from-primary/80 to-primary flex items-center justify-center text-primary-foreground text-xs font-black shrink-0 shadow-xs">
-              {user?.image ? (
-                <img src={user.image} alt={user.name || "Avatar"} className="w-full h-full object-cover" />
+              {liveUser.image ? (
+                <img src={liveUser.image} alt={liveUser.name || "Avatar"} className="w-full h-full object-cover" />
               ) : (
-                user?.name?.[0]?.toUpperCase() ?? "E"
+                liveUser.name?.[0]?.toUpperCase() ?? "E"
               )}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-bold text-foreground truncate leading-none mb-1">{user?.name || "User Profile"}</p>
+              <p className="text-xs font-bold text-foreground truncate leading-none mb-1">{liveUser.name || "User Profile"}</p>
               <Badge variant="outline" className="text-[9px] h-4 px-1.5 rounded-full font-bold bg-primary/10 border-primary/20 text-primary uppercase">{userRole || "EDITOR"}</Badge>
             </div>
           </button>
-          <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg shrink-0 hover:bg-muted text-muted-foreground hover:text-foreground" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={resolvedTheme === "dark" ? "Aktifkan mode terang" : "Aktifkan mode gelap"}
+            className="h-7 w-7 rounded-lg shrink-0 hover:bg-muted text-muted-foreground hover:text-foreground"
+            onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+          >
             {mounted ? (
-              theme === "dark" ? <Sun className="h-3.5 w-3.5 text-amber-500" /> : <Moon className="h-3.5 w-3.5 text-primary" />
+              resolvedTheme === "dark" ? <Sun className="h-3.5 w-3.5 text-amber-500" /> : <Moon className="h-3.5 w-3.5 text-primary" />
             ) : (
               <div className="h-3.5 w-3.5" />
             )}
@@ -281,10 +316,19 @@ export function CMSSidebar({ tenantId, contentTypes = [], contentTypeGroups = []
         {renderSidebarContent()}
       </aside>
 
-      <ProfileModal 
-        open={isProfileOpen} 
-        onOpenChange={setIsProfileOpen} 
+      <ProfileModal
+        open={isProfileOpen}
+        onOpenChange={setIsProfileOpen}
         userRole={userRole}
+      />
+
+      <CmsCommandPalette
+        open={isCommandOpen}
+        onOpenChange={setIsCommandOpen}
+        tenantSlug={tenantId}
+        contentTypes={contentTypes}
+        singleTypes={singleTypes}
+        canManageSchema={canGoBack}
       />
     </>
   )

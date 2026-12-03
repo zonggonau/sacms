@@ -12,10 +12,13 @@ import {
 } from "@aws-sdk/client-s3"
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
 import sharp from "sharp"
+import crypto from "crypto"
 import fs from "fs"
 import path from "path"
 import { db } from "./database"
 import { createS3Client } from "./s3-client"
+import { resolveWithinBase } from "./safe-url"
+import { decryptValueIfNeeded } from "./ssh-crypto"
 
 export interface StorageConfig {
   endpoint: string
@@ -42,7 +45,10 @@ async function getTenantStorageConfig(tenantIdOrSlug: string): Promise<StorageCo
     if (tenant?.storageConfig) {
       const config = tenant.storageConfig as unknown as StorageConfig
       if (config.endpoint && config.accessKey && config.secretKey && config.bucket) {
-        return config
+        return {
+          ...config,
+          secretKey: decryptValueIfNeeded(config.secretKey),
+        }
       }
     }
     // Fall back to the owner's account-level master storage config (set
@@ -215,9 +221,23 @@ const EXTENSION_BY_MIME: Record<string, string> = {
   "application/msword": "doc",
   "application/zip": "zip",
   "application/x-zip-compressed": "zip",
+  "text/plain": "txt",
+  "application/json": "json",
 }
 
-/** Platform-bucket key for a workspace file: `<tenantId>/<ext>/<name>_<timestamp>.<ext>`. */
+const ATTACHMENT_MIME_TYPES = new Set([
+  "image/svg+xml",
+  "application/zip",
+  "application/x-zip-compressed",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "text/plain",
+  "application/json",
+])
+
+const SHARP_PIXEL_LIMIT = 25_000_000
+
+/** Platform-bucket key for a workspace file: `<tenantId>/<ext>/<name>_<timestamp>_<rand>.<ext>`. */
 export function generateTenantMediaKey(tenantId: string, filename: string, mimeType?: string): string {
   return generateStorageKey(tenantId, filename, mimeType).replace(/^upload\//, "")
 }
@@ -225,25 +245,23 @@ export function generateTenantMediaKey(tenantId: string, filename: string, mimeT
 /**
  * Generate a storage key for a file. `mimeType`, when given, picks the
  * extension from EXTENSION_BY_MIME instead of trusting the filename's own
- * extension — falls back to the filename only for types with no map entry
- * (e.g. application/octet-stream never reaches here unvalidated any more,
- * but third-party callers might still omit mimeType).
+ * extension — falls back to a sanitized alphanumeric filename extension only
+ * for types with no map entry. Includes a cryptographic random suffix to
+ * prevent collisions across concurrent same-millisecond uploads.
  */
-function generateStorageKey(tenantSlug: string, filename: string, mimeType?: string): string {
-  const parts = filename.split(".")
-  const filenameExt = parts.pop()?.toLowerCase() || "bin"
-  const ext = (mimeType && EXTENSION_BY_MIME[mimeType]) || filenameExt
-  const baseName = parts.join(".").replace(/[^a-z0-9]/gi, "_").toLowerCase()
+export function generateStorageKey(tenantSlug: string, filename: string, mimeType?: string): string {
+  const safeTenant = tenantSlug.replace(/[^a-z0-9_-]/gi, "_").replace(/^_+|_+$/g, "") || "default"
+  const basename = path.basename(filename || "file")
+  const parts = basename.split(".")
+  const rawExt = parts.length > 1 ? parts.pop()?.toLowerCase() ?? "" : ""
+  const safeFilenameExt = /^[a-z0-9]{1,8}$/.test(rawExt) ? rawExt : "bin"
+  const ext = (mimeType && EXTENSION_BY_MIME[mimeType]) || safeFilenameExt
+  const baseName =
+    parts.join(".").replace(/[^a-z0-9]/gi, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 80) ||
+    "file"
   const timestamp = Date.now()
-  // The per-extension folder is deliberately NOT dot-prefixed (it used to be
-  // `.${ext}`, e.g. a literal `.jpg/` directory) — a hidden/dotfile path
-  // segment is routinely blocked or given special handling by CDNs, WAFs,
-  // and static file servers (nginx's default `location ~ /\.` deny rule is
-  // the classic example), which can make a perfectly-written local upload
-  // 404/403 at the edge even though the file exists on disk. Existing keys
-  // already stored with the old dot-prefixed folder keep resolving fine —
-  // this only changes what NEW uploads generate.
-  return `upload/${tenantSlug}/${ext}/${baseName}_${timestamp}.${ext}`
+  const rand = crypto.randomBytes(6).toString("hex")
+  return `upload/${safeTenant}/${ext}/${baseName}_${timestamp}_${rand}.${ext}`
 }
 
 /**
@@ -313,7 +331,18 @@ export async function uploadTenantMedia(
   filename: string,
   mimeType: string,
 ): Promise<UploadResult> {
-  if (await isTenantStorageConfigured(tenant.slug)) return uploadToSharedStorage(tenant.slug, buffer, filename, mimeType)
+  if (await isTenantStorageConfigured(tenant.slug)) {
+    const { s3, bucket, publicUrl, isCustom } = await getSharedS3Client(tenant.slug)
+    return putWithVariants(
+      s3,
+      bucket,
+      publicUrl,
+      isCustom,
+      generateTenantMediaKey(tenant.id, filename, mimeType),
+      buffer,
+      mimeType,
+    )
+  }
 
   const tenantStorage = await getTenantObjectStorage(tenant.id)
   if (tenantStorage) {
@@ -351,12 +380,15 @@ async function putWithVariants(
   mimeType: string,
 ): Promise<UploadResult> {
 
+  const contentDisposition = ATTACHMENT_MIME_TYPES.has(mimeType) ? "attachment" : undefined
+
   await s3.send(
     new PutObjectCommand({
       Bucket: bucket,
       Key: storageKey,
       Body: buffer,
       ContentType: mimeType,
+      ...(contentDisposition ? { ContentDisposition: contentDisposition } : {}),
     })
   )
 
@@ -368,13 +400,13 @@ async function putWithVariants(
 
   if (mimeType.startsWith("image/") && mimeType !== "image/svg+xml") {
     try {
-      const metadata = await sharp(buffer).metadata()
+      const metadata = await sharp(buffer, { limitInputPixels: SHARP_PIXEL_LIMIT }).metadata()
       width = metadata.width ?? null
       height = metadata.height ?? null
 
       // Thumbnail (150px)
       const thumbKey = storageKey.replace(/(\.[^.]+)$/, "_thumb$1")
-      const thumbBuffer = await sharp(buffer)
+      const thumbBuffer = await sharp(buffer, { limitInputPixels: SHARP_PIXEL_LIMIT })
         .resize(150, undefined, { withoutEnlargement: true })
         .toBuffer()
       await s3.send(new PutObjectCommand({ Bucket: bucket, Key: thumbKey, Body: thumbBuffer, ContentType: mimeType }))
@@ -383,7 +415,7 @@ async function putWithVariants(
 
       // Medium (600px)
       const medKey = storageKey.replace(/(\.[^.]+)$/, "_medium$1")
-      const medBuffer = await sharp(buffer)
+      const medBuffer = await sharp(buffer, { limitInputPixels: SHARP_PIXEL_LIMIT })
         .resize(600, undefined, { withoutEnlargement: true })
         .toBuffer()
       await s3.send(new PutObjectCommand({ Bucket: bucket, Key: medKey, Body: medBuffer, ContentType: mimeType }))
@@ -407,7 +439,9 @@ export async function uploadToLocal(
   mimeType: string
 ): Promise<UploadResult> {
   const storageKey = generateStorageKey(tenantSlug, filename, mimeType)
-  const fullPath = path.join(process.cwd(), "public", storageKey)
+  const uploadRoot = path.join(process.cwd(), "public", "upload")
+  const relKey = storageKey.replace(/^upload\//, "")
+  const fullPath = resolveWithinBase(uploadRoot, relKey)
   fs.mkdirSync(path.dirname(fullPath), { recursive: true })
   fs.writeFileSync(fullPath, buffer)
 
@@ -418,12 +452,14 @@ export async function uploadToLocal(
 
   if (mimeType.startsWith("image/") && mimeType !== "image/svg+xml") {
     try {
-      const metadata = await sharp(buffer).metadata()
+      const metadata = await sharp(buffer, { limitInputPixels: SHARP_PIXEL_LIMIT }).metadata()
       width = metadata.width ?? null
       height = metadata.height ?? null
       const thumbKey = storageKey.replace(/(\.[^.]+)$/, "_thumb$1")
-      const thumbPath = path.join(process.cwd(), "public", thumbKey)
-      const thumbBuffer = await sharp(buffer).resize(150, undefined, { withoutEnlargement: true }).toBuffer()
+      const thumbPath = resolveWithinBase(uploadRoot, thumbKey.replace(/^upload\//, ""))
+      const thumbBuffer = await sharp(buffer, { limitInputPixels: SHARP_PIXEL_LIMIT })
+        .resize(150, undefined, { withoutEnlargement: true })
+        .toBuffer()
       fs.writeFileSync(thumbPath, thumbBuffer)
       thumbnailUrl = `/${thumbKey}`
       variantBytes += thumbBuffer.length
@@ -489,9 +525,11 @@ async function deleteKeyAndVariants(s3: S3Client, bucket: string, storageKey: st
 
 function deleteLocalKeyAndVariants(storageKey: string): void {
   try {
-    const fullPath = path.join(process.cwd(), "public", storageKey)
+    const uploadRoot = path.join(process.cwd(), "public", "upload")
+    const relKey = storageKey.replace(/^upload\//, "")
+    const fullPath = resolveWithinBase(uploadRoot, relKey)
     if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath)
-    const thumbPath = path.join(process.cwd(), "public", storageKey.replace(/(\.[^.]+)$/, "_thumb$1"))
+    const thumbPath = resolveWithinBase(uploadRoot, relKey.replace(/(\.[^.]+)$/, "_thumb$1"))
     if (fs.existsSync(thumbPath)) fs.unlinkSync(thumbPath)
   } catch (e) {
     console.error("Local delete failed:", e)

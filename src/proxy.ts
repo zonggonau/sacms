@@ -1026,7 +1026,13 @@ export async function proxy(request: NextRequest) {
 function applySecurityHeaders(response: NextResponse, pathname?: string) {
   response.headers.set("X-Content-Type-Options", "nosniff")
 
-  const isPreview = pathname && (pathname.includes("/preview") || pathname.includes("/frontend"))
+  // Never weaken clickjacking protection for authenticated CMS Studio previews
+  // (`/dashboard/.../cms/preview/...`) — only allow cross-origin embedding for
+  // public frontend sandboxes.
+  const isAuthenticatedCmsPreview = Boolean(pathname && pathname.startsWith("/dashboard/") && pathname.includes("/cms/preview"))
+  const isPreview = Boolean(
+    pathname && !isAuthenticatedCmsPreview && (pathname.includes("/preview") || pathname.includes("/frontend")),
+  )
 
   if (isPreview) {
     response.headers.delete("X-Frame-Options")
@@ -1055,7 +1061,11 @@ function applySecurityHeaders(response: NextResponse, pathname?: string) {
       "media-src 'self' https:",
       "connect-src 'self' https: wss:",
       "frame-src 'self' data: blob: https:",
-      isPreview ? "frame-ancestors *" : "frame-ancestors 'self' https:",
+      isAuthenticatedCmsPreview
+        ? "frame-ancestors 'self'"
+        : isPreview
+          ? "frame-ancestors *"
+          : "frame-ancestors 'self' https:",
       "object-src 'none'",
       "base-uri 'self'",
     ].join("; ")

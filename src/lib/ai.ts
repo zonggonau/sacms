@@ -215,33 +215,48 @@ export async function enforceAiQuota(config: AIConfig): Promise<void> {
  * deduct again. Fire-and-forget — never blocks the response.
  */
 export async function recordAiUsage(config: AIConfig, usage: UsageTotals, modelId: string, text: string): Promise<void> {
+  const recordedTokens = usage.totalTokens > 0 ? usage.totalTokens : (config.creditsCost || 1) * 1000
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0
+
   if (config.userId) {
-    db.aiQuotaLedger.create({
-      data: {
-        userId: config.userId,
-        tenantId: config.tenantId || null,
-        action: config.action || "generate",
-        credits: config.creditsCost || 1,
-        tokens: (config.creditsCost || 1) * 1000,
-        model: modelId,
-      },
-    }).catch(err => console.error("[AI Quota Ledger Error]", err))
+    const ops: any[] = [
+      db.aiQuotaLedger.create({
+        data: {
+          userId: config.userId,
+          tenantId: config.tenantId || null,
+          action: config.action || "generate",
+          credits: config.creditsCost || 1,
+          tokens: recordedTokens,
+          words,
+          model: modelId,
+        },
+      }),
+    ]
+    if (config.tenantId && recordedTokens > 0) {
+      ops.push(
+        db.tenant.update({
+          where: { id: config.tenantId },
+          data: { aiTokensUsed: { increment: recordedTokens } },
+        }),
+      )
+    }
+    db.$transaction(ops).catch((err) => console.error("[AI Quota Ledger Error]", err))
   } else if (config.tenantId && usage.totalTokens > 0) {
     db.$transaction([
       db.tenant.update({
         where: { id: config.tenantId },
-        data: { aiTokensUsed: { increment: usage.totalTokens } }
+        data: { aiTokensUsed: { increment: usage.totalTokens } },
       }),
       db.aiQuotaLedger.create({
         data: {
           tenantId: config.tenantId,
           action: config.action || "generate",
           tokens: usage.totalTokens,
-          words: text.split(/\s+/).length,
-          model: modelId
-        }
-      })
-    ]).catch(err => console.error("[AI Quota Ledger Error]", err))
+          words,
+          model: modelId,
+        },
+      }),
+    ]).catch((err) => console.error("[AI Quota Ledger Error]", err))
   }
 }
 

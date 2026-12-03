@@ -79,6 +79,7 @@ export function RelationSelectField({
   targetModel,
 }: RelationSelectFieldProps) {
   const isMemberTarget = targetModel === "member"
+  const isSingleTypeTarget = targetModel === "single-type"
   const [open, setOpen] = useState(false)
   const [entries, setEntries] = useState<Entry[]>([])
   const [loading, setLoading] = useState(false)
@@ -98,49 +99,59 @@ export function RelationSelectField({
       if (isMemberTarget) {
         const result = await getMembersAction(tenantSlug, { page: 1, pageSize: 100, search })
         if (result.error) throw new Error(result.error)
-        // Shaped as { id, data } to reuse the same label-resolution path as
-        // content entries — Member's own fields (name/email/role) already
-        // match the generic priority keys getEntryLabel looks for.
         setEntries((result.members || []).map((m: any) => ({ id: m.id, data: m })))
+        return
+      }
+
+      if (isSingleTypeTarget) {
+        const stResult = await getSingleTypeBySlugAction(tenantSlug, targetSlug)
+        if (stResult.error || !stResult.singleType) throw new Error(stResult.error || "Single type tidak ditemukan")
+        setEntries([{ id: stResult.singleType.id, data: stResult.singleType.data || {} }])
         return
       }
 
       const result = await getEntriesAction(tenantSlug, targetSlug, {
         page: 1,
         pageSize: 100,
-        search
+        search,
       })
 
       if (result.error) {
-        // Fallback to Single Type
         const stResult = await getSingleTypeBySlugAction(tenantSlug, targetSlug)
         if (stResult.error || !stResult.singleType) throw new Error(result.error)
-
-        // Mock a single entry from the single type
-        setEntries([{
-          id: stResult.singleType.id,
-          data: stResult.singleType.data || {}
-        }])
+        setEntries([{ id: stResult.singleType.id, data: stResult.singleType.data || {} }])
         return
       }
 
-      const parsedEntries = (result.entries || []).map((e: any) => ({
-        ...e,
-        data: typeof e.data === 'string' ? JSON.parse(e.data) : e.data
-      }))
+      const parsedEntries = (result.entries || []).map((e: any) => {
+        let parsed = e.data
+        if (typeof parsed === "string") {
+          try { parsed = JSON.parse(parsed) } catch { parsed = {} }
+        }
+        return { ...e, data: parsed }
+      })
 
       setEntries(parsedEntries)
     } catch (err: any) {
-      console.warn("Relation fetch warning:", err.message)
-      setError(err.message)
+      console.warn("Relation fetch warning:", err?.message)
+      setError(err?.message || "Gagal memuat data relasi")
     } finally {
       setLoading(false)
     }
-  }, [tenantSlug, targetSlug, isMemberTarget])
+  }, [tenantSlug, targetSlug, isMemberTarget, isSingleTypeTarget])
 
   useEffect(() => {
     fetchEntries()
   }, [fetchEntries])
+
+  // Debounced server-side search when popover is open so collections > 100 entries are searchable
+  useEffect(() => {
+    if (!open) return
+    const timer = setTimeout(() => {
+      fetchEntries(searchTerm.trim())
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [searchTerm, open, fetchEntries])
 
   /**
    * Intelligently resolves the best human-readable label from an entry's data
@@ -311,7 +322,7 @@ export function RelationSelectField({
                     {RELATION_CARDINALITY_LABEL[relationType as RelationCardinality]}
                   </Badge>
                 </TooltipTrigger>
-                <TooltipContent>{`Relasi ${RELATION_CARDINALITY_LABEL[relationType as RelationCardinality]} ke ${targetSlug}`}</TooltipContent>
+                <TooltipContent>{`Relasi ${RELATION_CARDINALITY_LABEL[relationType as RelationCardinality]} ke ${targetLabel}`}</TooltipContent>
               </Tooltip>
             )}
           </div>

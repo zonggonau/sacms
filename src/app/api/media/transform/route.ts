@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { createHash } from "crypto"
 import sharp from "sharp"
 import { getRedis } from "@/lib/redis"
-import { assertPublicUrl, SsrfError } from "@/lib/safe-url"
+import { assertPublicUrl, safeFetch, SsrfError } from "@/lib/safe-url"
 import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
 import { getClientIp } from "@/lib/client-ip"
 
@@ -69,9 +69,9 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    // 2. Fetch original image with strict timeout, size cap, and redirects disabled
-    const response = await fetch(fetchUrl, {
-      redirect: "error",
+    // 2. Fetch original image using DNS-pinned safeFetch (closes DNS rebinding TOCTOU)
+    const response = await safeFetch(fetchUrl, {
+      allowHttp: true,
       signal: AbortSignal.timeout(8000),
     })
     if (!response.ok) return new NextResponse("Failed to fetch original image", { status: 502 })

@@ -1,14 +1,14 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
-import { Card, CardContent } from "@/components/ui/card"
 import { Upload, Link, Image as ImageIcon, FileText, Loader2, Search, Info } from "lucide-react"
 import { toast } from "sonner"
+import { isSafeHref } from "@/lib/safe-href"
 
 interface MediaItem {
   id: string
@@ -42,13 +42,34 @@ export function MediaLibraryDialog({
   // "Library" stays hidden; "Upload New" still works — it goes to
   // /api/admin/media/upload, which uploads straight to platform storage
   // and hands back a URL with no DB row (see uploadGlobalMedia in r2.ts).
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const [activeTab, setActiveTab] = useState<"library" | "upload" | "url">(tenantSlug ? "library" : "upload")
   const [libraryItems, setLibraryItems] = useState<MediaItem[]>([])
   const [loading, setLoading] = useState(false)
   const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const [imageUrl, setImageUrl] = useState("")
   const [searchQuery, setSearchQuery] = useState("")
+
+  // Reset tab & search when dialog opens
+  useEffect(() => {
+    if (open) {
+      setActiveTab(tenantSlug ? "library" : "upload")
+      setSearchQuery("")
+    }
+  }, [open, tenantSlug])
+
+  // Manage object URL lifecycle cleanly (prevents memory leak on re-render)
+  useEffect(() => {
+    if (!uploadFile || !uploadFile.type.startsWith("image/")) {
+      setPreviewObjectUrl(null)
+      return
+    }
+    const url = URL.createObjectURL(uploadFile)
+    setPreviewObjectUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [uploadFile])
 
   const selectMedia: MediaLibraryDialogProps["onSelect"] = (media) => {
     onSelect(media)
@@ -141,18 +162,25 @@ export function MediaLibraryDialog({
   const handleUrlSubmit = () => {
     const url = imageUrl.trim()
     if (!url) return
+    if (!isSafeHref(url)) {
+      toast.error("URL tidak valid. Hanya tautan https://, http://, atau path relatif (/) yang diizinkan.")
+      return
+    }
     selectMedia({
       url,
       name: url.split("/").pop() || "External URL",
-      type: "image",
+      type: mediaType === "file" ? "file" : "image",
     })
     setImageUrl("")
   }
 
-  const filteredItems = libraryItems.filter((item) =>
-    (mediaType !== "image" || item.type === "image") &&
-    item.name.toLowerCase().includes(searchQuery.toLowerCase())
-  )
+  const filteredItems = libraryItems.filter((item) => {
+    const typeMatch =
+      mediaType === "both" ||
+      (mediaType === "image" && item.type === "image") ||
+      (mediaType === "file" && item.type === "file")
+    return typeMatch && item.name.toLowerCase().includes(searchQuery.toLowerCase())
+  })
 
   const isUploadedImage = uploadFile?.type.startsWith("image/")
 
@@ -256,10 +284,10 @@ export function MediaLibraryDialog({
               <div className="space-y-6">
                 <div
                   className="border-2 border-dashed rounded-none p-12 text-center hover:bg-muted/30 transition-all cursor-pointer border-border hover:border-orange-500 group"
-                  onClick={() => document.getElementById("file-upload")?.click()}
+                  onClick={() => fileInputRef.current?.click()}
                 >
                   <input
-                    id="file-upload"
+                    ref={fileInputRef}
                     type="file"
                     className="hidden"
                     accept={mediaType === "image" ? "image/*" : undefined}
@@ -267,10 +295,10 @@ export function MediaLibraryDialog({
                   />
                   {uploadFile ? (
                     <div className="space-y-4">
-                      {isUploadedImage ? (
+                      {isUploadedImage && previewObjectUrl ? (
                         <div className="relative w-48 h-48 mx-auto rounded-none border border-border overflow-hidden shadow-none">
                           <img
-                            src={URL.createObjectURL(uploadFile)}
+                            src={previewObjectUrl}
                             alt={uploadFile.name}
                             className="w-full h-full object-cover"
                           />

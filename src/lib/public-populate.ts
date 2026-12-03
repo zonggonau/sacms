@@ -1,5 +1,6 @@
 import { getTenantDb } from "@/lib/database"
 import { authorizeActor, type PublicApiActor } from "@/lib/public-api-actor"
+import { redactPasswordFields } from "@/lib/content/password-redaction"
 
 /**
  * Relation expansion for the public content API (`?populate=`).
@@ -89,14 +90,24 @@ export async function resolvePopulate(args: {
           contentType: { slug: target.slug },
           ...(publishedOnly ? { status: "PUBLISHED" as const } : {}),
         },
-        select: { id: true, data: true, status: true },
+        select: {
+          id: true,
+          data: true,
+          status: true,
+          contentType: {
+            select: {
+              schemaFields: { select: { slug: true, type: true, options: true } },
+            },
+          },
+        },
       })
       for (const re of entries) {
         let rd: Record<string, unknown> = {}
         try {
           rd = typeof re.data === "string" ? JSON.parse(re.data as string) : ((re.data as Record<string, unknown>) || {})
         } catch { rd = {} }
-        byId.set(re.id, { id: re.id, ...rd, status: re.status })
+        const sanitized = redactPasswordFields(rd, re.contentType?.schemaFields ?? [])
+        byId.set(re.id, { id: re.id, ...sanitized, status: re.status })
       }
     } else {
       const members = await tenantDb.member.findMany({

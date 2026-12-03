@@ -25,6 +25,7 @@ interface SingleType {
   description: string | null
   fields: any[]
   publishedAt: string | null
+  hasPendingDraft?: boolean
   updatedAt: string | null
 }
 
@@ -179,15 +180,22 @@ export default function CMSSingleTypesPage() {
                       <code className="text-[10px] font-mono font-bold bg-muted/60 px-2 py-0.5 rounded-lg text-muted-foreground border border-border/60">/{st.slug}</code>
                     </TableCell>
                     <TableCell>
-                      <Badge className={cn(
-                        "rounded-full px-2.5 py-0.5 text-[9px] font-bold uppercase border shadow-none",
-                        st.publishedAt 
-                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20" 
-                          : "bg-muted text-muted-foreground border-border/60"
-                      )}>
-                        <span className={cn("mr-1.5 h-1.5 w-1.5 rounded-full inline-block", st.publishedAt ? "bg-emerald-500" : "bg-muted-foreground/50")} />
-                        {st.publishedAt ? "Terbit" : "Draft"}
-                      </Badge>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Badge className={cn(
+                          "rounded-full px-2.5 py-0.5 text-[9px] font-bold uppercase border shadow-none",
+                          st.publishedAt 
+                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20" 
+                            : "bg-muted text-muted-foreground border-border/60"
+                        )}>
+                          <span className={cn("mr-1.5 h-1.5 w-1.5 rounded-full inline-block", st.publishedAt ? "bg-emerald-500" : "bg-muted-foreground/50")} />
+                          {st.publishedAt ? "Terbit" : "Draft"}
+                        </Badge>
+                        {st.publishedAt && st.hasPendingDraft && (
+                          <Badge variant="outline" className="rounded-full px-2 py-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10">
+                            Draft perubahan
+                          </Badge>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground font-mono">
                       {st.updatedAt ? new Date(st.updatedAt).toLocaleDateString('id-ID') : "—"}

@@ -49,7 +49,7 @@ export function NumberField({
       <Input
         type="number"
         step={type === "integer" || type === "biginteger" ? "1" : "0.01"}
-        value={value || ""}
+        value={value ?? ""}
         onChange={handleChange}
         placeholder={placeholder}
         required={required}

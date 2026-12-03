@@ -8,9 +8,15 @@ import { redirect } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { 
-  Database, FileText, ImageIcon, PenTool, 
-  Clock, ArrowRight, Sparkles, Zap
+import {
+  Database,
+  FileText,
+  ImageIcon,
+  PenTool,
+  Clock,
+  ArrowRight,
+  Sparkles,
+  Plus,
 } from "lucide-react"
 import Link from "next/link"
 import { cn } from "@/lib/utils"
@@ -19,6 +25,9 @@ import { studioModelWhere } from "@/lib/content/studio-visibility"
 import { extractEntryLabel } from "@/lib/relation-labels"
 import { parseSchemaFieldOptions } from "@/actions/content-pipeline"
 import { isFieldVisible } from "@/lib/field-visibility"
+import { WorkflowStatusBadge } from "@/components/content/workflow-status"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
+import { WorkspaceDbUnavailable } from "@/components/dashboard/workspace-db-unavailable"
 
 const workflowLabels: Record<WorkflowStatus, [label: string, dot: string]> = {
   DRAFT: ["Draft", "bg-muted-foreground/60"],
@@ -41,93 +50,146 @@ function recentEntryTitle(id: string, value: Prisma.JsonValue, fields: Pick<Sche
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) return id.slice(0, 8)
 
-  const titleFields = fields.filter(({ slug, type }) =>
-    (type === "text" && /^(name|nama|title|judul|label)(?:$|[-_])/.test(slug)) ||
-    (type === "slug" && slug === "slug")
+  const titleFields = fields.filter(
+    ({ slug, type }) =>
+      (type === "text" && /^(name|nama|title|judul|label|subject|headline|perihal|kode|nomor)(?:$|[-_])/i.test(slug)) ||
+      (type === "slug" && slug === "slug"),
   )
   const values = Object.fromEntries(
     parseSchemaFieldOptions(titleFields)
       .filter((field) => field.showInCms && isFieldVisible(field, data))
-      .map(({ slug }) => [slug, data[slug]]),
+      .map(({ slug }) => [slug, (data as Record<string, unknown>)[slug]]),
   )
   return extractEntryLabel(values, id)
 }
 
-export default async function CMSDashboardPage({ 
-  params 
-}: { 
-  params: Promise<{ tenant: string }> 
+export default async function CMSDashboardPage({
+  params,
+}: {
+  params: Promise<{ tenant: string }>
 }) {
   const session = await getServerSession(authOptions)
   if (!session?.user) redirect("/login")
 
-  const { tenant: tenantSlug } = await params
+  const { tenant: tenantParam } = await params
 
-  const access = await getTenantAccess(session, tenantSlug)
+  const access = await getTenantAccess(session, tenantParam)
   if (!access) redirect("/dashboard")
 
   const tenantId = access.tenantId
-  const tenantDb = await getTenantDb(tenantSlug)
+  const tenantSlug = access.tenant.slug || tenantParam
+  const canReadContent = roleHasPermission(access.role, PERMISSIONS.CONTENT_READ)
+  const canCreateContent = roleHasPermission(access.role, PERMISSIONS.CONTENT_CREATE)
+
+  let tenantDb: Awaited<ReturnType<typeof getTenantDb>>
+  try {
+    tenantDb = await getTenantDb(tenantSlug)
+  } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) {
+      return (
+        <WorkspaceDbUnavailable
+          tenantSlug={tenantSlug}
+          canManageOwnerInfra={isWorkspaceAdmin(access.role)}
+        />
+      )
+    }
+    throw error
+  }
+
   const visibleCollections = studioModelWhere(tenantId)
   const visibleEntries = { tenantId, deletedAt: null, contentType: visibleCollections }
-  const canReadContent = roleHasPermission(access.role, PERMISSIONS.CONTENT_READ)
 
-  const [
-    tenantData,
-    contentTypeCount,
-    entriesByStatus,
-    mediaCount,
-    recentEntries,
-    superAdmins,
-  ] = await Promise.all([
-    tenantDb.tenant.findUnique({
-      where: { id: tenantId },
-      select: { name: true }
-    }),
-    tenantDb.contentType.count({ where: visibleCollections }),
-    tenantDb.contentEntry.groupBy({
-      by: ["status"],
-      where: visibleEntries,
-      _count: { _all: true },
-    }),
-    tenantDb.media.count({ where: { tenantId } }).catch((err) => {
-      console.error(`[CMS Dashboard] media.count failed for tenant ${tenantId}:`, err)
-      return 0
-    }),
-    canReadContent ? tenantDb.contentEntry.findMany({
-      where: visibleEntries,
-      select: {
-        id: true,
-        data: true,
-        status: true,
-        updatedAt: true,
-        updatedBy: true,
-        contentType: {
-          select: {
-            name: true,
-            slug: true,
-            schemaFields: { select: { slug: true, type: true, options: true } },
-          },
-        },
-      },
-      orderBy: { updatedAt: "desc" },
-      take: 20,
-    }) : [],
-    // Platform-wide and rarely changing — cached instead of re-scanning the
-    // whole users table on every tenant's dashboard load.
-    withCache("super-admin-ids", () => db.user.findMany({ where: { role: "super_admin" }, select: { id: true } }), 300),
-  ])
+  let collections: Array<{ id: string; name: string; slug: string; description: string | null }> = []
+  let entriesByStatus: Array<{ status: string; _count: { _all: number } }> = []
+  let entriesByType: Array<{ contentTypeId: string; _count: { _all: number } }> = []
+  let mediaCount = 0
+  let recentEntries: Array<{
+    id: string
+    data: Prisma.JsonValue
+    status: string
+    updatedAt: Date
+    updatedBy: string | null
+    contentType: {
+      name: string
+      slug: string
+      schemaFields: Array<{ slug: string; type: string; options: Prisma.JsonValue }>
+    }
+  }> = []
+  let superAdmins: Array<{ id: string }> = []
 
-  const superAdminIds = new Set(superAdmins.map(u => u.id))
+  try {
+    ;[collections, entriesByStatus, entriesByType, mediaCount, recentEntries, superAdmins] = await Promise.all([
+      tenantDb.contentType.findMany({
+        where: visibleCollections,
+        select: { id: true, name: true, slug: true, description: true },
+        orderBy: { updatedAt: "desc" },
+        take: 12,
+      }),
+      canReadContent
+        ? tenantDb.contentEntry.groupBy({
+            by: ["status"],
+            where: visibleEntries,
+            _count: { _all: true },
+          })
+        : Promise.resolve([]),
+      canReadContent
+        ? tenantDb.contentEntry.groupBy({
+            by: ["contentTypeId"],
+            where: visibleEntries,
+            _count: { _all: true },
+          })
+        : Promise.resolve([]),
+      tenantDb.media.count({ where: { tenantId } }).catch((err) => {
+        console.error(`[CMS Dashboard] media.count failed for tenant ${tenantId}:`, err)
+        return 0
+      }),
+      canReadContent
+        ? tenantDb.contentEntry.findMany({
+            where: visibleEntries,
+            select: {
+              id: true,
+              data: true,
+              status: true,
+              updatedAt: true,
+              updatedBy: true,
+              contentType: {
+                select: {
+                  name: true,
+                  slug: true,
+                  schemaFields: { select: { slug: true, type: true, options: true } },
+                },
+              },
+            },
+            orderBy: { updatedAt: "desc" },
+            take: 20,
+          })
+        : Promise.resolve([]),
+      withCache("super-admin-ids", () => db.user.findMany({ where: { role: "super_admin" }, select: { id: true } }), 300),
+    ])
+  } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) {
+      return (
+        <WorkspaceDbUnavailable
+          tenantSlug={tenantSlug}
+          canManageOwnerInfra={isWorkspaceAdmin(access.role)}
+        />
+      )
+    }
+    throw error
+  }
+
+  const superAdminIds = new Set(superAdmins.map((u) => u.id))
   const filteredRecentEntries = recentEntries
-    .filter(e => !e.updatedBy || !superAdminIds.has(e.updatedBy))
+    .filter((e) => !e.updatedBy || !superAdminIds.has(e.updatedBy))
     .slice(0, 8)
 
   const statusMap = new Map(entriesByStatus.map(({ status, _count }) => [status, _count._all]))
+  const countByType = new Map(entriesByType.map(({ contentTypeId, _count }) => [contentTypeId, _count._all]))
   const totalEntries = entriesByStatus.reduce((sum, row) => sum + row._count._all, 0)
+  const firstCollection = collections[0]
 
   const stats = {
-    contentTypeCount,
+    contentTypeCount: collections.length,
     totalEntries,
     mediaCount,
     recentEntries: filteredRecentEntries.map((e) => ({
@@ -150,11 +212,11 @@ export default async function CMSDashboardPage({
               CMS Content Studio
             </h1>
             <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 text-[10px] font-bold px-2 py-0.5 rounded-full">
-              {tenantData?.name || tenantSlug}
+              {access.tenant.name || tenantSlug}
             </Badge>
           </div>
           <p className="text-xs text-muted-foreground mt-1">
-            Halo {session.user.name?.split(' ')[0]}, kelola konten Anda hari ini.
+            Halo {session.user.name?.split(" ")[0]}, kelola konten Anda hari ini. Tekan <kbd className="px-1 py-0.5 rounded border border-border text-[10px] font-mono">Ctrl+K</kbd> untuk lompat cepat.
           </p>
         </div>
 
@@ -180,23 +242,97 @@ export default async function CMSDashboardPage({
       {/* Mini Metric Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {[
-          { label: "Koleksi Tipe Konten", value: stats.contentTypeCount, icon: Database, color: "text-primary", bg: "bg-primary/10" },
-          { label: "Total Entri Konten", value: stats.totalEntries, icon: FileText, color: "text-emerald-500", bg: "bg-emerald-500/10" },
-          { label: "Aset Media Tersimpan", value: stats.mediaCount, icon: ImageIcon, color: "text-blue-500", bg: "bg-blue-500/10" },
-        ].map((s) => (
-          <Card key={s.label} className="border border-border/80 bg-card rounded-2xl shadow-xs">
-            <CardContent className="p-4 flex items-center justify-between">
-              <div className="space-y-0.5">
-                <p className="text-xs font-semibold text-muted-foreground">{s.label}</p>
-                <p className="text-2xl font-black text-foreground">{s.value}</p>
-              </div>
-              <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center shrink-0", s.bg)}>
-                <s.icon className={cn("h-5 w-5", s.color)} />
-              </div>
-            </CardContent>
-          </Card>
-        ))}
+          {
+            label: "Koleksi Tipe Konten",
+            value: stats.contentTypeCount,
+            icon: Database,
+            color: "text-primary",
+            bg: "bg-primary/10",
+            href: firstCollection ? `/dashboard/${tenantSlug}/cms/content/${firstCollection.slug}` : undefined,
+          },
+          {
+            label: "Total Entri Konten",
+            value: stats.totalEntries,
+            icon: FileText,
+            color: "text-emerald-500",
+            bg: "bg-emerald-500/10",
+            href: firstCollection ? `/dashboard/${tenantSlug}/cms/content/${firstCollection.slug}` : undefined,
+          },
+          {
+            label: "Aset Media Tersimpan",
+            value: stats.mediaCount,
+            icon: ImageIcon,
+            color: "text-blue-500",
+            bg: "bg-blue-500/10",
+            href: `/dashboard/${tenantSlug}/cms/media`,
+          },
+        ].map((s) => {
+          const inner = (
+            <Card className={cn("border border-border/80 bg-card rounded-2xl shadow-xs transition-all", s.href && "hover:border-primary/40 hover:shadow-sm")}>
+              <CardContent className="p-4 flex items-center justify-between">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold text-muted-foreground">{s.label}</p>
+                  <p className="text-2xl font-black text-foreground">{s.value}</p>
+                </div>
+                <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center shrink-0", s.bg)}>
+                  <s.icon className={cn("h-5 w-5", s.color)} />
+                </div>
+              </CardContent>
+            </Card>
+          )
+          return s.href ? (
+            <Link key={s.label} href={s.href}>
+              {inner}
+            </Link>
+          ) : (
+            <div key={s.label}>{inner}</div>
+          )
+        })}
       </div>
+
+      {/* Quick-Launch Koleksi Anda */}
+      {collections.length > 0 && (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Koleksi Anda</h2>
+            <span className="text-[11px] text-muted-foreground">{collections.length} koleksi aktif</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {collections.slice(0, 8).map((ct) => (
+              <Card key={ct.id} className="border border-border/80 bg-card rounded-2xl shadow-xs hover:border-primary/40 transition-all group">
+                <CardContent className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <Link
+                        href={`/dashboard/${tenantSlug}/cms/content/${ct.slug}`}
+                        className="text-sm font-bold text-foreground group-hover:text-primary transition-colors truncate block"
+                      >
+                        {ct.name}
+                      </Link>
+                      <p className="text-[11px] font-mono text-muted-foreground truncate">{ct.slug}</p>
+                    </div>
+                    <Badge variant="secondary" className="text-[10px] font-bold rounded-full shrink-0">
+                      {countByType.get(ct.id) ?? 0}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <Button asChild size="sm" variant="outline" className="flex-1 h-7 text-[11px] rounded-lg">
+                      <Link href={`/dashboard/${tenantSlug}/cms/content/${ct.slug}`}>Buka</Link>
+                    </Button>
+                    {canCreateContent && (
+                      <Button asChild size="sm" className="h-7 px-2.5 text-[11px] rounded-lg gap-1">
+                        <Link href={`/dashboard/${tenantSlug}/cms/content/${ct.slug}/new`}>
+                          <Plus className="h-3 w-3" /> Baru
+                        </Link>
+                      </Button>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Recent Content Edits */}
@@ -234,14 +370,7 @@ export default async function CMSDashboardPage({
                       </div>
                     </div>
                     <div className="flex items-center gap-3">
-                      <Badge className={cn(
-                        "text-[9px] font-bold uppercase px-2 py-0.5 rounded-full border-0",
-                        entry.status === 'PUBLISHED' 
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' 
-                          : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                      )}>
-                        {entry.status}
-                      </Badge>
+                      <WorkflowStatusBadge status={entry.status} size="xs" />
                       <Button asChild variant="ghost" size="icon" className="rounded-lg h-7 w-7 text-muted-foreground hover:text-foreground">
                         <Link href={`/dashboard/${tenantSlug}/cms/content/${entry.contentTypeSlug}/edit/${entry.id}`} aria-label={`Buka ${entry.title}`}>
                           <ArrowRight className="h-3.5 w-3.5" />
@@ -255,7 +384,7 @@ export default async function CMSDashboardPage({
           </CardContent>
         </Card>
 
-        {/* Workflow Overview & Pro Tips */}
+        {/* Workflow Overview & AI Studio Tips */}
         <div className="space-y-6">
           <Card className="border border-border/80 bg-card rounded-2xl shadow-xs overflow-hidden">
             <CardHeader className="p-4 pb-2 border-b border-border/60">
@@ -280,15 +409,23 @@ export default async function CMSDashboardPage({
           <Card className="border border-border/80 bg-card rounded-2xl shadow-xs overflow-hidden">
             <CardHeader className="p-4 pb-2">
               <CardTitle className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 text-primary">
-                <Sparkles className="h-3.5 w-3.5" /> Tips AI Studio
+                <Sparkles className="h-3.5 w-3.5" /> AI Studio Copilot
               </CardTitle>
             </CardHeader>
             <CardContent className="p-4 pt-1 space-y-3">
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Gunakan <strong>AI Content Assistant</strong> untuk menulis, menerjemahkan, atau meringkas teks.
+                Gunakan <strong>AI Copilot</strong>, <strong>Smart Fill</strong>, dan <strong>Inline AI Editor</strong> untuk menulis draf, mengoptimalkan SEO, serta menerjemahkan konten sesuai Brand Voice workspace Anda.
               </p>
               <Button variant="outline" className="w-full font-bold rounded-xl border-border/80 h-8 text-xs bg-muted/30 hover:bg-muted/60" asChild>
-                <Link href={`/dashboard/${tenantSlug}/cms/media`}>Buka Media Library</Link>
+                <Link
+                  href={
+                    firstCollection
+                      ? `/dashboard/${tenantSlug}/cms/content/${firstCollection.slug}/new`
+                      : `/dashboard/${tenantSlug}/cms/media`
+                  }
+                >
+                  {firstCollection ? `Tulis ${firstCollection.name} dengan AI` : "Buka Media Library"}
+                </Link>
               </Button>
             </CardContent>
           </Card>

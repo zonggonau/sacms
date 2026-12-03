@@ -5,6 +5,10 @@ import { getTenantAccess } from "@/lib/tenant-access"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { redirect, notFound } from "next/navigation"
 import { parseSchemaFieldOptions } from "@/actions/content-pipeline"
+import { redactPasswordFields } from "@/lib/content/password-redaction"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
+import { WorkspaceDbUnavailable } from "@/components/dashboard/workspace-db-unavailable"
+import { isWorkspaceAdmin } from "@/lib/rbac/staff"
 import CMSEditEntryClient from "./edit-entry-client"
 
 export default async function CMSEditEntryPage({
@@ -22,7 +26,20 @@ export default async function CMSEditEntryPage({
   const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_READ)
   if (!rbac.allowed) redirect(`/dashboard/${tenantSlug}/cms`)
 
-  const tenantDb = await getTenantDb(tenantSlug)
+  let tenantDb: Awaited<ReturnType<typeof getTenantDb>>
+  try {
+    tenantDb = await getTenantDb(tenantSlug)
+  } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) {
+      return (
+        <WorkspaceDbUnavailable
+          tenantSlug={access.tenant.slug || tenantSlug}
+          canManageOwnerInfra={isWorkspaceAdmin(access.role)}
+        />
+      )
+    }
+    throw error
+  }
 
   const contentType = await tenantDb.contentType.findFirst({
     where: {
@@ -61,16 +78,27 @@ export default async function CMSEditEntryPage({
 
   if (!entry) notFound()
 
+  const sanitizedEntry = {
+    ...entry,
+    data: redactPasswordFields(
+      typeof entry.data === "string"
+        ? (() => { try { return JSON.parse(entry.data as string) } catch { return {} } })()
+        : entry.data,
+      formattedFields,
+    ),
+  }
+
   return (
     <CMSEditEntryClient 
       key={entry.id}
       tenantSlug={tenantSlug} 
       contentTypeSlug={contentTypeSlug} 
       entryId={entryId}
-      initialEntry={entry}
+      initialEntry={sanitizedEntry}
       initialContentType={mappedContentType as any}
       previewUrl={previewSetting?.value}
       userRole={access.role}
+      currentUserId={session.user.id}
       customPermissions={(access as any).customPermissions}
     />
   )

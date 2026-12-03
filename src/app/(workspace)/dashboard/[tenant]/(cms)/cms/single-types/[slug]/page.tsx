@@ -6,17 +6,25 @@ import { useSession } from "next-auth/react"
 import { isPlatformStaff } from "@/lib/platform-roles"
 import { 
   ArrowLeft, Save, FileText, Loader2, 
-  Globe, ShieldCheck, Send, Zap
+  ShieldCheck, Send, Zap, Eye, RotateCcw, EyeOff, Search, Sparkles
 } from "lucide-react"
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { SEOAnalyzerPanel } from "@/components/cms/seo-analyzer-panel"
+import { AiCopilotPanel } from "@/components/cms/ai-copilot-panel"
 import { toast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
-import { getSingleTypeBySlugAction, saveSingleTypeDataAction } from "@/actions/single-types"
+import {
+  getSingleTypeBySlugAction,
+  saveSingleTypeDataAction,
+  unpublishSingleTypeAction,
+  discardSingleTypeDraftAction,
+} from "@/actions/single-types"
 
 // Field Renderers
 import { TextField } from "@/components/content/field-renderers/text-field"
@@ -170,6 +178,39 @@ export default function CMSSingleTypeDetailPage() {
     }
   }
 
+  const handleUnpublish = async () => {
+    if (!singleType) return
+    setSaving(true)
+    try {
+      const res = await unpublishSingleTypeAction(tenantSlug, singleType.id)
+      if (res.success) {
+        setSingleType({ ...singleType, publishedAt: null, hasPendingDraft: true })
+        toast({ title: "Halaman Ditarik", description: "Halaman tidak lagi tampil di API publik." })
+      } else {
+        toast({ variant: "destructive", title: "Gagal Menarik Publikasi", description: res.error })
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDiscardDraft = async () => {
+    if (!singleType) return
+    setSaving(true)
+    try {
+      const res = await discardSingleTypeDraftAction(tenantSlug, singleType.id)
+      if (res.success && res.data) {
+        setSingleType({ ...singleType, data: res.data, publishedAt: res.publishedAt ?? null, hasPendingDraft: false })
+        setFormData(res.data)
+        toast({ title: "Draft Dibuang", description: "Konten dikembalikan ke versi terbit terakhir." })
+      } else {
+        toast({ variant: "destructive", title: "Gagal Membuang Draft", description: res.error })
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const aiForm = { kind: "singleType", slug: singleTypeSlug } as const
   const aiContext = aiFormContext(singleType?.fields || [], formData, aiForm)
 
@@ -200,14 +241,47 @@ export default function CMSSingleTypeDetailPage() {
       case "text":
         return <div className="space-y-1.5">{renderLabelWithAI()}<TextField label="" value={value as string || ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
       
-      case "slug":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<SlugField label="" value={value as string || ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
+      case "slug": {
+        const targetFieldSlug = typeof field.options?.targetField === "string" ? field.options.targetField : undefined
+        const sourceValue =
+          (targetFieldSlug ? (formData[targetFieldSlug] as string) : undefined) ||
+          (formData.title as string) ||
+          (formData.judul as string) ||
+          (formData.name as string)
+        return (
+          <div className="space-y-1.5">
+            {renderLabelWithAI()}
+            <SlugField
+              label=""
+              value={(value as string) || ""}
+              onChange={(v) => handleFieldChange(field.slug, v)}
+              required={field.required}
+              sourceValue={sourceValue}
+            />
+          </div>
+        )
+      }
 
       case "textarea":
         return <div className="space-y-1.5">{renderLabelWithAI()}<TextareaField label="" value={value as string || ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
 
       case "richText":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<RichTextField label="" value={value as string || ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
+        return (
+          <div className="space-y-1.5">
+            {renderLabelWithAI()}
+            <RichTextField
+              label=""
+              value={(value as string) || ""}
+              onChange={(v) => handleFieldChange(field.slug, v)}
+              required={field.required}
+              disabled={saving || !canEdit}
+              tenantSlug={canEdit ? tenantSlug : undefined}
+              fieldSlug={field.slug}
+              formTarget={aiForm}
+              aiContext={aiContext}
+            />
+          </div>
+        )
 
       case "markdown":
         return <div className="space-y-1.5">{renderLabelWithAI()}<MarkdownField value={value as string} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
@@ -300,7 +374,7 @@ export default function CMSSingleTypeDetailPage() {
         return <div className="space-y-1.5">{renderLabelWithAI()}<IconField value={value as string} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
 
       case "seo":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<SeoField value={value as any} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
+        return <div className="space-y-1.5">{renderLabelWithAI()}<SeoField value={value as any} onChange={v => handleFieldChange(field.slug, v)} required={field.required} tenantSlug={tenantSlug} /></div>
 
       case "code":
         return <div className="space-y-1.5">{renderLabelWithAI()}<CodeField value={value as any} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
@@ -388,7 +462,12 @@ export default function CMSSingleTypeDetailPage() {
             <p className="text-xs text-muted-foreground mt-0.5">Konten Singleton &middot; /{singleType.slug}</p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" asChild className="rounded-xl text-xs font-semibold h-9 gap-1.5">
+            <Link href={`/dashboard/${tenantSlug}/cms/preview/single/${singleType.slug}`}>
+              <Eye className="h-3.5 w-3.5" /> Pratinjau
+            </Link>
+          </Button>
           {canEdit && !saving && <AISmartFill
             form={aiForm}
             tenantSlug={tenantSlug}
@@ -398,6 +477,28 @@ export default function CMSSingleTypeDetailPage() {
             onApply={(suggestions) => setFormData((current) =>
               applyAiSuggestions(singleType.fields, current, suggestions, aiForm))}
           />}
+          {singleType.publishedAt && singleType.hasPendingDraft && canEdit && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleDiscardDraft}
+              disabled={saving}
+              className="rounded-xl text-xs font-semibold h-9 text-amber-600 hover:text-amber-700 hover:bg-amber-500/10 gap-1.5"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Buang Draft
+            </Button>
+          )}
+          {singleType.publishedAt && canPublish && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleUnpublish}
+              disabled={saving}
+              className="rounded-xl text-xs font-semibold h-9 text-destructive hover:bg-destructive/10 gap-1.5"
+            >
+              <EyeOff className="h-3.5 w-3.5" /> Tarik Publikasi
+            </Button>
+          )}
           <Button 
             variant="outline" 
             onClick={() => handleSave(false)} 
@@ -443,7 +544,43 @@ export default function CMSSingleTypeDetailPage() {
           </Card>
         </div>
 
-        <div className="space-y-6">
+        <div className="space-y-4">
+          <Tabs defaultValue="copilot" className="w-full">
+            <TabsList className="grid w-full grid-cols-2 rounded-xl h-10 p-1">
+              <TabsTrigger value="copilot" className="rounded-lg text-xs font-bold gap-1">
+                <Sparkles className="h-3.5 w-3.5" /> AI Copilot
+              </TabsTrigger>
+              <TabsTrigger value="seo" className="rounded-lg text-xs font-bold gap-1">
+                <Search className="h-3.5 w-3.5" /> SEO &amp; AEO
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="copilot" className="mt-4">
+              <Card className="border border-border/80 shadow-xs bg-card rounded-2xl">
+                <CardContent className="p-4">
+                  <AiCopilotPanel
+                    tenantSlug={tenantSlug}
+                    form={aiForm}
+                    contentTypeName={singleType.name}
+                    fields={singleType.fields}
+                    formData={formData}
+                    disabled={saving || !canEdit}
+                    onApplySuggestions={(suggestions) =>
+                      setFormData((current) => applyAiSuggestions(singleType.fields, current, suggestions, aiForm))
+                    }
+                  />
+                </CardContent>
+              </Card>
+            </TabsContent>
+
+            <TabsContent value="seo" className="mt-4">
+              <Card className="border border-border/80 shadow-xs bg-card rounded-2xl">
+                <CardContent className="p-4">
+                  <SEOAnalyzerPanel data={formData} fields={singleType.fields} />
+                </CardContent>
+              </Card>
+            </TabsContent>
+          </Tabs>
 
           <div className="p-4 bg-muted/20 border border-border/80 rounded-2xl text-foreground shadow-xs relative">
             <div className="flex items-center gap-2 mb-1.5">

@@ -1,5 +1,5 @@
 import sharp from "sharp"
-import { assertPublicUrl, SsrfError } from "@/lib/safe-url"
+import { assertPublicUrl, safeFetch, SsrfError } from "@/lib/safe-url"
 import {
   isAllowedMimeType,
   sniffMimeTypeFromBuffer,
@@ -127,7 +127,7 @@ export async function fetchRemoteMediaSafely(
   const optimizeWebp = options.optimizeWebp ?? true
   const allowDocuments = options.allowDocuments ?? false
   const maxWidth = options.maxWidth ?? 1920
-  const doFetch = options.fetchImpl ?? fetch
+  const customFetch = options.fetchImpl
   const guardUrl = options.assertUrlImpl ?? assertPublicUrl
 
   let currentUrl = rawUrl.trim()
@@ -142,19 +142,29 @@ export async function fetchRemoteMediaSafely(
       throw new MediaImportError("SSRF_BLOCKED", message)
     }
 
+    const requestInit: RequestInit = {
+      method: "GET",
+      redirect: "manual",
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      headers: {
+        "User-Agent": "SaCMS-MediaImporter/1.0",
+        Accept: allowDocuments
+          ? "image/webp,image/jpeg,image/png,image/gif,application/pdf;q=0.8"
+          : "image/webp,image/jpeg,image/png,image/gif;q=0.9",
+      },
+    }
+
     try {
-      response = await doFetch(parsedUrl.toString(), {
-        method: "GET",
-        redirect: "manual",
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        headers: {
-          "User-Agent": "SaCMS-MediaImporter/1.0",
-          Accept: allowDocuments
-            ? "image/webp,image/jpeg,image/png,image/gif,application/pdf;q=0.8"
-            : "image/webp,image/jpeg,image/png,image/gif;q=0.9",
-        },
-      })
+      // Use DNS-pinned safeFetch in production unless a test injected fetchImpl/assertUrlImpl
+      if (customFetch || options.assertUrlImpl) {
+        response = await (customFetch ?? fetch)(parsedUrl.toString(), requestInit)
+      } else {
+        response = await safeFetch(parsedUrl.toString(), { ...requestInit, allowHttp: false })
+      }
     } catch (err) {
+      if (err instanceof SsrfError) {
+        throw new MediaImportError("SSRF_BLOCKED", err.message)
+      }
       const msg = err instanceof Error ? err.message : "Gagal menghubungi server remote."
       throw new MediaImportError("FETCH_FAILED", `Gagal mengunduh media dari URL: ${msg}`)
     }

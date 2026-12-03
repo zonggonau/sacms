@@ -4,15 +4,18 @@ import { withStaffAuth, readJson, apiError } from "@/lib/api/route-helpers"
 import { fieldAiActions, getFieldAiMode, isAiFieldEmpty } from "@/lib/content/field-ai"
 import { isStudioFieldEnabled } from "@/lib/field-visibility"
 import { aiFormContextSchema, aiFormTargetSchema, filterAiContext, isAiQuotaError, loadAiFormSchema, normalizeGeneratedField } from "@/lib/content/ai-form-schema"
+import { formatBrandVoicePrompt, getTenantBrandVoice } from "@/lib/content/brand-voice"
+import { rateLimit } from "@/lib/rate-limit"
 
 const assistSchema = z.object({
-  action: z.enum(["generate", "improve", "summarize", "seo"]),
-  form: aiFormTargetSchema.optional(),
-  fieldSlug: z.string().max(128).optional(),
+  action: z.enum(["generate", "improve", "summarize", "seo", "translate"]),
+  form: aiFormTargetSchema,
+  fieldSlug: z.string().min(1).max(128),
   prompt: z.string().trim().max(4000).optional(),
   content: z.string().max(24000).optional(),
   context: aiFormContextSchema.default({}),
-  tone: z.string().max(100).optional(),
+  tone: z.enum(["formal", "casual", "persuasive", "technical", "neutral"]).optional(),
+  targetLanguage: z.enum(["id", "en"]).optional(),
 })
 
 const instructions = {
@@ -20,25 +23,35 @@ const instructions = {
   improve: "Improve clarity and grammar. Preserve names, facts and meaning.",
   summarize: "Summarize the provided text while preserving its key facts.",
   seo: "Suggest concise and accurate search metadata using the supplied source.",
+  translate: "Translate the provided text accurately while preserving formatting, tone, names, and facts.",
 }
 
 export const POST = withStaffAuth(async (request, _context, { access, session }) => {
+  const rl = await rateLimit(`ai:content-assist:${session.user.id}`, { limit: 20, windowSeconds: 60 })
+  if (!rl.success) {
+    return apiError("rate_limited", { message: "Terlalu banyak permintaan AI. Tunggu sebentar lalu coba lagi." })
+  }
+
   const parsed = await readJson(request, assistSchema)
   if (!parsed.ok) return parsed.response
-  const { action, form, fieldSlug, tone, prompt, content } = parsed.data
-  const definition = form ? await loadAiFormSchema(form, access) : null
-  if (form && !definition) return apiError("not_found", { message: "Formulir tidak tersedia untuk AI Assist." })
+  const { action, form, fieldSlug, tone, prompt, content, targetLanguage } = parsed.data
+  const definition = await loadAiFormSchema(form, access)
+  if (!definition) return apiError("not_found", { message: "Formulir tidak tersedia untuk AI Assist." })
 
-  const field = definition?.fields.find((item) => item.slug === fieldSlug && isStudioFieldEnabled(item))
-  if (form && (!field || !fieldAiActions(field, form).includes(action))) {
+  const field = definition.fields.find((item) => item.slug === fieldSlug && isStudioFieldEnabled(item))
+  const allowedActions = field ? fieldAiActions(field, form) : []
+  const actionAllowed = action === "translate"
+    ? Boolean(field && allowedActions.length > 0 && field.type !== "seo")
+    : allowedActions.includes(action)
+  if (!field || !actionAllowed) {
     return apiError("validation", { message: "Aksi AI ini tidak tersedia untuk field tersebut." })
   }
 
-  const context = form && definition ? filterAiContext(
+  const context = filterAiContext(
     definition.fields.filter((item) => getFieldAiMode(item, form) !== "off"),
     parsed.data.context,
-  ) : {}
-  const polishOnly = !!(field && form && getFieldAiMode(field, form) === "polish")
+  )
+  const polishOnly = getFieldAiMode(field, form) === "polish"
   const hasContent = !isAiFieldEmpty(content)
   if (
     (action === "generate" && !prompt && Object.keys(context).length === 0) ||
@@ -48,27 +61,30 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
     return apiError("validation", { message: "Isi teks atau informasi sumber terlebih dahulu." })
   }
 
-  const titleAlternatives = field?.type === "text" && action === "generate"
+  const titleAlternatives = field.type === "text" && action === "generate"
   const seo = action === "seo"
   const rule = polishOnly
     ? "Only refine existing wording in its original language. Do not add information."
     : "Use only supplied facts. Do not invent prices, dates, places, names, certification, or other claims."
-  const languageRule = "Write in the language of the brief and the existing content unless polishing existing wording."
+  const languageRule = action === "translate"
+    ? `Translate into ${targetLanguage === "en" ? "natural English" : "natural Bahasa Indonesia"}.`
+    : "Write in the language of the brief and the existing content unless polishing existing wording."
   const format = seo
-    ? field
-      ? 'Return JSON with "meta_title" (max 60 chars) and "meta_description" (max 160 chars).'
-      : 'Return JSON with "metaTitle" (max 60 chars) and "metaDescription" (max 160 chars).'
+    ? 'Return JSON with "meta_title" (max 60 chars) and "meta_description" (max 160 chars).'
     : titleAlternatives
       ? 'Return JSON with "suggestions", an array of three short, distinct single-line alternatives.'
-      : field?.type === "richText"
+      : field.type === "richText"
         ? "Return simple HTML. Preserve paragraph, heading, and list structure. Do not add images or links."
         : "Return only the resulting text without commentary."
+
+  const brandVoice = await getTenantBrandVoice(access.tenantId)
+  const brandVoiceRule = formatBrandVoicePrompt(brandVoice)
 
   try {
     const { safeGenerateContent } = await import("@/lib/ai")
     const result = await safeGenerateContent(
-      [instructions[action], rule, languageRule, format].join(" "),
-      JSON.stringify({ field: field?.name, tone, prompt: polishOnly ? undefined : prompt, content, context: polishOnly ? undefined : context }),
+      [instructions[action], rule, languageRule, brandVoiceRule, format].filter(Boolean).join(" "),
+      JSON.stringify({ field: field.name, tone: tone ?? brandVoice.tone, prompt: polishOnly ? undefined : prompt, content, context: polishOnly ? undefined : context }),
       {
         tenantId: access.tenantId,
         userId: session.user.id,
@@ -80,7 +96,6 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
       },
     )
 
-    if (!field) return NextResponse.json({ success: true, result: result.text.trim() })
     let modelOutput: any = result.text
     if (seo || titleAlternatives) {
       try {
@@ -106,7 +121,7 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
 
     return NextResponse.json({ success: true, suggestions })
   } catch (error) {
-    if (isAiQuotaError(error)) return apiError("rate_limited", { message: "Kuota AI workspace tidak mencukupi." })
+    if (isAiQuotaError(error)) return apiError("rate_limited", { message: "Kredit atau kuota AI tidak mencukupi." })
     console.error("[AI Assist] Generation failed", error instanceof Error ? error.name : "Unknown")
     return apiError("internal", { status: 503, message: "AI Assist sedang tidak tersedia. Isi field tetap seperti sebelumnya." })
   }

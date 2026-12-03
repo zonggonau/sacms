@@ -25,50 +25,56 @@ export function CurrencyField({
   currency = "IDR"
 }: CurrencyFieldProps) {
   const [displayValue, setDisplayValue] = useState<string>("")
+  const [focused, setFocused] = useState(false)
 
-  // Initialize display value on mount or when external value changes
+  // Sync display value from external changes when not actively typing (prevents caret jumps)
   useEffect(() => {
-    if (value !== null && value !== undefined) {
+    if (focused) return
+    if (value !== null && value !== undefined && !Number.isNaN(Number(value))) {
       setDisplayValue(formatNumber(value))
     } else {
       setDisplayValue("")
     }
-  }, [value])
+  }, [value, focused])
 
   const formatNumber = (num: number | string) => {
     if (num === null || num === undefined || num === "") return ""
-    // Remove non-numeric characters for processing
     const cleanNum = String(num).replace(/[^\d.-]/g, "")
-    if (isNaN(Number(cleanNum))) return ""
-    
-    // Format with commas
-    return new Intl.NumberFormat("en-US", {
+    if (!cleanNum || isNaN(Number(cleanNum))) return ""
+    const locale = currency === "IDR" ? "id-ID" : "en-US"
+    return new Intl.NumberFormat(locale, {
       minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
+      maximumFractionDigits: currency === "IDR" ? 0 : 2,
     }).format(Number(cleanNum))
   }
 
   const parseNumber = (val: string): number | null => {
-    const clean = val.replace(/[^\d.-]/g, "")
-    if (!clean) return null
-    return Number(clean)
+    const normalized = currency === "IDR"
+      ? val.replace(/\./g, "").replace(",", ".").replace(/[^\d.-]/g, "")
+      : val.replace(/,/g, "").replace(/[^\d.-]/g, "")
+    if (!normalized || normalized === "-" || normalized === ".") return null
+    const parsed = Number(normalized)
+    return Number.isFinite(parsed) ? parsed : null
   }
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    let val = e.target.value
-    // Allow user to type decimal point
-    if (val.endsWith('.')) {
-      setDisplayValue(val)
-      return
-    }
-    
+    const val = e.target.value
+    setDisplayValue(val)
     const parsed = parseNumber(val)
-    if (parsed !== null) {
-      setDisplayValue(formatNumber(parsed))
-      onChange(parsed)
-    } else {
-      setDisplayValue("")
-      onChange(null)
+    onChange(parsed)
+  }
+
+  const handleBlur = () => {
+    setFocused(false)
+    if (value !== null && value !== undefined && !Number.isNaN(Number(value))) {
+      setDisplayValue(formatNumber(value))
+    }
+  }
+
+  const handleFocus = () => {
+    setFocused(true)
+    if (value !== null && value !== undefined && !Number.isNaN(Number(value))) {
+      setDisplayValue(String(value))
     }
   }
 
@@ -86,8 +92,11 @@ export function CurrencyField({
         </div>
         <Input
           type="text"
+          inputMode="decimal"
           value={displayValue}
           onChange={handleChange}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
           placeholder={placeholder}
           required={required}
           className={cn(

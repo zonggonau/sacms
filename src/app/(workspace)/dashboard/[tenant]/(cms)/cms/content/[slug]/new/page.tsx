@@ -5,6 +5,9 @@ import { getTenantAccess } from "@/lib/tenant-access"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { redirect, notFound } from "next/navigation"
 import { parseSchemaFieldOptions } from "@/actions/content-pipeline"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
+import { WorkspaceDbUnavailable } from "@/components/dashboard/workspace-db-unavailable"
+import { isWorkspaceAdmin } from "@/lib/rbac/staff"
 import CMSCreateEntryClient from "./create-entry-client"
 
 export default async function CMSCreateEntryPage({
@@ -22,7 +25,20 @@ export default async function CMSCreateEntryPage({
   const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_CREATE)
   if (!rbac.allowed) redirect(`/dashboard/${tenantSlug}/cms/content/${contentTypeSlug}`)
 
-  const tenantDb = await getTenantDb(tenantSlug)
+  let tenantDb: Awaited<ReturnType<typeof getTenantDb>>
+  try {
+    tenantDb = await getTenantDb(tenantSlug)
+  } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) {
+      return (
+        <WorkspaceDbUnavailable
+          tenantSlug={access.tenant.slug || tenantSlug}
+          canManageOwnerInfra={isWorkspaceAdmin(access.role)}
+        />
+      )
+    }
+    throw error
+  }
 
   const contentType = await tenantDb.contentType.findFirst({
     where: {

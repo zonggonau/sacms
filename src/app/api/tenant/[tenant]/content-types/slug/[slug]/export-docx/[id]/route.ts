@@ -5,6 +5,7 @@ import path from "path"
 import { withStaffAuth } from "@/lib/api/route-helpers"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { resolveWithinBase, safeFetch, SsrfError } from "@/lib/safe-url"
+import { redactPasswordFields } from "@/lib/content/password-redaction"
 
 const MAX_TEMPLATE_BYTES = 10 * 1024 * 1024 // 10 MB
 
@@ -169,6 +170,7 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
     } else if (entry.data && typeof entry.data === "object") {
       entryData = entry.data as Record<string, any>
     }
+    entryData = redactPasswordFields(entryData, contentType.schemaFields)
 
     // 3. Check for uploaded template in document_template field or contentType.docxTemplateUrl
     const docField = contentType.schemaFields.find((f) => f.type === "document_template")

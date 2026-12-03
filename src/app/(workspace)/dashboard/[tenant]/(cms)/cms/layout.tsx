@@ -7,32 +7,33 @@ import { redirect, notFound } from "next/navigation"
 import { CMSSidebar } from "@/components/cms/cms-sidebar"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { isEnterpriseTenant } from "@/lib/license"
+import { isWorkspaceAdmin } from "@/lib/rbac/staff"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
+import { WorkspaceDbUnavailable } from "@/components/dashboard/workspace-db-unavailable"
+import { Card, CardContent } from "@/components/ui/card"
+import { ShieldAlert } from "lucide-react"
 
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ tenant: string }>
-}): Promise<Metadata> {
-  const { tenant } = await params
-  try {
-    const t = await db.tenant.findFirst({
-      where: { OR: [{ id: tenant }, { slug: tenant }] },
-      select: { name: true },
-    })
-    const name = t?.name || "CMS"
-    return {
-      title: {
-        template: `%s | ${name} CMS — SaCMS`,
-        default: `${name} — Content Studio | SaCMS`,
-      },
-    }
-  } catch {
-    return { title: "Content Studio | SaCMS" }
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    title: {
+      template: "%s | CMS Studio — SaCMS",
+      default: "CMS Content Studio | SaCMS",
+    },
   }
 }
 
-export default async function CMSLayout({
+function dedupeBySlugPreferLocal<T extends { slug: string; tenantId?: string | null }>(items: T[]): T[] {
+  const bySlug = new Map<string, T>()
+  for (const item of items) {
+    const existing = bySlug.get(item.slug)
+    if (!existing || (item.tenantId != null && existing.tenantId == null)) {
+      bySlug.set(item.slug, item)
+    }
+  }
+  return Array.from(bySlug.values())
+}
 
+export default async function CMSLayout({
   children,
   params,
 }: {
@@ -46,23 +47,23 @@ export default async function CMSLayout({
     redirect("/login")
   }
 
-  // Check if user has access to this tenant and allowed CMS roles
   const access = await getTenantAccess(session, tenantIdOrSlug)
 
-  // Allowed CMS Roles: owner, admin, editor, author, contributor, subscriber, viewer, user, member
-  const allowedRoles = ["owner", "admin", "editor", "author", "contributor", "subscriber", "viewer", "user", "member"]
-  
+  const allowedRoles = ["owner", "admin", "editor", "author", "contributor", "viewer", "super_admin", "developer"]
+
   if (!access) {
-    // Fallback: If they mistyped the tenant slug, redirect to their first available tenant
     const fallbackMembership = await db.tenantMember.findFirst({
-      where: { userId: session.user.id },
-      include: { tenant: true }
+      where: {
+        userId: session.user.id,
+        tenant: { status: { not: "deleting" } },
+      },
+      include: { tenant: true },
     })
-    
+
     if (fallbackMembership) {
       redirect(`/dashboard/${fallbackMembership.tenant.slug || fallbackMembership.tenant.id}/cms`)
     }
-    
+
     redirect("/dashboard")
   }
 
@@ -72,51 +73,109 @@ export default async function CMSLayout({
 
   const tenant = access.tenant
   const tenantId = tenant.id
-  
-  const enterprise = await isEnterpriseTenant(tenantId, session.user.id)
-  
+  const tenantSlug = tenant.slug || tenant.id
+  const canManageWorkspace = isWorkspaceAdmin(access.role)
+
+  // Check license against workspace owner (not the currently logged-in staff editor)
+  const tenantMeta = await db.tenant.findUnique({
+    where: { id: tenantId },
+    select: { status: true, ownerId: true },
+  })
+  const enterprise = await isEnterpriseTenant(tenantId, tenantMeta?.ownerId || session.user.id)
+
   if (!enterprise) {
-    const [tenantData, sub] = await Promise.all([
-      db.tenant.findUnique({
-        where: { id: tenantId },
-        select: { status: true }
-      }),
-      db.subscription.findFirst({
-        where: { tenantId: tenantId },
-        orderBy: { currentPeriodEnd: "desc" }
-      })
-    ])
-    
-    if (tenantData?.status === 'suspended' || (sub?.currentPeriodEnd && new Date(sub.currentPeriodEnd).getTime() <= Date.now())) {
-      redirect(`/dashboard/${tenantId}/subscriptions?expired=true`)
+    const activeSub = await db.subscription.findFirst({
+      where: {
+        tenantId,
+        status: "active",
+        currentPeriodEnd: { not: null },
+      },
+      orderBy: { currentPeriodEnd: "desc" },
+      select: { currentPeriodEnd: true },
+    })
+
+    const isSuspended = tenantMeta?.status === "suspended"
+    const isExpired = Boolean(
+      activeSub?.currentPeriodEnd && new Date(activeSub.currentPeriodEnd).getTime() <= Date.now(),
+    )
+
+    if (isSuspended || isExpired) {
+      if (canManageWorkspace) {
+        redirect(`/dashboard/${tenantSlug}/subscriptions?expired=true`)
+      }
+      return (
+        <div className="min-h-screen flex items-center justify-center p-6 bg-muted/10">
+          <Card className="w-full max-w-md rounded-2xl border-amber-500/30 shadow-sm">
+            <CardContent className="p-6 text-center space-y-3">
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <h1 className="text-base font-bold text-foreground">
+                {isSuspended ? "Workspace Sedang Ditangguhkan" : "Langganan Workspace Berakhir"}
+              </h1>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Akses CMS Studio sementara dijeda. Hubungi Owner atau Admin workspace{" "}
+                <span className="font-semibold text-foreground">{tenant.name}</span> untuk mengaktifkan kembali langganan.
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+      )
     }
   }
 
-  // Fetch content types directly in Server Component
-  const tenantDb = await getTenantDb(tenantId)
-  const where = studioModelWhere(tenantId)
-  const [availableContentTypes, availableSingleTypes, contentTypeGroups] = await Promise.all([
-    tenantDb.contentType.findMany({
-      where,
-      select: { id: true, name: true, slug: true, groupId: true, groupOrder: true },
-      orderBy: { updatedAt: "desc" },
-    }),
-    tenantDb.singleType.findMany({
-      where,
-      select: { id: true, name: true, slug: true },
-      orderBy: { updatedAt: "desc" },
-    }),
-    tenantDb.contentTypeGroup.findMany({
-      where: { tenantId },
-      select: { id: true, name: true, parentId: true, order: true },
-      orderBy: { order: "asc" },
-    }),
-  ])
+  let availableContentTypes: { id: string; name: string; slug: string; groupId: string | null; groupOrder: number }[] = []
+  let availableSingleTypes: { id: string; name: string; slug: string }[] = []
+  let contentTypeGroups: { id: string; name: string; parentId: string | null; order: number }[] = []
+  let dbUnavailable = false
+
+  try {
+    const tenantDb = await getTenantDb(tenantId)
+    const where = studioModelWhere(tenantId)
+    const [rawContentTypes, rawSingleTypes, groups] = await Promise.all([
+      tenantDb.contentType.findMany({
+        where,
+        select: { id: true, name: true, slug: true, tenantId: true, groupId: true, groupOrder: true },
+        orderBy: { updatedAt: "desc" },
+      }),
+      canManageWorkspace
+        ? tenantDb.singleType.findMany({
+            where,
+            select: { id: true, name: true, slug: true, tenantId: true },
+            orderBy: { updatedAt: "desc" },
+          })
+        : Promise.resolve([]),
+      tenantDb.contentTypeGroup.findMany({
+        where: { tenantId },
+        select: { id: true, name: true, parentId: true, order: true },
+        orderBy: { order: "asc" },
+      }),
+    ])
+    availableContentTypes = dedupeBySlugPreferLocal(rawContentTypes).map(({ id, name, slug, groupId, groupOrder }) => ({
+      id,
+      name,
+      slug,
+      groupId,
+      groupOrder,
+    }))
+    availableSingleTypes = dedupeBySlugPreferLocal(rawSingleTypes).map(({ id, name, slug }) => ({
+      id,
+      name,
+      slug,
+    }))
+    contentTypeGroups = groups
+  } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) {
+      dbUnavailable = true
+    } else {
+      throw error
+    }
+  }
 
   return (
     <div className="flex min-h-screen">
       <CMSSidebar
-        tenantId={tenantId}
+        tenantId={tenantSlug}
         contentTypes={availableContentTypes}
         contentTypeGroups={contentTypeGroups}
         singleTypes={availableSingleTypes}
@@ -124,7 +183,14 @@ export default async function CMSLayout({
         userRole={access.role}
       />
       <main className="flex-1 overflow-auto bg-muted/10 pt-14 md:pt-0">
-        {children}
+        {dbUnavailable ? (
+          <WorkspaceDbUnavailable
+            tenantSlug={tenantSlug}
+            canManageOwnerInfra={canManageWorkspace}
+          />
+        ) : (
+          children
+        )}
       </main>
     </div>
   )

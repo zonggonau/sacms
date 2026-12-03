@@ -42,13 +42,16 @@ export function supportsFieldAi(field: AiField): boolean {
     && aiFieldOptions(field.options).aiSensitive !== true
 }
 
+const COMMODITY_POLISH_SLUGS = new Set(["name", "origin-location-description"])
+
 export function getFieldAiMode(field: AiField, target?: AiFormTarget): FieldAiMode {
   if (!supportsFieldAi(field)) return "off"
   const { aiAssist } = aiFieldOptions(field.options)
   if (aiAssist === "off" || aiAssist === "polish" || aiAssist === "write") return aiAssist
   if (WRITING_TYPES.has(field.type) || field.type === "seo") return "write"
-  if (target?.kind === "contentType" && target.slug === "commodities" &&
-      (field.slug === "name" || field.slug === "origin-location-description")) return "polish"
+  if (target?.kind === "contentType" && target.slug === "commodities" && COMMODITY_POLISH_SLUGS.has(field.slug)) {
+    return "polish"
+  }
   return field.slug === "title" || field.slug === "judul" ? "write" : "off"
 }
 

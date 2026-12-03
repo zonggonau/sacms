@@ -13,6 +13,10 @@ import {
 import { createHash } from "crypto"
 import { checkApiCallQuota } from "@/lib/plan-enforcement"
 import { getClientIp } from "@/lib/client-ip"
+import { validateContentEntry } from "@/lib/content-validations"
+import { processAutoSlugs } from "@/lib/slug"
+import { hashPasswordFieldsRecursive, redactPasswordFields } from "@/lib/content/password-redaction"
+import { logAudit } from "@/lib/audit-log"
 
 interface ResolvedAuth {
   tenantId: string
@@ -283,10 +287,10 @@ export async function GET(
       singleType.schemaFields,
       { client: tenantDb, includeUnpublished: readDraft, includeSingleTypeDraft: readDraft },
     )
-    const sanitizedData: Record<string, unknown> = { ...(resolvedData as Record<string, unknown>) }
-    for (const f of singleType.schemaFields) {
-      if (f.type === "password") delete sanitizedData[f.slug]
-    }
+    const sanitizedData = redactPasswordFields(
+      resolvedData as Record<string, unknown>,
+      singleType.schemaFields,
+    )
     const responseData = readDraft ? sanitizedData : rewritePublicMediaUrls(sanitizedData)
 
     const responsePayload = {
@@ -391,6 +395,9 @@ export async function PUT(
           { tenantId: null }
         ]
       },
+      include: {
+        schemaFields: { orderBy: { order: "asc" } },
+      },
       orderBy: {
         tenantId: { sort: 'desc', nulls: 'last' }
       },
@@ -432,17 +439,50 @@ export async function PUT(
       return logResponse(NextResponse.json({ error: "Expected a data object and an optional publish boolean" }, { status: 400 }))
     }
 
+    // Validate against schema fields, generate auto-slugs, and hash any password fields
+    const schemaFields = singleType.schemaFields.map((f) => {
+      let opts = f.options
+      if (typeof opts === "string") {
+        try { opts = JSON.parse(opts) } catch { opts = {} }
+      }
+      return { ...f, options: (opts as Record<string, unknown>) || {} }
+    })
+    const validation = await validateContentEntry(schemaFields, content, { enforceRequired: publish })
+    if (!validation.success) {
+      return logResponse(NextResponse.json({ error: "Validation failed", details: validation.errors }, { status: 400 }))
+    }
+
+    const existingData = readSingleTypeAssignment(assignment, true).data
+    const slugged = await processAutoSlugs(
+      auth.tenantId,
+      singleType.id,
+      schemaFields,
+      content,
+      undefined,
+      "single",
+      tenantDb,
+    )
+    const processed = await hashPasswordFieldsRecursive(slugged, existingData, schemaFields)
+
     // Update assignment
     const updated = await tenantDb.tenantSingleTypeAssignment.update({
       where: { id: assignment.id },
-      data: singleTypeContentWrite(content, publish),
+      data: singleTypeContentWrite(processed, publish),
     })
 
     if (publish) await invalidateSingleTypePublication(auth.tenantId, singleType.slug)
 
+    logAudit({
+      tenantId: auth.tenantId,
+      action: publish ? "api.single_type.publish" : "api.single_type.update",
+      entity: "SingleType",
+      entityId: singleType.id,
+      data: { slug: singleType.slug, apiTokenId: auth.apiTokenId, publish },
+    })
+
     return logResponse(NextResponse.json({
       data: {
-        ...content,
+        ...redactPasswordFields(processed, schemaFields),
         publishedAt: updated.publishedAt,
         updatedAt: updated.updatedAt,
       },

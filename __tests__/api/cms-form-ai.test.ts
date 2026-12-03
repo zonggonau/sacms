@@ -4,14 +4,16 @@ vi.mock("next-auth", () => ({ getServerSession: vi.fn() }))
 vi.mock("@/lib/auth", () => ({ authOptions: {} }))
 vi.mock("@/lib/tenant-access", () => ({ getTenantAccess: vi.fn() }))
 vi.mock("@/lib/ai", () => ({ safeGenerateContent: vi.fn() }))
-vi.mock("@/lib/database", () => ({ getTenantDbById: vi.fn() }))
+vi.mock("@/lib/database", () => ({ getTenantDbById: vi.fn(), db: { tenant: { findUnique: vi.fn() } } }))
 vi.mock("@/lib/content/entry-service", () => ({ resolveWritableContentType: vi.fn() }))
+vi.mock("@/lib/rate-limit", () => ({ rateLimit: vi.fn() }))
 
 import { getServerSession } from "next-auth"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { safeGenerateContent } from "@/lib/ai"
 import { getTenantDbById } from "@/lib/database"
 import { resolveWritableContentType } from "@/lib/content/entry-service"
+import { rateLimit } from "@/lib/rate-limit"
 import { aiFormContext, applyAiSuggestions, fieldAiActions, getFieldAiMode, isAiFieldEmpty, smartFillFields, type AiField } from "@/lib/content/field-ai"
 import { POST as smartFill } from "@/app/api/tenant/[tenant]/ai/smart-fill/route"
 import { POST as contentAssist } from "@/app/api/tenant/[tenant]/ai/content-assist/route"
@@ -84,6 +86,7 @@ describe("API AI untuk formulir CMS", () => {
     vi.mocked(getServerSession).mockResolvedValue({ user: { id: "editor", role: "editor" } } as never)
     vi.mocked(getTenantAccess).mockResolvedValue({ tenantId: "tenant-1", role: "editor" } as never)
     vi.mocked(getTenantDbById).mockResolvedValue({} as never)
+    vi.mocked(rateLimit).mockResolvedValue({ success: true, limit: 20, remaining: 19, resetAt: Date.now() + 60_000 })
     fixture(fields)
   })
 

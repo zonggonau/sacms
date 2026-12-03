@@ -1,11 +1,12 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useId } from "react"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
 import { MousePointer2, Link2, ExternalLink } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { isSafeHref } from "@/lib/safe-href"
 
 interface ButtonValue {
   text: string
@@ -28,6 +29,7 @@ export function ButtonField({
   required,
   error,
 }: ButtonFieldProps) {
+  const checkboxId = useId()
   // Handle if value comes as string (shouldn't happen with new system but for safety)
   let initialValue: ButtonValue = { text: "", url: "", target: "_self" }
   if (value) {
@@ -41,6 +43,8 @@ export function ButtonField({
       initialValue = { ...initialValue, ...value }
     }
   }
+
+  const unsafeUrl = Boolean(initialValue.url?.trim() && !isSafeHref(initialValue.url, { allowMailtoTel: true }))
 
   const handleChange = (updates: Partial<ButtonValue>) => {
     onChange({ ...initialValue, ...updates })
@@ -95,18 +99,23 @@ export function ButtonField({
         <div className="sm:col-span-2 flex items-center justify-end gap-4 mt-1">
           <div className="flex items-center space-x-2">
             <Checkbox
-              id="target-blank"
+              id={checkboxId}
               className="cursor-pointer"
               checked={initialValue.target === "_blank"}
               onCheckedChange={(checked) => handleChange({ target: checked ? "_blank" : "_self" })}
             />
-            <Label htmlFor="target-blank" className="text-xs text-muted-foreground cursor-pointer flex items-center gap-1">
+            <Label htmlFor={checkboxId} className="text-xs text-muted-foreground cursor-pointer flex items-center gap-1">
               Buka di tab baru <ExternalLink className="h-3 w-3" />
             </Label>
           </div>
         </div>
       </div>
 
+      {unsafeUrl && (
+        <p className="text-xs text-amber-600 dark:text-amber-400 pl-1 font-medium">
+          URL harus diawali dengan https://, http://, /, #, mailto:, atau tel:.
+        </p>
+      )}
       {error && <p className="text-xs text-destructive pl-1 font-medium">{error}</p>}
     </div>
   )

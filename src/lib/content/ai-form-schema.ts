@@ -55,7 +55,11 @@ export function isAiQuotaError(error: unknown) {
 
 export function normalizeGeneratedField(field: AiField, value: unknown) {
   const normalized = normalizeAiFieldValue(field, value)
-  return field.type === "richText" && typeof normalized === "string"
-    ? normalizeAiFieldValue(field, sanitizeHtml(normalized))
-    : normalized
+  if ((field.type === "richText" || field.type === "textarea") && typeof normalized === "string") {
+    const cleaned = field.type === "richText"
+      ? sanitizeHtml(normalized)
+      : sanitizeHtml(normalized).replace(/<[^>]+>/g, "").trim()
+    return normalizeAiFieldValue(field, cleaned)
+  }
+  return normalized
 }

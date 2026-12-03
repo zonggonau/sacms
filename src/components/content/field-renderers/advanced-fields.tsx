@@ -71,7 +71,7 @@ export function AdvancedField({
           <div className="relative">
             <Code className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
             <Textarea
-              value={typeof value === "object" ? JSON.stringify(value, null, 2) : (value as string) || ""}
+              value={value !== null && typeof value === "object" ? JSON.stringify(value, null, 2) : (value as string) || ""}
               onChange={handleChange}
               placeholder={placeholder || '{\n  "key": "value"\n}'}
               rows={6}
@@ -134,17 +134,21 @@ export function AdvancedField({
                 type="number"
                 step="0.000001"
                 placeholder="Latitude"
-                value={typeof value === "object" && value !== null ? (value as { lat?: number }).lat || "" : ""}
+                value={
+                  typeof value === "object" && value !== null && (value as { lat?: number }).lat !== undefined
+                    ? String((value as { lat?: number }).lat)
+                    : ""
+                }
                 onChange={(e) => {
-                  const current = typeof value === "object" && value !== null ? value : {}
+                  const current = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
+                  const parsed = e.target.value === "" ? undefined : parseFloat(e.target.value)
                   onChange({
                     ...current,
-                    lat: parseFloat(e.target.value) || 0,
+                    lat: parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined,
                   })
                 }}
                 required={required}
-                className="pl-9 bg-muted"
-                readOnly
+                className="pl-9"
               />
             </div>
             <div className="relative">
@@ -153,17 +157,21 @@ export function AdvancedField({
                 type="number"
                 step="0.000001"
                 placeholder="Longitude"
-                value={typeof value === "object" && value !== null ? (value as { lng?: number }).lng || "" : ""}
+                value={
+                  typeof value === "object" && value !== null && (value as { lng?: number }).lng !== undefined
+                    ? String((value as { lng?: number }).lng)
+                    : ""
+                }
                 onChange={(e) => {
-                  const current = typeof value === "object" && value !== null ? value : {}
+                  const current = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
+                  const parsed = e.target.value === "" ? undefined : parseFloat(e.target.value)
                   onChange({
                     ...current,
-                    lng: parseFloat(e.target.value) || 0,
+                    lng: parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined,
                   })
                 }}
                 required={required}
-                className="pl-9 bg-muted"
-                readOnly
+                className="pl-9"
               />
             </div>
           </div>

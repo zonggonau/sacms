@@ -105,21 +105,23 @@ export async function assignReviewers(
   assignedBy: string,
   client: PrismaClient = db
 ): Promise<void> {
-  // Remove existing assignments
-  await client.contentReviewAssignment.deleteMany({
-    where: { contentEntryId },
-  })
+  await client.$transaction(async (tx) => {
+    await tx.contentReviewAssignment.deleteMany({
+      where: { contentEntryId },
+    })
 
-  // Create new assignments in order
-  await client.contentReviewAssignment.createMany({
-    data: reviewers.map((r, index) => ({
-      contentEntryId,
-      reviewerId: r.userId,
-      reviewerName: r.name || null,
-      order: index,
-      status: "pending",
-      assignedBy,
-    })),
+    if (reviewers.length > 0) {
+      await tx.contentReviewAssignment.createMany({
+        data: reviewers.map((r, index) => ({
+          contentEntryId,
+          reviewerId: r.userId,
+          reviewerName: r.name || null,
+          order: index,
+          status: "pending",
+          assignedBy,
+        })),
+      })
+    }
   })
 }
 

@@ -6,6 +6,10 @@ import { getTenantAccess } from "@/lib/tenant-access"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { redirect, notFound } from "next/navigation"
 import { ContentEntriesManager } from "@/components/cms/content-entries-manager"
+import { redactPasswordFields } from "@/lib/content/password-redaction"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
+import { WorkspaceDbUnavailable } from "@/components/dashboard/workspace-db-unavailable"
+import { isWorkspaceAdmin } from "@/lib/rbac/staff"
 
 export async function generateMetadata({
   params,
@@ -37,7 +41,20 @@ export default async function CMSContentTypeEntriesPage({
   const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_READ)
   if (!rbac.allowed) redirect(`/dashboard/${tenantSlug}/cms`)
 
-  const tenantDb = await getTenantDb(tenantSlug)
+  let tenantDb: Awaited<ReturnType<typeof getTenantDb>>
+  try {
+    tenantDb = await getTenantDb(tenantSlug)
+  } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) {
+      return (
+        <WorkspaceDbUnavailable
+          tenantSlug={access.tenant.slug || tenantSlug}
+          canManageOwnerInfra={isWorkspaceAdmin(access.role)}
+        />
+      )
+    }
+    throw error
+  }
 
   const contentType = await tenantDb.contentType.findFirst({
     where: {
@@ -68,25 +85,34 @@ export default async function CMSContentTypeEntriesPage({
   // fetches subsequent pages client-side via getEntriesAction once the user
   // scrolls past this initial batch, so collections larger than 200 stay
   // fully searchable instead of being silently truncated.
-  const entries = await tenantDb.contentEntry.findMany({
-    where: {
-      contentTypeId: contentType.id,
-      tenantId: access.tenantId,
-      deletedAt: null,
-    },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: 200,
-  })
+  const [entries, totalEntriesCount] = await Promise.all([
+    tenantDb.contentEntry.findMany({
+      where: {
+        contentTypeId: contentType.id,
+        tenantId: access.tenantId,
+        deletedAt: null,
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 200,
+    }),
+    tenantDb.contentEntry.count({
+      where: {
+        contentTypeId: contentType.id,
+        tenantId: access.tenantId,
+        deletedAt: null,
+      },
+    }),
+  ])
 
-  // Parse JSON data robustly as done previously
+  // Parse JSON data robustly and redact password fields before passing to Client Component
   const parsedEntries = entries.map((e) => {
     let parsedData = e.data
     if (typeof e.data === 'string') {
-      try { parsedData = JSON.parse(e.data) } catch (err) { parsedData = {} }
+      try { parsedData = JSON.parse(e.data) } catch { parsedData = {} }
     }
     return {
       ...e,
-      data: parsedData,
+      data: redactPasswordFields(parsedData, mappedContentType.fields),
       createdAt: e.createdAt.toISOString(),
       updatedAt: e.updatedAt.toISOString(),
       publishedAt: e.publishedAt ? e.publishedAt.toISOString() : null,
@@ -166,6 +192,7 @@ export default async function CMSContentTypeEntriesPage({
     <ContentEntriesManager 
       contentType={mappedContentType}
       initialEntries={parsedEntries}
+      initialTotalCount={totalEntriesCount}
       initialRelationLabels={relationLabels}
       relatedSchemas={relatedSchemas}
       authors={authors}

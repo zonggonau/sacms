@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { toast } from "@/hooks/use-toast"
 import { copyToClipboard } from "@/lib/clipboard"
+import { safeHrefOrUndefined } from "@/lib/safe-href"
 
 interface DocumentTemplateFieldProps {
   field: any
@@ -42,7 +43,8 @@ export function DocumentTemplateField({
     }
   }
 
-  const templateUrl = options?.templateUrl || options?.fileUrl || (typeof value === "string" ? value : value?.url)
+  const rawTemplateUrl = options?.templateUrl || options?.fileUrl || (typeof value === "string" ? value : value?.url)
+  const templateUrl = safeHrefOrUndefined(rawTemplateUrl)
   const templateFileName = options?.fileName || (templateUrl ? templateUrl.split("/").pop() : "Format_Surat_Template.docx")
 
   // Generate available placeholder variables from sibling fields
@@ -68,7 +70,7 @@ export function DocumentTemplateField({
   const handleDownloadDocx = () => {
     if (!contentTypeSlug || !entryId) {
       if (templateUrl) {
-        window.open(templateUrl, "_blank")
+        window.open(templateUrl, "_blank", "noopener,noreferrer")
       } else {
         toast({
           title: "Belum Tersedia",
@@ -78,8 +80,8 @@ export function DocumentTemplateField({
       return
     }
 
-    const exportUrl = `/api/tenant/${tenantSlug}/content-types/slug/${contentTypeSlug}/export-docx/${entryId}`
-    window.open(exportUrl, "_blank")
+    const exportUrl = `/api/tenant/${encodeURIComponent(tenantSlug)}/content-types/slug/${encodeURIComponent(contentTypeSlug)}/export-docx/${encodeURIComponent(entryId)}`
+    window.open(exportUrl, "_blank", "noopener,noreferrer")
   }
 
   return (
@@ -111,7 +113,7 @@ export function DocumentTemplateField({
                 variant="outline"
                 size="sm"
                 className="h-8 text-xs font-semibold rounded-xl gap-1.5"
-                onClick={() => window.open(templateUrl, "_blank")}
+                onClick={() => window.open(templateUrl, "_blank", "noopener,noreferrer")}
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 Unduh Template Master

@@ -330,7 +330,10 @@ describe("restoreContentEntry", () => {
       { contentTypeSlug: "posts", entryId: "e1" },
     )
     expect(res.ok).toBe(true)
-    expect(update).toHaveBeenCalledWith({ where: { id: "e1" }, data: { deletedAt: null } })
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "e1" },
+      data: { deletedAt: null, status: "DRAFT", publishedAt: null, scheduledAt: null },
+    })
   })
 
   it("404s when the entry isn't actually in the trash", async () => {

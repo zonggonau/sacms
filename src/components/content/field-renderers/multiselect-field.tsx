@@ -80,8 +80,16 @@ export function MultiSelectField({
       )}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <button
-            type="button"
+          <div
+            role="combobox"
+            tabIndex={0}
+            aria-expanded={open}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault()
+                setOpen((prev) => !prev)
+              }
+            }}
             className={cn(
               "flex w-full min-h-[44px] items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background",
               "hover:bg-accent/50 transition-colors cursor-pointer",
@@ -105,6 +113,7 @@ export function MultiSelectField({
                       {displayLabel}
                       <button
                         type="button"
+                        aria-label={`Hapus ${displayLabel}`}
                         onClick={(e) => removeOption(val, e)}
                         className="ml-0.5 rounded-sm hover:bg-primary/20 p-0.5"
                       >
@@ -119,6 +128,7 @@ export function MultiSelectField({
               {selected.length > 0 && (
                 <button
                   type="button"
+                  aria-label="Hapus semua pilihan"
                   onClick={clearAll}
                   className="rounded-sm hover:bg-destructive/10 p-1 text-muted-foreground hover:text-destructive transition-colors"
                 >
@@ -130,7 +140,7 @@ export function MultiSelectField({
                 open && "rotate-180"
               )} />
             </div>
-          </button>
+          </div>
         </PopoverTrigger>
         <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
           <div className="p-2 border-b">

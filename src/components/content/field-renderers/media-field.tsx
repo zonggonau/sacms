@@ -7,6 +7,7 @@ import { MediaLibraryDialog } from "@/components/media-library-dialog"
 import { Label } from "@/components/ui/label"
 import { Image as ImageIcon, FileText, ExternalLink, RefreshCw, Trash2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { safeHrefOrUndefined } from "@/lib/safe-href"
 
 export interface MediaFieldProps {
   value: string | null
@@ -21,7 +22,8 @@ export interface MediaFieldProps {
 export function MediaField({ value, onChange, type = "image", label, required, error, tenantSlug }: MediaFieldProps) {
   const [showMediaLibrary, setShowMediaLibrary] = useState(false)
   const [failedPreview, setFailedPreview] = useState<string | null>(null)
-  const previewUnavailable = type === "image" && failedPreview === value
+  const safeUrl = safeHrefOrUndefined(value)
+  const previewUnavailable = type === "image" && (!safeUrl || failedPreview === value)
 
   const handleClear = (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -72,14 +74,16 @@ export function MediaField({ value, onChange, type = "image", label, required, e
                 >
                   {type === "image" ? "Gambar dipilih" : "Attachment File"}
                 </Badge>
-                <a
-                  href={value}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[10px] text-muted-foreground hover:text-primary flex items-center gap-1 font-mono truncate"
-                >
-                  <ExternalLink className="w-3 h-3 shrink-0" /> {type === "image" ? "Buka gambar" : "Buka URL"}
-                </a>
+                {safeUrl && (
+                  <a
+                    href={safeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[10px] text-muted-foreground hover:text-primary flex items-center gap-1 font-mono truncate"
+                  >
+                    <ExternalLink className="w-3 h-3 shrink-0" /> {type === "image" ? "Buka gambar" : "Buka URL"}
+                  </a>
+                )}
               </div>
               {previewUnavailable && (
                 <p className="text-xs text-muted-foreground">Pratinjau gambar tidak dapat dimuat.</p>

@@ -5,12 +5,13 @@ import { assignReviewers, getReviewAssignments, submitReview } from "@/lib/conte
 import { triggerWebhooks, WebhookEvents } from "@/lib/webhooks"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
+import { invalidateContentCaches } from "@/lib/content/entry-service"
 
 async function findTenantEntry(tenantSlug: string, tenantId: string, entryId: string) {
   const tenantDb = await getTenantDb(tenantSlug)
   const entry = await tenantDb.contentEntry.findFirst({
-    where: { id: entryId, tenantId },
-    select: { id: true, status: true },
+    where: { id: entryId, tenantId, deletedAt: null },
+    select: { id: true, status: true, contentType: { select: { slug: true } } },
   })
   return { tenantDb, entry }
 }
@@ -116,11 +117,18 @@ export const PATCH = withStaffAuth(async (request, context, { access, session })
     let nextStatus: any = entry.status
     if (result.allApproved || result.rejected) {
       nextStatus = result.allApproved ? "APPROVED" : "REJECTED"
-      const updated = await tenantDb.contentEntry.update({
-        where: { id: entry.id },
+      const updated = await tenantDb.contentEntry.updateMany({
+        where: { id: entry.id, status: "IN_REVIEW", deletedAt: null },
         data: { status: nextStatus, reviewComment: comment || null },
       })
-      triggerWebhooks(access.tenantId, WebhookEvents.CONTENT_UPDATED, { entry: updated })
+      if (updated.count > 0) {
+        triggerWebhooks(access.tenantId, WebhookEvents.CONTENT_UPDATED, {
+          entry: { id: entry.id, contentType: entry.contentType?.slug ?? null, status: nextStatus },
+        }).catch(() => {})
+        if (entry.contentType?.slug) {
+          await invalidateContentCaches(access.tenant.slug, entry.contentType.slug, access.tenantId)
+        }
+      }
     }
 
     logAudit({

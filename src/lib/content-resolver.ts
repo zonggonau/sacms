@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@/lib/database"
 import { db } from "@/lib/database"
 import { parseSingleTypeData, readSingleTypeAssignment } from "@/lib/single-type-publication"
+import { redactPasswordFields } from "@/lib/content/password-redaction"
 
 interface ContentResolutionOptions {
   client?: PrismaClient
@@ -32,9 +33,10 @@ async function resolveFields(
   if (!data || !schemaFields || schemaFields.length === 0) return data
 
   const client = settings.client ?? db
-  const resolvedData = { ...data }
+  const resolvedData = redactPasswordFields({ ...data }, schemaFields)
 
   for (const field of schemaFields) {
+    if (field.type === "password") continue
     const value = resolvedData[field.slug]
     if (value === undefined || value === null) continue
 
@@ -45,14 +47,18 @@ async function resolveFields(
 
     if (field.type === "relation") {
       const targetModel = options?.targetModel || 'content-type'
+      const targetSlug =
+        (typeof field.relationSlug === "string" && field.relationSlug) ||
+        (typeof options?.targetSlug === "string" && options.targetSlug) ||
+        null
 
-      // Resolve relation (single or multiple)
+      // Resolve relation (single or multiple) scoped to the field's declared targetSlug
       if (Array.isArray(value)) {
         resolvedData[field.slug] = await Promise.all(
-          value.map((id) => resolveRelation(tenantId, id, targetModel, settings, ancestors))
+          value.map((id) => resolveRelation(tenantId, id, targetModel, targetSlug, settings, ancestors))
         )
       } else if (typeof value === 'string' && value.length > 0) {
-        resolvedData[field.slug] = await resolveRelation(tenantId, value, targetModel, settings, ancestors)
+        resolvedData[field.slug] = await resolveRelation(tenantId, value, targetModel, targetSlug, settings, ancestors)
       }
     } else if (field.type === "component") {
       // Resolve component fields
@@ -99,18 +105,20 @@ async function resolveRelation(
   tenantId: string,
   idOrSlug: string,
   targetModel: string,
+  targetSlug: string | null,
   options: ContentResolutionOptions,
   ancestors: ReadonlySet<string>,
 ): Promise<any> {
   if (typeof idOrSlug !== "string") return idOrSlug
 
-  const relationKey = `${targetModel}:${idOrSlug}`
+  const relationKey = `${targetModel}:${targetSlug ?? "*"}:${idOrSlug}`
   if (ancestors.has(relationKey)) return idOrSlug
   const nextAncestors = new Set(ancestors).add(relationKey)
   const client = options.client ?? db
 
   // If we specifically know it's a single-type (from field config options.targetModel)
   if (targetModel === 'single-type') {
+    if (targetSlug && idOrSlug !== targetSlug) return null
     const includeDraft = options.includeSingleTypeDraft === true
     const singleType = await client.singleType.findFirst({
       where: { slug: idOrSlug, draftTemplateId: null, OR: [{ tenantId }, { tenantId: null }] },
@@ -144,19 +152,22 @@ async function resolveRelation(
   if (targetModel === 'member') {
     const member = await client.member.findFirst({
       where: { id: idOrSlug, tenantId },
-      select: { id: true, name: true, email: true, avatar: true, role: true, status: true, createdAt: true },
+      // Only expose public profile fields when serving unauthenticated public responses
+      select: options.includeUnpublished
+        ? { id: true, name: true, email: true, avatar: true, role: true, status: true, createdAt: true }
+        : { id: true, name: true, avatar: true },
     })
-    // Deliberately excludes passwordHash and any other member-auth internals
-    // — this is the public-facing content API, and a populated relation
-    // must never leak credential material.
     return member || null
   }
 
-  // Try to find as content entry (default)
+  // Try to find as content entry (default), strictly scoped to targetSlug if declared
   const entry = await client.contentEntry.findFirst({
     where: {
       id: idOrSlug, tenantId, deletedAt: null,
-      contentType: { draftTemplateId: null },
+      contentType: {
+        draftTemplateId: null,
+        ...(targetSlug ? { slug: targetSlug } : {}),
+      },
       ...(options.includeUnpublished === false && { status: "PUBLISHED" as const }),
     },
     include: { contentType: { include: { schemaFields: true } } },

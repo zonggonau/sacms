@@ -34,15 +34,26 @@ export function UserProfile({ initialData }: UserProfileProps) {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
     
-    if (password && password !== confirmPassword) {
-      toast({
-        title: "Perhatian",
-        description: "Konfirmasi kata sandi tidak cocok.",
-        variant: "destructive"
-      })
-      return
+    if (password) {
+      if (password.length < 8) {
+        toast({
+          title: "Perhatian",
+          description: "Kata sandi baru minimal 8 karakter.",
+          variant: "destructive"
+        })
+        return
+      }
+      if (password !== confirmPassword) {
+        toast({
+          title: "Perhatian",
+          description: "Konfirmasi kata sandi tidak cocok.",
+          variant: "destructive"
+        })
+        return
+      }
     }
 
+    setSaving(true)
     startTransition(async () => {
       try {
         const result = await updateProfileAction({
@@ -183,8 +194,8 @@ export function UserProfile({ initialData }: UserProfileProps) {
                 </div>
               </CardContent>
               <CardFooter className="bg-muted/20 flex justify-end border-t border-border/60 p-4">
-                <Button type="submit" disabled={saving} className="h-9 text-xs font-bold rounded-xl shadow-xs">
-                  {saving ? (
+                <Button type="submit" disabled={saving || isPending} className="h-9 text-xs font-bold rounded-xl shadow-xs">
+                  {(saving || isPending) ? (
                     <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Save className="mr-2 h-3.5 w-3.5" />

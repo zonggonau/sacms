@@ -8,6 +8,7 @@ import { SYSTEM_TENANT_SLUG } from "@/lib/constants"
 import { getGlobalWorkspaceId } from "@/lib/settings"
 import { createHash } from "crypto"
 import { secureEquals } from "@/lib/secure-compare"
+import { redactPasswordFields } from "@/lib/content/password-redaction"
 
 /**
  * Public API for Global Single Types (Landing Page components, FAQ, Hero, etc.)
@@ -105,12 +106,13 @@ export async function GET(
     // Resolve data
     let rawData = assignment.data ? (typeof assignment.data === 'string' ? JSON.parse(assignment.data) : assignment.data) : {}
     
-    // Resolve dynamic data (Relations and Components)
+    // Resolve dynamic data (Relations and Components) and strip password fields
     const resolvedData = await resolveContentData(null as any, rawData, singleType.schemaFields)
+    const sanitizedData = redactPasswordFields(resolvedData, singleType.schemaFields)
     // Only a full-access token can reach this with an unpublished
     // assignment (see the publishedAt check above) — a draft's media must
     // not become publicly fetchable without a login.
-    const publicData = assignment.publishedAt ? rewritePublicMediaUrls(resolvedData) : resolvedData
+    const publicData = assignment.publishedAt ? rewritePublicMediaUrls(sanitizedData) : sanitizedData
 
     const responsePayload = {
       data: {

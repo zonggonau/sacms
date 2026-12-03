@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { getTenantDb } from "@/lib/database"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
+import { redactPasswordFields } from "@/lib/content/password-redaction"
 
 /**
  * GET /api/tenant/[tenant]/content-types/slug/[slug]/entries/export
@@ -41,15 +42,18 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   })
 
-  const exportedEntries = entries.map((e) => ({
-    // Import uses the source document ID to group translations under a new ID.
-    sourceId: e.id,
-    documentId: e.documentId,
-    status: e.status,
-    data: typeof e.data === "string" ? JSON.parse(e.data) : e.data,
-    publishedAt: e.publishedAt,
-    createdAt: e.createdAt,
-  }))
+  const exportedEntries = entries.map((e) => {
+    const parsedData = typeof e.data === "string" ? JSON.parse(e.data) : e.data
+    return {
+      // Import uses the source document ID to group translations under a new ID.
+      sourceId: e.id,
+      documentId: e.documentId,
+      status: e.status,
+      data: redactPasswordFields(parsedData, contentType.schemaFields),
+      publishedAt: e.publishedAt,
+      createdAt: e.createdAt,
+    }
+  })
 
   return NextResponse.json({
     contentType: {

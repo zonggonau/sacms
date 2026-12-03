@@ -51,10 +51,16 @@ import {
   Server,
   HardDrive,
   Eye,
+  Folder,
+  FolderPlus,
+  Sparkles,
 } from "lucide-react"
 import Link from "next/link"
 import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
+import { isWorkspaceAdmin } from "@/lib/rbac/staff"
+import { isPlatformStaff } from "@/lib/platform-roles"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 export interface MediaFile {
   id: string
@@ -66,9 +72,17 @@ export interface MediaFile {
   thumbnailUrl?: string
   alt?: string
   caption?: string
+  folderId?: string | null
   width?: number
   height?: number
   createdAt: string
+}
+
+interface MediaFolderItem {
+  id: string
+  name: string
+  parentId: string | null
+  count: number
 }
 
 interface MediaLibraryViewProps {
@@ -99,6 +113,12 @@ export function MediaLibraryView({
   const [previewMedia, setPreviewMedia] = useState<MediaFile | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   const [mimeFilter, setMimeFilter] = useState<string>("all")
+  const [folders, setFolders] = useState<MediaFolderItem[]>([])
+  const [activeFolderId, setActiveFolderId] = useState<string>("all")
+  const [creatingFolder, setCreatingFolder] = useState(false)
+  const [newFolderName, setNewFolderName] = useState("")
+  const [showNewFolderDialog, setShowNewFolderDialog] = useState(false)
+  const [analyzingAi, setAnalyzingAi] = useState(false)
   
   // Storage usage states
   const [storageLimit, setStorageLimit] = useState<number>(0)
@@ -108,8 +128,11 @@ export function MediaLibraryView({
   const [isDedicatedStorage, setIsDedicatedStorage] = useState<boolean>(false)
 
   // Edit Metadata State
-  const [editData, setEditData] = useState({ name: "", alt: "", caption: "" })
+  const [editData, setEditData] = useState({ name: "", alt: "", caption: "", folderId: "root" })
   const [savingMetadata, setSavingMetadata] = useState(false)
+
+  const tenantMembership = session?.user?.tenants?.find((t) => t.slug === tenantSlug || t.id === tenantSlug)
+  const canInspectInfra = isPlatformStaff(session?.user?.role) || isWorkspaceAdmin(tenantMembership?.role ?? "")
 
   // Single & Bulk Delete States
   const [deleteItem, setDeleteItem] = useState<{ id: string; name: string } | null>(null)
@@ -142,25 +165,43 @@ export function MediaLibraryView({
     }
   }, [tenantSlug])
 
+  const fetchFolders = useCallback(async (signal?: AbortSignal) => {
+    if (!tenantSlug) return
+    try {
+      const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/media/folders`, { signal })
+      if (res.ok && !signal?.aborted) {
+        const data = await res.json()
+        setFolders(Array.isArray(data.folders) ? data.folders : [])
+      }
+    } catch {
+      // ignore abort/legacy
+    }
+  }, [tenantSlug])
+
   const fetchStorageUsage = useCallback(async (signal?: AbortSignal) => {
     if (!tenantSlug) return
     try {
       const [usageRes, infraRes] = await Promise.all([
-        fetch(`/api/tenant/${tenantSlug}/billing/usage`, { signal }),
-        fetch(`/api/tenant/${tenantSlug}/infrastructure`, { signal }),
+        fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/billing/usage`, { signal }),
+        canInspectInfra
+          ? fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/infrastructure`, { signal })
+          : Promise.resolve(null),
       ])
 
       if (usageRes.ok) {
         const data = await usageRes.json()
         const storageUsage = data.usage?.find((u: any) => u.label === "Media Storage")
         if (storageUsage && !signal?.aborted) {
-          setStorageLimit(storageUsage.limit)
-          setCurrentStorage(storageUsage.current)
-          setIsLimitReached(storageUsage.current >= storageUsage.limit)
+          const lim = Number(storageUsage.limit || 0)
+          const cur = Number(storageUsage.current || 0)
+          const unlimited = !Number.isFinite(lim) || lim <= 0 || lim >= 1e15
+          setStorageLimit(unlimited ? -1 : lim)
+          setCurrentStorage(cur)
+          setIsLimitReached(!unlimited && cur >= lim)
         }
       }
 
-      if (infraRes.ok && !signal?.aborted) {
+      if (infraRes && infraRes.ok && !signal?.aborted) {
         const infraData = await infraRes.json()
         if (infraData.isCustomStorageConfigured) {
           setStorageProvider("Storage Khusus (Enterprise)")
@@ -173,7 +214,7 @@ export function MediaLibraryView({
     } catch (error) {
       if (!signal?.aborted) console.error("Failed to fetch storage usage:", error)
     }
-  }, [tenantSlug])
+  }, [tenantSlug, canInspectInfra])
 
   useEffect(() => {
     if (!session?.user?.id || !tenantSlug) return
@@ -185,9 +226,10 @@ export function MediaLibraryView({
     setSelectedMedia([])
     setPreviewMedia(null)
     void fetchMedia(request.signal)
+    void fetchFolders(request.signal)
     void fetchStorageUsage(request.signal)
     return () => request.abort()
-  }, [tenantSlug, session?.user?.id, fetchMedia, fetchStorageUsage])
+  }, [tenantSlug, session?.user?.id, fetchMedia, fetchFolders, fetchStorageUsage])
 
   useEffect(() => {
     if (previewMedia) {
@@ -195,6 +237,7 @@ export function MediaLibraryView({
         name: previewMedia.name || previewMedia.originalName || "",
         alt: previewMedia.alt || "",
         caption: previewMedia.caption || "",
+        folderId: previewMedia.folderId || "root",
       })
     }
   }, [previewMedia])
@@ -204,6 +247,9 @@ export function MediaLibraryView({
     setUploading(true)
 
     const formData = new FormData()
+    if (activeFolderId !== "all" && activeFolderId !== "root") {
+      formData.append("folderId", activeFolderId)
+    }
     files.forEach((file) => {
       formData.append("files", file)
     })
@@ -226,14 +272,17 @@ export function MediaLibraryView({
 
       const uploaded = Array.isArray(result.media) ? result.media.length : 0
       const failures: Array<{ name: string; error: string }> = result.failures ?? []
+      const duplicates: Array<{ name: string; existingName: string }> = result.duplicates ?? []
       toast({
         variant: failures.length > 0 ? "destructive" : "default",
         title: failures.length > 0 ? "Sebagian Berkas Gagal Diunggah" : "Berhasil Diunggah",
         description: failures.length > 0
           ? `${uploaded} berhasil, ${failures.length} gagal. ${failures.map(({ name }) => name).join(", ")}`
-          : `${uploaded} berkas ditambahkan ke Media Library.`,
+          : duplicates.length > 0
+            ? `${uploaded} berkas ditambahkan. Catatan: ${duplicates.length} berkas memiliki nama & ukuran serupa dengan aset lama.`
+            : `${uploaded} berkas ditambahkan ke Media Library.`,
       })
-      await Promise.all([fetchMedia(), fetchStorageUsage()])
+      await Promise.all([fetchMedia(), fetchFolders(), fetchStorageUsage()])
     } catch (error) {
       console.error("Upload error:", error)
       toast({ variant: "destructive", title: "Koneksi Error", description: "Gagal menghubungi server" })
@@ -326,20 +375,78 @@ export function MediaLibraryView({
     }
   }
 
+  const handleCreateFolder = async () => {
+    const trimmed = newFolderName.trim()
+    if (!trimmed) return
+    setCreatingFolder(true)
+    try {
+      const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/media/folders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || "Gagal membuat folder")
+      setFolders((prev) => [...prev, data.folder].sort((a, b) => a.name.localeCompare(b.name)))
+      setActiveFolderId(data.folder.id)
+      setNewFolderName("")
+      setShowNewFolderDialog(false)
+      toast({ title: "Folder Dibuat", description: `Folder "${trimmed}" siap digunakan.` })
+    } catch (err: any) {
+      toast({ variant: "destructive", title: "Gagal Membuat Folder", description: err?.message })
+    } finally {
+      setCreatingFolder(false)
+    }
+  }
+
+  const handleAnalyzeWithAi = async () => {
+    if (!previewMedia) return
+    setAnalyzingAi(true)
+    try {
+      const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/ai/media-analyze`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mediaId: previewMedia.id }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || "Gagal menganalisis aset dengan AI")
+      setEditData((prev) => ({
+        ...prev,
+        alt: data.alt || prev.alt,
+        caption: data.caption || prev.caption,
+      }))
+      toast({
+        title: "Saran Alt-Text & Caption Siap",
+        description: "Tinjau hasil AI lalu klik Simpan Perubahan untuk menyimpannya.",
+      })
+    } catch (err: any) {
+      toast({ variant: "destructive", title: "AI Media Gagal", description: err?.message })
+    } finally {
+      setAnalyzingAi(false)
+    }
+  }
+
   const handleSaveMetadata = async () => {
     if (!previewMedia) return
     setSavingMetadata(true)
     try {
-      const res = await fetch(`/api/tenant/${tenantSlug}/media/${previewMedia.id}`, {
+      const payload = {
+        name: editData.name,
+        alt: editData.alt,
+        caption: editData.caption,
+        folderId: editData.folderId === "root" ? null : editData.folderId,
+      }
+      const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/media/${previewMedia.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(editData),
+        body: JSON.stringify(payload),
       })
 
       if (res.ok) {
         toast({ title: "Perubahan Disimpan", description: "Metadata aset berhasil diperbarui" })
-        setMedia(media.map(m => m.id === previewMedia.id ? { ...m, ...editData } : m))
-        setPreviewMedia({ ...previewMedia, ...editData })
+        setMedia(media.map((m) => (m.id === previewMedia.id ? { ...m, ...payload } : m)))
+        setPreviewMedia({ ...previewMedia, ...payload })
+        void fetchFolders()
       } else {
         toast({ variant: "destructive", title: "Gagal Menyimpan", description: "Tidak dapat memperbarui metadata" })
       }
@@ -359,18 +466,31 @@ export function MediaLibraryView({
   }
 
   const filteredMedia = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
     return media.filter((m) => {
-      const matchesSearch = (m.originalName || m.name).toLowerCase().includes(searchQuery.toLowerCase())
+      const matchesSearch =
+        !q ||
+        (m.originalName || "").toLowerCase().includes(q) ||
+        (m.name || "").toLowerCase().includes(q) ||
+        (m.alt || "").toLowerCase().includes(q) ||
+        (m.caption || "").toLowerCase().includes(q)
       const matchesMime = mimeFilter === "all" || m.mimeType.startsWith(mimeFilter)
-      return matchesSearch && matchesMime
+      const matchesFolder =
+        activeFolderId === "all"
+          ? true
+          : activeFolderId === "root"
+            ? !m.folderId
+            : m.folderId === activeFolderId
+      return matchesSearch && matchesMime && matchesFolder
     })
-  }, [media, searchQuery, mimeFilter])
+  }, [media, searchQuery, mimeFilter, activeFolderId])
 
   const formatFileSize = (bytes: number) => {
-    if (!bytes || bytes === 0) return "0 B"
+    if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return "0 B"
+    if (bytes >= 1e15) return "Tak Terbatas"
     const k = 1024
     const sizes = ["B", "KB", "MB", "GB", "TB"]
-    const i = Math.floor(Math.log(bytes) / Math.log(k))
+    const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)))
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i]
   }
 
@@ -416,9 +536,10 @@ export function MediaLibraryView({
             </div>
             <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5 flex-wrap">
               <span>{description || "Kelola dan unggah aset gambar, video, dan dokumen workspace."}</span>
-              {storageLimit > 0 && (
+              {storageLimit !== 0 && (
                 <span className="font-semibold text-foreground/80">
-                  &bull; Terpakai {formatFileSize(currentStorage)} dari kuota {formatFileSize(storageLimit)}
+                  &bull; Terpakai {formatFileSize(currentStorage)} dari kuota{" "}
+                  {storageLimit < 0 ? "Tak Terbatas" : formatFileSize(storageLimit)}
                 </span>
               )}
             </p>
@@ -484,12 +605,59 @@ export function MediaLibraryView({
           </div>
         </div>
 
+        {/* Folder Chips Bar */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            type="button"
+            variant={activeFolderId === "all" ? "secondary" : "outline"}
+            size="sm"
+            onClick={() => setActiveFolderId("all")}
+            className="h-7 rounded-lg text-[11px] font-semibold gap-1.5"
+          >
+            <Folder className="h-3 w-3" /> Semua ({media.length})
+          </Button>
+          <Button
+            type="button"
+            variant={activeFolderId === "root" ? "secondary" : "outline"}
+            size="sm"
+            onClick={() => setActiveFolderId("root")}
+            className="h-7 rounded-lg text-[11px] font-semibold"
+          >
+            Tanpa Folder ({media.filter((m) => !m.folderId).length})
+          </Button>
+          {folders.map((folder) => (
+            <Button
+              key={folder.id}
+              type="button"
+              variant={activeFolderId === folder.id ? "secondary" : "outline"}
+              size="sm"
+              onClick={() => setActiveFolderId(folder.id)}
+              className="h-7 rounded-lg text-[11px] font-semibold gap-1.5"
+            >
+              <Folder className="h-3 w-3 text-primary" />
+              <span>{folder.name}</span>
+              <span className="text-[10px] text-muted-foreground">({media.filter((m) => m.folderId === folder.id).length})</span>
+            </Button>
+          ))}
+          {mediaPermissions.upload && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowNewFolderDialog(true)}
+              className="h-7 rounded-lg text-[11px] font-semibold text-primary hover:bg-primary/10 gap-1"
+            >
+              <FolderPlus className="h-3.5 w-3.5" /> Folder Baru
+            </Button>
+          )}
+        </div>
+
         {/* Search & Filter Bar */}
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
             <Input
-              placeholder="Cari aset berdasarkan nama file..."
+              placeholder="Cari aset berdasarkan nama, alt-text, atau caption..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-9 h-9 bg-card border-border/80 rounded-xl text-xs"
@@ -696,6 +864,34 @@ export function MediaLibraryView({
         )}
 
         {/* Asset Details & Metadata Editor Modal */}
+        <Dialog open={showNewFolderDialog} onOpenChange={setShowNewFolderDialog}>
+          <DialogContent className="sm:max-w-[380px] rounded-2xl">
+            <DialogHeader>
+              <DialogTitle className="text-sm font-bold flex items-center gap-2">
+                <FolderPlus className="h-4 w-4 text-primary" /> Buat Folder Media Baru
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3 py-2">
+              <Input
+                placeholder="Contoh: Banner Promo, Produk, Dokumen Legal"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), void handleCreateFolder())}
+                className="h-9 rounded-xl text-xs"
+              />
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowNewFolderDialog(false)} className="rounded-xl text-xs">
+                  Batal
+                </Button>
+                <Button type="button" size="sm" disabled={!newFolderName.trim() || creatingFolder} onClick={handleCreateFolder} className="rounded-xl text-xs font-bold">
+                  {creatingFolder ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : null}
+                  Buat Folder
+                </Button>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+
         <Dialog open={!!previewMedia} onOpenChange={() => setPreviewMedia(null)}>
           <DialogContent className="sm:max-w-[760px] gap-0 p-0 overflow-hidden rounded-2xl border-border/80 shadow-xl bg-card">
             <div className="flex flex-col md:flex-row h-full max-h-[85vh]">
@@ -707,6 +903,14 @@ export function MediaLibraryView({
                     alt={previewMedia.alt || previewMedia.name}
                     className="max-w-full max-h-full object-contain rounded-lg shadow-sm"
                   />
+                ) : previewMedia?.mimeType.startsWith("video/") ? (
+                  <video
+                    src={previewMedia.url}
+                    controls
+                    className="max-w-full max-h-[60vh] rounded-lg bg-black"
+                  />
+                ) : previewMedia?.mimeType.startsWith("audio/") ? (
+                  <audio src={previewMedia.url} controls className="w-full max-w-sm" />
                 ) : previewMedia?.mimeType === "application/pdf" ? (
                   <iframe
                     src={`${previewMedia.url}#toolbar=0`}
@@ -733,6 +937,19 @@ export function MediaLibraryView({
                   </div>
 
                   <div className="space-y-3">
+                    {mediaPermissions.upload && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={analyzingAi}
+                        onClick={handleAnalyzeWithAi}
+                        className="w-full h-8 rounded-xl border-primary/30 text-primary hover:bg-primary/10 text-[11px] font-bold gap-1.5"
+                      >
+                        {analyzingAi ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                        Generate Alt-Text &amp; Caption dengan AI
+                      </Button>
+                    )}
                     <div className="space-y-1">
                       <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Nama Tampilan Aset</Label>
                       <Input 
@@ -742,8 +959,28 @@ export function MediaLibraryView({
                         className="h-8 bg-muted/30 border-border/80 rounded-xl text-xs"
                       />
                     </div>
+                    {folders.length > 0 && (
+                      <div className="space-y-1">
+                        <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Folder</Label>
+                        <Select
+                          value={editData.folderId}
+                          onValueChange={(v) => setEditData({ ...editData, folderId: v })}
+                          disabled={!mediaPermissions.upload}
+                        >
+                          <SelectTrigger className="h-8 bg-muted/30 border-border/80 rounded-xl text-xs">
+                            <SelectValue placeholder="Pilih folder..." />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="root">Tanpa Folder (Root)</SelectItem>
+                            {folders.map((f) => (
+                              <SelectItem key={f.id} value={f.id}>{f.name}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
                     <div className="space-y-1">
-                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Alt Text (SEO & Aksesibilitas)</Label>
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Alt Text (SEO &amp; Aksesibilitas)</Label>
                       <Input 
                         value={editData.alt} 
                         readOnly={!mediaPermissions.upload}

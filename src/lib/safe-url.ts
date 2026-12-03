@@ -280,7 +280,10 @@ export async function safeFetch(
   }
 
   try {
-    const fetchOpts: RequestInit & { dispatcher?: unknown } = { ...rest, redirect: "error" }
+    // Never allow auto-following redirects ("follow"); callers that validate
+    // each redirect hop explicitly may pass `redirect: "manual"`.
+    const safeRedirect = rest.redirect === "manual" ? "manual" : "error"
+    const fetchOpts: RequestInit & { dispatcher?: unknown } = { ...rest, redirect: safeRedirect }
     if (dispatcher) fetchOpts.dispatcher = dispatcher
     return await fetch(safe.toString(), fetchOpts)
   } finally {

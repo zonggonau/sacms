@@ -65,6 +65,11 @@ import {
 } from "@/actions/content"
 import { extractEntryLabel, extractEntrySubtitle, RelationLabelItem } from "@/lib/relation-labels"
 import { allowedUserTransitions, CONTENT_STATUSES, isWorkflowStatus, WorkflowStatus } from "@/lib/content-workflow-rules"
+import { normalizeSelectOptions } from "@/lib/select-options"
+import { safeHrefOrUndefined } from "@/lib/safe-href"
+import { aiFormContext, SMART_FILL_CREDIT_COST, smartFillFields } from "@/lib/content/field-ai"
+import { updateEntryAction } from "@/actions/content"
+import { roleHasPermission, PERMISSIONS } from "@/lib/rbac/staff"
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
   DRAFT:     { label: "Draft",      color: "bg-muted text-muted-foreground border-border/80", icon: FileText },
@@ -109,9 +114,18 @@ function stripHtml(html: string) {
   return html.replace(/<[^>]*>?/gm, '').replace(/&nbsp;/g, ' ')
 }
 
+export function sanitizeCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? "" : String(value)
+  // Neutralize spreadsheet formula injection (=, +, -, @, TAB, CR)
+  const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+  if (/[",\n\r]/.test(neutralized)) return `"${neutralized.replace(/"/g, '""')}"`
+  return neutralized
+}
+
 export function ContentEntriesManager({
   contentType,
   initialEntries,
+  initialTotalCount,
   initialRelationLabels = EMPTY_RELATION_LABELS,
   relatedSchemas = {},
   authors = [],
@@ -126,6 +140,7 @@ export function ContentEntriesManager({
 }: {
   contentType: any,
   initialEntries: any[],
+  initialTotalCount?: number,
   initialRelationLabels?: Record<string, RelationLabelItem>,
   relatedSchemas?: Record<string, { name: string; slug: string; fields: any[] }>,
   authors?: { id: string; name: string | null; email: string }[],
@@ -150,9 +165,13 @@ export function ContentEntriesManager({
   const [viewMode, setViewMode] = useState<"table" | "kanban" | "calendar">("table")
   const [relationLabelsMap, setRelationLabelsMap] = useState<Record<string, RelationLabelItem>>(initialRelationLabels)
 
+  const initialHasMore =
+    typeof initialTotalCount === "number"
+      ? initialEntries.length < initialTotalCount
+      : initialEntries.length >= 200
   const [entries, setEntries] = useState<any[]>(initialEntries)
   const [entriesPage, setEntriesPage] = useState(() => entryPageForCount(initialEntries.length))
-  const [hasMoreEntries, setHasMoreEntries] = useState(initialEntries.length >= 200)
+  const [hasMoreEntries, setHasMoreEntries] = useState(initialHasMore)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const [sortBy, setSortBy] = useState<"createdAt" | "updatedAt" | "status">("createdAt")
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc")
@@ -199,7 +218,7 @@ export function ContentEntriesManager({
       setEntries(initialEntries)
       setRelationLabelsMap(initialRelationLabels)
       setEntriesPage(entryPageForCount(initialEntries.length))
-      setHasMoreEntries(initialEntries.length >= 200)
+      setHasMoreEntries(initialHasMore)
       setIsServerSearching(false)
     } else {
       setIsServerSearching(true)
@@ -366,11 +385,7 @@ export function ContentEntriesManager({
   // route.ts's own comment on this).
   const CSV_STRUCTURAL_TYPES = new Set(["relation", "component", "repeater", "media", "mediaMultiple", "file", "json"])
 
-  function csvCell(value: unknown): string {
-    const str = value === null || value === undefined ? "" : String(value)
-    if (/[",\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`
-    return str
-  }
+  const csvCell = sanitizeCsvCell
 
   const [isExportingCsv, setIsExportingCsv] = useState(false)
 
@@ -547,6 +562,8 @@ export function ContentEntriesManager({
   const [bulkEditFieldSlug, setBulkEditFieldSlug] = useState<string>("")
   const [bulkEditValue, setBulkEditValue] = useState<string>("")
   const [isBulkEditSubmitting, setIsBulkEditSubmitting] = useState(false)
+  const [isBulkAiEnriching, setIsBulkAiEnriching] = useState(false)
+  const [bulkAiProgress, setBulkAiProgress] = useState<{ done: number; total: number } | null>(null)
 
   const BULK_EDITABLE_TYPES = new Set([
     "text", "textarea", "richText", "markdown", "number", "currency", "percent",
@@ -557,15 +574,104 @@ export function ContentEntriesManager({
     [contentType]
   )
   const bulkEditField = bulkEditableFields.find((f: any) => f.slug === bulkEditFieldSlug)
+  const aiEnrichableFields = useMemo(
+    () => smartFillFields(contentType?.fields || [], { kind: "contentType", slug: contentTypeSlug }),
+    [contentType, contentTypeSlug],
+  )
+
+  const handleBulkAiEnrich = async () => {
+    if (selectedIds.length === 0 || aiEnrichableFields.length === 0) return
+    const targetEntries = entries.filter((e) => selectedIds.includes(e.id))
+    const estimatedCredits = targetEntries.length * SMART_FILL_CREDIT_COST
+    const confirmed = await confirm({
+      title: `Perkaya ${targetEntries.length} entri dengan AI?`,
+      description: `AI akan melengkapi field kosong (seperti SEO & ringkasan) dari konteks entri yang sudah ada. Perkiraan biaya: hingga ${estimatedCredits} kredit AI.`,
+      confirmLabel: "Jalankan AI Enrichment",
+    })
+    if (!confirmed) return
+
+    setIsBulkAiEnriching(true)
+    setBulkAiProgress({ done: 0, total: targetEntries.length })
+    const formTarget = { kind: "contentType", slug: contentTypeSlug } as const
+    let updatedCount = 0
+    let skippedCount = 0
+
+    try {
+      for (let i = 0; i < targetEntries.length; i++) {
+        const entry = targetEntries[i]
+        const data = (entry.data || {}) as Record<string, unknown>
+        const missingSlugs = aiEnrichableFields
+          .filter((f) => {
+            const v = data[f.slug]
+            if (f.type === "seo") {
+              const s = v as Record<string, unknown> | undefined
+              return !s?.meta_title || !s?.meta_description
+            }
+            return v === undefined || v === null || String(v).trim() === ""
+          })
+          .map((f) => f.slug)
+
+        if (missingSlugs.length === 0) {
+          skippedCount++
+          setBulkAiProgress({ done: i + 1, total: targetEntries.length })
+          continue
+        }
+
+        const context = aiFormContext(contentType?.fields || [], data, formTarget)
+        const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/ai/smart-fill`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            form: formTarget,
+            fieldSlugs: missingSlugs,
+            prompt: "Lengkapi field yang kosong secara ringkas, faktual, dan optimal untuk SEO.",
+            context,
+          }),
+        })
+        if (res.ok) {
+          const payload = await res.json().catch(() => ({}))
+          if (payload?.content && Object.keys(payload.content).length > 0) {
+            const saveRes = await updateEntryAction(tenantSlug, contentTypeSlug, entry.id, {
+              data: { ...data, ...payload.content },
+            })
+            if (saveRes?.success) updatedCount++
+          }
+        }
+        setBulkAiProgress({ done: i + 1, total: targetEntries.length })
+      }
+
+      toast({
+        title: "AI Enrichment Selesai",
+        description: `${updatedCount} entri diperkaya dengan AI${skippedCount ? `, ${skippedCount} sudah lengkap` : ""}.`,
+      })
+      setSelectedIds([])
+      router.refresh()
+    } catch {
+      toast({ variant: "destructive", title: "AI Enrichment Terhenti", description: "Sebagian entri gagal diproses." })
+    } finally {
+      setIsBulkAiEnriching(false)
+      setBulkAiProgress(null)
+    }
+  }
 
   const handleSubmitBulkEdit = async () => {
     if (!bulkEditField) return
+    let value: unknown = bulkEditValue
+    if (bulkEditField.type === "boolean") {
+      if (bulkEditValue !== "true" && bulkEditValue !== "false") {
+        toast({ variant: "destructive", title: "Nilai Wajib Dipilih", description: "Pilih True atau False." })
+        return
+      }
+      value = bulkEditValue === "true"
+    } else if (["number", "currency", "percent", "rating"].includes(bulkEditField.type)) {
+      if (bulkEditValue.trim() === "" || Number.isNaN(Number(bulkEditValue))) {
+        toast({ variant: "destructive", title: "Angka Tidak Valid", description: "Masukkan nilai numerik yang valid." })
+        return
+      }
+      value = Number(bulkEditValue)
+    }
     setIsBulkEditSubmitting(true)
     try {
-      let value: unknown = bulkEditValue
-      if (bulkEditField.type === "boolean") value = bulkEditValue === "true"
-      else if (["number", "currency", "percent", "rating"].includes(bulkEditField.type)) value = Number(bulkEditValue)
-
       const res = await bulkContentAction(tenantSlug, contentTypeSlug, selectedIds, "setField", {
         slug: bulkEditField.slug,
         value,
@@ -592,7 +698,7 @@ export function ContentEntriesManager({
     }
   }
 
-  const handleBulkAction = async (action: "publish" | "draft" | "archive" | "delete") => {
+  const handleBulkAction = async (action: "publish" | "draft" | "delete") => {
     if (selectedIds.length === 0) return
     if (
       action === "delete" &&
@@ -772,8 +878,14 @@ export function ContentEntriesManager({
     return field?.name || colKey
   }
 
-  const canCreateEntry = userRole !== "subscriber" && userRole !== "viewer"
-  const canDeleteEntry = userRole !== "subscriber" && userRole !== "viewer"
+  const canCreateEntry = roleHasPermission(userRole, PERMISSIONS.CONTENT_CREATE)
+  const canEditEntry =
+    roleHasPermission(userRole, PERMISSIONS.CONTENT_UPDATE) ||
+    roleHasPermission(userRole, PERMISSIONS.CONTENT_UPDATE_OWN)
+  const canDeleteEntry =
+    roleHasPermission(userRole, PERMISSIONS.CONTENT_DELETE) ||
+    roleHasPermission(userRole, PERMISSIONS.CONTENT_DELETE_OWN)
+  const canUseAiEnrich = ["owner", "admin", "editor", "super_admin", "developer"].includes(userRole)
 
   return (
     <div className="flex flex-1 flex-col w-full">
@@ -817,7 +929,13 @@ export function ContentEntriesManager({
           <div className="space-y-3 py-2">
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-foreground">Field</label>
-              <UiSelect value={bulkEditFieldSlug} onValueChange={setBulkEditFieldSlug}>
+              <UiSelect
+                value={bulkEditFieldSlug}
+                onValueChange={(slug) => {
+                  setBulkEditFieldSlug(slug)
+                  setBulkEditValue("")
+                }}
+              >
                 <UiSelectTrigger className="h-9 rounded-xl text-xs">
                   <UiSelectValue placeholder="Pilih field..." />
                 </UiSelectTrigger>
@@ -848,8 +966,8 @@ export function ContentEntriesManager({
                       <UiSelectValue placeholder="Pilih nilai..." />
                     </UiSelectTrigger>
                     <UiSelectContent>
-                      {(bulkEditField.options?.options || bulkEditField.options || []).map((opt: string, i: number) => (
-                        <UiSelectItem key={i} value={opt} className="text-xs">{opt}</UiSelectItem>
+                      {normalizeSelectOptions(bulkEditField.options).map((opt) => (
+                        <UiSelectItem key={opt.value} value={opt.value} className="text-xs">{opt.label}</UiSelectItem>
                       ))}
                     </UiSelectContent>
                   </UiSelect>
@@ -1126,9 +1244,9 @@ export function ContentEntriesManager({
 
               {/* Right Toolbar: Column Configurator, View Switcher & Bulk Actions */}
               <div className="flex items-center gap-2 shrink-0">
-                {/* Bulk Actions (When Items Selected) */}
-                {selectedIds.length > 0 && (
-                  <div className="flex items-center gap-1.5 p-1 px-2.5 bg-muted/60 rounded-xl border border-border/80 animate-in fade-in">
+                {/* Bulk Actions (When Items Selected & user has write permission) */}
+                {selectedIds.length > 0 && canEditEntry && !isTrashView && (
+                  <div className="flex flex-wrap items-center gap-1.5 p-1 px-2.5 bg-muted/60 rounded-xl border border-border/80 animate-in fade-in">
                     <span className="text-[11px] font-bold text-foreground mr-1.5">
                       {selectedIds.length} Terpilih
                     </span>
@@ -1159,15 +1277,36 @@ export function ContentEntriesManager({
                         <Edit className="h-3 w-3 mr-1 text-primary" /> Edit Field
                       </Button>
                     )}
-                    <Separator orientation="vertical" className="h-4 bg-border" />
-                    <Button 
-                      size="sm" 
-                      variant="ghost" 
-                      className="h-7 text-xs font-bold text-red-600 hover:bg-red-500/10 rounded-lg" 
-                      onClick={() => handleBulkAction('delete')}
-                    >
-                      <Trash2 className="h-3 w-3 mr-1" /> Hapus
-                    </Button>
+                    {canUseAiEnrich && aiEnrichableFields.length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={isBulkAiEnriching}
+                        className="h-7 text-xs font-bold text-primary hover:bg-primary/10 rounded-lg"
+                        onClick={handleBulkAiEnrich}
+                        title="Lengkapi field SEO & teks kosong menggunakan AI"
+                      >
+                        {isBulkAiEnriching ? (
+                          <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3 w-3 mr-1" />
+                        )}
+                        {bulkAiProgress ? `AI (${bulkAiProgress.done}/${bulkAiProgress.total})` : "Perkaya AI"}
+                      </Button>
+                    )}
+                    {canDeleteEntry && (
+                      <>
+                        <Separator orientation="vertical" className="h-4 bg-border" />
+                        <Button 
+                          size="sm" 
+                          variant="ghost" 
+                          className="h-7 text-xs font-bold text-red-600 hover:bg-red-500/10 rounded-lg" 
+                          onClick={() => handleBulkAction('delete')}
+                        >
+                          <Trash2 className="h-3 w-3 mr-1" /> Hapus
+                        </Button>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -1337,6 +1476,7 @@ export function ContentEntriesManager({
               purgingEntryId={purgingEntryId}
               onRestore={handleRestoreEntry}
               onPermanentlyDelete={handlePermanentlyDeleteEntry}
+              canDelete={canDeleteEntry}
               restoreWindowDays={TRASH_RESTORE_WINDOW_DAYS}
             />
           ) : isServerSearching || searchQuery.trim() !== debouncedSearch ? (
@@ -1443,9 +1583,16 @@ export function ContentEntriesManager({
                             variant="link" 
                             size="sm" 
                             className="text-primary text-xs font-bold mt-1" 
-                            onClick={() => { setSearchQuery(""); setSearchTargetField("all"); setStatusFilter([...CONTENT_STATUSES]) }}
+                            onClick={() => {
+                              setSearchQuery("")
+                              setSearchTargetField("all")
+                              setStatusFilter([...CONTENT_STATUSES])
+                              setAuthorFilter("")
+                              setDateFrom("")
+                              setDateTo("")
+                            }}
                           >
-                            Reset Filter Pencarian
+                            Reset Semua Filter
                           </Button>
                         </div>
                       </TableCell>
@@ -1518,21 +1665,32 @@ export function ContentEntriesManager({
                             return (
                               <TableCell key={colKey} className="py-3 text-xs">
                                 {isMedia ? (
-                                  <div className="w-10 h-10 rounded-xl bg-muted/40 flex items-center justify-center overflow-hidden border border-border/80">
-                                    {val ? (
-                                      <img 
-                                        src={Array.isArray(val) ? val[0] : String(val)} 
-                                        alt="" 
-                                        className="w-full h-full object-cover" 
-                                        onError={(e) => {
-                                          (e.target as HTMLImageElement).src = "";
-                                          (e.target as HTMLImageElement).className = "hidden";
-                                        }}
-                                      />
-                                    ) : (
-                                      <ImageIcon className="h-4 w-4 text-muted-foreground/30" />
-                                    )}
-                                  </div>
+                                  (() => {
+                                    const rawFirst = Array.isArray(val) ? val[0] : val
+                                    const rawUrl =
+                                      typeof rawFirst === "string"
+                                        ? rawFirst
+                                        : rawFirst && typeof rawFirst === "object" && "url" in rawFirst
+                                          ? (rawFirst as { url?: unknown }).url
+                                          : undefined
+                                    const safeImg = safeHrefOrUndefined(rawUrl)
+                                    return (
+                                      <div className="w-10 h-10 rounded-xl bg-muted/40 flex items-center justify-center overflow-hidden border border-border/80">
+                                        {safeImg ? (
+                                          <img
+                                            src={safeImg}
+                                            alt=""
+                                            className="w-full h-full object-cover"
+                                            onError={(e) => {
+                                              ;(e.target as HTMLImageElement).style.display = "none"
+                                            }}
+                                          />
+                                        ) : (
+                                          <ImageIcon className="h-4 w-4 text-muted-foreground/30" />
+                                        )}
+                                      </div>
+                                    )
+                                  })()
                                 ) : isRelation ? (
                                   (() => {
                                     const ids = Array.isArray(val) ? val : (val ? [val] : [])
@@ -1566,7 +1724,23 @@ export function ContentEntriesManager({
                                 ) : (
                                   <div className="flex flex-col gap-0.5">
                                     <span className="font-semibold text-foreground truncate max-w-[240px]">
-                                      {val ? (isRichText ? stripHtml(String(val)) : String(val)) : "-"}
+                                      {(() => {
+                                        if (val === undefined || val === null || val === "") return "-"
+                                        if (typeof val === "boolean") return val ? "Ya" : "Tidak"
+                                        if (typeof val === "number") return String(val)
+                                        if (Array.isArray(val)) {
+                                          return val.map((item) => (typeof item === "object" && item !== null ? JSON.stringify(item) : String(item))).join(", ")
+                                        }
+                                        if (typeof val === "object") {
+                                          const obj = val as Record<string, unknown>
+                                          if (typeof obj.meta_title === "string") return obj.meta_title
+                                          if (typeof obj.text === "string") return obj.text
+                                          if (typeof obj.number === "string") return `${obj.code || ""} ${obj.number}`.trim()
+                                          if (typeof obj.from === "string") return `${obj.from}${obj.to ? ` – ${obj.to}` : ""}`
+                                          return JSON.stringify(obj)
+                                        }
+                                        return isRichText ? stripHtml(String(val)) : String(val)
+                                      })()}
                                     </span>
                                     {colIdx === 0 && (
                                       <span className="text-[10px] font-mono text-muted-foreground">
@@ -1696,6 +1870,19 @@ export function ContentEntriesManager({
 
                                   <DropdownMenuItem
                                     className="text-xs font-medium rounded-lg cursor-pointer gap-2 py-1.5"
+                                    onClick={() =>
+                                      window.open(
+                                        `/dashboard/${encodeURIComponent(tenantSlug)}/cms/preview/entry/${encodeURIComponent(entry.id)}`,
+                                        "_blank",
+                                        "noopener,noreferrer",
+                                      )
+                                    }
+                                  >
+                                    <Eye className="h-3.5 w-3.5 text-blue-500" /> Pratinjau
+                                  </DropdownMenuItem>
+
+                                  <DropdownMenuItem
+                                    className="text-xs font-medium rounded-lg cursor-pointer gap-2 py-1.5"
                                     onClick={() => {
                                       copyToClipboard(JSON.stringify(entry.data, null, 2))
                                       toast({ title: "JSON Disalin ke Clipboard" })
@@ -1773,6 +1960,7 @@ function TrashPanel({
   purgingEntryId,
   onRestore,
   onPermanentlyDelete,
+  canDelete,
   restoreWindowDays,
 }: {
   entries: any[]
@@ -1781,6 +1969,7 @@ function TrashPanel({
   purgingEntryId: string | null
   onRestore: (id: string) => void
   onPermanentlyDelete: (id: string) => void
+  canDelete: boolean
   restoreWindowDays: number
 }) {
   return (
@@ -1822,28 +2011,32 @@ function TrashPanel({
                     {entry.deletedAt ? new Date(entry.deletedAt).toLocaleString('id-ID') : "-"}
                   </TableCell>
                   <TableCell className="text-right pr-5 py-3">
-                    <div className="flex items-center justify-end gap-1.5">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-8 px-2.5 rounded-xl text-xs font-bold gap-1.5"
-                        disabled={restoringEntryId === entry.id}
-                        onClick={() => onRestore(entry.id)}
-                      >
-                        {restoringEntryId === entry.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
-                        Pulihkan
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-8 px-2.5 rounded-xl text-red-600 hover:bg-red-500/10 hover:text-red-700 text-xs font-bold gap-1.5"
-                        disabled={purgingEntryId === entry.id}
-                        onClick={() => onPermanentlyDelete(entry.id)}
-                      >
-                        {purgingEntryId === entry.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                        Hapus Permanen
-                      </Button>
-                    </div>
+                    {canDelete ? (
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 px-2.5 rounded-xl text-xs font-bold gap-1.5"
+                          disabled={restoringEntryId === entry.id}
+                          onClick={() => onRestore(entry.id)}
+                        >
+                          {restoringEntryId === entry.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                          Pulihkan
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 px-2.5 rounded-xl text-red-600 hover:bg-red-500/10 hover:text-red-700 text-xs font-bold gap-1.5"
+                          disabled={purgingEntryId === entry.id}
+                          onClick={() => onPermanentlyDelete(entry.id)}
+                        >
+                          {purgingEntryId === entry.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                          Hapus Permanen
+                        </Button>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-muted-foreground">Hanya baca</span>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}

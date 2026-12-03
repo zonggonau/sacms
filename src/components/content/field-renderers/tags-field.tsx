@@ -26,17 +26,26 @@ export function TagsField({
     ? value 
     : (typeof value === 'string' && value.trim() !== "" ? value.split(",").map(t => t.trim()) : [])
 
-  const addTag = () => {
-    const trimmedValue = inputValue.trim().replace(/^#/, "")
-    if (trimmedValue && !tags.includes(trimmedValue)) {
-      const newTags = [...tags, trimmedValue]
-      onChange(newTags)
+  const addTag = (rawInput?: string) => {
+    const source = rawInput ?? inputValue
+    const pieces = source
+      .split(",")
+      .map((item) => item.trim().replace(/^#/, ""))
+      .filter(Boolean)
+    if (pieces.length === 0) {
       setInputValues("")
+      return
     }
+    const next = [...tags]
+    for (const piece of pieces) {
+      if (!next.includes(piece)) next.push(piece)
+    }
+    onChange(next)
+    setInputValues("")
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" || e.key === ",") {
       e.preventDefault()
       addTag()
     } else if (e.key === "Backspace" && !inputValue && tags.length > 0) {
@@ -59,7 +68,7 @@ export function TagsField({
           value={inputValue}
           onChange={(e) => setInputValues(e.target.value)}
           onKeyDown={handleKeyDown}
-          onBlur={addTag}
+          onBlur={() => addTag()}
           placeholder={tags.length === 0 ? placeholder : "Add more..."}
           className="pl-9 h-10 rounded-xl bg-background border border-border/80 focus-visible:ring-primary/20 text-xs font-medium"
         />
