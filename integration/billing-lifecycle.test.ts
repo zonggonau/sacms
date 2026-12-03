@@ -28,18 +28,19 @@ it("renews annual terms once and retains invoices and payments when their worksp
       status: "active",
       currentPeriodStart: new Date(periodEnd.getTime() - 30 * 86_400_000),
       currentPeriodEnd: periodEnd,
+      paymentTransactions: {
+        create: {
+          orderId: `SUB-${id}`,
+          status: "success",
+          fulfillmentStatus: "completed",
+          amount: 111_000,
+          rawResponse: { intendedPlan: testPlan, intendedInterval: "year", intendedRecurringAmount: 120_000 },
+        },
+      },
     },
+    include: { paymentTransactions: true },
   })
-  const payment = await db.paymentTransaction.create({
-    data: {
-      subscriptionId: subscription.id,
-      orderId: `SUB-${id}`,
-      status: "success",
-      fulfillmentStatus: "completed",
-      amount: 111_000,
-      rawResponse: { intendedPlan: testPlan, intendedInterval: "year", intendedRecurringAmount: 120_000 },
-    },
-  })
+  const payment = subscription.paymentTransactions[0]
   try {
     await Promise.all([generateMonthlyInvoices(), generateMonthlyInvoices()])
     const renewed = await db.subscription.findUniqueOrThrow({ where: { id: subscription.id }, include: { invoices: true } })

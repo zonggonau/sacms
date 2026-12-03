@@ -12,6 +12,9 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["integration/**/*.test.ts"],
+    // Integration suites share the same disposable PostgreSQL database and run
+    // global cron sweeps / DDL constraints, so files must not race each other.
+    fileParallelism: false,
     testTimeout: 25_000,
   },
 })
