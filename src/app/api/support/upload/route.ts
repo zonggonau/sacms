@@ -5,30 +5,37 @@ import { isObjectStorageConfigured, uploadToSharedStorage, uploadToLocal } from 
 import { isAllowedFileSize, validateMagicBytes, sniffMimeTypeFromBuffer, MAX_FILE_SIZE } from "@/lib/validations/media"
 import { rateLimit } from "@/lib/rate-limit"
 import { logAudit } from "@/lib/audit-log"
+import { uploaderTagForUser } from "@/lib/support-attachments"
 import path from "path"
 
 export const dynamic = "force-dynamic"
 
-// Support attachments are narrower than the general media library's
-// whitelist (no video/zip/docx here) — screenshots plus small text-based
-// error logs, matching the input's own accept="image/*,.pdf,.txt,.log,.json".
-const IMAGE_AND_PDF_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "application/pdf"])
+const IMAGE_AND_PDF_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "application/pdf",
+])
 const PLAIN_TEXT_EXTENSIONS = [".txt", ".log", ".json"]
 
-/** Plain text has no magic-byte signature — reject binary control bytes and HTML/SVG markup. */
+/** Scan full buffer — reject binary control bytes and embedded HTML/SVG/script markup. */
 function looksLikePlainText(buffer: Buffer): boolean {
-  const sample = buffer.subarray(0, 8192)
-  for (const byte of sample) {
+  for (let i = 0; i < buffer.length; i++) {
+    const byte = buffer[i]
     if (byte === 0x09 || byte === 0x0a || byte === 0x0d) continue
     if (byte >= 0x20) continue
     return false
   }
-  const head = sample.toString("utf8").trimStart().toLowerCase()
+  const text = buffer.toString("utf8").toLowerCase()
+  const trimmed = text.trimStart()
   if (
-    head.startsWith("<!doctype html") ||
-    head.startsWith("<html") ||
-    head.startsWith("<svg") ||
-    /<script[\s>/]/.test(head)
+    trimmed.startsWith("<!doctype html") ||
+    trimmed.startsWith("<html") ||
+    trimmed.startsWith("<svg") ||
+    /<script[\s>/]/i.test(text) ||
+    /<svg[\s>/]/i.test(text)
   ) {
     return false
   }
@@ -61,8 +68,9 @@ export async function POST(request: NextRequest) {
 
     const buffer = Buffer.from(await file.arrayBuffer())
     const rawName = path.basename(file.name || `support-attachment-${Date.now()}`)
-    const filename = rawName.replace(/[^a-zA-Z0-9._-]/g, "_") || `support-attachment-${Date.now()}.txt`
-    const lowerName = filename.toLowerCase()
+    const cleanName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_") || `support-attachment-${Date.now()}.txt`
+    const taggedFilename = `${uploaderTagForUser(session.user.id)}_${cleanName}`
+    const lowerName = cleanName.toLowerCase()
     let mimeType = file.type || "application/octet-stream"
 
     if (IMAGE_AND_PDF_TYPES.has(mimeType)) {
@@ -89,26 +97,29 @@ export async function POST(request: NextRequest) {
 
     const tenantSlug = "global"
 
-    let fileUrl = ""
+    let storageKey = ""
     if (isObjectStorageConfigured()) {
-      const uploadRes = await uploadToSharedStorage(tenantSlug, buffer, filename, mimeType)
-      fileUrl = uploadRes.url
+      const uploadRes = await uploadToSharedStorage(tenantSlug, buffer, taggedFilename, mimeType)
+      storageKey = uploadRes.storageKey
     } else {
-      const localRes = await uploadToLocal(tenantSlug, buffer, filename, mimeType)
-      fileUrl = localRes.url
+      const localRes = await uploadToLocal(tenantSlug, buffer, taggedFilename, mimeType)
+      storageKey = localRes.storageKey
     }
+
+    // Serve strictly through authenticated support attachment route (never public unauth URL)
+    const fileUrl = `/api/support/attachments?key=${encodeURIComponent(storageKey)}`
 
     logAudit({
       userId: session.user.id,
       action: "support.upload",
       entity: "SupportAttachment",
-      data: { filename, mimeType, size: file.size },
+      data: { filename: cleanName, mimeType, size: file.size },
     })
 
     return NextResponse.json({
       success: true,
       url: fileUrl,
-      name: filename,
+      name: cleanName,
       size: file.size,
       type: mimeType,
     })

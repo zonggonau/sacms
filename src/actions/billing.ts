@@ -34,6 +34,25 @@ export async function checkEnterpriseModeAction(tenantSlugOrId: string): Promise
 
 export async function getAccountPricingAction(planId: string) {
   try {
+    const { getAccountPlan, getAiCreditPack } = await import("@/lib/pricing")
+
+    // Check DB AiCreditPack first (supports both ai_pack_* and custom admin slugs)
+    const dbPack = await getAiCreditPack(planId)
+    if (dbPack) {
+      if (!dbPack.isActive) return null
+      return {
+        id: dbPack.slug,
+        name: dbPack.name,
+        priceAmount: dbPack.price,
+        yearlyPrice: dbPack.price,
+        credits: dbPack.credits,
+        isAiCredit: true,
+        badge: dbPack.badge || undefined,
+        description: dbPack.description || "",
+        features: Array.isArray(dbPack.features) ? dbPack.features : [],
+      }
+    }
+
     if (planId.startsWith("ai_pack_")) {
       const { AI_CREDIT_PACKS } = await import("@/lib/constants/tenant-limits")
       const pack = AI_CREDIT_PACKS.find(p => p.id === planId)
@@ -52,19 +71,15 @@ export async function getAccountPricingAction(planId: string) {
       }
     }
 
-    // Read the full AccountPlan row directly instead of just its price —
-    // the dynamicPrices map only carries monthly/yearly numbers, which
-    // used to leave this checkout page showing a capitalized slug ("Pro")
-    // instead of the plan's real name, and no description/features at all.
-    const { getAccountPlan } = await import("@/lib/pricing")
     const plan = await getAccountPlan(planId)
     if (plan?.isActive) {
+      const { resolveYearlyPrice } = await import("@/lib/billing/plan-price")
       return {
         id: plan.slug,
         name: plan.name,
         description: plan.description || "",
         priceAmount: plan.price,
-        yearlyPrice: plan.yearlyPrice ?? plan.price * 10,
+        yearlyPrice: resolveYearlyPrice(plan.price, plan.yearlyPrice),
         workspaces: plan.maxWorkspaces,
         features: Array.isArray(plan.features) ? plan.features : [],
       }

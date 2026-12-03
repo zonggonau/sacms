@@ -47,8 +47,8 @@ async function resolvePublicToken(request: NextRequest, tenantSlug: string): Pro
       if (!tenant) {
         return { error: "Tenant not found", status: 404 }
       }
-      if (tenant.status === "suspended") {
-        return { error: "Workspace is suspended", status: 403 }
+      if (tenant.status && tenant.status !== "active") {
+        return { error: "Workspace is suspended or unavailable", status: 403 }
       }
       return {
         auth: {
@@ -77,8 +77,8 @@ async function resolvePublicToken(request: NextRequest, tenantSlug: string): Pro
     if (apiKey.expiresAt && apiKey.expiresAt < new Date()) {
       return { error: "API token expired", status: 401 }
     }
-    if (apiKey.tenant.status === "suspended") {
-      return { error: "Workspace is suspended", status: 403 }
+    if (apiKey.tenant.status && apiKey.tenant.status !== "active") {
+      return { error: "Workspace is suspended or unavailable", status: 403 }
     }
     const isMatching = apiKey.tenantId === tenantSlug || apiKey.tenant.slug === tenantSlug
     if (!isMatching) {
@@ -113,8 +113,8 @@ async function resolvePublicToken(request: NextRequest, tenantSlug: string): Pro
     if (apiToken.expiresAt && apiToken.expiresAt < new Date()) {
       return { error: "API token expired", status: 401 }
     }
-    if (apiToken.tenant.status === "suspended") {
-      return { error: "Workspace is suspended", status: 403 }
+    if (apiToken.tenant.status && apiToken.tenant.status !== "active") {
+      return { error: "Workspace is suspended or unavailable", status: 403 }
     }
     const isMatching = apiToken.tenantId === tenantSlug || apiToken.tenant.slug === tenantSlug
     if (!isMatching) {

@@ -32,6 +32,10 @@ const DEFAULT_PLATFORM_PERMISSIONS = [
   { name: "settings.manage_platform", displayName: "Manage Platform Settings", description: "Configure global system settings and defaults", category: "system" },
   { name: "infrastructure.manage", displayName: "Manage Infrastructure", description: "Configure multi-tenant databases and storage buckets", category: "system" },
   { name: "audit_logs.view_all", displayName: "View Platform Audit Logs", description: "Super Admin access to platform-wide audit trail", category: "system" },
+  // Support & Customer Service
+  { name: "support.view", displayName: "View Support Tickets", description: "View all workspace and account support tickets", category: "support" },
+  { name: "support.reply", displayName: "Reply Support Tickets", description: "Reply to customer support conversations and live chat", category: "support" },
+  { name: "support.manage", displayName: "Manage Support Queue", description: "Change ticket status, priority, and close support tickets", category: "support" },
   // Security & Licenses
   { name: "licenses.manage", displayName: "Manage Enterprise Licenses", description: "Generate, inspect, and revoke Enterprise RSA licenses", category: "security" },
   { name: "rbac.manage", displayName: "Manage Platform RBAC", description: "Configure platform role permissions", category: "security" },

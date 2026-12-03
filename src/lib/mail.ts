@@ -503,7 +503,7 @@ export async function sendSupportNotificationEmail({
         <p style="margin: 0; color: #1e293b; font-size: 14px; font-style: italic; white-space: pre-wrap;">"${safeMessagePreview}"</p>
       </div>
       <div style="margin: 30px 0;">
-        <a href="${viewUrl}" style="background-color: #f97316; color: white; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
+        <a href="${escapeHtml(viewUrl)}" style="background-color: #f97316; color: white; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
           Buka Percakapan Tiket
         </a>
       </div>

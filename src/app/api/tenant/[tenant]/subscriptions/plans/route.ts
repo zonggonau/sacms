@@ -254,13 +254,20 @@ export async function GET(
     for (const addon of addons) {
       const numericPrice = addon.price ?? 0
 
+      const addonFeatures = Array.isArray(addon.features) && addon.features.length > 0
+        ? addon.features
+        : addon.description
+          ? [addon.description]
+          : ["Feature upgrade"]
+
       addonMap.set(addon.slug, {
         id: addon.slug,
         name: addon.name || "Unnamed Addon",
         type: "addons",
         price: numericPrice,
+        yearlyPrice: addon.yearlyPrice ?? null,
         priceLabel: addon.priceLabel || "",
-        features: addon.description ? [addon.description] : (Array.isArray(addon.features) ? addon.features : ["Feature upgrade"]),
+        features: addonFeatures,
         popular: false,
         buttonText: addon.priceLabel ? (numericPrice === 0 ? "Included" : "Activate") : (addon.isTopup ? "Top Up Now" : "Activate"),
         icon: addon.icon || "Package",

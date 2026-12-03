@@ -142,8 +142,10 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
   useEffect(() => {
     setMounted(true)
 
+    if (!tenantId) return
+
     const fetchUnread = async () => {
-      if (!tenantId) return
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return
       try {
         const res = await fetch(`/api/support/unread-count?tenant=${tenantId}`)
         if (res.ok) {
@@ -152,9 +154,18 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
         }
       } catch {}
     }
+
     fetchUnread()
     const interval = setInterval(fetchUnread, 8000)
-    return () => clearInterval(interval)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") fetchUnread()
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange)
+
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
   }, [tenantId])
 
   const currentTenant = liveTenants.length > 0 

@@ -156,9 +156,9 @@ export async function POST(
       })
 
       if (apiKey) {
-        if (apiKey.tenant.status === "suspended") {
+        if (apiKey.tenant.status && apiKey.tenant.status !== "active") {
           return logResponse(NextResponse.json(
-            { errors: [{ message: "Workspace is suspended" }] },
+            { errors: [{ message: "Workspace is suspended or unavailable" }] },
             { status: 403 }
           ))
         }
@@ -189,9 +189,9 @@ export async function POST(
             { status: 403 }
           ))
         }
-        if (apiToken.tenant.status === "suspended") {
+        if (apiToken.tenant.status && apiToken.tenant.status !== "active") {
           return logResponse(NextResponse.json(
-            { errors: [{ message: "Workspace is suspended" }] },
+            { errors: [{ message: "Workspace is suspended or unavailable" }] },
             { status: 403 }
           ))
         }

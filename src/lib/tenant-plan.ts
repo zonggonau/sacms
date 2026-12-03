@@ -27,11 +27,11 @@ export async function getTenantPlanConfig(tenantId: string): Promise<PlanConfig>
     if (plan) {
       return {
         plan_slug: plan.slug || base.plan_slug,
-        max_content_types: plan.maxContentTypes || base.max_content_types,
-        max_content_entries: plan.maxContentEntries || base.max_content_entries,
-        max_team_members: plan.maxTeamMembers || base.max_team_members,
-        max_api_calls: plan.maxApiCalls || base.max_api_calls,
-        max_storage: plan.maxStorageMb || base.max_storage,
+        max_content_types: plan.maxContentTypes ?? base.max_content_types,
+        max_content_entries: plan.maxContentEntries ?? base.max_content_entries,
+        max_team_members: plan.maxTeamMembers ?? base.max_team_members,
+        max_api_calls: plan.maxApiCalls ?? base.max_api_calls,
+        max_storage: plan.maxStorageMb ?? base.max_storage,
         audit_log_retention: base.audit_log_retention,
         support_level: base.support_level,
         max_ai_tokens: base.max_ai_tokens,
@@ -149,7 +149,7 @@ export async function getUserPlanConfig(userId: string): Promise<UserPlanConfig>
     if (plan) {
       return {
         plan_slug: plan.slug || base.plan_slug,
-        max_workspaces: plan.maxWorkspaces || base.max_workspaces,
+        max_workspaces: plan.maxWorkspaces ?? base.max_workspaces,
         max_ai_credits: base.max_ai_credits,
         price_usd: base.price_usd,
       }

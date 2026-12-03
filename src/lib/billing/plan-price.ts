@@ -1,4 +1,7 @@
 export function resolveYearlyPrice(monthlyPrice: number, yearlyPrice?: number | null): number {
+  if (monthlyPrice > 0 && (yearlyPrice === null || yearlyPrice === undefined || yearlyPrice <= 0)) {
+    return monthlyPrice * 10
+  }
   return yearlyPrice ?? monthlyPrice * 10
 }
 
@@ -20,7 +23,8 @@ export function resolveBillingInterval(terms: RecurringTerms): BillingInterval {
 
 export function resolveRecurringCharge(terms: RecurringTerms, prices: { monthly: number; yearly?: number | null }) {
   const interval = resolveBillingInterval(terms)
-  const amount = terms.recurringAmount ?? (interval === "year" ? resolveYearlyPrice(prices.monthly, prices.yearly) : prices.monthly)
+  const amount =
+    terms.recurringAmount ?? (interval === "year" ? resolveYearlyPrice(prices.monthly, prices.yearly) : prices.monthly)
   return { interval, amount, monthlyAmount: interval === "year" ? amount / 12 : amount }
 }
 

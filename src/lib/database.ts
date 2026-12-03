@@ -400,9 +400,17 @@ export async function invalidateOwnerMasterInfraCache(ownerId: string): Promise<
   }
 }
 
+export function evictOwnerMasterInfraCache(tenantId: string): void {
+  ownerMasterInfraCache.delete(tenantId)
+}
+
 /** The same data-store selection used by request and release tooling. */
 export async function getTenantDatabaseUrl(tenant: { id: string; databaseUrl: string | null }): Promise<string | null> {
-  return tenant.databaseUrl || (await getOwnerMasterInfra(tenant.id)).databaseUrl
+  if (tenant.databaseUrl) {
+    const { decryptValueIfNeeded } = await import('./ssh-crypto')
+    return decryptValueIfNeeded(tenant.databaseUrl)
+  }
+  return (await getOwnerMasterInfra(tenant.id)).databaseUrl
 }
 
 async function resolveTenantClient(

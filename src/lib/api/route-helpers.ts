@@ -197,6 +197,39 @@ interface StaffAuthOptions {
  *
  * The `[tenant]` param is read from `context.params`.
  */
+function isCrossOriginSubdomainCsrf(request: NextRequest): boolean {
+  if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return false
+  const origin = request.headers.get("origin")
+  if (!origin) return false
+  try {
+    const originHost = new URL(origin).host.toLowerCase()
+    const requestHost = (
+      request.headers.get("x-forwarded-host") ||
+      request.headers.get("host") ||
+      request.nextUrl.host ||
+      ""
+    )
+      .split(",")[0]
+      .trim()
+      .toLowerCase()
+    if (!requestHost) return false
+    if (originHost === requestHost) return false
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL
+    if (appUrl) {
+      try {
+        if (originHost === new URL(appUrl).host.toLowerCase()) return false
+      } catch {
+        // ignore invalid env
+      }
+    }
+    return true
+  } catch {
+    return true
+  }
+}
+
+const SUSPENDED_ALLOWED_PATH_RE = /\/api\/tenant\/[^/]+\/(subscriptions|billing|support)(\/|$)/
+
 export function withStaffAuth(
   handler: (request: NextRequest, context: RouteContext, ctx: StaffContext) => Promise<Response> | Response,
   options: StaffAuthOptions = {},
@@ -204,6 +237,10 @@ export function withStaffAuth(
   return async (request: NextRequest, context: RouteContext): Promise<Response> => {
     const routeInfo = { route: routePath(request), method: request.method }
     try {
+      if (isCrossOriginSubdomainCsrf(request)) {
+        return apiError("forbidden", { message: "Cross-origin state-changing request rejected" })
+      }
+
       const session = await getServerSession(authOptions)
       if (!session?.user) return apiError("unauthorized")
 
@@ -213,6 +250,19 @@ export function withStaffAuth(
 
       const access = await getTenantAccess(session, tenantParam)
       if (!access) return apiError("forbidden", { message: "You are not a member of this workspace" })
+
+      // Block suspended workspaces from all tenant management APIs (except billing renewal & support)
+      const tenantStatus = access.tenant?.status
+      if (
+        tenantStatus &&
+        tenantStatus !== "active" &&
+        !["super_admin", "developer"].includes(session.user.role) &&
+        !SUSPENDED_ALLOWED_PATH_RE.test(routeInfo.route)
+      ) {
+        return apiError("forbidden", {
+          message: "Workspace ini sedang ditangguhkan. Hubungi tim support atau selesaikan langganan terlebih dahulu.",
+        })
+      }
 
       if (options.minRole && !roleMeets(access.role, options.minRole)) {
         return apiError("forbidden", { message: `This action requires the ${options.minRole} role or higher` })
@@ -256,6 +306,10 @@ export function withAdminAuth(
   return async (request: NextRequest, context: RouteContext): Promise<Response> => {
     const routeInfo = { route: routePath(request), method: request.method }
     try {
+      if (isCrossOriginSubdomainCsrf(request)) {
+        return apiError("forbidden", { message: "Cross-origin state-changing request rejected" })
+      }
+
       const session = await getServerSession(authOptions)
       if (!session?.user) return apiError("unauthorized")
       if (!allowed.has(session.user.role)) {

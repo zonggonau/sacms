@@ -75,8 +75,12 @@ export async function getAddons(opts: ListOptions = {}): Promise<Addon[]> {
   })
 }
 
-export async function getAddon(slug: string): Promise<Addon | null> {
-  return db.addon.findUnique({ where: { slug } })
+export async function getAddon(slugOrAlias: string): Promise<Addon | null> {
+  return db.addon.findFirst({
+    where: {
+      OR: [{ slug: slugOrAlias }, { checkoutAlias: slugOrAlias }],
+    },
+  })
 }
 
 /**

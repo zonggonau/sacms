@@ -11,6 +11,7 @@ interface TenantAccess {
     name: string
     slug: string
     plan: string
+    status?: string
   }
 }
 
@@ -24,17 +25,17 @@ export async function getTenantAccess(
   session: Session,
   tenantIdOrSlug: string
 ): Promise<TenantAccess | null> {
-  // Platform staff (super_admin, developer) can access any tenant
+  // Platform staff (super_admin, developer) can access any non-deleted tenant
   if (isPlatformStaff(session.user.role)) {
     const tenant = await db.tenant.findFirst({
       where: {
-        status: { not: "deleting" },
+        status: { notIn: ["deleting", "deleted"] },
         OR: [
           { id: tenantIdOrSlug },
           { slug: tenantIdOrSlug }
         ]
       },
-      select: { id: true, name: true, slug: true, plan: true },
+      select: { id: true, name: true, slug: true, plan: true, status: true },
     })
     if (!tenant) return null
     return { 
@@ -45,16 +46,17 @@ export async function getTenantAccess(
         id: tenant.id,
         name: tenant.name,
         slug: tenant.slug,
-        plan: tenant.plan
+        plan: tenant.plan,
+        status: tenant.status,
       },
     }
   }
 
-  // Regular users need a membership
+  // Regular users need a membership on a non-deleted tenant
   const membership = await db.tenantMember.findFirst({
     where: {
       userId: session.user.id,
-      tenant: { status: { not: "deleting" } },
+      tenant: { status: { notIn: ["deleting", "deleted"] } },
       OR: [
         { tenantId: tenantIdOrSlug },
         { tenant: { slug: tenantIdOrSlug } }
@@ -68,7 +70,8 @@ export async function getTenantAccess(
           id: true,
           name: true,
           slug: true,
-          plan: true
+          plan: true,
+          status: true,
         }
       }
     },

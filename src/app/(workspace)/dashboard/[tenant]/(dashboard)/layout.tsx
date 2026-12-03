@@ -98,12 +98,12 @@ export default async function TenantDashboardLayout({
     }),
   ])
 
-  // Enterprise mode bypasses subscription checks
+  // Explicit admin suspension always locks the workspace; Enterprise only bypasses subscription expiry
   const enterprise = await isEnterpriseTenant(access.tenantId, session.user.id)
-  const isExpired = enterprise ? false : (
-    tenantData?.status === "suspended" || 
-    (subscription?.currentPeriodEnd ? new Date() > subscription.currentPeriodEnd : false)
-  );
+  const isSuspended = tenantData?.status === "suspended"
+  const isExpired = isSuspended || (!enterprise && (
+    subscription?.currentPeriodEnd ? new Date() > subscription.currentPeriodEnd : false
+  ));
 
   const hasDedicatedInfra = Boolean(
     tenantData?.databaseUrl ||

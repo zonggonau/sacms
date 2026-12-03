@@ -1,28 +1,37 @@
 import { NextResponse } from "next/server"
 import { exec } from "child_process"
 import { promisify } from "util"
-import { withAdminAuth } from "@/lib/api/route-helpers"
+import { withAdminAuth, apiError } from "@/lib/api/route-helpers"
+import { logAudit, AuditAction } from "@/lib/audit-log"
 
 const execAsync = promisify(exec)
+let seedRunning = false
 
 /**
- * Re-seeds the platform-level marketing content (landing page, blog posts —
- * see scripts/seed-all-global.ts, which now writes directly to
- * `tenantId: null`) back to its default values. No longer provisions a
- * "SaCMS Global" tenant — that system workspace was retired once its only
- * two jobs (serving this content, and the Website/Schema Template MCP
- * catalog) stopped needing a tenant row to hang off of. Kept as an internal
- * recovery action (not currently linked from any admin page) for the rare
- * case platform content needs resetting to its defaults.
+ * Re-seeds platform-level marketing content back to defaults.
+ * Protected against concurrent runs and logged to AuditLog.
  */
-export const POST = withAdminAuth(async () => {
+export const POST = withAdminAuth(async (_request, _context, { session }) => {
+  if (seedRunning) {
+    return apiError("conflict", { message: "Proses reset konten global sedang berjalan. Tunggu hingga selesai." })
+  }
+  seedRunning = true
   try {
     const { stdout, stderr } = await execAsync("bun run scripts/seed-all-global.ts")
     console.log("Seed Script Output:", stdout)
     if (stderr) console.error("Seed Script Error:", stderr)
+
+    logAudit({
+      userId: session.user.id,
+      action: AuditAction.SETTINGS_UPDATED,
+      entity: "PlatformGlobalSeed",
+      data: { resetPlatformDefaults: true },
+    })
   } catch (err) {
     console.error("Failed to run seed script:", err)
     return NextResponse.json({ error: "Seed script failed" }, { status: 500 })
+  } finally {
+    seedRunning = false
   }
 
   return NextResponse.json({ success: true, message: "Platform content reset to defaults." })

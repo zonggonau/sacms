@@ -22,9 +22,10 @@ describe("public pricing", () => {
     ])
   })
 
-  it("uses the checkout fallback only when the catalog annual price is missing", () => {
+  it("uses the checkout fallback when the catalog annual price is missing or zero on paid plans", () => {
     expect(resolveYearlyPrice(249_000, 1_490_000)).toBe(1_490_000)
     expect(resolveYearlyPrice(249_000, null)).toBe(2_490_000)
-    expect(resolveYearlyPrice(249_000, 0)).toBe(0)
+    expect(resolveYearlyPrice(249_000, 0)).toBe(2_490_000)
+    expect(resolveYearlyPrice(0, 0)).toBe(0)
   })
 })

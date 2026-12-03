@@ -27,7 +27,13 @@ export async function POST(request: NextRequest) {
     if ("error" in result) return result.error
     const { planId, tenantId, interval, type, renewsAddonId } = result.data
 
-    const isAiCreditPack = type === "ai_credits" || planId.startsWith("ai_pack_")
+    const { getAiCreditPack: lookupAiPack } = await import("@/lib/pricing")
+    const matchedDbAiPack =
+      type === "ai_credits" || planId.startsWith("ai_pack_") || !tenantId
+        ? await lookupAiPack(planId).catch(() => null)
+        : null
+    const isAiCreditPack =
+      type === "ai_credits" || planId.startsWith("ai_pack_") || Boolean(matchedDbAiPack)
     const isAccountPlan = !isAiCreditPack && (type === "account" || !tenantId)
 
     let amount = 0
@@ -86,10 +92,16 @@ export async function POST(request: NextRequest) {
       if (plan && !plan.isActive) {
         return NextResponse.json({ error: "Account plan is inactive" }, { status: 400 })
       }
-      const dynamicPrices = await getDynamicAccountPrices()
-      const prices = dynamicPrices[planId] || { monthly: 0, yearly: 0 }
-      amount = interval === 'year' ? prices.yearly : prices.monthly
-      planName = planId.charAt(0).toUpperCase() + planId.slice(1)
+      if (plan) {
+        const yearly = resolveYearlyPrice(plan.price, plan.yearlyPrice)
+        amount = interval === "year" ? yearly : plan.price
+        planName = plan.name
+      } else {
+        const dynamicPrices = await getDynamicAccountPrices()
+        const prices = dynamicPrices[planId] || { monthly: 0, yearly: 0 }
+        amount = interval === "year" ? prices.yearly : prices.monthly
+        planName = planId.charAt(0).toUpperCase() + planId.slice(1)
+      }
     } else {
       // Get tenant and verify access
       const tenant = await db.tenant.findFirst({
@@ -136,7 +148,28 @@ export async function POST(request: NextRequest) {
         hosting_bundle_domain_1yr: { name: "Cloud Edge Hosting + Domain .com (1 Tahun)", price: 850000, quotaType: "hosting_bundle", amountUnits: 1 },
       }
 
-      if (BUILTIN_TOPUPS[planId]) {
+      // Always consult admin-editable DB tables FIRST (WorkspacePlan, then Addon by slug or checkoutAlias)
+      // so admin price edits or deactivations immediately take precedence over legacy BUILTIN_TOPUPS defaults.
+      const { getWorkspacePlan, getAddon } = await import("@/lib/pricing")
+      const workspacePlan = await getWorkspacePlan(planId)
+      const addon = workspacePlan ? null : await getAddon(planId)
+      if (workspacePlan?.isActive === false || addon?.isActive === false) {
+        return NextResponse.json({ error: "Plan or add-on is inactive" }, { status: 400 })
+      }
+
+      if (workspacePlan) {
+        const yearlyPrice = resolveYearlyPrice(workspacePlan.price, workspacePlan.yearlyPrice)
+        amount = interval === "year" ? yearlyPrice : workspacePlan.price
+        planName = workspacePlan.name
+      } else if (addon) {
+        const monthlyPrice = addon.price ?? 0
+        const yearlyPrice = resolveYearlyPrice(monthlyPrice, addon.yearlyPrice)
+        amount = interval === "year" ? yearlyPrice : monthlyPrice
+        planName = addon.name
+        isAddon = true
+        addonQuotaType = addon.quotaType || undefined
+        addonAmountUnits = addon.amountUnits !== null && addon.amountUnits !== undefined ? Number(addon.amountUnits) : undefined
+      } else if (BUILTIN_TOPUPS[planId]) {
         const topup = BUILTIN_TOPUPS[planId]
         amount = topup.price
         planName = topup.name
@@ -144,37 +177,10 @@ export async function POST(request: NextRequest) {
         addonQuotaType = topup.quotaType
         addonAmountUnits = topup.amountUnits
       } else {
-        // Storage tiers (5/10/20/50/100GB, 1TB) and any other admin-defined
-        // addon resolve here, never as a BUILTIN_TOPUPS entry. Tries a
-        // WorkspacePlan first, then an Addon (same two tables the admin
-        // pricing UI edits), and only falls back to the static PLAN_PRICES
-        // map if the slug matches neither — e.g. a legacy plan slug that
-        // was never migrated into either table.
-        const { getWorkspacePlan, getAddon } = await import("@/lib/pricing")
-        const workspacePlan = await getWorkspacePlan(planId)
-        const addon = workspacePlan ? null : await getAddon(planId)
-        if (workspacePlan?.isActive === false || addon?.isActive === false) {
-          return NextResponse.json({ error: "Plan or add-on is inactive" }, { status: 400 })
-        }
-
-        if (workspacePlan) {
-          const yearlyPrice = resolveYearlyPrice(workspacePlan.price, workspacePlan.yearlyPrice)
-          amount = interval === "year" ? yearlyPrice : workspacePlan.price
-          planName = workspacePlan.name
-        } else if (addon) {
-          const monthlyPrice = addon.price ?? 0
-          const yearlyPrice = resolveYearlyPrice(monthlyPrice, addon.yearlyPrice)
-          amount = interval === "year" ? yearlyPrice : monthlyPrice
-          planName = addon.name
-          isAddon = true
-          addonQuotaType = addon.quotaType || undefined
-          addonAmountUnits = addon.amountUnits !== null && addon.amountUnits !== undefined ? Number(addon.amountUnits) : undefined
-        } else {
-          const { PLAN_PRICES } = await import("@/lib/midtrans")
-          const base = PLAN_PRICES[planId] ?? 0
-          amount = interval === "year" ? resolveYearlyPrice(base) : base
-          planName = planId
-        }
+        const { PLAN_PRICES } = await import("@/lib/midtrans")
+        const base = PLAN_PRICES[planId] ?? 0
+        amount = interval === "year" ? resolveYearlyPrice(base) : base
+        planName = planId
       }
 
       if (renewsAddonId) {
@@ -192,11 +198,17 @@ export async function POST(request: NextRequest) {
     // workspaces than the target plan allows, mirroring the same guard in
     // PUT /api/auth/user/plan.
     if (isAccountPlan) {
-      const targetConfig = USER_PLAN_LIMITS[planId]
-      if (targetConfig) {
+      const { getAccountPlan } = await import("@/lib/pricing")
+      const targetDbPlan = await getAccountPlan(planId).catch(() => null)
+      const targetMaxWorkspaces =
+        targetDbPlan?.maxWorkspaces ?? USER_PLAN_LIMITS[planId]?.max_workspaces
+      if (typeof targetMaxWorkspaces === "number" && targetMaxWorkspaces > 0) {
         const currentUser = await db.user.findUnique({ where: { id: session.user.id }, select: { plan: true } })
-        const currentConfig = USER_PLAN_LIMITS[currentUser?.plan || "free"]
-        if ((currentConfig?.max_workspaces ?? 0) > targetConfig.max_workspaces) {
+        const currentSlug = currentUser?.plan || "free"
+        const currentDbPlan = await getAccountPlan(currentSlug).catch(() => null)
+        const currentMaxWorkspaces =
+          currentDbPlan?.maxWorkspaces ?? USER_PLAN_LIMITS[currentSlug]?.max_workspaces ?? 0
+        if (currentMaxWorkspaces > targetMaxWorkspaces) {
           const { getGlobalWorkspaceId } = await import("@/lib/settings")
           const ownedWorkspaces = await db.tenantMember.count({
             where: {
@@ -205,12 +217,12 @@ export async function POST(request: NextRequest) {
               tenantId: { notIn: [await getGlobalWorkspaceId()] },
             },
           })
-          if (ownedWorkspaces > targetConfig.max_workspaces) {
+          if (ownedWorkspaces > targetMaxWorkspaces) {
             return NextResponse.json(
               {
-                error: `Cannot downgrade to "${planId}". You currently own ${ownedWorkspaces} workspaces but the plan allows max ${targetConfig.max_workspaces}. Please delete or transfer workspaces first.`,
+                error: `Cannot downgrade to "${planId}". You currently own ${ownedWorkspaces} workspaces but the plan allows max ${targetMaxWorkspaces}. Please delete or transfer workspaces first.`,
                 currentWorkspaces: ownedWorkspaces,
-                maxAllowed: targetConfig.max_workspaces,
+                maxAllowed: targetMaxWorkspaces,
               },
               { status: 400 },
             )

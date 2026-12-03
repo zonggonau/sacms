@@ -18,7 +18,21 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Ban, CheckCircle, Database, Edit, FileText, ImageIcon, Key, MoreVertical, Shield, Sliders, Trash2, Users } from "lucide-react"
+import {
+  Ban,
+  CheckCircle,
+  Database,
+  Edit,
+  FileText,
+  ImageIcon,
+  Key,
+  MoreVertical,
+  Server,
+  Shield,
+  Sliders,
+  Trash2,
+  Users,
+} from "lucide-react"
 import { SYSTEM_TENANT_SLUG } from "@/lib/constants"
 import { cn } from "@/lib/utils"
 
@@ -35,151 +49,191 @@ export function TenantTable({ tenants, loading, onEdit, onDelete, onOverride, on
   if (loading) {
     return (
       <div className="space-y-3">
-        <Skeleton className="h-14 w-full rounded-2xl" />
-        <Skeleton className="h-14 w-full rounded-2xl" />
-        <Skeleton className="h-14 w-full rounded-2xl" />
+        <Skeleton className="h-14 w-full rounded-xl" />
+        <Skeleton className="h-14 w-full rounded-xl" />
+        <Skeleton className="h-14 w-full rounded-xl" />
       </div>
     )
   }
 
   if (tenants.length === 0) {
     return (
-      <Card className="flex flex-col items-center justify-center h-64 border border-dashed border-border/80 rounded-2xl bg-card">
-        <div className="h-12 w-12 rounded-2xl bg-muted/60 flex items-center justify-center mb-3 border border-border/60">
-          <Database className="h-6 w-6 text-muted-foreground/40" />
+      <Card className="flex flex-col items-center justify-center h-64 border border-dashed bg-card">
+        <div className="h-12 w-12 rounded-xl bg-muted flex items-center justify-center mb-3 border border-border">
+          <Database className="h-6 w-6 text-muted-foreground" />
         </div>
-        <h3 className="text-sm font-bold text-foreground">Tidak Ada Workspace</h3>
-        <p className="text-xs text-muted-foreground mt-0.5">Sesuaikan pencarian atau tambahkan workspace baru.</p>
+        <h3 className="text-sm font-semibold text-foreground">Tidak Ada Workspace</h3>
+        <p className="text-xs text-muted-foreground mt-0.5">Sesuaikan filter pencarian atau tambahkan workspace baru.</p>
       </Card>
     )
   }
 
   return (
-    <Card className="rounded-2xl border border-border/80 bg-card shadow-xs overflow-hidden">
+    <Card className="overflow-hidden py-0">
       <Table>
-        <TableHeader className="bg-muted/30">
-          <TableRow className="border-b border-border/60">
-            <TableHead className="font-bold text-xs uppercase pl-5">Workspace</TableHead>
-            <TableHead className="font-bold text-xs uppercase">Status & Paket</TableHead>
-            <TableHead className="font-bold text-xs uppercase">Statistik Entitas</TableHead>
-            <TableHead className="hidden md:table-cell font-bold text-xs uppercase">Anggota</TableHead>
-            <TableHead className="text-right font-bold text-xs uppercase pr-5">Aksi</TableHead>
+        <TableHeader className="bg-muted/40">
+          <TableRow>
+            <TableHead className="pl-5 text-xs uppercase">Workspace &amp; Owner</TableHead>
+            <TableHead className="text-xs uppercase">Status &amp; Paket</TableHead>
+            <TableHead className="text-xs uppercase">Statistik Entitas</TableHead>
+            <TableHead className="hidden md:table-cell text-xs uppercase">Anggota</TableHead>
+            <TableHead className="text-right text-xs uppercase pr-5">Aksi</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {tenants.map((tenant) => {
-            const isGlobal = tenant.slug === SYSTEM_TENANT_SLUG || tenant.slug === "sacms" || tenant.id === "sacms-global" || tenant.name.toLowerCase() === "sacms global"
+            const isGlobal =
+              tenant.slug === SYSTEM_TENANT_SLUG ||
+              tenant.slug === "sacms" ||
+              tenant.id === "sacms-global" ||
+              tenant.name.toLowerCase() === "sacms global"
+            const owner = tenant.members?.[0]?.user
+            const contentTypeCount =
+              tenant._count.contentTypes ??
+              tenant._count.contentTypeAssignments + tenant._count.componentAssignments
+            const entryCount = tenant._count.contentEntries ?? tenant._count.singleTypeAssignments
+
             return (
-            <TableRow key={tenant.id} className="hover:bg-muted/20 transition-colors border-b border-border/40 last:border-0">
-              <TableCell className="pl-5 py-3.5">
-                <div className="flex items-center gap-3">
-                  <div className="h-9 w-9 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
-                    <span className="font-black text-xs text-primary">{tenant.name.substring(0, 2).toUpperCase()}</span>
-                  </div>
-                  <div>
-                    <div className="font-bold text-xs text-foreground">{tenant.name}</div>
-                    <div className="text-[10px] text-muted-foreground font-mono mt-0.5">
-                      /{tenant.slug}
+              <TableRow key={tenant.id}>
+                <TableCell className="pl-5 py-3.5">
+                  <div className="flex items-center gap-3">
+                    <div className="h-9 w-9 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+                      <span className="font-bold text-xs text-primary">
+                        {tenant.name.substring(0, 2).toUpperCase()}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-xs text-foreground truncate">{tenant.name}</span>
+                        {(tenant.hasDedicatedDb || tenant.databaseUrl) && (
+                          <Badge variant="orange" className="text-[9px] gap-1 px-1.5 py-0">
+                            <Server className="h-2.5 w-2.5" /> BYODB
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground font-mono mt-0.5 truncate">
+                        /{tenant.slug}
+                        {owner?.email ? ` · ${owner.email}` : ""}
+                      </div>
                     </div>
                   </div>
-                </div>
-              </TableCell>
-              
-              <TableCell>
-                <div className="flex flex-col gap-1 items-start">
-                  <Badge className={cn(
-                    "text-[9px] font-bold px-2 py-0.5 rounded-full border shadow-none",
-                    tenant.status === "active" ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20" :
-                    tenant.status === "suspended" ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20" :
-                    "bg-muted text-muted-foreground border-border/60"
-                  )}>
-                    {tenant.status === "active" ? "Aktif" : tenant.status === "suspended" ? "Ditangguhkan" : tenant.status}
-                  </Badge>
-                  <Badge variant="outline" className="capitalize text-[9px] font-bold rounded-full border-border/60 text-muted-foreground">
-                    {tenant.plan}
-                  </Badge>
-                </div>
-              </TableCell>
-              
-              <TableCell>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-muted-foreground max-w-[200px] font-mono">
-                  <div className="flex items-center gap-1" title="Content Types">
-                    <Database className="h-3 w-3 text-primary" /> {tenant._count.contentTypeAssignments + tenant._count.componentAssignments} Tipe
-                  </div>
-                  <div className="flex items-center gap-1" title="Entries">
-                    <FileText className="h-3 w-3 text-primary" /> {tenant._count.singleTypeAssignments} Statis
-                  </div>
-                  <div className="flex items-center gap-1" title="Media Files">
-                    <ImageIcon className="h-3 w-3 text-primary" /> {tenant._count.media} Media
-                  </div>
-                  <div className="flex items-center gap-1" title="API Tokens">
-                    <Key className="h-3 w-3 text-primary" /> {tenant._count.apiTokens} API
-                  </div>
-                </div>
-              </TableCell>
-              
-              <TableCell className="hidden md:table-cell">
-                <div className="flex items-center gap-1.5 text-xs text-foreground font-bold">
-                  <Users className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>{tenant._count.members}</span>
-                </div>
-              </TableCell>
-              
-              <TableCell className="text-right pr-5">
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg hover:bg-muted">
-                      <MoreVertical className="h-3.5 w-3.5" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-52 rounded-xl border-border bg-card">
-                    <DropdownMenuItem onClick={() => window.open(`/dashboard/${tenant.slug}`, "_blank")} className="cursor-pointer text-xs rounded-lg">
-                      <Shield className="h-3.5 w-3.5 mr-2 text-primary" /> Buka Dashboard
-                    </DropdownMenuItem>
-                    
-                    <DropdownMenuSeparator />
-                    
-                    <DropdownMenuItem
-                      onClick={() => !isGlobal && onEdit(tenant)}
-                      disabled={isGlobal}
-                      title={isGlobal ? "Workspace sistem global tidak boleh diubah dari sini" : undefined}
-                      className="cursor-pointer text-xs rounded-lg"
+                </TableCell>
+
+                <TableCell>
+                  <div className="flex flex-wrap gap-1 items-center">
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "text-[10px] font-semibold",
+                        tenant.status === "active"
+                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                          : tenant.status === "suspended"
+                            ? "bg-destructive/10 text-destructive border-destructive/20"
+                            : "bg-muted text-muted-foreground",
+                      )}
                     >
-                      <Edit className="h-3.5 w-3.5 mr-2" /> Ubah Rincian
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => onOverride(tenant)} className="cursor-pointer text-xs rounded-lg">
-                      <Sliders className="h-3.5 w-3.5 mr-2" /> Kustomisasi Kuota
-                    </DropdownMenuItem>
+                      {tenant.status === "active"
+                        ? "Aktif"
+                        : tenant.status === "suspended"
+                          ? "Ditangguhkan"
+                          : tenant.status}
+                    </Badge>
+                    <Badge variant="secondary" className="capitalize text-[10px] font-semibold">
+                      {tenant.plan}
+                    </Badge>
+                  </div>
+                </TableCell>
 
-                    <DropdownMenuSeparator />
+                <TableCell>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-muted-foreground max-w-[220px] font-mono">
+                    <div className="flex items-center gap-1" title="Content Types">
+                      <Database className="h-3 w-3 text-primary" /> {contentTypeCount} Tipe
+                    </div>
+                    <div className="flex items-center gap-1" title="Entri Konten">
+                      <FileText className="h-3 w-3 text-primary" /> {entryCount} Entri
+                    </div>
+                    <div className="flex items-center gap-1" title="Media Files">
+                      <ImageIcon className="h-3 w-3 text-primary" /> {tenant._count.media} Media
+                    </div>
+                    <div className="flex items-center gap-1" title="API Tokens">
+                      <Key className="h-3 w-3 text-primary" /> {tenant._count.apiTokens} API
+                    </div>
+                  </div>
+                </TableCell>
 
-                    {tenant.status === "active" ? (
+                <TableCell className="hidden md:table-cell">
+                  <div className="flex items-center gap-1.5 text-xs text-foreground font-semibold">
+                    <Users className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span>{tenant._count.members}</span>
+                  </div>
+                </TableCell>
+
+                <TableCell className="text-right pr-5">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon" className="h-8 w-8">
+                        <MoreVertical className="h-3.5 w-3.5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-52">
                       <DropdownMenuItem
-                        onClick={() => !isGlobal && onStatusChange(tenant.id, "suspended")}
-                        disabled={isGlobal}
-                        title={isGlobal ? "Workspace sistem global tidak boleh ditangguhkan" : undefined}
-                        className="text-amber-600 focus:text-amber-600 cursor-pointer text-xs rounded-lg"
+                        onClick={() => window.open(`/dashboard/${tenant.slug}`, "_blank", "noopener,noreferrer")}
+                        className="cursor-pointer text-xs"
                       >
-                        <Ban className="h-3.5 w-3.5 mr-2" /> Tangguhkan Workspace
+                        <Shield className="h-3.5 w-3.5 mr-2 text-primary" /> Buka Dashboard
                       </DropdownMenuItem>
-                    ) : (
-                      <DropdownMenuItem onClick={() => onStatusChange(tenant.id, "active")} className="text-emerald-600 focus:text-emerald-600 cursor-pointer text-xs rounded-lg">
-                        <CheckCircle className="h-3.5 w-3.5 mr-2" /> Aktifkan Workspace
+
+                      <DropdownMenuSeparator />
+
+                      <DropdownMenuItem
+                        onClick={() => !isGlobal && onEdit(tenant)}
+                        disabled={isGlobal}
+                        title={isGlobal ? "Workspace sistem global tidak boleh diubah dari sini" : undefined}
+                        className="cursor-pointer text-xs"
+                      >
+                        <Edit className="h-3.5 w-3.5 mr-2" /> Ubah Rincian
                       </DropdownMenuItem>
-                    )}
-                    
-                    <DropdownMenuItem
-                      onClick={() => onDelete(tenant)}
-                      title={isGlobal ? "Konten situs utama (landing page, blog) akan dipindahkan otomatis sebelum workspace ini dihapus" : undefined}
-                      className="text-destructive focus:text-destructive cursor-pointer text-xs rounded-lg"
-                    >
-                      <Trash2 className="h-3.5 w-3.5 mr-2" /> Hapus Workspace
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </TableCell>
-            </TableRow>
-          )})}
+                      <DropdownMenuItem onClick={() => onOverride(tenant)} className="cursor-pointer text-xs">
+                        <Sliders className="h-3.5 w-3.5 mr-2" /> Kustomisasi Kuota
+                      </DropdownMenuItem>
+
+                      <DropdownMenuSeparator />
+
+                      {tenant.status === "active" ? (
+                        <DropdownMenuItem
+                          onClick={() => !isGlobal && onStatusChange(tenant.id, "suspended")}
+                          disabled={isGlobal}
+                          title={isGlobal ? "Workspace sistem global tidak boleh ditangguhkan" : undefined}
+                          className="text-amber-600 dark:text-amber-400 focus:text-amber-600 cursor-pointer text-xs"
+                        >
+                          <Ban className="h-3.5 w-3.5 mr-2" /> Tangguhkan Workspace
+                        </DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem
+                          onClick={() => onStatusChange(tenant.id, "active")}
+                          className="text-emerald-600 dark:text-emerald-400 focus:text-emerald-600 cursor-pointer text-xs"
+                        >
+                          <CheckCircle className="h-3.5 w-3.5 mr-2" /> Aktifkan Workspace
+                        </DropdownMenuItem>
+                      )}
+
+                      <DropdownMenuItem
+                        onClick={() => onDelete(tenant)}
+                        title={
+                          isGlobal
+                            ? "Konten situs utama akan dipindahkan otomatis sebelum workspace ini dihapus"
+                            : undefined
+                        }
+                        className="text-destructive focus:text-destructive cursor-pointer text-xs"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 mr-2" /> Hapus Workspace
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </TableCell>
+              </TableRow>
+            )
+          })}
         </TableBody>
       </Table>
     </Card>

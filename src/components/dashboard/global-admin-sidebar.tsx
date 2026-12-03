@@ -163,10 +163,18 @@ export function GlobalAdminSidebar() {
       return next
     })
   }
+  const userRole = session?.user?.role
+
   useEffect(() => {
     setMounted(true)
 
+    if (!userId || (userRole !== "super_admin" && userRole !== "employee")) {
+      setUnreadSupportCount(0)
+      return
+    }
+
     const fetchUnread = async () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return
       try {
         const res = await fetch("/api/support/unread-count")
         if (res.ok) {
@@ -175,11 +183,19 @@ export function GlobalAdminSidebar() {
         }
       } catch {}
     }
+
     fetchUnread()
     const interval = setInterval(fetchUnread, 8000)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") fetchUnread()
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange)
 
-    return () => clearInterval(interval)
-  }, [userId])
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
+  }, [userId, userRole])
 
   // Hide the global admin sidebar when inside a specific schema builder template editor 
   // (but show it on the general /admin/schema-builder listing)

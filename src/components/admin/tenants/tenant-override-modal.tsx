@@ -43,7 +43,7 @@ export function TenantOverrideModal({
   onSubmit,
   isSubmitting,
   loading,
-  onReset
+  onReset,
 }: TenantOverrideModalProps) {
   if (!tenant) return null
 
@@ -62,91 +62,110 @@ export function TenantOverrideModal({
     <Dialog open={isOpen} onOpenChange={handleClose}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Override Tenant Limits</DialogTitle>
+          <DialogTitle>Kustomisasi Kuota Workspace</DialogTitle>
           <DialogDescription>
-            Set custom limits for {tenant.name}. This overrides their default plan limits.
+            Tetapkan batas kuota khusus untuk <span className="font-semibold text-foreground">{tenant.name}</span> (paket saat ini: <span className="capitalize font-medium">{tenant.plan}</span>).
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={onSubmit} className="space-y-4 py-2">
           <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="maxContentTypes">Content Types</Label>
-              <Input
-                id="maxContentTypes"
-                type="number"
-                placeholder="e.g. 50"
-                value={formData.maxContentTypes}
-                onChange={(e) => setFormData({ ...formData, maxContentTypes: e.target.value })}
-              />
-            </div>
-            
-            <div className="space-y-2">
-              <Label htmlFor="maxContentEntries">Entries per Type</Label>
+            <div className="space-y-1.5">
+              <Label htmlFor="maxContentEntries">Maks Entri Konten</Label>
               <Input
                 id="maxContentEntries"
                 type="number"
-                placeholder="e.g. 10000"
+                min={0}
+                step={1}
+                placeholder="Default paket"
                 value={formData.maxContentEntries}
                 onChange={(e) => setFormData({ ...formData, maxContentEntries: e.target.value })}
               />
             </div>
-            
-            <div className="space-y-2">
-              <Label htmlFor="maxTeamMembers">Team Members</Label>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="maxTeamMembers">Anggota Tim</Label>
               <Input
                 id="maxTeamMembers"
                 type="number"
-                placeholder="e.g. 10"
+                min={0}
+                step={1}
+                placeholder="Default paket"
                 value={formData.maxTeamMembers}
                 onChange={(e) => setFormData({ ...formData, maxTeamMembers: e.target.value })}
               />
             </div>
-            
-            <div className="space-y-2">
+
+            <div className="space-y-1.5">
               <Label htmlFor="maxStorage">Storage (MB)</Label>
               <Input
                 id="maxStorage"
                 type="number"
-                placeholder="e.g. 5000"
+                min={0}
+                step={1}
+                placeholder="Default paket"
                 value={formData.maxStorage}
                 onChange={(e) => setFormData({ ...formData, maxStorage: e.target.value })}
               />
             </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="maxApiCalls">API Calls / Bulan</Label>
+              <Input
+                id="maxApiCalls"
+                type="number"
+                min={0}
+                step={1}
+                placeholder="Default paket"
+                value={formData.maxApiCalls}
+                onChange={(e) => setFormData({ ...formData, maxApiCalls: e.target.value })}
+              />
+            </div>
           </div>
-          
-          <div className="space-y-2">
-            <Label htmlFor="note">Internal Note / Reason</Label>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="override-note">Catatan Internal / Alasan</Label>
             <Textarea
-              id="note"
-              placeholder="Why are these limits being overridden?"
+              id="override-note"
+              placeholder="Mengapa batas kuota workspace ini dikustomisasi?"
               value={formData.note}
               onChange={(e) => setFormData({ ...formData, note: e.target.value })}
               rows={2}
             />
           </div>
 
-          <div className="bg-amber-50 p-3 rounded-md flex items-start gap-3 mt-4 border border-amber-200">
-            <AlertCircle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-            <div className="text-sm text-amber-800">
-              <p className="font-medium mb-1">Warning</p>
-              <p>Empty fields will fall back to their plan defaults. To remove an existing override, clear the field.</p>
-            </div>
+          <div className="bg-muted/50 p-3 rounded-lg flex items-start gap-2.5 border border-border">
+            <AlertCircle className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Kolom yang dikosongkan akan mengikuti kuota default paket. Gunakan tombol <strong className="text-foreground">Reset ke Default</strong> untuk menghapus seluruh override.
+            </p>
           </div>
 
-          <DialogFooter className="pt-4 flex flex-col sm:flex-row gap-2 sm:justify-between items-center w-full">
+          <DialogFooter className="pt-2 flex flex-col sm:flex-row gap-2 sm:justify-between items-center w-full">
             {onReset && (
-              <Button type="button" variant="ghost" onClick={onReset} className="text-destructive w-full sm:w-auto">
-                Clear Overrides
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={isBusy}
+                onClick={onReset}
+                className="text-destructive hover:text-destructive w-full sm:w-auto"
+              >
+                Reset ke Default
               </Button>
             )}
             <div className="flex items-center gap-2 w-full sm:w-auto ml-auto">
-              <Button type="button" variant="outline" onClick={() => handleClose(false)} className="w-full sm:w-auto">
-                Cancel
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isBusy}
+                onClick={() => handleClose(false)}
+                className="w-full sm:w-auto"
+              >
+                Batal
               </Button>
               <Button type="submit" disabled={isBusy} className="w-full sm:w-auto">
                 {isBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Save Overrides
+                Simpan Override
               </Button>
             </div>
           </DialogFooter>
