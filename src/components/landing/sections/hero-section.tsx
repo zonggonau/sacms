@@ -169,7 +169,7 @@ export function HeroSection({ data }: { data: HeroData | null }) {
     <section className="relative min-h-screen flex items-center overflow-hidden border-b border-border/50">
       {/* Ambient glow */}
       <div className="absolute top-1/4 left-1/4 w-[500px] h-[500px] bg-primary/10 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute bottom-1/4 right-1/4 w-[500px] h-[500px] bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute bottom-1/4 right-1/4 w-[500px] h-[500px] bg-primary/10 rounded-full blur-3xl pointer-events-none" />
 
       <div className="container relative z-10 px-6 sm:px-10 max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-16 items-center py-24 pt-32">
         {/* ---- LEFT: typewriter headline ---- */}
@@ -217,7 +217,7 @@ export function HeroSection({ data }: { data: HeroData | null }) {
 
         {/* ---- RIGHT: live GraphQL/MCP request animation ---- */}
         <div className="relative">
-          <div className="absolute -inset-4 bg-gradient-to-br from-primary/10 to-blue-500/10 rounded-[2rem] blur-2xl pointer-events-none" />
+          <div className="absolute -inset-4 bg-gradient-to-br from-primary/15 to-primary/5 rounded-[2rem] blur-2xl pointer-events-none" />
           <div className="relative rounded-2xl border border-border/70 bg-card/90 backdrop-blur-xl shadow-2xl overflow-hidden">
             {/* Terminal top bar */}
             <div className="flex items-center justify-between px-4 py-3 border-b border-border/60 bg-muted/40">

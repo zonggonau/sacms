@@ -1,22 +1,20 @@
 import type { Metadata } from "next"
-import { Work_Sans, Fira_Code } from "next/font/google"
+import { Geist, Geist_Mono } from "next/font/google"
 import "./globals.css"
 import { Toaster } from "@/components/ui/sonner"
 import { Providers } from "@/components/providers"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 
-const workSans = Work_Sans({
-  variable: "--font-work-sans",
+const geistSans = Geist({
+  variable: "--font-geist-sans",
   subsets: ["latin"],
-  weight: ["300", "400", "500", "600"],
   display: "swap",
 })
 
-const firaCode = Fira_Code({
-  variable: "--font-fira-code",
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
   subsets: ["latin"],
-  weight: ["400"],
   display: "swap",
 })
 
@@ -106,7 +104,7 @@ export default async function RootLayout({
     <html lang="id" suppressHydrationWarning>
       <body
         suppressHydrationWarning
-        className={`${workSans.variable} ${firaCode.variable} antialiased bg-background text-foreground overflow-x-hidden`}
+        className={`${geistSans.variable} ${geistMono.variable} antialiased bg-background text-foreground overflow-x-hidden`}
       >
         <Providers session={session}>
           {children}

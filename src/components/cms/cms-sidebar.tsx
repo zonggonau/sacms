@@ -245,12 +245,12 @@ export function CMSSidebar({
       {canGoBack && (
         <div className="px-3 pt-2 pb-1 border-t border-border/80 bg-muted/20">
           <Link href={`/dashboard/${tenantId}/developer/schema`}>
-            <div className="flex items-center gap-2.5 rounded-xl p-2.5 text-xs font-bold transition-all bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 border border-indigo-500/30 group shadow-xs">
-              <Bot className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0 group-hover:scale-110 transition-transform" />
+            <div className="flex items-center gap-2.5 rounded-lg p-2.5 text-xs font-semibold transition-all bg-primary/10 text-primary hover:bg-primary/15 border border-primary/25 group shadow-xs">
+              <Bot className="h-4 w-4 text-primary shrink-0 group-hover:scale-110 transition-transform" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold">AI Schema Generator</span>
-                  <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform text-indigo-600 dark:text-indigo-400" />
+                  <span className="font-semibold">AI Schema Generator</span>
+                  <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform text-primary" />
                 </div>
                 <p className="text-[10px] text-muted-foreground font-normal truncate mt-0.5">Build website &amp; kelola skema</p>
               </div>

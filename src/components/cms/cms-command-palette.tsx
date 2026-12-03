@@ -74,12 +74,12 @@ export function CmsCommandPalette({
             <span>Dashboard CMS Studio</span>
           </CommandItem>
           <CommandItem onSelect={() => go(`/dashboard/${tenantSlug}/cms/media`)}>
-            <ImageIcon className="mr-2 h-4 w-4 text-blue-500" />
+            <ImageIcon className="mr-2 h-4 w-4 text-primary" />
             <span>Media Library</span>
           </CommandItem>
           {canManageSchema && (
             <CommandItem onSelect={() => go(`/dashboard/${tenantSlug}/developer/schema`)}>
-              <Bot className="mr-2 h-4 w-4 text-indigo-500" />
+              <Bot className="mr-2 h-4 w-4 text-primary" />
               <span>AI Schema Generator</span>
             </CommandItem>
           )}

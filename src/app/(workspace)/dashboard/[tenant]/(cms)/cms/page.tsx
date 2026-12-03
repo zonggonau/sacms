@@ -262,8 +262,8 @@ export default async function CMSDashboardPage({
             label: "Aset Media Tersimpan",
             value: stats.mediaCount,
             icon: ImageIcon,
-            color: "text-blue-500",
-            bg: "bg-blue-500/10",
+            color: "text-primary",
+            bg: "bg-primary/10",
             href: `/dashboard/${tenantSlug}/cms/media`,
           },
         ].map((s) => {

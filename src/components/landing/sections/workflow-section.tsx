@@ -67,7 +67,7 @@ export function WorkflowSection({ workflow = [] }: { workflow?: WorkflowStep[] }
                   <div className="relative mb-6">
                     <div className="relative w-12 h-12 rounded-xl bg-card border border-primary/20 shadow-md flex items-center justify-center overflow-hidden transition-transform duration-300 group-hover:-translate-y-1">
                       <div className="absolute inset-0 bg-gradient-to-br from-primary/10 to-transparent" />
-                      <span className="text-xl font-black text-transparent bg-clip-text bg-gradient-to-br from-primary to-blue-600">
+                      <span className="text-xl font-black text-primary">
                         {step.step || i + 1}
                       </span>
                     </div>

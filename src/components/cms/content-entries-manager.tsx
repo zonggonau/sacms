@@ -1878,7 +1878,7 @@ export function ContentEntriesManager({
                                       )
                                     }
                                   >
-                                    <Eye className="h-3.5 w-3.5 text-blue-500" /> Pratinjau
+                                    <Eye className="h-3.5 w-3.5 text-primary" /> Pratinjau
                                   </DropdownMenuItem>
 
                                   <DropdownMenuItem

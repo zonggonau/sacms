@@ -55,7 +55,7 @@ export function PricingGrid({
     <section className={`py-24 sm:py-32 relative ${bgClass} border-t border-border/50 scroll-mt-24 overflow-hidden`}>
       {/* Background Glow */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-5xl h-[600px] opacity-25 pointer-events-none">
-        <div className="absolute inset-0 bg-gradient-to-br from-primary/20 via-blue-500/10 to-amber-500/10 blur-[120px] rounded-full" />
+        <div className="absolute inset-0 bg-gradient-to-br from-primary/15 via-primary/5 to-transparent blur-[120px] rounded-full" />
       </div>
 
       <div className="container px-4 sm:px-6 max-w-7xl mx-auto relative z-10">
@@ -101,7 +101,7 @@ export function PricingGrid({
 
                 {/* Badge */}
                 {isPopular && (
-                  <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-gradient-to-r from-primary to-blue-500 text-primary-foreground text-[10px] font-black px-3.5 py-1 rounded-full uppercase tracking-wider shadow-md flex items-center gap-1">
+                  <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-primary text-primary-foreground text-[10px] font-bold px-3.5 py-1 rounded-full uppercase tracking-wider shadow-md flex items-center gap-1">
                     <Sparkles className="h-3 w-3" /> Paling Populer
                   </div>
                 )}

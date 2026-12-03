@@ -25,11 +25,11 @@ export function CtaBanner({ cta }: { cta: CtaData | null }) {
         <div className="relative rounded-[2.5rem] overflow-hidden bg-primary px-6 py-12 sm:px-12 sm:py-20 text-center shadow-2xl shadow-primary/20">
           {/* Intense Gradient Background inside the banner */}
           <div className="absolute inset-0 opacity-80 pointer-events-none">
-            <div className="absolute -top-[50%] -left-[10%] w-[120%] h-[150%] bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-white/20 via-primary to-blue-900/80 blur-2xl" />
+            <div className="absolute -top-[50%] -left-[10%] w-[120%] h-[150%] bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-white/15 via-primary to-primary/80 blur-2xl" />
           </div>
           
           <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 blur-3xl rounded-full translate-x-1/2 -translate-y-1/2 pointer-events-none" />
-          <div className="absolute bottom-0 left-0 w-64 h-64 bg-blue-500/30 blur-3xl rounded-full -translate-x-1/2 translate-y-1/2 pointer-events-none" />
+          <div className="absolute bottom-0 left-0 w-64 h-64 bg-black/20 blur-3xl rounded-full -translate-x-1/2 translate-y-1/2 pointer-events-none" />
 
           <div className="relative z-10 max-w-3xl mx-auto">
             <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-white mb-4 tracking-tight leading-tight">

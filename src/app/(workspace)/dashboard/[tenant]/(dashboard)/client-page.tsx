@@ -421,11 +421,11 @@ export default function TenantDashboardClient({
       {/* Quick Stats KPI Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
         {[
-          { label: "Aset Media", value: stats?.mediaCount ?? 0, icon: ImageIcon, color: "text-blue-500", bg: "bg-blue-500/10", href: `/dashboard/${tenantId}/media` },
-          { label: "Anggota Tim", value: stats?.memberCount ?? 1, icon: Users, color: "text-purple-500", bg: "bg-purple-500/10", href: `/dashboard/${tenantId}/users` },
-          { label: "Member Aplikasi", value: stats?.appMemberCount ?? 0, icon: UserCheck, color: "text-indigo-500", bg: "bg-indigo-500/10", href: `/dashboard/${tenantId}/users-permissions/members` },
-          { label: "Webhook Aktif", value: stats?.webhookCount ?? 0, icon: Webhook, color: "text-amber-500", bg: "bg-amber-500/10", href: `/dashboard/${tenantId}/developer/webhooks` },
-          { label: "API Token", value: stats?.apiTokenCount ?? 0, icon: Key, color: "text-emerald-500", bg: "bg-emerald-500/10", href: `/dashboard/${tenantId}/developer/api-keys` },
+          { label: "Aset Media", value: stats?.mediaCount ?? 0, icon: ImageIcon, color: "text-primary", bg: "bg-primary/10", href: `/dashboard/${tenantId}/media` },
+          { label: "Anggota Tim", value: stats?.memberCount ?? 1, icon: Users, color: "text-foreground", bg: "bg-muted", href: `/dashboard/${tenantId}/users` },
+          { label: "Member Aplikasi", value: stats?.appMemberCount ?? 0, icon: UserCheck, color: "text-primary", bg: "bg-primary/10", href: `/dashboard/${tenantId}/users-permissions/members` },
+          { label: "Webhook Aktif", value: stats?.webhookCount ?? 0, icon: Webhook, color: "text-foreground", bg: "bg-muted", href: `/dashboard/${tenantId}/developer/webhooks` },
+          { label: "API Token", value: stats?.apiTokenCount ?? 0, icon: Key, color: "text-primary", bg: "bg-primary/10", href: `/dashboard/${tenantId}/developer/api-keys` },
         ].map((kpi) => (
           <Link key={kpi.label} href={kpi.href}>
             <Card className="hover:border-primary/40 hover:shadow-md transition-all cursor-pointer border border-border/80 bg-card rounded-2xl shadow-xs group">

@@ -7,8 +7,8 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -26,6 +26,7 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -45,114 +46,111 @@
 }
 
 :root {
-  /* SaCMS Design System v1.0 - Light Mode */
-  --radius: 0.25rem;
+  /* shadcn/ui Default Neutral Light + Orange Primary */
+  --radius: 0.625rem;
 
-  /* Base Colors - Light */
-  --background: #ffffff;
-  --foreground: #1a1a1a;
-  --card: #f9f9f9;
-  --card-foreground: #1a1a1a;
-  --popover: #f9f9f9;
-  --popover-foreground: #1a1a1a;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
 
-  /* Brand Accents */
-  --primary: #ff6b35;
-  --primary-foreground: #ffffff;
-  --secondary: #1d7f7e;
-  --secondary-foreground: #ffffff;
+  /* Orange brand primary with crisp white text */
+  --primary: oklch(0.646 0.222 41.116);
+  --primary-foreground: oklch(0.985 0 0);
 
-  /* Semantic */
-  --muted: #f5f5f5;
-  --muted-foreground: #666666;
-  --accent: #1d7f7e;
-  --accent-foreground: #ffffff;
-  --destructive: #ef4444;
-  --destructive-foreground: #ffffff;
+  /* shadcn Default Neutral surfaces & hover accents */
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
 
-  /* UI Elements */
-  --border: #eeeeee;
-  --input: #f9f9f9;
-  --ring: #f59e0b;
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
 
-  /* Status Colors */
-  --status-published: #10b981;
-  --status-draft: #f59e0b;
-  --status-archived: #999999;
-  --status-failed: #ef4444;
-  --status-pending: #60a5fa;
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.646 0.222 41.116);
 
-  /* Charts */
-  --chart-1: #ff6b35;
-  --chart-2: #1d7f7e;
-  --chart-3: #f59e0b;
-  --chart-4: #10b981;
-  --chart-5: #ef4444;
+  /* Status tokens (monochrome + orange semantic balance) */
+  --status-published: oklch(0.627 0.194 149.214);
+  --status-draft: oklch(0.769 0.188 70.08);
+  --status-archived: oklch(0.556 0 0);
+  --status-failed: oklch(0.577 0.245 27.325);
+  --status-pending: oklch(0.646 0.222 41.116);
 
-  /* Sidebar */
-  --sidebar: #fafafa;
-  --sidebar-foreground: #1a1a1a;
-  --sidebar-primary: #ff6b35;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1d7f7e;
-  --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: #eeeeee;
-  --sidebar-ring: #f59e0b;
+  /* Charts: White / Black / Orange shadcn palette */
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.769 0.188 70.08);
+  --chart-3: oklch(0.269 0 0);
+  --chart-4: oklch(0.556 0 0);
+  --chart-5: oklch(0.828 0.189 84.429);
+
+  /* Sidebar (shadcn default light) */
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.646 0.222 41.116);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.646 0.222 41.116);
 }
 
 .dark {
-  /* SaCMS Design System v1.0 - Dark Mode */
+  /* shadcn/ui Default Neutral Dark + Orange Primary */
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
 
-  /* Base Colors - Dark */
-  --background: #0f0f0f;
-  --foreground: #f1f1f1;
-  --card: #1a1a1a;
-  --card-foreground: #f1f1f1;
-  --popover: #1a1a1a;
-  --popover-foreground: #f1f1f1;
+  /* Orange brand primary with crisp white text */
+  --primary: oklch(0.646 0.222 41.116);
+  --primary-foreground: oklch(0.985 0 0);
 
-  /* Brand Accents (unchanged in dark) */
-  --primary: #ff6b35;
-  --primary-foreground: #ffffff;
-  --secondary: #1d7f7e;
-  --secondary-foreground: #ffffff;
+  /* shadcn Default Neutral Dark surfaces & hover accents */
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
 
-  /* Semantic */
-  --muted: #252525;
-  --muted-foreground: #a8a8a0;
-  --accent: #1d7f7e;
-  --accent-foreground: #ffffff;
-  --destructive: #ef4444;
-  --destructive-foreground: #ffffff;
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.985 0 0);
 
-  /* UI Elements */
-  --border: #2f2f2b;
-  --input: #252525;
-  --ring: #f59e0b;
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.646 0.222 41.116);
 
-  /* Status Colors (unchanged) */
-  --status-published: #10b981;
-  --status-draft: #f59e0b;
-  --status-archived: #999999;
-  --status-failed: #ef4444;
-  --status-pending: #60a5fa;
+  /* Status tokens */
+  --status-published: oklch(0.696 0.17 162.48);
+  --status-draft: oklch(0.769 0.188 70.08);
+  --status-archived: oklch(0.708 0 0);
+  --status-failed: oklch(0.704 0.191 22.216);
+  --status-pending: oklch(0.705 0.213 47.604);
 
-  /* Charts */
-  --chart-1: #ff6b35;
-  --chart-2: #1d7f7e;
-  --chart-3: #f59e0b;
-  --chart-4: #10b981;
-  --chart-5: #ef4444;
+  /* Charts: Dark mode orange + neutral scale */
+  --chart-1: oklch(0.705 0.213 47.604);
+  --chart-2: oklch(0.769 0.188 70.08);
+  --chart-3: oklch(0.87 0 0);
+  --chart-4: oklch(0.556 0 0);
+  --chart-5: oklch(0.646 0.222 41.116);
 
-  /* Sidebar */
-  --sidebar: #0e0e11;
-  --sidebar-foreground: #f1f1f1;
-  --sidebar-primary: #ff6b35;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1d7f7e;
-  --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: #2f2f2b;
-  --sidebar-ring: #f59e0b;
+  /* Sidebar (shadcn default dark) */
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.646 0.222 41.116);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.646 0.222 41.116);
 }
 
 @layer base {
@@ -163,9 +161,9 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground text-[13px];
+    @apply bg-background text-foreground font-sans;
   }
-  
+
   /* Hide default browser password reveal icons since we use custom ones */
   input::-ms-reveal,
   input::-ms-clear {

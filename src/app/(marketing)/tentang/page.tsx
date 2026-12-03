@@ -61,10 +61,10 @@ export default async function TentangPage() {
       <main className="flex-1 pt-24 pb-16">
         {/* Page Hero Header */}
         <section className="py-14 sm:py-20 text-center relative overflow-hidden">
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[800px] h-[350px] bg-gradient-to-tr from-purple-500/15 via-primary/10 to-transparent blur-3xl rounded-full pointer-events-none opacity-60" />
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[800px] h-[350px] bg-gradient-to-tr from-primary/15 via-primary/5 to-transparent blur-3xl rounded-full pointer-events-none opacity-60" />
 
           <div className="container px-4 sm:px-6 max-w-4xl mx-auto relative z-10 space-y-4">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-purple-500/30 bg-purple-500/10 text-purple-600 dark:text-purple-400 text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-primary/30 bg-primary/10 text-primary text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
               <Users2 className="h-3.5 w-3.5" />
               <span>Tentang Kami</span>
             </div>

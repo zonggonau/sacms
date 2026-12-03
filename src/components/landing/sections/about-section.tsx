@@ -11,7 +11,7 @@ export function AboutSection({ about }: { about: AboutData | null }) {
     <section id="about" className="py-24 sm:py-32 relative bg-background border-t border-border/50 overflow-hidden">
       {/* Background Effect */}
       <div className="absolute top-1/2 right-0 w-[600px] h-[600px] opacity-10 pointer-events-none">
-        <div className="absolute inset-0 bg-gradient-to-l from-primary/30 to-blue-500/20 blur-3xl rounded-full translate-x-1/2 -translate-y-1/2" />
+        <div className="absolute inset-0 bg-gradient-to-l from-primary/20 to-primary/5 blur-3xl rounded-full translate-x-1/2 -translate-y-1/2" />
       </div>
 
       <div className="container px-6 max-w-6xl mx-auto flex flex-col lg:flex-row items-center gap-12 lg:gap-16 relative z-10">
@@ -32,7 +32,7 @@ export function AboutSection({ about }: { about: AboutData | null }) {
           
           {about?.mission && (
             <blockquote className="relative p-5 rounded-2xl bg-card/40 backdrop-blur-md border border-border/50 shadow-md group hover:border-primary/30 transition-colors">
-              <div className="absolute top-0 left-0 w-1.5 h-full bg-gradient-to-b from-primary to-blue-500 rounded-l-2xl" />
+              <div className="absolute top-0 left-0 w-1.5 h-full bg-primary rounded-l-2xl" />
               <p className="text-sm sm:text-base italic text-foreground font-medium leading-relaxed ml-2">
                 &quot;{about.mission}&quot;
               </p>

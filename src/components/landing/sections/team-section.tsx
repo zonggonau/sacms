@@ -51,7 +51,7 @@ export function TeamSection({ owners }: { owners: OwnerItem[] }) {
               
               <div className="relative z-10 w-full">
                 <h3 className="text-lg sm:text-xl font-black text-foreground mb-1 group-hover:text-primary transition-colors">{owner.name}</h3>
-                <p className="text-xs font-bold text-transparent bg-clip-text bg-gradient-to-r from-primary to-blue-500 mb-4 tracking-wide uppercase">{owner.role}</p>
+                <p className="text-xs font-bold text-primary mb-4 tracking-wide uppercase">{owner.role}</p>
                 <div 
                   className="text-xs sm:text-sm text-muted-foreground leading-relaxed mb-6 font-medium [&>p]:mb-0 [&_p]:mb-0"
                   dangerouslySetInnerHTML={{ __html: sanitizeHtml(owner.bio) }}

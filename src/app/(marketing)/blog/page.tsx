@@ -110,7 +110,7 @@ export default async function BlogPage() {
             </div>
 
             <h1 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tight leading-tight text-foreground">
-              Wawasan & Berita <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-blue-500">Smart CMS</span>
+              Wawasan & Berita <span className="text-primary">Smart CMS</span>
             </h1>
 
             <p className="text-sm sm:text-base md:text-lg text-muted-foreground font-medium leading-relaxed">

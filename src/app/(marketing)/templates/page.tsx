@@ -57,7 +57,7 @@ export default async function TemplatesPage() {
   return (
     <main className="flex-1 pt-24 pb-16">
       <section className="py-14 sm:py-20 text-center relative overflow-hidden">
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[800px] h-[350px] bg-gradient-to-tr from-primary/20 via-blue-500/10 to-transparent blur-3xl rounded-full pointer-events-none opacity-60" />
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[800px] h-[350px] bg-gradient-to-tr from-primary/15 via-primary/5 to-transparent blur-3xl rounded-full pointer-events-none opacity-60" />
 
         <div className="container px-4 sm:px-6 max-w-4xl mx-auto relative z-10 space-y-4">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-primary/30 bg-primary/10 text-primary text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">

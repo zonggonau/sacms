@@ -612,7 +612,7 @@ function KanbanCardItem({
                       )
                     }
                   >
-                    <Eye className="h-3.5 w-3.5 mr-2 text-blue-500" /> Pratinjau Konten
+                    <Eye className="h-3.5 w-3.5 mr-2 text-primary" /> Pratinjau Konten
                   </DropdownMenuItem>
 
                   {availableTransitions.length > 0 && onDirectStatusChange && (

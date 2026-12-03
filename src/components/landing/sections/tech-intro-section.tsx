@@ -27,7 +27,7 @@ const DEFAULT_HIGHLIGHT_FEATURES: FeatureItem[] = [
   },
 ]
 
-const HIGHLIGHT_ACCENTS = ["text-blue-500 bg-blue-500/10", "text-primary bg-primary/10", "text-emerald-500 bg-emerald-500/10"]
+const HIGHLIGHT_ACCENTS = ["text-primary bg-primary/10", "text-foreground bg-muted", "text-primary bg-primary/10"]
 
 /**
  * Homepage's "Teknologi Inti" section — intro copy (badge/title/description/
@@ -44,7 +44,7 @@ export function TechIntroSection({ intro, features = [] }: { intro?: SectionIntr
 
   return (
     <section className="py-20 sm:py-28 relative bg-background border-t border-border/50 overflow-hidden">
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[900px] h-[400px] bg-gradient-to-tr from-primary/15 via-blue-500/10 to-transparent blur-3xl rounded-full pointer-events-none opacity-50" />
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[900px] h-[400px] bg-gradient-to-tr from-primary/15 via-primary/5 to-transparent blur-3xl rounded-full pointer-events-none opacity-50" />
 
       <div className="container px-4 sm:px-6 max-w-6xl mx-auto relative z-10 space-y-12">
         <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-6">

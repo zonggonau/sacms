@@ -12,7 +12,7 @@ export function AddonsSection({ addons = [] }: { addons?: AddonItem[] }) {
     <section id="addons" className="py-24 sm:py-32 relative bg-card/50 border-t border-border/50 scroll-mt-24 overflow-hidden">
       {/* Background Effect */}
       <div className="absolute bottom-0 left-0 w-[600px] h-[600px] opacity-10 pointer-events-none">
-        <div className="absolute inset-0 bg-gradient-to-tr from-blue-500/30 to-transparent blur-3xl rounded-full -translate-x-1/2 translate-y-1/2" />
+        <div className="absolute inset-0 bg-gradient-to-tr from-primary/15 to-transparent blur-3xl rounded-full -translate-x-1/2 translate-y-1/2" />
       </div>
 
       <div className="container px-6 max-w-6xl mx-auto relative z-10">
@@ -53,7 +53,7 @@ export function AddonsSection({ addons = [] }: { addons?: AddonItem[] }) {
                         {addon.price_label}
                       </span>
                     ) : addon.price > 0 ? (
-                      <span className="inline-flex items-center text-xs font-black text-transparent bg-clip-text bg-gradient-to-r from-primary to-blue-600 px-3 py-1 bg-primary/10 rounded-full">
+                      <span className="inline-flex items-center text-xs font-bold text-primary px-3 py-1 bg-primary/10 rounded-full">
                         {formatRupiah(addon.price)}
                         {addon.unit && <span className="text-[10px] text-muted-foreground font-medium ml-1">/{addon.unit}</span>}
                       </span>

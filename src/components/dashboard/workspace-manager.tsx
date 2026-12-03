@@ -552,7 +552,7 @@ export function WorkspaceManager({
                         </Badge>
                       )}
                       {isProvisioning ? (
-                        <Badge variant="outline" className="text-[10px] font-bold px-2 py-0.5 rounded-full text-blue-500 border-blue-200 bg-blue-50 dark:bg-blue-950/30">
+                        <Badge variant="outline" className="text-[10px] font-semibold px-2 py-0.5 rounded-full text-primary border-primary/30 bg-primary/10">
                           <Loader2 className="h-2.5 w-2.5 animate-spin mr-1" /> Setup
                         </Badge>
                       ) : isTenantExpired ? (
@@ -673,7 +673,7 @@ export function WorkspaceManager({
                       </TableCell>
                       <TableCell className="py-3">
                         {isProvisioning ? (
-                          <Badge variant="outline" className="text-[10px] font-bold text-blue-500 border-blue-200 bg-blue-50">
+                          <Badge variant="outline" className="text-[10px] font-semibold text-primary border-primary/30 bg-primary/10">
                             <Loader2 className="h-2.5 w-2.5 animate-spin mr-1" /> Setup
                           </Badge>
                         ) : isTenantExpired ? (

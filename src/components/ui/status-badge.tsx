@@ -43,9 +43,9 @@ const statusConfig: Record<StatusType, {
   },
   pending: {
     icon: Loader2,
-    bg: "bg-blue-50 dark:bg-blue-950/20",
-    text: "text-blue-700 dark:text-blue-300",
-    border: "border-blue-200 dark:border-blue-800",
+    bg: "bg-primary/10",
+    text: "text-primary",
+    border: "border-primary/20",
   },
 }
 
@@ -70,13 +70,13 @@ export function StatusBadge({
   return (
     <div
       className={cn(
-        "inline-flex items-center gap-1.5 font-500 whitespace-nowrap",
-        size === "sm" ? "px-2 py-1 text-xs" : "px-3 py-1.5 text-sm",
+        "inline-flex items-center gap-1.5 font-medium whitespace-nowrap",
+        size === "sm" ? "px-2 py-0.5 text-xs" : "px-2.5 py-1 text-sm",
         config.bg,
         config.text,
         showBorder && "border",
         showBorder && config.border,
-        "rounded"
+        "rounded-md"
       )}
     >
       <Icon className={size === "sm" ? "size-3" : "size-4"} />
@@ -95,9 +95,9 @@ export function StatusBorderIndicator({
   const statusColors: Record<StatusType, string> = {
     published: "border-l-emerald-500",
     draft: "border-l-amber-500",
-    archived: "border-l-gray-400",
-    failed: "border-l-red-500",
-    pending: "border-l-blue-500",
+    archived: "border-l-muted-foreground",
+    failed: "border-l-destructive",
+    pending: "border-l-primary",
   }
 
   return (
