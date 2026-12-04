@@ -65,6 +65,25 @@ export const AuditAction = {
   MEMBER_REMOVED: "tenant.member_removed",
   MEMBER_ROLE_CHANGED: "tenant.member_role_changed",
 
+  // Platform Users & IAM
+  USER_CREATED: "user.created",
+  USER_UPDATED: "user.updated",
+  USER_ROLE_CHANGED: "user.role_changed",
+  USER_PASSWORD_RESET: "user.password_reset",
+  USER_DELETED: "user.deleted",
+  USER_SESSIONS_REVOKED: "user.sessions_revoked",
+  USER_OVERRIDE_UPDATED: "user.override_updated",
+  RBAC_UPDATED: "rbac.updated",
+
+  // Enterprise Licenses
+  LICENSE_GENERATED: "license.generated",
+  LICENSE_REVEALED: "license.revealed",
+  LICENSE_UPDATED: "license.updated",
+  LICENSE_REVOKED: "license.revoked",
+  LICENSE_REACTIVATED: "license.reactivated",
+  LICENSE_DELETED: "license.deleted",
+  LICENSE_ACTIVATION_RELEASED: "license.activation_released",
+
   // API Tokens
   TOKEN_CREATED: "api_token.created",
   TOKEN_UPDATED: "api_token.updated",
@@ -76,6 +95,7 @@ export const AuditAction = {
   WEBHOOK_UPDATED: "webhook.updated",
   WEBHOOK_DELETED: "webhook.deleted",
   WEBHOOK_DLQ_REPLAYED: "webhook.dlq_replayed",
+  WEBHOOK_DLQ_DELETED: "webhook.dlq_deleted",
   WEBHOOK_DLQ_PURGED: "webhook.dlq_purged",
 
   // Settings
@@ -91,4 +111,6 @@ export const AuditAction = {
 
   // Infrastructure
   VERCEL_PROJECT_DELETED: "vercel_project.deleted",
+  DATABASE_TESTED: "database.tested",
+  DATABASE_COOLDOWN_CLEARED: "database.cooldown_cleared",
 } as const

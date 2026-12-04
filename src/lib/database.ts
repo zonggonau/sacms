@@ -372,6 +372,36 @@ export async function getOwnerMasterInfra(tenantId: string): Promise<OwnerMaster
   return result
 }
 
+export interface TenantPoolDiagnostics {
+  activeClients: number
+  maxClients: number
+  connectionLimitPerClient: number
+  idleTimeoutMs: number
+  cooldownCount: number
+  cooldownRetryMs: number
+  ownerInfraCacheSize: number
+}
+
+/**
+ * Returns safe, credential-free diagnostics for the dedicated tenant DB pool
+ * and circuit-breaker cooldown state (for Super Admin observability).
+ */
+export function getTenantPoolDiagnostics(): TenantPoolDiagnostics {
+  const now = Date.now()
+  for (const [dbUrl, expiry] of unavailableConnections) {
+    if (expiry <= now) unavailableConnections.delete(dbUrl)
+  }
+  return {
+    activeClients: tenantClients.size,
+    maxClients: MAX_TENANT_CLIENTS,
+    connectionLimitPerClient: TENANT_CONNECTION_LIMIT,
+    idleTimeoutMs: IDLE_TIMEOUT_MS,
+    cooldownCount: unavailableConnections.size,
+    cooldownRetryMs: DATABASE_RETRY_MS,
+    ownerInfraCacheSize: ownerMasterInfraCache.size,
+  }
+}
+
 /**
  * Clears the connection cooldown (and any broken pooled client) for a dedicated
  * database URL after its credentials or availability are restored.

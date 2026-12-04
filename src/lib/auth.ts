@@ -9,6 +9,7 @@ import crypto from "crypto"
 import { sendVerificationEmail } from "@/lib/mail"
 
 import { logAudit, AuditAction } from "@/lib/audit-log"
+import { isSessionRevoked } from "@/lib/auth-revocation"
 
 const SALT_ROUNDS = 12
 
@@ -308,11 +309,27 @@ export const authOptions: NextAuthOptions = {
         }
         const currentUser = await db.user.findUnique({
           where: { id: token.id },
-          select: { name: true, email: true, image: true, role: true, plan: true },
+          select: { name: true, email: true, image: true, role: true, plan: true, emailVerified: true, password: true },
         })
         // If account no longer exists, actively wipe token identity so session is invalidated immediately
         if (!currentUser) {
           console.debug("[auth] Account deleted, invalidating session for user:", token.id)
+          return { deleted: true } as any
+        }
+        // Invalidate session immediately if password/role/email was changed or admin triggered Force Logout
+        const issuedAtMs =
+          typeof token.authIssuedAtMs === "number"
+            ? token.authIssuedAtMs
+            : typeof token.iat === "number"
+              ? token.iat * 1000
+              : undefined
+        if (await isSessionRevoked(token.id, issuedAtMs)) {
+          console.debug("[auth] Session revoked, invalidating JWT for user:", token.id)
+          return { deleted: true } as any
+        }
+        // If credentials account's verification was revoked, terminate active session too
+        if (currentUser.emailVerified === null && currentUser.password) {
+          console.debug("[auth] Email verification revoked, invalidating JWT for user:", token.id)
           return { deleted: true } as any
         }
         token.role = currentUser.role === "admin" || currentUser.role === "karyawan" ? "user" : currentUser.role
@@ -328,6 +345,7 @@ export const authOptions: NextAuthOptions = {
         token.plan = user.plan || "free"
         token.tenants = user.tenants || []
         token.picture = user.image
+        token.authIssuedAtMs = Date.now()
       }
       // For OAuth sign-in, load user data from DB
       if (account && account.type !== "credentials" && token.id) {
@@ -462,6 +480,7 @@ declare module "next-auth/jwt" {
     id: string
     role: string
     plan: string
+    authIssuedAtMs?: number
     tenants: Array<{
       id: string
       slug: string

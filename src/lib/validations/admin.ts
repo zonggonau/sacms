@@ -73,8 +73,8 @@ export const updateSingleTypeSchema = z.object({
 // gates which of them the *caller* is allowed to assign (super_admin only for
 // super_admin).
 export const createUserSchema = z.object({
-  name: z.string().min(1).max(100),
-  email: z.string().email(),
+  name: z.string().trim().min(1).max(100),
+  email: z.string().trim().toLowerCase().email(),
   role: z.enum(["owner", "user", "employee", "finance", "developer", "super_admin"]).optional(),
   password: z.string().min(8).max(128).optional(),
   requireVerification: z.boolean().optional(),

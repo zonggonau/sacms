@@ -1,14 +1,6 @@
 /**
  * POST /api/user/license/activate
- * Activate an enterprise license key on the CALLER's own ACCOUNT (not a
- * workspace). Unlocks enforceUserPlanLimit()'s "workspaces" bypass — see
- * src/lib/plan-enforcement.ts's `isEnterprise = await isEnterpriseTenant(userId)`
- * fallback, which already checks for exactly this before this route existed
- * to ever populate it, so unlimited-workspace-creation never actually
- * activated for a regular account.
- *
- * No tenant/staff role involved — this only ever touches the caller's own
- * session.user.id, so any authenticated user may call it for themselves.
+ * Activate an enterprise license key on the CALLER's own ACCOUNT (not a workspace).
  */
 import { NextRequest, NextResponse } from "next/server"
 import { getServerSession } from "next-auth"
@@ -17,15 +9,21 @@ import { parseLicenseKey, isLicenseExpired, upsertLicenseCache, getLicenseFromDb
 import { db } from "@/lib/database"
 import { apiError, readJson } from "@/lib/api/route-helpers"
 import { logAudit, AuditAction } from "@/lib/audit-log"
-import { z } from "zod"
+import { rateLimit } from "@/lib/rate-limit"
+import { z } from "zod/v4"
 
 export const dynamic = "force-dynamic"
 
-const ActivateSchema = z.object({ licenseKey: z.string().min(1).max(8000) })
+const ActivateSchema = z.object({ licenseKey: z.string().trim().min(1).max(8000) })
 
 export async function POST(request: NextRequest) {
   const session = await getServerSession(authOptions)
   if (!session?.user) return apiError("unauthorized")
+
+  const rl = await rateLimit(`user:license:activate:${session.user.id}`, { limit: 10, windowSeconds: 600 })
+  if (!rl.success) {
+    return apiError("rate_limited", { message: "Terlalu banyak percobaan aktivasi lisensi. Coba lagi nanti." })
+  }
 
   const body = await readJson(request, ActivateSchema)
   if (!body.ok) return body.response
@@ -42,22 +40,49 @@ export async function POST(request: NextRequest) {
     return apiError("validation", { message: "This license key has expired" })
   }
 
-  // 2b. Refuse a key the admin panel has revoked — the RSA signature only
-  // proves the key is genuine, not that it's still allowed to be used.
+  // 2b. Check local DB issuing record (authoritative on SaaS issuing servers)
   const dbRecord = await getLicenseFromDb(licenseKey).catch(() => null)
+  const licenseServerUrl = process.env.LICENSE_SERVER_URL
+  const isIssuingSaaS = Boolean(process.env.LICENSE_PRIVATE_KEY) && !licenseServerUrl
+
+  if (isIssuingSaaS && !dbRecord) {
+    return apiError("validation", { message: "Kunci lisensi tidak terdaftar atau telah dihapus dari sistem." })
+  }
   if (dbRecord?.status === "revoked") {
     return apiError("validation", { message: "This license key has been revoked" })
   }
 
-  // 2c. One license, one account (dbRecord.maxInstances, default 1) — only
-  // enforceable for licenses we issued ourselves (dbRecord present). A
-  // standalone self-hosted install's LICENSE_KEY env var never calls this
-  // route, so instance-wide licenses are unaffected. Re-activating the SAME
-  // account is always allowed (e.g. after a cache clear); a DIFFERENT
-  // account is rejected once every slot is taken.
+  // 3. Try online validation BEFORE consuming a local activation slot
+  let onlineQuotas: { storageGb?: number | null; aiCredits?: number | null; maxWorkspaces?: number | null } | null = null
+  if (licenseServerUrl) {
+    try {
+      const res = await fetch(`${licenseServerUrl}/api/enterprise/validate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ licenseKey }),
+        signal: AbortSignal.timeout(5000),
+      })
+
+      const data = await res.json().catch(() => ({}))
+      // /api/enterprise/validate returns HTTP 200 with { valid: false, status: "revoked" | "expired" }
+      if (!res.ok || data?.valid === false || data?.status === "revoked" || data?.status === "expired") {
+        return apiError("validation", {
+          message: data?.error || "License validation failed on license server",
+        })
+      }
+      onlineQuotas = {
+        storageGb: data?.storageGb,
+        aiCredits: data?.aiCredits,
+        maxWorkspaces: data?.maxWorkspaces,
+      }
+    } catch {
+      console.warn("[License] License server unreachable, activating offline")
+    }
+  }
+
+  // 2c. One license, one account (dbRecord.maxInstances, default 1)
   if (dbRecord) {
     const slotResult = await db.$transaction(async (tx) => {
-      // Lock on the license row so concurrent activations cannot exceed maxInstances
       await tx.$executeRaw`SELECT id FROM "enterprise_licenses" WHERE id = ${dbRecord.id} FOR UPDATE`
       const existingActivation = await tx.licenseActivation.findUnique({
         where: { licenseId_userId: { licenseId: dbRecord.id, userId: session.user.id } },
@@ -79,65 +104,32 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // 3. Try online validation (optional)
-  const licenseServerUrl = process.env.LICENSE_SERVER_URL
-  if (licenseServerUrl) {
-    try {
-      const res = await fetch(`${licenseServerUrl}/api/enterprise/validate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ licenseKey }),
-        signal: AbortSignal.timeout(5000),
-      })
+  // 4. Cache the license keyed by the user's own id
+  const storageGb = dbRecord?.storageGb ?? onlineQuotas?.storageGb ?? payload.storageGb
+  const aiCredits = dbRecord?.aiCredits ?? onlineQuotas?.aiCredits ?? payload.aiCredits
+  const maxWorkspaces = dbRecord?.maxWorkspaces ?? onlineQuotas?.maxWorkspaces ?? payload.maxWorkspaces
 
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
-        return apiError("validation", {
-          message: data.error || "License validation failed on license server",
-        })
-      }
-    } catch {
-      console.warn("[License] License server unreachable, activating offline")
-    }
-  }
+  await upsertLicenseCache(
+    {
+      valid: true,
+      customerName: payload.name,
+      customerEmail: payload.email,
+      organization: payload.org,
+      type: payload.type,
+      features: payload.features,
+      storageGb,
+      aiCredits,
+      maxWorkspaces,
+      expiresAt: new Date(payload.exp * 1000),
+      issuedAt: new Date(payload.iat * 1000),
+      daysRemaining: Math.max(0, Math.floor((payload.exp * 1000 - Date.now()) / 86_400_000)),
+      status: "active",
+    },
+    session.user.id,
+    licenseKey,
+  )
 
-  // 4. Cache the license keyed by the user's own id — LicenseCache.id can be
-  // any string (tenant id elsewhere, user id here); isEnterpriseTenant(userId)
-  // already reads it this way, matching this write.
-  // DB value wins when our own admin panel issued this key (lets an admin
-  // adjust the storage/AI-credit grant later without reissuing it) — falls
-  // back to whatever was actually signed into the key otherwise.
-  const storageGb = dbRecord?.storageGb ?? payload.storageGb
-  const aiCredits = dbRecord?.aiCredits ?? payload.aiCredits
-  const maxWorkspaces = dbRecord?.maxWorkspaces ?? payload.maxWorkspaces
-
-  await upsertLicenseCache({
-    valid: true,
-    customerName: payload.name,
-    customerEmail: payload.email,
-    organization: payload.org,
-    type: payload.type,
-    features: payload.features,
-    storageGb,
-    aiCredits,
-    maxWorkspaces,
-    expiresAt: new Date(payload.exp * 1000),
-    issuedAt: new Date(payload.iat * 1000),
-    daysRemaining: Math.max(0, Math.floor((payload.exp * 1000 - Date.now()) / 86400000)),
-    status: "active",
-  }, session.user.id, licenseKey)
-
-  // 5. Enterprise accounts get their own dedicated database automatically —
-  // every workspace this owner has (now or later) falls back to it via
-  // getOwnerMasterInfra() in src/lib/database.ts (User.masterDatabaseUrl),
-  // unless the owner later sets up their own BYODB/BYOS at
-  // /dashboard/infrastructure instead (which overwrites this field — see
-  // PUT /api/user/infrastructure). Never blocks activation itself: a
-  // provisioning failure here just leaves the account on the shared DB —
-  // but it's surfaced below as `provisioningWarning` instead of only being
-  // logged server-side, so the owner isn't left thinking it silently
-  // succeeded (confirmed live: the Infrastruktur page's Database tab just
-  // looked empty with no explanation).
+  // 5. Auto-provision dedicated database for enterprise accounts if not yet configured
   let provisioningWarning: string | undefined
   if (payload.type === "enterprise") {
     const existingInfra = await db.user.findUnique({
@@ -180,7 +172,7 @@ export async function POST(request: NextRequest) {
     aiCredits,
     maxWorkspaces,
     expiresAt: new Date(payload.exp * 1000),
-    daysRemaining: Math.max(0, Math.floor((payload.exp * 1000 - Date.now()) / 86400000)),
+    daysRemaining: Math.max(0, Math.floor((payload.exp * 1000 - Date.now()) / 86_400_000)),
     ...(provisioningWarning ? { provisioningWarning } : {}),
   })
 }

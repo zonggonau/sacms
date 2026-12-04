@@ -34,6 +34,19 @@ function readPrivateKey(): string {
   return fs.readFileSync(PRIVATE_KEY_PATH, "utf-8")
 }
 
+let cachedPublicKey: string | null = null
+
+function readPublicKey(): string {
+  const fromEnv = process.env.LICENSE_PUBLIC_KEY
+  if (fromEnv?.trim()) {
+    return fromEnv.includes("\\n") ? fromEnv.replace(/\\n/g, "\n") : fromEnv
+  }
+  if (!cachedPublicKey) {
+    cachedPublicKey = fs.readFileSync(PUBLIC_KEY_PATH, "utf-8")
+  }
+  return cachedPublicKey
+}
+
 export interface LicensePayload {
   sub: string       // customer ID
   name: string      // customer name
@@ -149,8 +162,8 @@ export function parseLicenseKey(licenseKey: string): { payload: LicensePayload |
     const payloadStr = Buffer.from(encodedPayload, "base64url").toString("utf-8")
     const signature = Buffer.from(encodedSig, "base64url")
 
-    // Verify RSA signature
-    const publicKey = fs.readFileSync(PUBLIC_KEY_PATH, "utf-8")
+    // Verify RSA signature using cached public key (supports LICENSE_PUBLIC_KEY env)
+    const publicKey = readPublicKey()
     const isValid = crypto.verify("sha256", Buffer.from(payloadStr), publicKey, signature)
 
     if (!isValid) {
@@ -159,8 +172,8 @@ export function parseLicenseKey(licenseKey: string): { payload: LicensePayload |
 
     const payload: LicensePayload = JSON.parse(payloadStr)
     return { payload }
-  } catch (err) {
-    return { payload: null, error: `Failed to parse license key: ${(err as Error).message}` }
+  } catch {
+    return { payload: null, error: "Failed to parse license key" }
   }
 }
 

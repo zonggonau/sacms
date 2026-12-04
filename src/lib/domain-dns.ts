@@ -38,6 +38,18 @@ export function buildServerVerificationToken(tenantId: string): string {
 }
 
 /**
+ * Server-only variant of getExpectedDnsRecords that substitutes the strong
+ * HMAC-SHA256 verification token (when DOMAIN_VERIFY_SECRET is set) into
+ * the TXT record so displayed DNS instructions always match live validation.
+ */
+export function getServerExpectedDnsRecords(domain: string, tenantId: string): ExpectedDnsRecord[] {
+  const token = buildServerVerificationToken(tenantId)
+  return getExpectedDnsRecords(domain, tenantId).map((record) =>
+    record.type === "TXT" ? { ...record, value: token } : record
+  )
+}
+
+/**
  * Helper to resolve TXT records across multiple candidate hostnames in parallel with a timeout
  */
 async function queryTxtCandidates(hosts: string[]): Promise<{ allTxts: string[]; matchedHost: string | null }> {
@@ -83,7 +95,7 @@ async function queryTxtCandidates(hosts: string[]): Promise<{ allTxts: string[];
  */
 export async function diagnoseDomainDns(domain: string, tenantId: string): Promise<DnsDiagnosticsResult> {
   const info = parseDomainInfo(domain)
-  const expectedRecords = getExpectedDnsRecords(domain, tenantId)
+  const expectedRecords = getServerExpectedDnsRecords(domain, tenantId)
   const evaluatedRecords: ExpectedDnsRecord[] = []
 
   let routingValid = false

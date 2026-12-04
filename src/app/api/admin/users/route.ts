@@ -5,84 +5,165 @@ import { createUserSchema } from "@/lib/validations"
 import { withAdminAuth, apiError } from "@/lib/api/route-helpers"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 
-// GET /api/admin/users - list account owners & platform admins
+const VALID_ROLE_FILTERS = new Set([
+  "super_admin",
+  "developer",
+  "employee",
+  "finance",
+  "owner",
+  "user",
+  "legacy",
+])
+
+function resolveOrderBy(sort: string | null) {
+  switch (sort) {
+    case "oldest":
+      return { createdAt: "asc" as const }
+    case "name_asc":
+      return { name: "asc" as const }
+    case "email_asc":
+      return { email: "asc" as const }
+    default:
+      return { createdAt: "desc" as const }
+  }
+}
+
+// GET /api/admin/users - list account owners & platform admins with clamped pagination & filters
 export const GET = withAdminAuth(
   async (request) => {
     const { searchParams } = new URL(request.url)
-    const page = parseInt(searchParams.get("page") || "1")
-    const limit = parseInt(searchParams.get("limit") || "24")
-    const search = searchParams.get("search")
+    const rawPage = Number.parseInt(searchParams.get("page") || "1", 10)
+    const rawLimit = Number.parseInt(searchParams.get("limit") || "24", 10)
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 100) : 24
+    const search = (searchParams.get("search") || "").trim()
+    const roleFilter = (searchParams.get("role") || "all").trim().toLowerCase()
+    const verifiedFilter = (searchParams.get("verified") || "all").trim().toLowerCase()
+    const planFilter = (searchParams.get("plan") || "all").trim().toLowerCase()
+    const sort = searchParams.get("sort")
 
     // Must list every real account holder, regular "user" role included —
-    // not just literal tenant-owners. Workspaces auto-created before an
-    // earlier provisioning fix gave the registering user only an "admin"
-    // TenantMember row (a super_admin service account held "owner"
-    // instead), so restricting this to `role: "owner"` silently hid every
-    // one of them. The `admin` TenantMember role is included below for
-    // that reason, not to widen this into a general team-member directory
-    // — someone merely invited as "author"/"contributor" into someone
-    // else's workspace still won't match.
-    //
-    // The platform `role: "admin"` value is also kept in the User-role
-    // branch even though it's a retired role nothing can be newly assigned
-    // (see ADMIN_CREATABLE_ROLES below) — any account still holding it
-    // must stay visible here so a super_admin can find and manually
-    // reassign it to employee/finance/super_admin/developer.
+    // not just literal tenant-owners. Retired "admin" and "karyawan" stay visible
+    // so a super_admin can find and reassign them.
     const ownerFilter = {
       OR: [
-        { role: { in: ["super_admin", "owner", "admin", "employee", "finance", "developer", "user"] } },
+        { role: { in: ["super_admin", "owner", "admin", "karyawan", "employee", "finance", "developer", "user"] } },
         { tenants: { some: { role: { in: ["owner", "admin"] } } } },
         { tenants: { none: {} } },
       ],
     }
-    const where: any = { AND: [ownerFilter] }
+
+    const baseAnd: any[] = [ownerFilter]
     if (search) {
-      where.AND.push({
+      baseAnd.push({
         OR: [
           { name: { contains: search, mode: "insensitive" } },
           { email: { contains: search, mode: "insensitive" } },
         ],
       })
     }
+    if (roleFilter !== "all" && VALID_ROLE_FILTERS.has(roleFilter)) {
+      if (roleFilter === "legacy") {
+        baseAnd.push({ role: { in: ["admin", "karyawan"] } })
+      } else {
+        baseAnd.push({ role: roleFilter })
+      }
+    }
+    if (verifiedFilter === "verified") {
+      baseAnd.push({ emailVerified: { not: null } })
+    } else if (verifiedFilter === "unverified") {
+      baseAnd.push({ emailVerified: null })
+    }
+    if (planFilter && planFilter !== "all") {
+      baseAnd.push({ plan: { equals: planFilter, mode: "insensitive" } })
+    }
 
-    // Dashboard stat cards (super admin / account owner / has-a-workspace
-    // counts) used to be computed client-side from `.filter()` over just
-    // the current 10-row page — correct on page 1, wrong everywhere else.
-    // Computed here over the full result set matching the same `where`
-    // (so they stay consistent with the active search, like `total` does).
-    const [total, users, superAdminCount, accountOwnerCount, withWorkspaceCount] = await Promise.all([
+    const where = { AND: baseAnd }
+
+    const [
+      total,
+      users,
+      superAdminCount,
+      staffCount,
+      accountOwnerCount,
+      withWorkspaceCount,
+      unverifiedCount,
+    ] = await Promise.all([
       db.user.count({ where }),
       db.user.findMany({
         where,
         select: {
-          id: true, email: true, name: true, role: true, plan: true,
-          image: true, emailVerified: true, createdAt: true,
+          id: true,
+          email: true,
+          name: true,
+          role: true,
+          plan: true,
+          image: true,
+          emailVerified: true,
+          aiCreditsUsed: true,
+          aiCreditsExtra: true,
+          createdAt: true,
+          updatedAt: true,
           tenants: {
-            include: { tenant: { select: { id: true, name: true, slug: true, plan: true } } },
+            select: {
+              role: true,
+              tenant: { select: { id: true, name: true, slug: true, plan: true, status: true } },
+            },
           },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: resolveOrderBy(sort),
         skip: (page - 1) * limit,
         take: limit,
       }),
-      db.user.count({ where: { AND: [...where.AND, { role: "super_admin" }] } }),
-      db.user.count({ where: { AND: [...where.AND, { role: { notIn: ["super_admin", "developer"] } }] } }),
-      db.user.count({ where: { AND: [...where.AND, { tenants: { some: {} } }] } }),
+      db.user.count({ where: { AND: [...baseAnd, { role: "super_admin" }] } }),
+      db.user.count({ where: { AND: [...baseAnd, { role: { in: ["developer", "employee", "finance"] } }] } }),
+      db.user.count({ where: { AND: [...baseAnd, { role: { in: ["owner", "user"] } }] } }),
+      db.user.count({ where: { AND: [...baseAnd, { tenants: { some: {} } }] } }),
+      db.user.count({ where: { AND: [...baseAnd, { emailVerified: null }] } }),
     ])
 
+    // Attach lightweight override indicator for the current page
+    const userIds = users.map((u) => u.id)
+    const overrides =
+      userIds.length > 0 && db.customPlanOverride?.findMany
+        ? await db.customPlanOverride
+            .findMany({
+              where: { userId: { in: userIds } },
+              select: { userId: true, maxWorkspaces: true, maxAiCredits: true },
+            })
+            .catch(() => [] as Array<{ userId: string | null; maxWorkspaces: number | null; maxAiCredits: number | null }>)
+        : []
+    const overrideMap = new Map(overrides.filter((o) => o.userId).map((o) => [o.userId!, o]))
+
+    const enrichedUsers = users.map((u) => {
+      const ownedWorkspaceCount = (u.tenants || []).filter((t) => t.role === "owner").length
+      const override = overrideMap.get(u.id) ?? null
+      return {
+        ...u,
+        ownedWorkspaceCount,
+        hasCustomOverride: Boolean(override && (override.maxWorkspaces !== null || override.maxAiCredits !== null)),
+      }
+    })
+
     return NextResponse.json({
-      users,
-      pagination: { total, page, limit, totalPages: Math.ceil(total / limit) },
-      stats: { superAdminCount, accountOwnerCount, withWorkspaceCount },
+      users: enrichedUsers,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+      stats: {
+        superAdminCount,
+        staffCount,
+        accountOwnerCount,
+        withWorkspaceCount,
+        unverifiedCount,
+      },
     })
   },
 )
 
-/** Roles a plain platform admin may create. `super_admin` and `developer`
- *  (cross-tenant platform staff — see lib/platform-roles.ts) are super_admin-only.
- *  (In practice this route is now super_admin-only end to end — see the
- *  removed `allowRoles` above — so the `!isSuperAdmin` branch below is inert,
- *  kept only so this still fails safe if that gate is ever relaxed again.) */
 const ADMIN_CREATABLE_ROLES = new Set(["owner", "user", "employee", "finance"])
 
 // POST /api/admin/users - create a user
@@ -90,7 +171,8 @@ export const POST = withAdminAuth(
   async (request, _context, { session }) => {
     const result = await validateBody(request, createUserSchema)
     if ("error" in result) return result.error
-    const { name, email, password, requireVerification = true } = result.data
+    const { name, password, requireVerification = true } = result.data
+    const normalizedEmail = result.data.email.trim().toLowerCase()
     const requestedRole = result.data.role || "owner"
 
     const isSuperAdmin = session.user.role === "super_admin"
@@ -101,29 +183,39 @@ export const POST = withAdminAuth(
       return apiError("forbidden", { message: "You cannot create a user with that role" })
     }
 
-    const existing = await db.user.findUnique({ where: { email } })
-    if (existing) return apiError("conflict", { message: "User with this email already exists" })
+    const existing = await db.user.findFirst({
+      where: { email: { equals: normalizedEmail, mode: "insensitive" } },
+      select: { id: true },
+    })
+    if (existing) {
+      return apiError("conflict", { message: "Pengguna dengan email tersebut sudah terdaftar" })
+    }
 
     const { hashPassword } = await import("@/lib/auth")
     const hashedPassword = password ? await hashPassword(password) : null
 
     const user = await db.user.create({
       data: {
-        email,
-        name: name || null,
+        email: normalizedEmail,
+        name: name.trim() || null,
         role: requestedRole,
         password: hashedPassword,
         emailVerified: requireVerification ? null : new Date(),
       },
-      select: { id: true, email: true, name: true, role: true, createdAt: true },
+      select: { id: true, email: true, name: true, role: true, emailVerified: true, createdAt: true },
     })
 
     logAudit({
       userId: session.user.id,
-      action: AuditAction.SETTINGS_UPDATED,
+      action: AuditAction.USER_CREATED,
       entity: "User",
       entityId: user.id,
-      data: { targetEmail: user.email, targetRole: user.role, createdByAdmin: true },
+      data: {
+        targetEmail: user.email,
+        targetRole: user.role,
+        requireVerification,
+        createdByAdmin: true,
+      },
     })
 
     return NextResponse.json({ user })

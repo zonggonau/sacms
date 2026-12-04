@@ -1,42 +1,35 @@
 import { NextResponse } from "next/server"
-import { z } from "zod"
+import { z } from "zod/v4"
 import { db } from "@/lib/database"
+import { LICENSE_GRACE_PERIOD_DAYS } from "@/lib/license"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { withAdminAuth, apiError, readJson } from "@/lib/api/route-helpers"
 
-const PatchSchema = z.object({
-  status: z.enum(["active", "revoked"]).optional(),
-  // Lets an admin raise/lower an account-level license's pooled storage /
-  // AI-credit grant (see getOwnerStorageLicense()/getUserAiCreditLicense()
-  // in plan-enforcement.ts) WITHOUT reissuing the signed key —
-  // validateLicense() prefers this DB value over whatever was originally
-  // signed into the key. null clears it back to whatever the key itself grants.
-  storageGb: z.number().int().positive().nullable().optional(),
-  aiCredits: z.number().int().positive().nullable().optional(),
-  // How many distinct accounts may hold this license — see
-  // EnterpriseLicense.maxInstances. Not nullable (unlike storageGb/aiCredits):
-  // there's no "no limit" state, it just goes back to the default of 1.
-  maxInstances: z.number().int().positive().optional(),
-  // Workspace-count entitlement — see EnterpriseLicense.maxWorkspaces and
-  // getUserWorkspaceLicense() in plan-enforcement.ts. null clears the
-  // entitlement (falls back to the account's normal plan limit); 999999 is
-  // the reserved "Unlimited" sentinel.
-  maxWorkspaces: z.number().int().positive().nullable().optional(),
-  // Contract value in IDR — sales record only. null clears it.
-  priceIdr: z.number().int().nonnegative().nullable().optional(),
-}).refine((data) =>
-  data.status !== undefined || data.storageGb !== undefined || data.aiCredits !== undefined ||
-  data.maxInstances !== undefined || data.maxWorkspaces !== undefined || data.priceIdr !== undefined, {
-  message: "Provide at least one of status, storageGb, aiCredits, maxInstances, maxWorkspaces, or priceIdr",
-})
+const INT4_MAX = 2_147_483_647
 
-// PATCH /api/admin/license/[id] - revoke/reactivate a license, and/or adjust
-// its pooled storage grant. Unlike DELETE, revoking is never blocked by the
-// license being in use — revoking the one case that most needs it (a
-// leaked/misused key still actively bound to a tenant) is the whole point.
-// Checked by validateLicense() / the /activate routes before trusting a
-// key's RSA signature or cache, so this actually cuts off access instead of
-// just hiding the admin-side row.
+const PatchSchema = z
+  .object({
+    status: z.enum(["active", "revoked"]).optional(),
+    storageGb: z.number().int().min(1).max(INT4_MAX).nullable().optional(),
+    aiCredits: z.number().int().min(1).max(INT4_MAX).nullable().optional(),
+    maxInstances: z.number().int().min(1).max(1000).optional(),
+    maxWorkspaces: z.number().int().min(1).max(INT4_MAX).nullable().optional(),
+    priceIdr: z.number().int().min(0).max(INT4_MAX).nullable().optional(),
+  })
+  .refine(
+    (data) =>
+      data.status !== undefined ||
+      data.storageGb !== undefined ||
+      data.aiCredits !== undefined ||
+      data.maxInstances !== undefined ||
+      data.maxWorkspaces !== undefined ||
+      data.priceIdr !== undefined,
+    {
+      message: "Provide at least one of status, storageGb, aiCredits, maxInstances, maxWorkspaces, or priceIdr",
+    },
+  )
+
+// PATCH /api/admin/license/[id] - revoke/reactivate a license, and/or adjust quotas & maxInstances
 export const PATCH = withAdminAuth(async (request, context, { session }) => {
   const { id } = await context.params
 
@@ -76,17 +69,20 @@ export const PATCH = withAdminAuth(async (request, context, { session }) => {
 
   const updated = await db.enterpriseLicense.update({ where: { id }, data })
 
-  // validateLicense()'s Step 1 returns a warm LicenseCache row as-is without
-  // re-checking the DB — without clearing it, whoever activated this key
-  // would keep seeing the OLD status/storageGb/aiCredits until their cache
-  // happened to be rebuilt some other way. Same cache-busting need as the
-  // standalone license-check cron (see src/app/api/cron/license-check/route.ts).
+  // Clear warm LicenseCache rows so status/quota changes take effect immediately
   await db.licenseCache.deleteMany({ where: { licenseKey: license.licenseKey } }).catch(() => {})
+
+  const action =
+    data.status === "revoked"
+      ? AuditAction.LICENSE_REVOKED
+      : data.status === "active"
+        ? AuditAction.LICENSE_REACTIVATED
+        : AuditAction.LICENSE_UPDATED
 
   logAudit({
     userId: session.user.id,
-    action: AuditAction.SETTINGS_UPDATED,
-    entity: data.status ? (data.status === "revoked" ? "EnterpriseLicenseRevoked" : "EnterpriseLicenseReactivated") : "EnterpriseLicenseQuotaAdjusted",
+    action,
+    entity: "EnterpriseLicense",
     entityId: id,
     data: { customerName: license.customerName, customerEmail: license.customerEmail, ...data },
   })
@@ -102,39 +98,102 @@ export const PATCH = withAdminAuth(async (request, context, { session }) => {
   })
 })
 
-// GET /api/admin/license/[id] - reveal the full plaintext license key for
-// one license on demand (audited). The list endpoint only ever returns a
-// truncated displayKey, so the UI's "copy key" action calls this instead.
-export const GET = withAdminAuth(async (_req, context, { session }) => {
+/**
+ * GET /api/admin/license/[id]
+ * - `?include=detail`: returns license metadata + activation slots WITHOUT revealing plaintext key.
+ * - Default (no query): reveals plaintext licenseKey on demand (audited as LICENSE_REVEALED).
+ */
+export const GET = withAdminAuth(async (request, context, { session }) => {
   const { id } = await context.params
+  const includeDetail = request.nextUrl.searchParams.get("include") === "detail"
+
+  if (includeDetail) {
+    const license = await db.enterpriseLicense.findUnique({
+      where: { id },
+      include: {
+        activations: {
+          orderBy: { activatedAt: "desc" },
+        },
+      },
+    })
+    if (!license) return apiError("not_found", { message: "License not found" })
+
+    const now = new Date()
+    return NextResponse.json({
+      license: {
+        id: license.id,
+        displayKey: `${license.licenseKey.slice(0, 10)}...${license.licenseKey.slice(-6)}`,
+        customerName: license.customerName,
+        customerEmail: license.customerEmail,
+        organization: license.organization,
+        type: license.type,
+        features: license.features,
+        storageGb: license.storageGb,
+        aiCredits: license.aiCredits,
+        maxWorkspaces: license.maxWorkspaces,
+        priceIdr: license.priceIdr,
+        maxInstances: license.maxInstances,
+        activationCount: license.activations.length,
+        issuedAt: license.issuedAt,
+        expiresAt: license.expiresAt,
+        isExpired: license.expiresAt < now,
+        daysRemaining: Math.max(0, Math.floor((license.expiresAt.getTime() - now.getTime()) / 86_400_000)),
+        status: license.status,
+        lastValidatedAt: license.lastValidatedAt,
+        validatedCount: license.validatedCount,
+        createdBy: license.createdBy,
+        createdAt: license.createdAt,
+      },
+      activations: license.activations,
+    })
+  }
 
   const license = await db.enterpriseLicense.findUnique({ where: { id } })
   if (!license) return apiError("not_found", { message: "License not found" })
 
   logAudit({
     userId: session.user.id,
-    action: AuditAction.SETTINGS_UPDATED,
-    entity: "EnterpriseLicenseRevealed",
+    action: AuditAction.LICENSE_REVEALED,
+    entity: "EnterpriseLicense",
     entityId: id,
+    data: { customerName: license.customerName, customerEmail: license.customerEmail },
   })
 
   return NextResponse.json({ licenseKey: license.licenseKey })
 })
 
+/**
+ * DELETE /api/admin/license/[id]
+ * Blocks deletion of:
+ * 1) Any license currently referenced by LicenseCache, Tenant.licenseKey, or LicenseActivation.
+ * 2) Any revoked license whose signed RSA key has NOT yet passed expiresAt + grace period
+ *    (deleting an unexpired revoked row would remove the blacklist entry and allow offline
+ *    RSA validation to accept the revoked key again!).
+ */
 export const DELETE = withAdminAuth(async (_req, context, { session }) => {
   const { id } = await context.params
 
   const license = await db.enterpriseLicense.findUnique({ where: { id } })
   if (!license) return apiError("not_found", { message: "License not found" })
 
-  const [usedInCache, usedInTenant] = await Promise.all([
-    db.licenseCache.findFirst({ where: { licenseKey: license.licenseKey } }),
-    db.tenant.findFirst({ where: { licenseKey: license.licenseKey } }),
-  ])
-  if (usedInCache || usedInTenant) {
+  const graceEndMs = license.expiresAt.getTime() + LICENSE_GRACE_PERIOD_DAYS * 86_400_000
+  if (license.status === "revoked" && graceEndMs > Date.now()) {
     return apiError("conflict", {
       message:
-        "Cannot delete this license because it is currently in use by one or more users or workspaces.",
+        "Lisensi berstatus dicabut yang belum melewati masa kadaluarsa (+7 hari grace) tidak boleh dihapus agar kunci RSA tetap masuk daftar blokir.",
+    })
+  }
+
+  const [usedInCache, usedInTenant, activationCount] = await Promise.all([
+    db.licenseCache.findFirst({ where: { licenseKey: license.licenseKey }, select: { id: true } }),
+    db.tenant.findFirst({ where: { licenseKey: license.licenseKey }, select: { id: true } }),
+    db.licenseActivation.count({ where: { licenseId: license.id } }),
+  ])
+
+  if (usedInCache || usedInTenant || activationCount > 0) {
+    return apiError("conflict", {
+      message:
+        "Lisensi tidak dapat dihapus karena sedang atau pernah diaktifkan oleh pengguna/workspace. Gunakan tombol Cabut atau lepas slot aktivasi terlebih dahulu.",
     })
   }
 
@@ -142,8 +201,8 @@ export const DELETE = withAdminAuth(async (_req, context, { session }) => {
 
   logAudit({
     userId: session.user.id,
-    action: AuditAction.SETTINGS_UPDATED,
-    entity: "EnterpriseLicenseDeleted",
+    action: AuditAction.LICENSE_DELETED,
+    entity: "EnterpriseLicense",
     entityId: id,
     data: { customerName: license.customerName, customerEmail: license.customerEmail },
   })
