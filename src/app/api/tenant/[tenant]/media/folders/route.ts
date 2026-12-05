@@ -112,14 +112,15 @@ export const DELETE = withStaffAuth(async (request, context, { access, session }
   })
   if (!existing) return apiError("not_found", { message: "Folder tidak ditemukan." })
 
-  // Move assets back to root before removing the folder
-  await tenantDb.$transaction([
-    tenantDb.media.updateMany({
-      where: { tenantId: access.tenantId, folderId: existing.id },
-      data: { folderId: null },
-    }),
-    tenantDb.mediaFolder.delete({ where: { id: existing.id } }),
-  ])
+  // Move assets back to root before removing the folder. Sequential awaits on
+  // purpose: the array form of tenantDb.$transaction throws for dedicated-DB
+  // tenants (the Proxy strips PrismaPromise branding). If the second step
+  // fails, the assets are already at root and the folder can be deleted again.
+  await tenantDb.media.updateMany({
+    where: { tenantId: access.tenantId, folderId: existing.id },
+    data: { folderId: null },
+  })
+  await tenantDb.mediaFolder.delete({ where: { id: existing.id } })
 
   logAudit({
     tenantId: access.tenantId,
