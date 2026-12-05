@@ -485,9 +485,12 @@ const { data } = await sacms.collection("articles").findMany({ pagination: { pag
             ? JSON.stringify(env, null, 2)
             : `# SaCMS local env for workspace "${auth.tenantSlug}". Save as .env.local; do not commit.\n${renderDotEnv(env)}`
         const structured = { format, keys: Object.keys(env), content }
+        // The injected SACMS_API_KEY is a read/write token. Deleting entries with it returns 403, so say so next to the key.
+        const deleteNote = "Catatan: SACMS_API_KEY punya izin read dan write, tidak bisa menghapus entri. Hapus lewat dasbor, atau pindahkan entri ke DRAFT."
+        const text = Object.keys(env).includes("SACMS_API_KEY") ? `${content}\n${deleteNote}` : content
 
         return {
-          content: [{ type: "text" as const, text: content }],
+          content: [{ type: "text" as const, text }],
           structuredContent: structured,
         }
       }

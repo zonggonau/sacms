@@ -3,7 +3,12 @@
  * workspace (createContentEntry, single-type upsert) and the Global demo
  * workspace (saveDemoContentEntry, updateDemoSingleTypeEntry). A ledger records
  * which ids each batch created, so a finished batch is never written twice and
- * a stopped one can be cleaned up.
+ * a stopped one can be resumed or cleaned up.
+ *
+ * Failures are isolated per Content Type: a write that fails stops only that
+ * type. Types that do not depend on it are still seeded, and types that depend
+ * on it are skipped with the reason. Re-running the same batch writes only what
+ * is still missing.
  */
 import { sampleEntryData } from "./values"
 import type { SamplePlan, SampleSchema, PlanIssue, PlanStep } from "./plan"
@@ -19,6 +24,11 @@ export interface EntryWriter {
 
 export type WriteResult = { ok: true; id: string } | { ok: false; message: string }
 
+export interface SeedFailure {
+  contentType: string
+  message: string
+}
+
 export interface SeedRecord {
   batchKey: string
   createdAt: string
@@ -28,7 +38,8 @@ export interface SeedRecord {
    * Type's key is `single:<slug>`, because its id is an assignment id.
    */
   ids: Record<string, string[]>
-  error?: { contentType: string; message: string }
+  error?: SeedFailure
+  failures?: SeedFailure[]
   cleared?: boolean
 }
 
@@ -43,7 +54,11 @@ export interface SeedResult {
   batchKey: string
   created: number
   ids: Record<string, string[]>
-  error?: { contentType: string; message: string }
+  /** The first failure, kept for callers that report a single error. */
+  error?: SeedFailure
+  /** Every Content Type whose write failed, each with its own message. */
+  failures: SeedFailure[]
+  /** Planned Content Types left out: the plan's own skips, plus those skipped because a type they depend on failed. */
   skipped: PlanIssue[]
   unfillable: PlanIssue[]
 }
@@ -61,16 +76,18 @@ export async function runSamplePlan(input: {
   mediaIds?: string[]
 }): Promise<SeedResult> {
   const { schema, plan, writer, ledger, ledgerKey, mediaIds } = input
-  const base = { batchKey: plan.batchKey, skipped: plan.skipped, unfillable: plan.unfillable }
 
   const previous = await ledger.load(ledgerKey)
   if (previous?.complete) {
-    return { ...base, ok: true, alreadySeeded: true, created: 0, ids: previous.ids }
+    return { batchKey: plan.batchKey, skipped: plan.skipped, unfillable: plan.unfillable, ok: true, alreadySeeded: true, created: 0, ids: previous.ids, failures: [] }
   }
 
   const ids: Record<string, string[]> = { ...(previous?.ids ?? {}) }
   const createdAt = previous?.createdAt ?? new Date().toISOString()
   let created = 0
+  const failures: SeedFailure[] = []
+  const failedTypes = new Set<string>()
+  const skippedAfterFailure: PlanIssue[] = []
 
   const existingCache = new Map<string, string[]>()
   const existingFor = async (slug: string): Promise<string[]> => {
@@ -86,10 +103,26 @@ export async function runSamplePlan(input: {
       ? (schema.singleTypes ?? []).find((m) => m.slug === step.contentType)
       : schema.contentTypes.find((m) => m.slug === step.contentType)
 
+  const save = (complete: boolean) =>
+    ledger.save(ledgerKey, {
+      batchKey: plan.batchKey,
+      createdAt,
+      complete,
+      ids,
+      ...(failures.length ? { error: failures[0], failures } : {}),
+    })
+
   for (const step of plan.steps) {
     const model = modelFor(step)
     if (!model) continue
     const key = step.kind === "single" ? singleKey(step.contentType) : step.contentType
+
+    const blockedBy = step.dependsOn.find((dep) => failedTypes.has(dep))
+    if (blockedBy) {
+      failedTypes.add(step.contentType)
+      skippedAfterFailure.push({ contentType: step.contentType, reason: `relasi ke "${blockedBy}" gagal ditulis; dilewati` })
+      continue
+    }
 
     for (const dep of step.dependsOn) {
       if (!ids[dep]?.length) await existingFor(dep)
@@ -100,8 +133,11 @@ export async function runSamplePlan(input: {
       }
     }
 
+    // Entries an earlier run already wrote for this type count toward the target, so a resumed batch only writes the rest.
+    const alreadyWritten = ids[key]?.length ?? 0
     const stepIds: string[] = []
-    for (let index = 0; index < step.count; index++) {
+    let stepFailure: SeedFailure | undefined
+    for (let index = alreadyWritten; index < step.count; index++) {
       const data = sampleEntryData(model, step.fields, {
         index,
         contentTypeName: model.name,
@@ -113,18 +149,47 @@ export async function runSamplePlan(input: {
         ? await writer.upsertSingle(step.contentType, data)
         : await writer.create(step.contentType, data)
       if (!result.ok) {
-        const error = { contentType: step.contentType, message: result.message }
-        ids[key] = [...(ids[key] ?? []), ...stepIds]
-        await ledger.save(ledgerKey, { batchKey: plan.batchKey, createdAt, complete: false, ids, error })
-        return { ...base, ok: false, alreadySeeded: false, created, ids, error }
+        stepFailure = { contentType: step.contentType, message: result.message }
+        break
       }
       stepIds.push(result.id)
       created++
     }
     ids[key] = [...(ids[key] ?? []), ...stepIds]
-    await ledger.save(ledgerKey, { batchKey: plan.batchKey, createdAt, complete: false, ids })
+    if (stepFailure) {
+      failures.push(stepFailure)
+      failedTypes.add(step.contentType)
+    }
+    await save(false)
   }
 
-  await ledger.save(ledgerKey, { batchKey: plan.batchKey, createdAt, complete: true, ids })
-  return { ...base, ok: true, alreadySeeded: false, created, ids }
+  const complete = failures.length === 0 && skippedAfterFailure.length === 0
+  await save(complete)
+  return {
+    batchKey: plan.batchKey,
+    ok: failures.length === 0,
+    alreadySeeded: false,
+    created,
+    ids,
+    ...(failures.length ? { error: failures[0] } : {}),
+    failures,
+    skipped: [...plan.skipped, ...skippedAfterFailure],
+    unfillable: plan.unfillable,
+  }
+}
+
+/**
+ * Content Types that receive visitor submissions (contact messages, newsletter
+ * sign-ups, leads). Their sample rows are placeholders for a form's inbox, and
+ * the public API serves PUBLISHED rows without a token, so the seed never
+ * publishes them: they stay DRAFT even when PUBLISHED was requested.
+ */
+const FORM_SINK_TOKENS = new Set([
+  "pesan", "message", "messages", "kontak", "contact", "newsletter", "langganan",
+  "subscriber", "subscribers", "pelanggan", "submission", "submissions", "kiriman",
+  "inquiry", "inquiries", "lead", "leads", "formulir", "form",
+])
+
+export function isFormSinkSlug(slug: string): boolean {
+  return slug.toLowerCase().split(/[-_]/).some((token) => FORM_SINK_TOKENS.has(token))
 }

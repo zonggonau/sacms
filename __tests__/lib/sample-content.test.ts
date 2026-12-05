@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest"
 import { buildSamplePlan, MAX_PER_TYPE, DEFAULT_PER_TYPE, type SampleSchema } from "@/lib/sample-content/plan"
 import { sampleEntryData } from "@/lib/sample-content/values"
-import { runSamplePlan, type EntryWriter, type SeedLedger, type SeedRecord } from "@/lib/sample-content/run"
+import { runSamplePlan, isFormSinkSlug, type EntryWriter, type SeedLedger, type SeedRecord } from "@/lib/sample-content/run"
 
 const f = (slug: string, type: string, extra: Record<string, unknown> = {}) => ({ name: slug, slug, type, ...extra }) as any
 
@@ -142,14 +142,15 @@ describe("runSamplePlan", () => {
 
   function writer(overrides: Partial<EntryWriter> = {}) {
     let n = 0
-    const create = vi.fn(async (slug: string, _data: Record<string, unknown>) => ({ ok: true as const, id: `${slug}-${++n}` }))
+    const defaultCreate = vi.fn(async (slug: string, _data: Record<string, unknown>) => ({ ok: true as const, id: `${slug}-${++n}` }))
     const w: EntryWriter = {
-      create,
+      create: defaultCreate,
       upsertSingle: async (slug) => ({ ok: true as const, id: `single-${slug}` }),
       existingIds: async () => [],
       ...overrides,
     }
-    return { w, create }
+    // Return the create the runner actually calls, so tests can inspect its mock calls even when overridden.
+    return { w, create: w.create as ReturnType<typeof vi.fn> }
   }
 
   it("writes in dependency order and links each book to a real author id", async () => {
@@ -209,6 +210,57 @@ describe("runSamplePlan", () => {
     expect(result.ok).toBe(true)
     expect(create.mock.calls[0][1].penulis).toBe("existing-a1")
   })
+
+  it("a failed write in one Content Type does not stop an unrelated one", async () => {
+    const pages = { name: "Halaman", slug: "pages", fields: [f("judul", "text", { required: true })] }
+    const s = schema({ contentTypes: [authors, pages] })
+    const plan = buildSamplePlan(s, { perType: 2 })
+    const { w, create } = writer({
+      create: vi.fn(async (slug: string) =>
+        slug === "authors" ? { ok: false as const, message: "authors ditolak" } : { ok: true as const, id: `${slug}-x` },
+      ),
+    })
+    const ledger = memoryLedger()
+    const result = await runSamplePlan({ schema: s, plan, writer: w, ledger, ledgerKey: "k" })
+
+    expect(result.ok).toBe(false)
+    expect(result.failures).toEqual([{ contentType: "authors", message: "authors ditolak" }])
+    expect(create.mock.calls.filter((c) => c[0] === "pages")).toHaveLength(2)
+    expect(result.ids.pages).toHaveLength(2)
+    expect(ledger.store.get("k")!.complete).toBe(false)
+  })
+
+  it("skips a Content Type that depends on a failed one, and says why", async () => {
+    const s = schema({ contentTypes: [books, authors] })
+    const plan = buildSamplePlan(s, { perType: 1 })
+    const { w, create } = writer({ create: vi.fn(async () => ({ ok: false as const, message: "gagal" })) })
+    const result = await runSamplePlan({ schema: s, plan, writer: w, ledger: memoryLedger(), ledgerKey: "k" })
+
+    expect(create.mock.calls.some((c) => c[0] === "books")).toBe(false)
+    expect(result.skipped).toContainEqual(expect.objectContaining({ contentType: "books", reason: expect.stringContaining("authors") }))
+  })
+
+  it("a rerun after a failure writes only the entries still missing", async () => {
+    const s = schema({ contentTypes: [authors] })
+    const plan = buildSamplePlan(s, { perType: 3 })
+    const ledger = memoryLedger()
+    let calls = 0
+    const flaky = writer({
+      create: async (slug) => {
+        calls++
+        if (calls === 2) return { ok: false as const, message: "sementara" }
+        return { ok: true as const, id: `${slug}-${calls}` }
+      },
+    })
+    await runSamplePlan({ schema: s, plan, writer: flaky.w, ledger, ledgerKey: "k" })
+
+    const retry = writer()
+    const result = await runSamplePlan({ schema: s, plan, writer: retry.w, ledger, ledgerKey: "k" })
+    expect(result.ok).toBe(true)
+    expect(retry.create).toHaveBeenCalledTimes(2)
+    expect(result.ids.authors).toHaveLength(3)
+    expect(ledger.store.get("k")!.complete).toBe(true)
+  })
 })
 
 describe("Single Types", () => {
@@ -243,5 +295,15 @@ describe("Single Types", () => {
     expect(create).not.toHaveBeenCalled()
     expect(upsertSingle.mock.calls.map((c) => c[0]).sort()).toEqual(["homepage", "site-settings"])
     expect(result.ids["single:homepage"]).toEqual(["assign-homepage"])
+  })
+})
+
+describe("isFormSinkSlug", () => {
+  it("flags form inbox types by token, so a word like platform is not a match", () => {
+    expect(isFormSinkSlug("pesan-kontak")).toBe(true)
+    expect(isFormSinkSlug("newsletter_subscribers")).toBe(true)
+    expect(isFormSinkSlug("leads")).toBe(true)
+    expect(isFormSinkSlug("platform-features")).toBe(false)
+    expect(isFormSinkSlug("artikel")).toBe(false)
   })
 })

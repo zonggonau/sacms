@@ -236,9 +236,14 @@ export async function authorizeActor(
             ? "delete"
             : "write"
       if (perms.includes(required)) return null
+      // A write-only token is the usual case (the dev key from sync_dev_env), so say how to get delete instead of only naming the gap.
+      const hint =
+        required === "delete"
+          ? " Token ini tidak bisa menghapus. Pakai token dengan izin delete (Developer & API → API Tokens), atau pindahkan entri ke DRAFT."
+          : ""
       return {
         status: 403,
-        error: `API token lacks "${required}" permission for "${action}"`,
+        error: `API token lacks "${required}" permission for "${action}".${hint}`,
       }
     }
     const isRead = action === "find" || action === "findOne"
