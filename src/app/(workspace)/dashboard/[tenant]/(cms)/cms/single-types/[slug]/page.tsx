@@ -62,6 +62,7 @@ import { isFieldVisible } from "@/lib/field-visibility"
 import { AIAssistantDialog } from "@/components/content/ai-assistant-dialog"
 import { AISmartFill } from "@/components/content/ai-smart-fill"
 import { aiFormContext, applyAiFieldValue, applyAiSuggestions } from "@/lib/content/field-ai"
+import { buildPlaceholderValues } from "@/lib/content/placeholder-values"
 
 interface Field {
   id: string
@@ -568,6 +569,23 @@ export default function CMSSingleTypeDetailPage() {
                     onApplySuggestions={(suggestions) =>
                       setFormData((current) => applyAiSuggestions(singleType.fields, current, suggestions, aiForm))
                     }
+                    onFillPlaceholders={() => {
+                      const result = buildPlaceholderValues(visibleFields, formData, singleType.name)
+                      if (result.filled.length === 0) {
+                        toast({
+                          title: "Tidak ada yang diisi",
+                          description: "Semua field yang terlihat sudah berisi, atau butuh pilihan manual (relasi, media, komponen).",
+                        })
+                        return
+                      }
+                      setFormData((current) => ({ ...current, ...result.values }))
+                      toast({
+                        title: `${result.filled.length} field diisi placeholder`,
+                        description: result.skipped.length
+                          ? `Dilewati, isi manual: ${result.skipped.join(", ")}. Jangan lupa simpan.`
+                          : "Jangan lupa simpan perubahan.",
+                      })
+                    }}
                   />
                 </CardContent>
               </Card>

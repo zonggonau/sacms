@@ -118,6 +118,8 @@ export function MediaLibraryView({
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [newFolderName, setNewFolderName] = useState("")
   const [showNewFolderDialog, setShowNewFolderDialog] = useState(false)
+  const [folderToDelete, setFolderToDelete] = useState<{ id: string; name: string } | null>(null)
+  const [deletingFolder, setDeletingFolder] = useState(false)
   const [analyzingAi, setAnalyzingAi] = useState(false)
   
   // Storage usage states
@@ -372,6 +374,46 @@ export function MediaLibraryView({
     } finally {
       setIsBulkDeleting(false)
       setShowBulkDeleteDialog(false)
+    }
+  }
+
+  // Folder ids under rootId, including nested sub-folders (the DB cascades them).
+  const folderSubtreeIds = (rootId: string): string[] => {
+    const out: string[] = []
+    const queue = [rootId]
+    while (queue.length > 0) {
+      const id = queue.shift() as string
+      for (const f of folders) {
+        if (f.parentId === id && !out.includes(f.id)) {
+          out.push(f.id)
+          queue.push(f.id)
+        }
+      }
+    }
+    return out
+  }
+
+  const confirmDeleteFolder = async () => {
+    if (!folderToDelete) return
+    setDeletingFolder(true)
+    try {
+      const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/media/folders`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folderId: folderToDelete.id }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || "Gagal menghapus folder")
+      const removed = new Set([folderToDelete.id, ...folderSubtreeIds(folderToDelete.id)])
+      setFolders((prev) => prev.filter((f) => !removed.has(f.id)))
+      if (removed.has(activeFolderId)) setActiveFolderId("all")
+      toast({ title: "Folder Dihapus", description: `Folder "${folderToDelete.name}" dihapus. Berkas di dalamnya dipindah ke Tanpa Folder.` })
+      void Promise.all([fetchMedia(), fetchFolders()])
+    } catch (err: any) {
+      toast({ variant: "destructive", title: "Gagal Menghapus Folder", description: err?.message || "Terjadi kesalahan." })
+    } finally {
+      setDeletingFolder(false)
+      setFolderToDelete(null)
     }
   }
 
@@ -648,6 +690,20 @@ export function MediaLibraryView({
               className="h-7 rounded-lg text-[11px] font-semibold text-primary hover:bg-primary/10 gap-1"
             >
               <FolderPlus className="h-3.5 w-3.5" /> Folder Baru
+            </Button>
+          )}
+          {mediaPermissions.delete && folders.some((f) => f.id === activeFolderId) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                const active = folders.find((f) => f.id === activeFolderId)
+                if (active) setFolderToDelete({ id: active.id, name: active.name })
+              }}
+              className="h-7 rounded-lg text-[11px] font-semibold text-destructive hover:bg-destructive/10 gap-1"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Hapus Folder
             </Button>
           )}
         </div>
@@ -1049,6 +1105,42 @@ export function MediaLibraryView({
             </div>
           </DialogContent>
         </Dialog>
+
+        {/* Folder Delete Confirmation Alert Dialog */}
+        <AlertDialog open={!!folderToDelete} onOpenChange={(open) => !open && !deletingFolder && setFolderToDelete(null)}>
+          <AlertDialogContent className="rounded-2xl border-border/80 bg-card max-w-md p-6">
+            <AlertDialogHeader className="space-y-2">
+              <div className="w-10 h-10 rounded-xl bg-destructive/10 text-destructive flex items-center justify-center mb-1">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <AlertDialogTitle className="text-base font-bold text-foreground">
+                Hapus Folder?
+              </AlertDialogTitle>
+              <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
+                Folder <strong className="text-foreground font-semibold">"{folderToDelete?.name}"</strong> akan dihapus. Berkas di dalamnya <strong className="text-foreground font-semibold">tidak ikut terhapus</strong>, hanya dipindah ke "Tanpa Folder".
+                {folderToDelete && folderSubtreeIds(folderToDelete.id).length > 0 && (
+                  <> Sub-folder ({folderSubtreeIds(folderToDelete.id).length}) ikut terhapus, dan berkas di dalamnya juga dipindah ke "Tanpa Folder".</>
+                )}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="pt-4 gap-2">
+              <AlertDialogCancel disabled={deletingFolder} className="rounded-xl text-xs font-bold h-9 cursor-pointer">
+                Batal
+              </AlertDialogCancel>
+              <AlertDialogAction
+                onClick={(e) => {
+                  e.preventDefault()
+                  void confirmDeleteFolder()
+                }}
+                disabled={deletingFolder}
+                className="rounded-xl text-xs font-bold h-9 bg-destructive hover:bg-destructive/90 text-destructive-foreground shadow-xs cursor-pointer"
+              >
+                {deletingFolder ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Trash2 className="h-3.5 w-3.5 mr-1.5" />}
+                {deletingFolder ? "Menghapus..." : "Hapus Folder"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         {/* Single Item Delete Confirmation Alert Dialog */}
         <AlertDialog open={!!deleteItem} onOpenChange={(open) => !open && setDeleteItem(null)}>
