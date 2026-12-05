@@ -65,6 +65,7 @@ function generateConfig(platform: string, mcpUrl: string, token: string = "YOUR_
     case "antigravity":
     case "claude":
     case "cursor":
+    case "dyad":
       return JSON.stringify({
         mcpServers: {
           sacms: {
@@ -88,25 +89,6 @@ function generateConfig(platform: string, mcpUrl: string, token: string = "YOUR_
           },
         },
       }, null, 2)
-
-    case "emergent":
-      return JSON.stringify({
-        mcpServers: {
-          sacms: {
-            type: "http",
-            url: mcpUrl,
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          },
-        },
-      }, null, 2)
-
-    case "codex":
-      return `[mcp_servers.sacms]
-url = "${mcpUrl}"
-http_headers = { Authorization = "Bearer ${token}" }
-`
 
     default:
       return mcpUrl
@@ -134,20 +116,6 @@ interface PlatformInfo {
 
 const PLATFORMS: PlatformInfo[] = [
   {
-    id: "cursor",
-    name: "Cursor",
-    icon: "⚡",
-    badge: "AI IDE",
-    badgeColor: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20",
-    configType: "json",
-    configPath: ".cursor/mcp.json",
-    steps: [
-      "Buka Cursor Settings > Features > MCP > Add New MCP Server, atau buat file .cursor/mcp.json di root project.",
-      "Tempelkan konfigurasi JSON di bawah (gunakan profile Builder agar daftar tool tetap ringkas).",
-      "Pada mode Agent, panggil Cursor untuk membaca skema CMS, membangun di Sandbox, atau mengelola konten.",
-    ],
-  },
-  {
     id: "claude",
     name: "Claude",
     icon: "🟠",
@@ -162,41 +130,6 @@ const PLATFORMS: PlatformInfo[] = [
     ],
     notes: [
       "OAuth 2.1 di Claude.ai mendukung ?profile=builder secara langsung dan tidak perlu menaruh token di URL.",
-    ],
-  },
-  {
-    id: "chatgpt",
-    name: "ChatGPT",
-    icon: "🟢",
-    badge: "OAuth 2.1",
-    badgeColor: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
-    configType: "url-token",
-    steps: [
-      "Buka ChatGPT > Settings > Apps & Connectors > Advanced settings, aktifkan Developer mode.",
-      "Kembali ke Apps & Connectors, klik Create, isi Nama ('SaCMS') dan tempelkan Server URL di bawah.",
-      "Pilih Authentication: OAuth (direkomendasikan — akan membuka halaman persetujuan SaCMS untuk workspace ini) ATAU pilih Token lalu tempel MCP Token Anda di kolom terpisah.",
-      "Simpan — aktifkan connector ini di chat untuk memanggil tool SaCMS.",
-    ],
-    notes: [
-      "ChatGPT WAJIB HTTPS — gunakan domain produksi (https://sacms.cloud), bukan localhost.",
-      "Jangan menempel token di dalam URL untuk ChatGPT — gunakan OAuth 2.1 atau kolom Token terpisah.",
-    ],
-  },
-  {
-    id: "codex",
-    name: "Codex",
-    icon: "🧭",
-    badge: "TOML",
-    badgeColor: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20",
-    configType: "toml",
-    configPath: "~/.codex/config.toml",
-    steps: [
-      "Unduh file config.toml atau salin blok TOML di bawah.",
-      "Tempelkan ke ~/.codex/config.toml (global) atau .codex/config.toml di root project.",
-      "Jalankan Codex CLI / ekstensi IDE — server MCP 'sacms' langsung aktif.",
-    ],
-    notes: [
-      "Format Codex adalah TOML. Jika config.toml sudah berisi server lain, tambahkan blok [mcp_servers.sacms] di bawahnya tanpa menimpa seluruh file.",
     ],
   },
   {
@@ -228,30 +161,32 @@ const PLATFORMS: PlatformInfo[] = [
     ],
   },
   {
-    id: "emergent",
-    name: "Emergent",
-    icon: "🧬",
-    badge: "App Builder",
-    badgeColor: "bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400 border-fuchsia-500/20",
+    id: "cursor",
+    name: "Cursor",
+    icon: "⚡",
+    badge: "AI IDE",
+    badgeColor: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20",
     configType: "json",
-    configPath: "New MCP Server JSON",
+    configPath: ".cursor/mcp.json",
     steps: [
-      "Di project Emergent, buka Advanced Controls > Select MCP Tools > New MCP Server.",
-      "Isi Name dengan 'sacms', lalu tempelkan konfigurasi JSON di bawah ke kolom JSON configuration.",
-      "Simpan — agent Emergent dapat membangun web/Android app langsung terhadap skema & konten workspace ini.",
+      "Buka Cursor Settings > Features > MCP > Add New MCP Server, atau buat file .cursor/mcp.json di root project.",
+      "Tempelkan konfigurasi JSON di bawah (gunakan profile Builder agar daftar tool tetap ringkas).",
+      "Pada mode Agent, panggil Cursor untuk membaca skema CMS, membangun di Sandbox, atau mengelola konten.",
     ],
   },
   {
-    id: "grok",
-    name: "Grok (xAI)",
-    icon: "⬛",
-    badge: "Bridge",
-    badgeColor: "bg-muted-foreground/10 text-muted-foreground border-muted-foreground/20",
-    configType: "url-token",
+    id: "dyad",
+    name: "Dyad",
+    icon: "🧩",
+    badge: "AI App Builder",
+    badgeColor: "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20",
+    configType: "json",
+    configPath: "Pengaturan MCP di Dyad",
     steps: [
-      "Grok belum punya dukungan MCP native resmi — gunakan jembatan komunitas atau SaCMS REST API.",
+      "Buka Dyad, lalu cari pengaturan MCP dan tambahkan server baru bernama sacms.",
+      "Tempelkan konfigurasi JSON di bawah. Server URL dan token sudah terisi.",
+      "Jika menu MCP Dyad memakai format lain, pakai Client Lain di bawah: Server URL dan header Authorization tetap sama.",
     ],
-    caveat: "Belum ada dukungan MCP resmi dari xAI — opsi jembatan pihak ketiga bisa berubah sewaktu-waktu.",
   },
   {
     id: "generic",
@@ -415,16 +350,13 @@ export function MCPDashboardClient({
 
   const handleDownloadConfigFile = (platformId: string) => {
     const snippet = generateConfig(platformId, mcpUrl, effectiveToken)
-    const isToml = platformId === "codex"
-    const filename = isToml
-      ? "config.toml"
-      : platformId === "vscode" || platformId === "cursor"
+    const filename = platformId === "vscode" || platformId === "cursor"
         ? "mcp.json"
         : platformId === "claude"
           ? "claude_desktop_config.json"
           : "mcp_config.json"
 
-    const blob = new Blob([snippet], { type: isToml ? "application/toml" : "application/json" })
+    const blob = new Blob([snippet], { type: "application/json" })
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
     a.href = url
@@ -489,7 +421,7 @@ export function MCPDashboardClient({
                   </Badge>
                 </div>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Hubungkan Antigravity, Cursor, VS Code Copilot, Claude, ChatGPT, atau Codex langsung ke workspace ini.
+                  Hubungkan Claude, Antigravity, VS Code, Cursor, atau Dyad langsung ke workspace ini.
                 </p>
               </div>
             </div>
