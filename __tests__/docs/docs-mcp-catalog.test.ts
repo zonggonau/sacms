@@ -48,8 +48,8 @@ describe("/docs Workspace MCP catalog sync", () => {
     )
   })
 
-  it("generates non-empty configs for all 8 supported AI clients", () => {
-    expect(MCP_CLIENT_PLATFORMS.length).toBe(8)
+  it("generates non-empty configs for all 7 supported AI clients", () => {
+    expect(MCP_CLIENT_PLATFORMS.length).toBe(7)
     const sampleUrl = buildWorkspaceMcpUrl("https://sacms.cloud", "demo", "builder")
     for (const platform of MCP_CLIENT_PLATFORMS) {
       const cfg = platform.getConfig(sampleUrl)

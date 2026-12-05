@@ -426,7 +426,7 @@ export function DocsClient() {
                       </span>
                     </div>
                     <p className="text-sm text-muted-foreground">
-                      Hubungkan Antigravity, Cursor, VS Code Copilot, Claude, ChatGPT, dan Codex langsung ke workspace SaCMS Anda
+                      Hubungkan Antigravity, Cursor, VS Code Copilot, Claude, dan ChatGPT langsung ke workspace SaCMS Anda
                     </p>
                   </div>
                 </div>
@@ -462,7 +462,7 @@ export function DocsClient() {
                       1. AI Client / IDE
                     </span>
                     <p className="text-muted-foreground">
-                      Antigravity, Cursor, VS Code Copilot, Claude, ChatGPT, atau Codex mengirim tool call via Streamable HTTP +{" "}
+                      Antigravity, Cursor, VS Code Copilot, Claude, atau ChatGPT mengirim tool call via Streamable HTTP +{" "}
                       <code>?profile=builder</code>.
                     </p>
                   </div>

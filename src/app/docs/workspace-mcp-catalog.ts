@@ -440,22 +440,6 @@ export const MCP_CLIENT_PLATFORMS: PlatformSetupConfig[] = [
     getConfig: (url) => `Server URL: ${url}\nAuthentication: Bearer Token (atau OAuth 2.1)\nToken: YOUR_MCP_TOKEN`,
   },
   {
-    id: "codex",
-    name: "OpenAI Codex",
-    icon: "🧭",
-    badge: "TOML Config",
-    badgeColor: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20",
-    configPath: "~/.codex/config.toml",
-    transport: "Streamable HTTP",
-    language: "toml",
-    steps: [
-      "Buka ~/.codex/config.toml (global) atau .codex/config.toml (per proyek).",
-      "Tambahkan blok TOML di bawah (jangan menimpa server MCP lain yang sudah ada).",
-      "Jalankan Codex CLI atau ekstensi IDE — server 'sacms' langsung aktif.",
-    ],
-    getConfig: (url) => `[mcp_servers.sacms]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer YOUR_MCP_TOKEN" }`,
-  },
-  {
     id: "inspector",
     name: "MCP Inspector",
     icon: "🔬",
