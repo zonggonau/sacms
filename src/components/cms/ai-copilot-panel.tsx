@@ -12,6 +12,7 @@ import {
   Volume2,
   ChevronDown,
   ChevronUp,
+  Wand2,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -46,6 +47,8 @@ interface AiCopilotPanelProps {
   onApplySuggestions: (suggestions: Record<string, AiFieldValue>) => void
   onGenerateSeo?: () => Promise<void>
   generatingSeo?: boolean
+  /** Shows "Isi Semua Placeholder" when provided. The caller decides what gets filled. */
+  onFillPlaceholders?: () => void
 }
 
 const TONE_LABELS: Record<BrandVoiceConfig["tone"], string> = {
@@ -74,6 +77,7 @@ export function AiCopilotPanel({
   onApplySuggestions,
   onGenerateSeo,
   generatingSeo = false,
+  onFillPlaceholders,
 }: AiCopilotPanelProps) {
   const [brandVoice, setBrandVoice] = useState<BrandVoiceConfig | null>(null)
   const [canEditVoice, setCanEditVoice] = useState(false)
@@ -243,6 +247,18 @@ export function AiCopilotPanel({
               >
                 {generatingSeo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5 text-primary" />}
                 Generate Meta SEO Otomatis
+              </Button>
+            )}
+            {onFillPlaceholders && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onFillPlaceholders}
+                className="w-full h-8 rounded-xl text-xs font-bold gap-1.5"
+              >
+                <Wand2 className="h-3.5 w-3.5 text-primary" />
+                Isi Semua Placeholder
               </Button>
             )}
           </div>
