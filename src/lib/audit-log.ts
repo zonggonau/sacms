@@ -101,6 +101,7 @@ export const AuditAction = {
   // Settings
   SETTINGS_UPDATED: "settings.updated",
   SECRET_REVEALED: "settings.secret_revealed",
+  CACHE_PURGED: "settings.cache_purged",
 
   // Frontend Builder
   FRONTEND_BUILD_GENERATED: "frontend_build.generated",
@@ -113,4 +114,5 @@ export const AuditAction = {
   VERCEL_PROJECT_DELETED: "vercel_project.deleted",
   DATABASE_TESTED: "database.tested",
   DATABASE_COOLDOWN_CLEARED: "database.cooldown_cleared",
+  VPS_ACTION_EXECUTED: "vps.action_executed",
 } as const

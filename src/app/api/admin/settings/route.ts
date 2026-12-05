@@ -1,48 +1,118 @@
 import { NextResponse } from "next/server"
 import { db } from "@/lib/database"
 import { z } from "zod"
-import { getPlatformSettings, syncPlatformSettingsCache, type PlatformSettings } from "@/lib/settings"
+import {
+  getPlatformSettings,
+  syncPlatformSettingsCache,
+  type PlatformSettings,
+} from "@/lib/settings"
 import { maskSecretSettings, isSecretSettingKey, isUnchangedSecretValue } from "@/lib/settings-secrets"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { withAdminAuth, readJson, apiError } from "@/lib/api/route-helpers"
 
-// Fields stored as the literal strings "true"/"false" — anything else would
-// silently break a consumer that only ever checks `=== "true"`.
+const ALLOWED_PLATFORM_SETTING_KEY_LIST = [
+  "siteName",
+  "siteDetail",
+  "siteTagline",
+  "siteUrl",
+  "globalTenantId",
+  "registrationMode",
+  "defaultUserPlan",
+  "maxWorkspacesPerUser",
+  "autoProvisionSeedData",
+  "defaultStorageLimitMb",
+  "maintenanceMode",
+  "maintenanceMessage",
+  "maintenanceIpWhitelist",
+  "apiRateLimitPerMinute",
+  "ipBlacklist",
+  "webhookMaxRetries",
+  "maxUploadFileSizeMb",
+  "allowedFileExtensions",
+  "autoWebpConvert",
+  "autoGenerateThumbnails",
+  "aiGatewayApiKey",
+  "aiGatewayBaseUrl",
+  "vercelAccessToken",
+  "vercelTeamId",
+  "aiSdkDefaultModel",
+  "freePlanAiMonthlyWords",
+  "resendApiKey",
+  "resendFrom",
+  "smtpHost",
+  "smtpPort",
+  "smtpSecure",
+  "smtpUser",
+  "smtpPass",
+  "smtpFrom",
+  "midtransMode",
+  "midtransServerKey",
+  "midtransClientKey",
+  "auditLogRetentionDays",
+  "apiLogRetentionDays",
+] as const satisfies readonly (keyof PlatformSettings)[]
+
+const ALLOWED_PLATFORM_SETTING_KEYS = new Set<string>(ALLOWED_PLATFORM_SETTING_KEY_LIST)
+
 const BOOLEAN_SETTINGS = new Set<keyof PlatformSettings>([
-  "autoProvisionSeedData", "maintenanceMode", "autoWebpConvert", "autoGenerateThumbnails", "smtpSecure",
+  "autoProvisionSeedData",
+  "maintenanceMode",
+  "autoWebpConvert",
+  "autoGenerateThumbnails",
+  "smtpSecure",
 ])
-// Fields consumers parse with Number()/parseInt() — a non-numeric value
-// doesn't error there, it just silently resolves to NaN/0 downstream.
-const NUMERIC_SETTINGS = new Set<keyof PlatformSettings>([
-  "maxWorkspacesPerUser", "defaultStorageLimitMb", "apiRateLimitPerMinute", "webhookMaxRetries",
-  "maxUploadFileSizeMb", "freePlanAiMonthlyWords", "smtpPort", "auditLogRetentionDays", "apiLogRetentionDays",
-])
+
+const NUMERIC_BOUNDS: Partial<Record<keyof PlatformSettings, { min: number; max: number }>> = {
+  maxWorkspacesPerUser: { min: 1, max: 1000 },
+  defaultStorageLimitMb: { min: 10, max: 1048576 },
+  apiRateLimitPerMinute: { min: 10, max: 100000 },
+  webhookMaxRetries: { min: 0, max: 20 },
+  maxUploadFileSizeMb: { min: 1, max: 2048 },
+  freePlanAiMonthlyWords: { min: 0, max: 10000000 },
+  smtpPort: { min: 1, max: 65535 },
+  auditLogRetentionDays: { min: 1, max: 3650 },
+  apiLogRetentionDays: { min: 1, max: 365 },
+}
+
+const URL_SETTINGS = new Set<keyof PlatformSettings>(["siteUrl", "aiGatewayBaseUrl"])
+
 const ENUM_SETTINGS: Partial<Record<keyof PlatformSettings, readonly string[]>> = {
   registrationMode: ["open", "invite_only", "closed"],
   midtransMode: ["sandbox", "production"],
 }
 
-// GET /api/admin/settings - all global settings. Secret fields (API keys,
-// SMTP/DB passwords, etc.) are masked — the real values never leave the
-// server here. Use GET /api/admin/settings/reveal to fetch one real value
-// on demand (audited), for the UI's "show" toggle.
+function isValidHttpUrl(raw: string): boolean {
+  if (!raw.trim()) return true
+  try {
+    const parsed = new URL(raw.trim())
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+  } catch {
+    return false
+  }
+}
+
+// GET /api/admin/settings - all global settings (secret fields masked)
 export const GET = withAdminAuth(async () => {
   const settings = await getPlatformSettings()
   const envStatus = {
     databaseConfigured: Boolean(process.env.DATABASE_URL),
     directUrlConfigured: Boolean(process.env.DIRECT_URL),
-    nextAuthSecretConfigured: Boolean(process.env.NEXTAUTH_SECRET && process.env.NEXTAUTH_SECRET !== "generate-a-random-secret-here"),
+    nextAuthSecretConfigured: Boolean(
+      process.env.NEXTAUTH_SECRET && process.env.NEXTAUTH_SECRET !== "generate-a-random-secret-here"
+    ),
     nextAuthUrl: process.env.NEXTAUTH_URL || "",
     publicAppUrl: process.env.NEXT_PUBLIC_APP_URL || "",
     redisConfigured: Boolean(process.env.REDIS_URL || process.env.UPSTASH_REDIS_REST_URL),
-    cronSecretConfigured: Boolean(process.env.CRON_SECRET && process.env.CRON_SECRET !== "generate-a-cron-secret"),
+    cronSecretConfigured: Boolean(
+      process.env.CRON_SECRET && process.env.CRON_SECRET !== "generate-a-cron-secret"
+    ),
     gatewayIp: process.env.PUBLIC_GATEWAY_IP || "164.68.116.79",
     cnameTarget: process.env.PUBLIC_CNAME_TARGET || "cname.sacms.cloud",
     selfHostMode: process.env.SELFHOST_MODE === "true",
     nodeEnv: process.env.NODE_ENV || "development",
     hasMinioEndpoint: Boolean(process.env.S3_ENDPOINT),
   }
-  return NextResponse.json({ 
+  return NextResponse.json({
     settings: maskSecretSettings(settings),
     envStatus,
   })
@@ -52,40 +122,50 @@ const updateSettingsSchema = z.object({
   settings: z.record(z.string(), z.any()),
 })
 
-// PUT /api/admin/settings - update global settings
+// PUT /api/admin/settings - update allowlisted global settings only
 export const PUT = withAdminAuth(async (request, _context, { session }) => {
   const body = await readJson(request, updateSettingsSchema)
   if (!body.ok) return body.response
   const { settings } = body.data
 
-  // A secret field whose value is still the mask placeholder means the
-  // admin never touched it in this session — skip it so we don't clobber
-  // the real stored secret with the placeholder string.
+  // Reject any unknown keys to prevent arbitrary writes to tenant/system rows in `settings`
+  const unknownKeys = Object.keys(settings).filter((key) => !ALLOWED_PLATFORM_SETTING_KEYS.has(key))
+  if (unknownKeys.length > 0) {
+    return apiError("validation", {
+      message: `Key pengaturan tidak dikenal: ${unknownKeys.join(", ")}`,
+    })
+  }
+
+  // Skip secret fields whose value is still the mask placeholder
   const entries = Object.entries(settings).filter(
-    ([key, value]) => !(isSecretSettingKey(key) && isUnchangedSecretValue(value)),
+    ([key, value]) => !(isSecretSettingKey(key) && isUnchangedSecretValue(value))
   )
 
   const invalidKeys = entries
     .filter(([key, value]) => {
-      const str = String(value ?? "")
+      const str = String(value ?? "").trim()
       const k = key as keyof PlatformSettings
       if (BOOLEAN_SETTINGS.has(k)) return str !== "true" && str !== "false"
-      if (NUMERIC_SETTINGS.has(k)) return !/^\d+$/.test(str)
+      const bounds = NUMERIC_BOUNDS[k]
+      if (bounds) {
+        if (!/^\d+$/.test(str)) return true
+        const num = Number(str)
+        return num < bounds.min || num > bounds.max
+      }
       if (ENUM_SETTINGS[k]) return !ENUM_SETTINGS[k]!.includes(str)
+      if (URL_SETTINGS.has(k)) return !isValidHttpUrl(str)
       return false
     })
     .map(([key]) => key)
 
   if (invalidKeys.length > 0) {
-    return apiError("validation", { message: `Nilai tidak valid untuk: ${invalidKeys.join(", ")}` })
+    return apiError("validation", {
+      message: `Nilai tidak valid atau di luar rentang untuk: ${invalidKeys.join(", ")}`,
+    })
   }
 
-  // Fetched before the write so the audit entry below can record what each
-  // non-secret value actually changed from, not just which keys were touched.
   const previousSettings = await getPlatformSettings()
 
-  // Re-pointing the Global workspace id at an id nothing exists under
-  // silently breaks every Global-only feature, so it is copy-only.
   const globalTenantEntry = entries.find(([key]) => key === "globalTenantId")
   if (globalTenantEntry && String(globalTenantEntry[1] ?? "") !== previousSettings.globalTenantId) {
     return apiError("validation", { message: "ID Workspace Induk tidak bisa diubah dari pengaturan." })
@@ -97,8 +177,8 @@ export const PUT = withAdminAuth(async (request, _context, { session }) => {
         where: { key },
         update: { value: String(value ?? "") },
         create: { key, value: String(value ?? ""), tenantId: null },
-      }),
-    ),
+      })
+    )
   )
 
   const persistedSettings = Object.fromEntries(entries)
@@ -109,10 +189,6 @@ export const PUT = withAdminAuth(async (request, _context, { session }) => {
     action: AuditAction.SETTINGS_UPDATED,
     entity: "PlatformSettings",
     data: {
-      // Never log secret values — only which keys changed, and never a
-      // secret key's value even if it changed (name only). Non-secret keys
-      // (maintenanceMode, registrationMode, etc.) get a real before/after
-      // pair so the trail is actually useful for forensic review.
       updatedKeys: entries.map(([key]) => key),
       changes: entries
         .filter(([key]) => !isSecretSettingKey(key))

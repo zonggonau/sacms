@@ -139,37 +139,41 @@ export default function AdminSettingsPage() {
 
   useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/login")
+      router.push("/auth/login")
     }
   }, [status, router])
 
-  const fetchSettings = async () => {
-    try {
-      const res = await fetch("/api/admin/settings")
-      if (res.ok) {
-        const data = await res.json()
-        if (data.settings && Object.keys(data.settings).length > 0) {
-          setSettings((prev) => ({ ...prev, ...data.settings }))
-        }
-        if (data.envStatus) {
-          setEnvStatus(data.envStatus)
-        }
-      }
-    } catch (error) {
-      console.error("Failed to fetch settings:", error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
   useEffect(() => {
-    if (session?.user?.role === "super_admin") {
-      fetchSettings()
-      if (session.user.email) {
-        setTestEmailRecipient(session.user.email)
+    if (session?.user?.role !== "super_admin") {
+      if (status === "authenticated") setLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    const load = async () => {
+      try {
+        const res = await fetch("/api/admin/settings", { signal: controller.signal })
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}))
+          if (data.settings && Object.keys(data.settings).length > 0) {
+            setSettings((prev) => ({ ...prev, ...data.settings }))
+          }
+          if (data.envStatus) {
+            setEnvStatus(data.envStatus)
+          }
+        }
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return
+        toast({ variant: "destructive", title: "Gagal", description: "Gagal memuat pengaturan platform." })
+      } finally {
+        setLoading(false)
       }
     }
-  }, [session?.user?.id, session?.user?.role, session?.user?.email])
+    load()
+    if (session.user.email) {
+      setTestEmailRecipient(session.user.email)
+    }
+    return () => controller.abort()
+  }, [status, session?.user?.id, session?.user?.role, session?.user?.email, toast])
 
   const handleSave = async () => {
     setSaving(true)
@@ -179,13 +183,14 @@ export default function AdminSettingsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ settings }),
       })
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
         toast({ title: "Pengaturan Berhasil Disimpan", description: "Seluruh parameter konfigurasi platform berhasil disinkronkan ke database & Redis cache." })
       } else {
-        throw new Error("Failed to save")
+        toast({ variant: "destructive", title: "Validasi Gagal", description: data.error || data.message || "Terjadi kesalahan saat menyimpan pengaturan platform." })
       }
-    } catch (error) {
-      toast({ variant: "destructive", title: "Gagal Menyimpan", description: "Terjadi kesalahan saat menyimpan pengaturan platform." })
+    } catch {
+      toast({ variant: "destructive", title: "Gagal Menyimpan", description: "Terjadi kesalahan jaringan saat menyimpan pengaturan platform." })
     } finally {
       setSaving(false)
     }
@@ -296,9 +301,19 @@ export default function AdminSettingsPage() {
   }
 
   if (session?.user?.role !== "super_admin") {
-    router.push("/dashboard")
-    return null
+    return (
+      <div className="flex flex-1 items-center justify-center p-12 text-center text-muted-foreground">
+        <p>Akses dibatasi khusus untuk Super Administrator.</p>
+      </div>
+    )
   }
+
+  const canonicalOrigin = (
+    settings.siteUrl ||
+    envStatus?.publicAppUrl ||
+    (typeof window !== "undefined" ? window.location.origin : "https://sacms.cloud")
+  ).replace(/\/$/, "")
+  const midtransWebhookUrl = `${canonicalOrigin}/api/billing/midtrans/webhooks`
 
   return (
     <div className="flex flex-1 flex-col w-full">
@@ -731,6 +746,16 @@ export default function AdminSettingsPage() {
                         </div>
                       </div>
 
+                      <div className="space-y-1">
+                        <Label className="text-[10px] text-muted-foreground">Pengirim SMTP (From Address)</Label>
+                        <Input
+                          value={settings.smtpFrom}
+                          onChange={e => setSettings(prev => ({ ...prev, smtpFrom: e.target.value }))}
+                          placeholder="SaCMS <noreply@mail.sacms.cloud>"
+                          className="h-9 rounded-xl text-xs bg-background border-border/80"
+                        />
+                      </div>
+
                       <div className="flex items-center justify-between pt-1">
                         <Label className="text-xs text-foreground font-bold">Gunakan SSL/TLS Aman (Port 465)</Label>
                         <Switch 
@@ -872,7 +897,7 @@ export default function AdminSettingsPage() {
                       <div className="flex gap-2">
                         <Input
                           readOnly
-                          value="https://sacms.cloud/api/billing/midtrans/webhooks"
+                          value={midtransWebhookUrl}
                           className="h-9 rounded-xl text-xs bg-muted/20 border-border/80 font-mono"
                         />
                         <Button
@@ -880,7 +905,7 @@ export default function AdminSettingsPage() {
                           size="sm"
                           className="h-9 rounded-xl text-xs"
                           onClick={() => {
-                            copyToClipboard("https://sacms.cloud/api/billing/midtrans/webhooks")
+                            copyToClipboard(midtransWebhookUrl)
                             toast({ title: "Tersalin", description: "Webhook URL Midtrans berhasil disalin." })
                           }}
                         >
@@ -1112,6 +1137,27 @@ export default function AdminSettingsPage() {
                     </div>
 
                     <div className="space-y-1.5">
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">IP Whitelist Maintenance (pisahkan koma)</Label>
+                      <Input
+                        value={settings.maintenanceIpWhitelist}
+                        onChange={e => setSettings(prev => ({ ...prev, maintenanceIpWhitelist: e.target.value }))}
+                        placeholder="127.0.0.1, 203.0.113.10"
+                        className="h-9 rounded-xl text-xs bg-muted/20 border-border/80 font-mono"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">IP Blacklist Global (pisahkan koma)</Label>
+                      <Textarea
+                        value={settings.ipBlacklist}
+                        onChange={e => setSettings(prev => ({ ...prev, ipBlacklist: e.target.value }))}
+                        placeholder="198.51.100.42, 203.0.113.99"
+                        rows={2}
+                        className="rounded-xl text-xs bg-muted/20 border-border/80 font-mono"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
                       <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Rate Limit Global (Request / Menit)</Label>
                       <Input 
                         type="number"
@@ -1165,7 +1211,7 @@ export default function AdminSettingsPage() {
                   </CardHeader>
                   <CardContent className="p-5 space-y-4">
                     <p className="text-xs text-muted-foreground leading-relaxed">
-                      Menghapus cache Redis untuk rate-limit, domain mapping, dan pricing.
+                      Menyegarkan cache konten (<code className="font-mono">content:*</code>), katalog harga (<code className="font-mono">pricing:*</code>), dan pengaturan platform di Redis tanpa mengganggu rate-limit, domain routing, atau proteksi lisensi.
                     </p>
                     <Button 
                       variant="destructive"

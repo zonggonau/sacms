@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, useCallback } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -46,6 +47,7 @@ interface SystemMetric {
 interface ApiRequest {
   id: string
   tenantId: string | null
+  tenant?: { id: string; name: string; slug: string } | null
   endpoint: string
   method: string
   statusCode: number
@@ -111,6 +113,7 @@ export default function AdminMonitoringPage() {
   const [vpsError, setVpsError] = useState<string | null>(null)
   const [vpsLoading, setVpsLoading] = useState(true)
   const [pendingVpsAction, setPendingVpsAction] = useState<PendingVpsAction>(null)
+  const [vpsConfirmInput, setVpsConfirmInput] = useState("")
   const [runningVpsAction, setRunningVpsAction] = useState(false)
   
   // Filter States
@@ -129,90 +132,101 @@ export default function AdminMonitoringPage() {
     const handler = setTimeout(() => {
       setDebouncedSearch(searchQuery)
       setPage(1)
-    }, 500)
+    }, 400)
     return () => clearTimeout(handler)
   }, [searchQuery])
 
-  // Reset page when filters change
-  useEffect(() => {
-    setPage(1)
-  }, [statusFilter, methodFilter])
+  const fetchData = useCallback(
+    async (signal?: AbortSignal) => {
+      setRefreshing(true)
+      try {
+        const [metricsRes, requestsRes] = await Promise.all([
+          fetch("/api/admin/monitoring/metrics", { signal }),
+          fetch(
+            `/api/admin/monitoring/requests?page=${page}&limit=10&search=${encodeURIComponent(debouncedSearch)}&status=${statusFilter}&method=${methodFilter}`,
+            { signal }
+          ),
+        ])
 
-  const fetchData = useCallback(async () => {
-    setRefreshing(true)
-    try {
-      const [metricsRes, requestsRes] = await Promise.all([
-        fetch("/api/admin/monitoring/metrics"),
-        fetch(`/api/admin/monitoring/requests?page=${page}&limit=10&search=${encodeURIComponent(debouncedSearch)}&status=${statusFilter}&method=${methodFilter}`),
-      ])
+        if (metricsRes.ok) {
+          const data = await metricsRes.json().catch(() => ({}))
+          setMetrics(data.metrics || [])
+          setComponentHealth(data.componentHealth || [])
+        } else {
+          toast({ variant: "destructive", title: "Gagal", description: "Gagal memuat metrik sistem." })
+        }
 
-      if (metricsRes.ok) {
-        const data = await metricsRes.json()
-        setMetrics(data.metrics || [])
-        setComponentHealth(data.componentHealth || [])
+        if (requestsRes.ok) {
+          const data = await requestsRes.json().catch(() => ({}))
+          setApiRequests(data.requests || [])
+          setTotalPages(Math.max(1, Number(data.totalPages || 1)))
+          setTotalRequests(Number(data.total || 0))
+        } else {
+          toast({ variant: "destructive", title: "Gagal", description: "Gagal memuat log lalu lintas API." })
+        }
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return
+        toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal menghubungi server pemantauan." })
+      } finally {
+        setRefreshing(false)
+        setLoading(false)
       }
-
-      if (requestsRes.ok) {
-        const data = await requestsRes.json()
-        setApiRequests(data.requests || [])
-        setTotalPages(data.totalPages || 1)
-        setTotalRequests(data.total || 0)
-        setPage(data.page || 1)
-      }
-    } catch (error) {
-      console.error("Failed to fetch monitoring data:", error)
-    } finally {
-      setRefreshing(false)
-      setLoading(false)
-    }
-  }, [page, debouncedSearch, statusFilter, methodFilter])
+    },
+    [page, debouncedSearch, statusFilter, methodFilter, toast]
+  )
 
   const isSuperAdmin = session?.user?.role === "super_admin"
 
   useEffect(() => {
-    if (status === "unauthenticated") router.push("/login")
+    if (status === "unauthenticated") router.push("/auth/login")
   }, [status, router])
 
   useEffect(() => {
-    if (isSuperAdmin) {
-      fetchData()
-    }
+    if (!isSuperAdmin) return
+    const controller = new AbortController()
+    fetchData(controller.signal)
+    return () => controller.abort()
   }, [isSuperAdmin, fetchData])
 
   // Auto-refresh logic
   useEffect(() => {
-    let interval: NodeJS.Timeout
-    if (autoRefresh) {
+    let interval: NodeJS.Timeout | undefined
+    if (autoRefresh && isSuperAdmin) {
       interval = setInterval(() => {
         fetchData()
       }, 30000)
     }
-    return () => clearInterval(interval)
-  }, [autoRefresh, fetchData])
+    return () => {
+      if (interval) clearInterval(interval)
+    }
+  }, [autoRefresh, isSuperAdmin, fetchData])
 
-  const fetchVpsData = useCallback(async () => {
+  const fetchVpsData = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await fetch("/api/admin/infrastructure/vps")
-      const data = await res.json()
+      const res = await fetch("/api/admin/infrastructure/vps", { signal })
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || "Gagal memuat data VPS")
       setVpsConfigured(data.configured !== false)
       setVpsError(data.error || null)
       setVpsInstances(data.instances || [])
-    } catch (err: any) {
-      setVpsError(err.message || "Terjadi kesalahan")
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === "AbortError") return
+      setVpsError(err instanceof Error ? err.message : "Terjadi kesalahan")
     } finally {
       setVpsLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    if (isSuperAdmin) {
-      fetchVpsData()
-    }
+    if (!isSuperAdmin) return
+    const controller = new AbortController()
+    fetchVpsData(controller.signal)
+    return () => controller.abort()
   }, [isSuperAdmin, fetchVpsData])
 
   const handleRunVpsAction = async () => {
     if (!pendingVpsAction) return
+    if (pendingVpsAction.action === "shutdown" && vpsConfirmInput.trim() !== "SHUTDOWN") return
     setRunningVpsAction(true)
     try {
       const res = await fetch(`/api/admin/infrastructure/vps/${pendingVpsAction.instanceId}/actions`, {
@@ -220,7 +234,7 @@ export default function AdminMonitoringPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: pendingVpsAction.action }),
       })
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || "Aksi gagal dijalankan")
       toast({
         title: pendingVpsAction.action === "enable-backup" ? "Add-on Backup Diaktifkan" : "Perintah Terkirim",
@@ -229,9 +243,10 @@ export default function AdminMonitoringPage() {
           : `${VPS_ACTION_LABEL[pendingVpsAction.action]} sedang diproses oleh Contabo.`,
       })
       setPendingVpsAction(null)
-      setTimeout(fetchVpsData, 3000)
-    } catch (err: any) {
-      toast({ variant: "destructive", title: "Gagal", description: err.message || "Terjadi kesalahan" })
+      setVpsConfirmInput("")
+      setTimeout(() => fetchVpsData(), 3000)
+    } catch (err: unknown) {
+      toast({ variant: "destructive", title: "Gagal", description: err instanceof Error ? err.message : "Terjadi kesalahan" })
     } finally {
       setRunningVpsAction(false)
     }
@@ -310,11 +325,11 @@ export default function AdminMonitoringPage() {
                   )}
                 </Label>
               </div>
-              <Button 
-                variant="outline" 
-                size="sm" 
-                onClick={fetchData} 
-                disabled={refreshing} 
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => fetchData()}
+                disabled={refreshing}
                 className="h-9 rounded-xl border-border/80 font-bold text-xs shadow-xs"
               >
                 <RefreshCw className={cn("h-3.5 w-3.5 mr-1.5", refreshing && "animate-spin")} />
@@ -509,7 +524,13 @@ export default function AdminMonitoringPage() {
                     />
                   </div>
                   
-                  <Select value={statusFilter} onValueChange={setStatusFilter}>
+                  <Select
+                    value={statusFilter}
+                    onValueChange={(val) => {
+                      setStatusFilter(val)
+                      setPage(1)
+                    }}
+                  >
                     <SelectTrigger className="h-9 w-[130px] text-xs bg-background border-border/80 rounded-xl">
                       <Filter className="h-3 w-3 mr-1.5 text-muted-foreground" />
                       <SelectValue placeholder="Status" />
@@ -522,7 +543,13 @@ export default function AdminMonitoringPage() {
                     </SelectContent>
                   </Select>
 
-                  <Select value={methodFilter} onValueChange={setMethodFilter}>
+                  <Select
+                    value={methodFilter}
+                    onValueChange={(val) => {
+                      setMethodFilter(val)
+                      setPage(1)
+                    }}
+                  >
                     <SelectTrigger className="h-9 w-[110px] text-xs bg-background border-border/80 rounded-xl">
                       <SelectValue placeholder="Metode" />
                     </SelectTrigger>
@@ -530,6 +557,7 @@ export default function AdminMonitoringPage() {
                       <SelectItem value="all" className="text-xs rounded-lg">Semua</SelectItem>
                       <SelectItem value="GET" className="text-xs rounded-lg">GET</SelectItem>
                       <SelectItem value="POST" className="text-xs rounded-lg">POST</SelectItem>
+                      <SelectItem value="PUT" className="text-xs rounded-lg">PUT</SelectItem>
                       <SelectItem value="PATCH" className="text-xs rounded-lg">PATCH</SelectItem>
                       <SelectItem value="DELETE" className="text-xs rounded-lg">DELETE</SelectItem>
                     </SelectContent>
@@ -570,13 +598,23 @@ export default function AdminMonitoringPage() {
                           </code>
                         </TableCell>
                         <TableCell className="px-5 py-3.5">
-                          <span className="text-xs font-mono text-muted-foreground">
-                            {req.tenantId ? (
-                              <span className="border border-border/60 px-1.5 py-0.5 bg-muted/20 rounded-md text-[10px]">{req.tenantId}</span>
-                            ) : (
-                              <span className="text-primary font-bold text-[10px] uppercase bg-primary/10 px-1.5 py-0.5 rounded-md border border-primary/20">global</span>
-                            )}
-                          </span>
+                          {req.tenant ? (
+                            <Link
+                              href={`/admin/tenants?search=${encodeURIComponent(req.tenant.slug)}`}
+                              className="inline-flex flex-col hover:text-primary transition-colors"
+                            >
+                              <span className="text-xs font-bold text-foreground">{req.tenant.name}</span>
+                              <span className="text-[10px] font-mono text-muted-foreground">/{req.tenant.slug}</span>
+                            </Link>
+                          ) : req.tenantId ? (
+                            <span className="border border-border/60 px-1.5 py-0.5 bg-muted/20 rounded-md text-[10px] font-mono text-muted-foreground">
+                              {req.tenantId}
+                            </span>
+                          ) : (
+                            <span className="text-primary font-bold text-[10px] uppercase bg-primary/10 px-1.5 py-0.5 rounded-md border border-primary/20">
+                              global
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell className="px-5 py-3.5">
                           <div className="flex items-center gap-1.5 font-mono text-xs">
@@ -665,7 +703,15 @@ export default function AdminMonitoringPage() {
           </div>
 
           {/* VPS action confirmation */}
-          <AlertDialog open={!!pendingVpsAction} onOpenChange={(open) => !open && setPendingVpsAction(null)}>
+          <AlertDialog
+            open={!!pendingVpsAction}
+            onOpenChange={(open) => {
+              if (!open && !runningVpsAction) {
+                setPendingVpsAction(null)
+                setVpsConfirmInput("")
+              }
+            }}
+          >
             <AlertDialogContent className="rounded-2xl border-border/80 shadow-xl bg-card max-w-md">
               <AlertDialogHeader>
                 <AlertDialogTitle className="text-base font-bold text-foreground flex items-center gap-2">
@@ -680,12 +726,33 @@ export default function AdminMonitoringPage() {
                   {pendingVpsAction ? VPS_ACTION_WARNING[pendingVpsAction.action] : ""}
                 </AlertDialogDescription>
               </AlertDialogHeader>
+
+              {pendingVpsAction?.action === "shutdown" && (
+                <div className="space-y-2 p-3 rounded-xl bg-destructive/10 border border-destructive/20">
+                  <Label htmlFor="vps-shutdown-confirm" className="text-xs font-bold text-destructive block">
+                    Ketik <code className="font-mono">SHUTDOWN</code> untuk mengonfirmasi mematikan server produksi:
+                  </Label>
+                  <Input
+                    id="vps-shutdown-confirm"
+                    value={vpsConfirmInput}
+                    onChange={(e) => setVpsConfirmInput(e.target.value)}
+                    placeholder="SHUTDOWN"
+                    className="h-9 rounded-xl text-xs font-mono bg-background border-destructive/30"
+                  />
+                </div>
+              )}
+
               <AlertDialogFooter className="gap-2 sm:gap-0 pt-2 border-t border-border/60">
-                <AlertDialogCancel disabled={runningVpsAction} className="rounded-xl text-xs font-bold h-9">Batal</AlertDialogCancel>
+                <AlertDialogCancel disabled={runningVpsAction} className="rounded-xl text-xs font-bold h-9">
+                  Batal
+                </AlertDialogCancel>
                 <Button
                   variant="destructive"
                   onClick={handleRunVpsAction}
-                  disabled={runningVpsAction}
+                  disabled={
+                    runningVpsAction ||
+                    (pendingVpsAction?.action === "shutdown" && vpsConfirmInput.trim() !== "SHUTDOWN")
+                  }
                   className="rounded-xl text-xs font-bold h-9"
                 >
                   {runningVpsAction ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" /> : null}

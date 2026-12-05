@@ -1,14 +1,29 @@
 import { NextResponse } from "next/server"
+import { z } from "zod"
 import nodemailer from "nodemailer"
 import { Resend } from "resend"
-import { withAdminAuth } from "@/lib/api/route-helpers"
+import { withAdminAuth, readJson } from "@/lib/api/route-helpers"
 import { isUnchangedSecretValue } from "@/lib/settings-secrets"
 import { getResolvedMailConfig } from "@/lib/settings"
 import { assertPublicHost, SsrfError } from "@/lib/safe-url"
 
+const testEmailSchema = z.object({
+  targetEmail: z.string().trim().email("Format email tujuan tidak valid").optional().or(z.literal("")),
+  resendApiKey: z.string().optional(),
+  resendFrom: z.string().optional(),
+  smtpHost: z.string().optional(),
+  smtpPort: z.union([z.string(), z.number()]).optional(),
+  smtpSecure: z.union([z.string(), z.boolean()]).optional(),
+  smtpUser: z.string().optional(),
+  smtpPass: z.string().optional(),
+  smtpFrom: z.string().optional(),
+})
+
 export const POST = withAdminAuth(async (request, _context, { session }) => {
+  const parsed = await readJson(request, testEmailSchema)
+  if (!parsed.ok) return parsed.response
+
   try {
-    const body = await request.json()
     let {
       targetEmail,
       resendApiKey,
@@ -18,22 +33,42 @@ export const POST = withAdminAuth(async (request, _context, { session }) => {
       smtpSecure,
       smtpUser,
       smtpPass,
-      smtpFrom
-    } = body
+      smtpFrom,
+    } = parsed.data
 
-    // The form sends the mask placeholder back when the admin hasn't
-    // revealed/retyped the real secret — reading it literally (as this
-    // route used to) sends "••••••••" to Resend/SMTP as the actual
-    // credential, failing with a misleading auth error even though the
-    // stored credential is valid. Resolve against the stored value instead,
-    // same convention test-ai/route.ts already follows.
-    if (typeof resendApiKey !== "string" || isUnchangedSecretValue(resendApiKey) || typeof smtpPass !== "string" || isUnchangedSecretValue(smtpPass)) {
+    const usingStoredResend = typeof resendApiKey !== "string" || isUnchangedSecretValue(resendApiKey)
+    const usingStoredSmtpPass = typeof smtpPass !== "string" || isUnchangedSecretValue(smtpPass)
+
+    if (usingStoredResend || usingStoredSmtpPass) {
       const stored = await getResolvedMailConfig()
-      if (typeof resendApiKey !== "string" || isUnchangedSecretValue(resendApiKey)) resendApiKey = stored.resendApiKey
-      if (typeof smtpPass !== "string" || isUnchangedSecretValue(smtpPass)) smtpPass = stored.smtpPass
+      if (usingStoredResend) {
+        resendApiKey = stored.resendApiKey
+      }
+      if (usingStoredSmtpPass) {
+        // Prevent SMTP credential exfiltration: never send the stored SMTP password
+        // to a newly-supplied host/port/user that differs from the saved config.
+        const reqHost = (smtpHost || "").trim()
+        const reqPort = smtpPort !== undefined && String(smtpPort).trim() !== "" ? Number(smtpPort) : stored.smtpPort
+        const reqUser = (smtpUser || "").trim()
+        const hostChanged = Boolean(reqHost && stored.smtpHost && reqHost.toLowerCase() !== stored.smtpHost.toLowerCase())
+        const portChanged = Boolean(Number.isFinite(reqPort) && stored.smtpPort && reqPort !== stored.smtpPort)
+        const userChanged = Boolean(reqUser && stored.smtpUser && reqUser !== stored.smtpUser)
+
+        if (stored.smtpPass && (hostChanged || portChanged || userChanged)) {
+          return NextResponse.json(
+            {
+              success: false,
+              message:
+                "Untuk menguji SMTP Host/Port/User baru, masukkan SMTP Password secara eksplisit — password tersimpan tidak dapat dikirim ke server SMTP lain.",
+            },
+            { status: 400 }
+          )
+        }
+        smtpPass = stored.smtpPass
+      }
     }
 
-    const recipient = targetEmail || session.user.email
+    const recipient = (targetEmail || session.user.email || "").trim()
     if (!recipient) {
       return NextResponse.json({ success: false, message: "Email tujuan tidak boleh kosong." }, { status: 400 })
     }
@@ -69,26 +104,33 @@ export const POST = withAdminAuth(async (request, _context, { session }) => {
           return NextResponse.json({ success: false, message: `Resend error: ${result.error.message}` }, { status: 400 })
         }
         return NextResponse.json({ success: true, message: `Email tes berhasil dikirim ke ${recipient} via Resend!` })
-      } catch (err: any) {
-        return NextResponse.json({ success: false, message: `Resend exception: ${err.message}` }, { status: 400 })
+      } catch (err: unknown) {
+        return NextResponse.json(
+          { success: false, message: `Resend exception: ${err instanceof Error ? err.message : "Unknown error"}` },
+          { status: 400 }
+        )
       }
     }
 
     // Test SMTP
-    if (smtpHost && smtpPort) {
+    if (smtpHost && smtpPort !== undefined && String(smtpPort).trim() !== "") {
+      const portNum = Number.parseInt(String(smtpPort), 10)
+      if (!Number.isSafeInteger(portNum) || portNum < 1 || portNum > 65535) {
+        return NextResponse.json({ success: false, message: "SMTP Port harus antara 1 sampai 65535." }, { status: 400 })
+      }
+
       try {
-        // A real TCP connect + STARTTLS/auth attempt against an
-        // admin-supplied host, with distinct error messages per failure
-        // mode, is otherwise a ready-made internal-network port-scan oracle.
         await assertPublicHost(smtpHost)
         const transporter = nodemailer.createTransport({
           host: smtpHost,
-          port: parseInt(smtpPort),
-          secure: smtpSecure === "true" || parseInt(smtpPort) === 465,
-          auth: smtpUser ? {
-            user: smtpUser,
-            pass: smtpPass,
-          } : undefined,
+          port: portNum,
+          secure: smtpSecure === "true" || smtpSecure === true || portNum === 465,
+          auth: smtpUser
+            ? {
+                user: smtpUser,
+                pass: smtpPass,
+              }
+            : undefined,
         })
 
         await transporter.verify()
@@ -99,17 +141,35 @@ export const POST = withAdminAuth(async (request, _context, { session }) => {
           html,
         })
 
-        return NextResponse.json({ success: true, message: `Email tes berhasil dikirim ke ${recipient} via SMTP (${smtpHost}:${smtpPort})!` })
-      } catch (err: any) {
+        return NextResponse.json({
+          success: true,
+          message: `Email tes berhasil dikirim ke ${recipient} via SMTP (${smtpHost}:${portNum})!`,
+        })
+      } catch (err: unknown) {
         if (err instanceof SsrfError) {
-          return NextResponse.json({ success: false, message: "SMTP Host tidak valid: harus mengarah ke alamat publik, bukan alamat internal/privat." }, { status: 400 })
+          return NextResponse.json(
+            {
+              success: false,
+              message: "SMTP Host tidak valid: harus mengarah ke alamat publik, bukan alamat internal/privat.",
+            },
+            { status: 400 }
+          )
         }
-        return NextResponse.json({ success: false, message: `SMTP error: ${err.message}` }, { status: 400 })
+        return NextResponse.json(
+          { success: false, message: `SMTP error: ${err instanceof Error ? err.message : "Unknown error"}` },
+          { status: 400 }
+        )
       }
     }
 
-    return NextResponse.json({ success: false, message: "Harap masukkan Resend API Key atau konfigurasi SMTP Host & Port." }, { status: 400 })
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message || "Gagal menguji pengiriman email." }, { status: 500 })
+    return NextResponse.json(
+      { success: false, message: "Harap masukkan Resend API Key atau konfigurasi SMTP Host & Port." },
+      { status: 400 }
+    )
+  } catch (error: unknown) {
+    return NextResponse.json(
+      { success: false, message: error instanceof Error ? error.message : "Gagal menguji pengiriman email." },
+      { status: 500 }
+    )
   }
 })

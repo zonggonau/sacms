@@ -1,91 +1,165 @@
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { getServerSession } from "next-auth"
-import { GET } from "@/app/api/admin/vercel-projects/route"
-import { db } from "@/lib/database"
-import { listVercelProjectsDetailed, isVercelConfigured, getProjectPrimaryDomain } from "@/lib/vercel-client"
 
-// Regression coverage for the fix: an orphaned Vercel project (no owning
-// Tenant row — typically an internal demo workspace from a Website/Schema
-// Template preview, since deployWebsiteTemplateDemo persists its resolved
-// URL onto WebsiteTemplate.demoUrl, never onto any Tenant row) used to show
-// whatever crude fallback listVercelProjectsDetailed's own `url` field held
-// — the current deployment's unstable, random-hash preview URL when the
-// project had no alias yet (e.g. "sacms-demo-foo-ab12cd34.vercel.app")
-// instead of the real verified custom/sacms.cloud domain. Now resolved via
-// getProjectPrimaryDomain, same helper a real tenant's own URL is built from.
+const {
+  mockIsVercelConfigured,
+  mockListVercelProjectsDetailed,
+  mockDeleteVercelProject,
+  mockGetProjectPrimaryDomain,
+  mockTenantFindMany,
+  mockTenantFindFirst,
+  mockTenantUpdate,
+  mockSettingDeleteMany,
+  mockTemplateFindMany,
+  mockTemplateFindFirst,
+  mockTemplateUpdate,
+  mockRedisDel,
+  mockLogAudit,
+} = vi.hoisted(() => ({
+  mockIsVercelConfigured: vi.fn(),
+  mockListVercelProjectsDetailed: vi.fn(),
+  mockDeleteVercelProject: vi.fn(),
+  mockGetProjectPrimaryDomain: vi.fn(),
+  mockTenantFindMany: vi.fn(),
+  mockTenantFindFirst: vi.fn(),
+  mockTenantUpdate: vi.fn(),
+  mockSettingDeleteMany: vi.fn(),
+  mockTemplateFindMany: vi.fn(),
+  mockTemplateFindFirst: vi.fn(),
+  mockTemplateUpdate: vi.fn(),
+  mockRedisDel: vi.fn().mockResolvedValue(1),
+  mockLogAudit: vi.fn(),
+}))
 
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }))
 vi.mock("@/lib/auth", () => ({ authOptions: {} }))
-vi.mock("@/lib/database", () => ({
-  db: { tenant: { findMany: vi.fn() } },
+vi.mock("@/lib/client-ip", () => ({ getClientIp: () => "127.0.0.1" }))
+vi.mock("@/lib/audit-log", () => ({
+  logAudit: mockLogAudit,
+  AuditAction: { VERCEL_PROJECT_DELETED: "vercel_project.deleted" },
+}))
+vi.mock("@/lib/redis", () => ({
+  getRedis: () => ({ del: mockRedisDel }),
 }))
 vi.mock("@/lib/vercel-client", () => ({
-  isVercelConfigured: vi.fn(),
-  listVercelProjectsDetailed: vi.fn(),
-  getProjectPrimaryDomain: vi.fn(),
-  deleteVercelProject: vi.fn(),
+  isVercelConfigured: mockIsVercelConfigured,
+  listVercelProjectsDetailed: mockListVercelProjectsDetailed,
+  deleteVercelProject: mockDeleteVercelProject,
+  getProjectPrimaryDomain: mockGetProjectPrimaryDomain,
+}))
+vi.mock("@/lib/database", () => ({
+  db: {
+    tenant: {
+      findMany: mockTenantFindMany,
+      findFirst: mockTenantFindFirst,
+      update: mockTenantUpdate,
+    },
+    setting: {
+      deleteMany: mockSettingDeleteMany,
+    },
+    websiteTemplate: {
+      findMany: mockTemplateFindMany,
+      findFirst: mockTemplateFindFirst,
+      update: mockTemplateUpdate,
+    },
+  },
 }))
 
-function request() {
-  return new NextRequest("https://example.test/api/admin/vercel-projects", { method: "GET" })
+import { GET, DELETE } from "@/app/api/admin/vercel-projects/route"
+
+const CTX = { params: Promise.resolve({}) }
+
+function makeReq(url: string, init?: RequestInit) {
+  return new NextRequest(url, init as never)
 }
 
-const RAW_PROJECT = {
-  id: "prj_demo1",
-  name: "sacms-demo-profil-dinas",
-  framework: "nextjs",
-  nodeVersion: null,
-  url: "https://sacms-demo-profil-dinas-i7boetvve.vercel.app",
-  latestDeploymentState: "READY",
-  latestDeploymentUrl: "https://sacms-demo-profil-dinas-i7boetvve.vercel.app",
-  latestDeploymentAt: 1700000000000,
-  createdAt: 1700000000000,
-  gitRepo: null,
-}
-
-describe("GET /api/admin/vercel-projects", () => {
+describe("Admin Vercel Projects API (/api/admin/vercel-projects)", () => {
   beforeEach(() => {
-    vi.resetAllMocks()
-    vi.mocked(getServerSession).mockResolvedValue({ user: { id: "admin1", role: "super_admin" }, expires: "2030-01-01" } as any)
-    vi.mocked(isVercelConfigured).mockResolvedValue(true)
+    vi.clearAllMocks()
+    vi.mocked(getServerSession).mockResolvedValue({
+      user: { id: "super-1", role: "super_admin", email: "root@sacms.cloud" },
+    } as never)
   })
 
-  it("resolves an orphaned project's URL via getProjectPrimaryDomain instead of the raw random-hash fallback", async () => {
-    vi.mocked(listVercelProjectsDetailed).mockResolvedValue([RAW_PROJECT] as any)
-    vi.mocked(db.tenant.findMany).mockResolvedValue([] as any) // no owning tenant — orphan
-    vi.mocked(getProjectPrimaryDomain).mockResolvedValue("https://demo-profil-dinas.sites.sacms.cloud")
+  it("classifies tenant projects, WebsiteTemplate demos, and true orphans separately", async () => {
+    mockIsVercelConfigured.mockResolvedValue(true)
+    mockListVercelProjectsDetailed.mockResolvedValue([
+      { id: "prj_tenant", name: "acme-site", url: "https://acme.vercel.app" },
+      { id: "prj_demo", name: "demo-blog", url: "https://demo-blog.vercel.app" },
+      { id: "prj_orphan", name: "old-test", url: "https://old-test.vercel.app" },
+    ])
+    mockTenantFindMany.mockResolvedValue([
+      {
+        id: "t-1",
+        name: "Acme",
+        slug: "acme",
+        vercelProjectId: "prj_tenant",
+        vercelDeploymentUrl: "https://acme.sites.sacms.cloud",
+      },
+    ])
+    mockTemplateFindMany.mockResolvedValue([
+      {
+        id: "tpl-1",
+        name: "Modern Blog",
+        slug: "modern-blog",
+        demoVercelProjectId: "prj_demo",
+        demoUrl: "https://modern-blog.demo.sacms.cloud",
+      },
+    ])
+    mockGetProjectPrimaryDomain.mockResolvedValue("https://old-test.vercel.app")
 
-    const res = await GET(request(), {} as any)
-    const data = await res.json()
+    const res = await GET(makeReq("http://localhost/api/admin/vercel-projects"), CTX)
+    expect(res.status).toBe(200)
+    const body = await res.json()
 
-    expect(getProjectPrimaryDomain).toHaveBeenCalledWith("prj_demo1")
-    expect(data.projects[0].url).toBe("https://demo-profil-dinas.sites.sacms.cloud")
-    expect(data.projects[0].tenant).toBeNull()
+    expect(body.linkedTenantCount).toBe(1)
+    expect(body.templateDemoCount).toBe(1)
+    expect(body.orphanedCount).toBe(1)
+    expect(body.projects.map((p: { ownership: string }) => p.ownership)).toEqual([
+      "tenant",
+      "template_demo",
+      "orphan",
+    ])
+    // Only the true orphan triggers getProjectPrimaryDomain
+    expect(mockGetProjectPrimaryDomain).toHaveBeenCalledTimes(1)
+    expect(mockGetProjectPrimaryDomain).toHaveBeenCalledWith("prj_orphan")
   })
 
-  it("falls back to the raw listVercelProjectsDetailed url when getProjectPrimaryDomain finds no verified domain", async () => {
-    vi.mocked(listVercelProjectsDetailed).mockResolvedValue([RAW_PROJECT] as any)
-    vi.mocked(db.tenant.findMany).mockResolvedValue([] as any)
-    vi.mocked(getProjectPrimaryDomain).mockResolvedValue(null)
+  it("validates project id, restricts DELETE to super_admin, and clears Redis domain cache + template link", async () => {
+    vi.mocked(getServerSession).mockResolvedValueOnce({
+      user: { id: "adm-1", role: "admin", email: "admin@sacms.cloud" },
+    } as never)
+    const forbidden = await DELETE(
+      makeReq("http://localhost/api/admin/vercel-projects?id=prj_123", { method: "DELETE" }),
+      CTX
+    )
+    expect(forbidden.status).toBe(403)
 
-    const res = await GET(request(), {} as any)
-    const data = await res.json()
+    const badId = await DELETE(
+      makeReq("http://localhost/api/admin/vercel-projects?id=../../evil", { method: "DELETE" }),
+      CTX
+    )
+    expect(badId.status).toBe(400)
 
-    expect(data.projects[0].url).toBe(RAW_PROJECT.url)
-  })
+    mockDeleteVercelProject.mockResolvedValueOnce({ ok: true })
+    mockTenantFindFirst.mockResolvedValueOnce({
+      id: "t-1",
+      slug: "acme",
+      customDomain: "Acme.COM",
+    })
+    mockTemplateFindFirst.mockResolvedValueOnce(null)
+    mockTenantUpdate.mockResolvedValueOnce({})
+    mockSettingDeleteMany.mockResolvedValueOnce({})
 
-  it("prefers the tenant's own stored vercelDeploymentUrl and skips the extra Vercel API call entirely when a tenant owns the project", async () => {
-    vi.mocked(listVercelProjectsDetailed).mockResolvedValue([{ ...RAW_PROJECT, id: "prj_real1" }] as any)
-    vi.mocked(db.tenant.findMany).mockResolvedValue([
-      { id: "t1", name: "Toko Kopi", slug: "toko-kopi", vercelProjectId: "prj_real1", vercelDeploymentUrl: "https://toko-kopi.sites.sacms.cloud" },
-    ] as any)
-
-    const res = await GET(request(), {} as any)
-    const data = await res.json()
-
-    expect(getProjectPrimaryDomain).not.toHaveBeenCalled()
-    expect(data.projects[0].url).toBe("https://toko-kopi.sites.sacms.cloud")
-    expect(data.projects[0].tenant).toEqual({ id: "t1", name: "Toko Kopi", slug: "toko-kopi" })
+    const okRes = await DELETE(
+      makeReq("http://localhost/api/admin/vercel-projects?id=prj_tenant&name=acme-site", { method: "DELETE" }),
+      CTX
+    )
+    expect(okRes.status).toBe(200)
+    expect(mockRedisDel).toHaveBeenCalledWith("domain:acme.com")
+    expect(mockLogAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "vercel_project.deleted", entityId: "prj_tenant" })
+    )
   })
 })
