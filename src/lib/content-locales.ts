@@ -1,28 +1,18 @@
-// Content locales: the languages a workspace stores its content in. A workspace picks any subset of
+// Content locales: the languages a workspace stores its content in. Built-in are Indonesian and English.
+// The third slot, "local", is for a regional language (bahasa daerah) that has no standard code here:
+// the workspace names it itself through TenantLocale.name. A workspace picks any subset of
 // SUPPORTED_LOCALES and marks one as the default. Each content entry carries one locale; translations of
-// the same entry share a documentId. Codes are ISO 639-1 (lowercase), so "zh" is Chinese, not "cn".
+// the same entry share a documentId.
 export const SUPPORTED_LOCALES = [
   { code: "id", name: "Bahasa Indonesia", nativeName: "Bahasa Indonesia" },
   { code: "en", name: "English", nativeName: "English" },
-  { code: "zh", name: "Chinese", nativeName: "中文" },
-  { code: "ja", name: "Japanese", nativeName: "日本語" },
-  { code: "ko", name: "Korean", nativeName: "한국어" },
-  { code: "ar", name: "Arabic", nativeName: "العربية" },
-  { code: "hi", name: "Hindi", nativeName: "हिन्दी" },
-  { code: "th", name: "Thai", nativeName: "ไทย" },
-  { code: "vi", name: "Vietnamese", nativeName: "Tiếng Việt" },
-  { code: "ms", name: "Malay", nativeName: "Bahasa Melayu" },
-  { code: "fr", name: "French", nativeName: "Français" },
-  { code: "de", name: "German", nativeName: "Deutsch" },
-  { code: "es", name: "Spanish", nativeName: "Español" },
-  { code: "pt", name: "Portuguese", nativeName: "Português" },
-  { code: "it", name: "Italian", nativeName: "Italiano" },
-  { code: "nl", name: "Dutch", nativeName: "Nederlands" },
-  { code: "ru", name: "Russian", nativeName: "Русский" },
-  { code: "tr", name: "Turkish", nativeName: "Türkçe" },
+  { code: "local", name: "Bahasa Daerah", nativeName: "Bahasa Daerah" },
 ] as const
 
 export type LocaleCode = (typeof SUPPORTED_LOCALES)[number]["code"]
+
+/** The regional-language slot. Its display name comes from the workspace, not from this file. */
+export const LOCAL_LOCALE_CODE: LocaleCode = "local"
 
 /** Used for workspaces and for existing rows that were written before locales existed. */
 export const DEFAULT_LOCALE: LocaleCode = "id"

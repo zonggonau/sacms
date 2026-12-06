@@ -4,15 +4,17 @@ Status: foundation only. Not deployed. CI deploys only `master`, `develop`, `ais
 
 ## Decisions
 
-- A workspace stores content in any subset of the languages in `src/lib/content-locales.ts`
-  (ISO 639-1 codes, `zh` for Chinese, not `cn`). One language is the default.
+- The built-in catalog in `src/lib/content-locales.ts` has three slots: `id` (Bahasa Indonesia), `en` (English),
+  and `local` (Bahasa Daerah). The regional language has no standard code here. The workspace names it through
+  `TenantLocale.name`, so one workspace can use Biak, Nabire, or any other regional language.
+- A workspace stores content in any subset of these slots. One language is the default.
 - Each content entry is one row with a `locale`. Translations of the same entry share a `documentId`.
 - Existing rows keep `locale = "id"`, which is the language they were written in.
 - The catalog is fixed in code for now. Per-workspace enabling lives in `TenantLocale`.
 
 ## Done on this branch
 
-- `src/lib/content-locales.ts`: catalog, `normalizeLocaleCode` (accepts `EN`, `en-US`), `DEFAULT_LOCALE = "id"`.
+- `src/lib/content-locales.ts`: catalog of `id`, `en`, `local`; `normalizeLocaleCode` (accepts `EN`, `en-US`); `DEFAULT_LOCALE = "id"`.
 - Prisma: `TenantLocale` model (`tenant_locales`), `Tenant.locales`, `ContentEntry.locale` (default `"id"`) with `@@index([tenantId, locale])`.
 - Tests: `__tests__/lib/content-locales.test.ts`.
 
