@@ -7,6 +7,9 @@ import { withAdminAuth } from "@/lib/api/route-helpers"
  * Comprehensive financial report: P&L, COGS, margins, unit economics, tenant breakdown.
  */
 export const GET = withAdminAuth(
-  async () => NextResponse.json(await calculateLiveFinancialReports()),
+  async () =>
+    NextResponse.json(await calculateLiveFinancialReports(), {
+      headers: { "Cache-Control": "no-store" },
+    }),
   { allowRoles: ["finance"] },
 )

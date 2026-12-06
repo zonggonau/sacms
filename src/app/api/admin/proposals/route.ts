@@ -3,8 +3,7 @@
  * The "Penawaran" sales pipeline — offers drafted for outside institutions
  * (UMKM, sekolah, instansi pemerintah, dll), tracked through
  * PROPOSAL_STAGES up to a signed contract ("won") or a lost deal ("lost").
- * Open to any admin-portal staff role, not just super_admin — see
- * ADMIN_PORTAL_ROLES in src/app/(system)/admin/layout.tsx.
+ * Open to super_admin and employee staff roles.
  */
 import { NextResponse } from "next/server"
 import { db } from "@/lib/database"
@@ -14,20 +13,28 @@ import { isValidStage } from "@/lib/proposal-stages"
 import { z } from "zod"
 
 const ALLOW_ROLES = ["employee"]
+const ASSIGNABLE_STAFF_ROLES = ["super_admin", "employee"]
 
 export const GET = withAdminAuth(
   async () => {
-    const proposals = await db.proposal.findMany({
-      orderBy: { updatedAt: "desc" },
-      include: {
-        assignedTo: { select: { id: true, name: true, email: true } },
-        createdBy: { select: { id: true, name: true, email: true } },
-        _count: { select: { activities: true } },
-      },
-    })
-    return NextResponse.json({ proposals })
+    const [proposals, staffMembers] = await Promise.all([
+      db.proposal.findMany({
+        orderBy: { updatedAt: "desc" },
+        include: {
+          assignedTo: { select: { id: true, name: true, email: true } },
+          createdBy: { select: { id: true, name: true, email: true } },
+          _count: { select: { activities: true } },
+        },
+      }),
+      db.user.findMany({
+        where: { role: { in: ASSIGNABLE_STAFF_ROLES } },
+        select: { id: true, name: true, email: true, role: true },
+        orderBy: { name: "asc" },
+      }),
+    ])
+    return NextResponse.json({ proposals, staffMembers })
   },
-  { allowRoles: ALLOW_ROLES },
+  { allowRoles: ALLOW_ROLES }
 )
 
 const CreateSchema = z.object({
@@ -52,6 +59,16 @@ export const POST = withAdminAuth(
       return apiError("validation", { message: "Stage tidak valid." })
     }
 
+    if (data.assignedToId) {
+      const assignee = await db.user.findUnique({
+        where: { id: data.assignedToId },
+        select: { id: true, role: true },
+      })
+      if (!assignee || !ASSIGNABLE_STAFF_ROLES.includes(assignee.role)) {
+        return apiError("validation", { message: "PIC (assignedToId) bukan akun staf yang valid." })
+      }
+    }
+
     const proposal = await db.proposal.create({
       data: {
         institutionName: data.institutionName,
@@ -65,17 +82,22 @@ export const POST = withAdminAuth(
         stage: data.stage || "draft",
         createdById: session.user.id,
       },
+      include: {
+        assignedTo: { select: { id: true, name: true, email: true } },
+        createdBy: { select: { id: true, name: true, email: true } },
+        _count: { select: { activities: true } },
+      },
     })
 
     logAudit({
       userId: session.user.id,
-      action: AuditAction.SETTINGS_UPDATED,
-      entity: "ProposalCreated",
+      action: AuditAction.PROPOSAL_CREATED,
+      entity: "Proposal",
       entityId: proposal.id,
       data: { institutionName: proposal.institutionName, stage: proposal.stage },
     })
 
     return NextResponse.json({ proposal })
   },
-  { allowRoles: ALLOW_ROLES },
+  { allowRoles: ALLOW_ROLES }
 )

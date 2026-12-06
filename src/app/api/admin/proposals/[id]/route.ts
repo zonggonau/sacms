@@ -1,9 +1,10 @@
 /**
  * GET/PATCH/DELETE /api/admin/proposals/[id]
- * A single Penawaran record. PATCH handles both ordinary field edits and
- * stage transitions — a stage change also writes a ProposalActivity row
- * (type "status_change") and sets closedAt when entering a terminal stage
- * ("won"/"lost" — see TERMINAL_STAGES in src/lib/proposal-stages.ts).
+ * A single Penawaran record.
+ * - PATCH validates `assignedToId` against staff users and logs `PROPOSAL_UPDATED`.
+ * - DELETE is restricted to `super_admin` OR the proposal's own `createdById`
+ *   while still in `"draft"` stage (prevents employees from deleting `won` or
+ *   other staff members' active deals).
  */
 import { NextResponse } from "next/server"
 import { db } from "@/lib/database"
@@ -13,6 +14,7 @@ import { isValidStage, TERMINAL_STAGES } from "@/lib/proposal-stages"
 import { z } from "zod"
 
 const ALLOW_ROLES = ["employee"]
+const ASSIGNABLE_STAFF_ROLES = ["super_admin", "employee"]
 
 export const GET = withAdminAuth(
   async (_request, context) => {
@@ -31,7 +33,7 @@ export const GET = withAdminAuth(
     if (!proposal) return apiError("not_found", { message: "Penawaran tidak ditemukan." })
     return NextResponse.json({ proposal })
   },
-  { allowRoles: ALLOW_ROLES },
+  { allowRoles: ALLOW_ROLES }
 )
 
 const PatchSchema = z.object({
@@ -64,6 +66,16 @@ export const PATCH = withAdminAuth(
       return apiError("validation", { message: "Stage tidak valid." })
     }
 
+    if (data.assignedToId !== undefined && data.assignedToId !== null && data.assignedToId !== "") {
+      const assignee = await db.user.findUnique({
+        where: { id: data.assignedToId },
+        select: { id: true, role: true },
+      })
+      if (!assignee || !ASSIGNABLE_STAFF_ROLES.includes(assignee.role)) {
+        return apiError("validation", { message: "PIC (assignedToId) bukan akun staf yang valid." })
+      }
+    }
+
     const stageChanged = newStage !== undefined && newStage !== existing.stage
 
     const updated = await db.proposal.update({
@@ -76,7 +88,7 @@ export const PATCH = withAdminAuth(
         ...(data.contactPhone !== undefined ? { contactPhone: data.contactPhone } : {}),
         ...(data.estimatedValueIdr !== undefined ? { estimatedValueIdr: data.estimatedValueIdr } : {}),
         ...(data.notes !== undefined ? { notes: data.notes } : {}),
-        ...(data.assignedToId !== undefined ? { assignedToId: data.assignedToId } : {}),
+        ...(data.assignedToId !== undefined ? { assignedToId: data.assignedToId || null } : {}),
         ...(data.lostReason !== undefined ? { lostReason: data.lostReason } : {}),
         ...(data.demoUrl !== undefined ? { demoUrl: data.demoUrl || null } : {}),
         ...(data.featuresText !== undefined ? { featuresText: data.featuresText } : {}),
@@ -104,15 +116,18 @@ export const PATCH = withAdminAuth(
 
     logAudit({
       userId: session.user.id,
-      action: AuditAction.SETTINGS_UPDATED,
-      entity: "ProposalUpdated",
+      action: AuditAction.PROPOSAL_UPDATED,
+      entity: "Proposal",
       entityId: id,
-      data: { changedFields: Object.keys(data) },
+      data: {
+        changedFields: Object.keys(data),
+        ...(stageChanged ? { fromStage: existing.stage, toStage: newStage } : {}),
+      },
     })
 
     return NextResponse.json({ proposal: updated })
   },
-  { allowRoles: ALLOW_ROLES },
+  { allowRoles: ALLOW_ROLES }
 )
 
 export const DELETE = withAdminAuth(
@@ -121,17 +136,25 @@ export const DELETE = withAdminAuth(
     const existing = await db.proposal.findUnique({ where: { id } })
     if (!existing) return apiError("not_found", { message: "Penawaran tidak ditemukan." })
 
+    const isSuperAdmin = session.user.role === "super_admin"
+    const isDraftCreator = existing.createdById === session.user.id && existing.stage === "draft"
+    if (!isSuperAdmin && !isDraftCreator) {
+      return apiError("forbidden", {
+        message: "Hanya Super Admin yang dapat menghapus penawaran aktif/selesai. Staf hanya dapat menghapus draft miliknya sendiri.",
+      })
+    }
+
     await db.proposal.delete({ where: { id } })
 
     logAudit({
       userId: session.user.id,
-      action: AuditAction.SETTINGS_UPDATED,
-      entity: "ProposalDeleted",
+      action: AuditAction.PROPOSAL_DELETED,
+      entity: "Proposal",
       entityId: id,
-      data: { institutionName: existing.institutionName },
+      data: { institutionName: existing.institutionName, stage: existing.stage },
     })
 
     return NextResponse.json({ success: true })
   },
-  { allowRoles: ALLOW_ROLES },
+  { allowRoles: ALLOW_ROLES }
 )

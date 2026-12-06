@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import dynamic from "next/dynamic"
 import { useSession } from "next-auth/react"
 import { useRouter } from "next/navigation"
@@ -13,6 +13,8 @@ import {
   Trash2,
   Newspaper,
   ImageIcon,
+  Search,
+  ExternalLink,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -47,11 +49,10 @@ import {
   deleteCmsBlogPostAction,
 } from "@/actions/cms-frontend"
 
-// quill/quill-cursors reference the browser-only `self` global at module
-// top-level — loading them on the server (even for a "use client" page's
-// initial SSR pass) crashes with "self is not defined". Same fix already
-// used by src/components/content/field-renderers/rich-text-field.tsx.
-const RichTextEditor = dynamic(() => import("@/components/rich-text-editor").then((mod) => mod.RichTextEditor), { ssr: false })
+const RichTextEditor = dynamic(
+  () => import("@/components/rich-text-editor").then((mod) => mod.RichTextEditor),
+  { ssr: false }
+)
 
 const CATEGORIES = ["Berita", "Artikel", "Pengumuman"]
 
@@ -81,7 +82,12 @@ const EMPTY_FORM = {
 }
 
 function slugify(text: string) {
-  return text.toLowerCase().trim().replace(/[^a-z0-9\s-]/g, "").replace(/\s+/g, "-").replace(/-+/g, "-")
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
 }
 
 export default function AdminCmsBlogPage() {
@@ -91,6 +97,10 @@ export default function AdminCmsBlogPage() {
 
   const [loading, setLoading] = useState(true)
   const [posts, setPosts] = useState<BlogPost[]>([])
+  const [search, setSearch] = useState("")
+  const [statusFilter, setStatusFilter] = useState("all")
+  const [categoryFilter, setCategoryFilter] = useState("all")
+
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState(EMPTY_FORM)
@@ -103,10 +113,10 @@ export default function AdminCmsBlogPage() {
   const isAdmin = session?.user?.role === "super_admin"
 
   useEffect(() => {
-    if (status === "unauthenticated") router.push("/login")
+    if (status === "unauthenticated") router.push("/auth/login")
   }, [status, router])
 
-  const fetchPosts = async () => {
+  const fetchPosts = useCallback(async () => {
     const res = await listCmsBlogPostsAction()
     if ("error" in res) {
       toast({ variant: "destructive", title: "Gagal", description: res.error })
@@ -114,11 +124,29 @@ export default function AdminCmsBlogPage() {
       setPosts((res.posts || []) as BlogPost[])
     }
     setLoading(false)
-  }
+  }, [toast])
 
   useEffect(() => {
-    if (isAdmin) fetchPosts()
-  }, [isAdmin])
+    if (!isAdmin) {
+      if (status === "authenticated") setLoading(false)
+      return
+    }
+    fetchPosts()
+  }, [status, isAdmin, fetchPosts])
+
+  const filteredPosts = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return posts.filter((p) => {
+      if (statusFilter !== "all" && p.status !== statusFilter) return false
+      if (categoryFilter !== "all" && p.category !== categoryFilter) return false
+      if (!q) return true
+      return (
+        (p.title || "").toLowerCase().includes(q) ||
+        (p.slug || "").toLowerCase().includes(q) ||
+        (p.author || "").toLowerCase().includes(q)
+      )
+    })
+  }, [posts, search, statusFilter, categoryFilter])
 
   const openCreate = () => {
     setEditingId(null)
@@ -146,10 +174,10 @@ export default function AdminCmsBlogPage() {
   const handleSave = async () => {
     setSaving(true)
     try {
-      const status = publishOnSave ? "PUBLISHED" : "DRAFT"
+      const nextStatus = publishOnSave ? "PUBLISHED" : "DRAFT"
       const res = editingId
-        ? await updateCmsBlogPostAction(editingId, form, status)
-        : await createCmsBlogPostAction(form, status)
+        ? await updateCmsBlogPostAction(editingId, form, nextStatus)
+        : await createCmsBlogPostAction(form, nextStatus)
 
       if ("error" in res && res.error) {
         toast({ variant: "destructive", title: "Gagal Menyimpan", description: res.error })
@@ -197,12 +225,12 @@ export default function AdminCmsBlogPage() {
     <div className="min-h-screen bg-background text-foreground">
       <div className="border-b border-border bg-card px-4 py-2.5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
-          <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg shrink-0" asChild>
+          <Button variant="ghost" size="icon" aria-label="Kembali ke CMS Frontend" className="h-8 w-8 rounded-lg shrink-0" asChild>
             <Link href="/admin/cms"><ArrowLeft className="h-4 w-4" /></Link>
           </Button>
           <div className="min-w-0">
-            <p className="text-sm font-black tracking-tight truncate">Blog</p>
-            <p className="text-[10px] text-muted-foreground truncate">Kelola artikel blog SaCMS</p>
+            <p className="text-sm font-black tracking-tight truncate">Blog ({posts.length})</p>
+            <p className="text-[10px] text-muted-foreground truncate">Kelola artikel blog publik SaCMS</p>
           </div>
         </div>
         <Button size="sm" onClick={openCreate} className="h-8 rounded-lg text-[11px] font-bold">
@@ -211,6 +239,40 @@ export default function AdminCmsBlogPage() {
       </div>
 
       <div className="p-4 md:p-6 max-w-5xl mx-auto space-y-4">
+        {/* Search & Filter Controls */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          <div className="relative flex-1 max-w-md">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+            <Input
+              placeholder="Cari judul, slug, atau penulis..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-9 h-9 rounded-xl text-xs bg-muted/20 border-border/80"
+            />
+          </div>
+          <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <SelectTrigger className="w-full sm:w-[150px] h-9 rounded-xl text-xs border-border/80">
+              <SelectValue placeholder="Status" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Semua Status</SelectItem>
+              <SelectItem value="PUBLISHED">Published</SelectItem>
+              <SelectItem value="DRAFT">Draft</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+            <SelectTrigger className="w-full sm:w-[160px] h-9 rounded-xl text-xs border-border/80">
+              <SelectValue placeholder="Kategori" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Semua Kategori</SelectItem>
+              {CATEGORIES.map((c) => (
+                <SelectItem key={c} value={c}>{c}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
         <Card className="border border-border/80 shadow-xs overflow-hidden rounded-2xl bg-card">
           <Table className="border-collapse">
             <TableHeader>
@@ -223,21 +285,25 @@ export default function AdminCmsBlogPage() {
               </TableRow>
             </TableHeader>
             <TableBody className="divide-y divide-border/40">
-              {posts.length === 0 ? (
+              {filteredPosts.length === 0 ? (
                 <TableRow className="hover:bg-transparent">
                   <TableCell colSpan={5} className="p-12 text-center text-muted-foreground">
                     <Newspaper className="h-8 w-8 mx-auto text-muted-foreground/50 mb-2" />
-                    <p className="text-xs font-semibold">Belum ada post blog</p>
+                    <p className="text-xs font-semibold">
+                      {posts.length === 0 ? "Belum ada post blog" : "Tidak ada artikel yang cocok dengan filter"}
+                    </p>
                   </TableCell>
                 </TableRow>
               ) : (
-                posts.map((p) => (
+                filteredPosts.map((p) => (
                   <TableRow key={p.id} className="hover:bg-muted/10 transition-colors border-b-0">
                     <TableCell className="p-4 whitespace-normal">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <p className="text-xs font-bold text-foreground">{p.title}</p>
                         {p.is_featured && (
-                          <Badge variant="outline" className="text-[9px] font-bold rounded-full border-primary/30 text-primary">Unggulan</Badge>
+                          <Badge variant="outline" className="text-[9px] font-bold rounded-full border-primary/30 text-primary">
+                            Unggulan
+                          </Badge>
                         )}
                       </div>
                       <p className="text-[10px] text-muted-foreground font-mono">/blog/{p.slug}</p>
@@ -245,7 +311,9 @@ export default function AdminCmsBlogPage() {
                     <TableCell className="p-4 text-xs text-muted-foreground whitespace-normal">{p.category}</TableCell>
                     <TableCell className="p-4 text-center">
                       {p.status === "PUBLISHED" ? (
-                        <Badge className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 text-[10px] font-bold rounded-full">Published</Badge>
+                        <Badge className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 text-[10px] font-bold rounded-full">
+                          Published
+                        </Badge>
                       ) : (
                         <Badge variant="outline" className="text-[10px] font-bold rounded-full">Draft</Badge>
                       )}
@@ -255,13 +323,36 @@ export default function AdminCmsBlogPage() {
                     </TableCell>
                     <TableCell className="p-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        <Button variant="ghost" size="icon" onClick={() => openEdit(p)} className="h-8 w-8 text-muted-foreground hover:text-foreground rounded-lg">
+                        {p.status === "PUBLISHED" && p.slug && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Buka artikel ${p.title}`}
+                            className="h-8 w-8 text-muted-foreground hover:text-primary rounded-lg"
+                            asChild
+                          >
+                            <a href={`/blog/${p.slug}`} target="_blank" rel="noopener noreferrer">
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Edit artikel ${p.title}`}
+                          onClick={() => openEdit(p)}
+                          className="h-8 w-8 text-muted-foreground hover:text-foreground rounded-lg"
+                        >
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
                         <Button
                           variant="ghost"
                           size="icon"
-                          onClick={() => { setPostToDelete(p); setDeleteConfirmOpen(true) }}
+                          aria-label={`Hapus artikel ${p.title}`}
+                          onClick={() => {
+                            setPostToDelete(p)
+                            setDeleteConfirmOpen(true)
+                          }}
                           className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -276,7 +367,7 @@ export default function AdminCmsBlogPage() {
         </Card>
       </div>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog open={dialogOpen} onOpenChange={(open) => !saving && setDialogOpen(open)}>
         <DialogContent className="rounded-2xl sm:max-w-2xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-base font-bold">{editingId ? "Edit Post" : "Post Baru"}</DialogTitle>
@@ -326,12 +417,29 @@ export default function AdminCmsBlogPage() {
                     className="h-9 text-xs rounded-xl font-mono flex-1"
                     placeholder="https://..."
                   />
-                  <Button type="button" variant="outline" size="sm" onClick={() => setMediaOpen(true)} className="h-9 text-[11px] font-bold rounded-xl border-border/80 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label="Pilih atau unggah cover image"
+                    onClick={() => setMediaOpen(true)}
+                    className="h-9 text-[11px] font-bold rounded-xl border-border/80 shrink-0"
+                  >
                     <ImageIcon className="h-3.5 w-3.5" />
                   </Button>
                 </div>
               </div>
             </div>
+            {form.cover_image && (
+              <div className="rounded-xl border border-border/60 bg-muted/20 p-2 flex items-center gap-3">
+                <img
+                  src={form.cover_image}
+                  alt="Preview cover"
+                  className="h-12 w-20 object-cover rounded-lg border border-border/60"
+                />
+                <span className="text-[11px] font-mono text-muted-foreground truncate flex-1">{form.cover_image}</span>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-bold">Penulis</Label>
@@ -349,7 +457,7 @@ export default function AdminCmsBlogPage() {
                     checked={form.is_featured}
                     onCheckedChange={(v) => setForm((f) => ({ ...f, is_featured: v }))}
                   />
-                  <span className="text-xs text-muted-foreground">Tampilkan sebagai spotlight di /blog</span>
+                  <span className="text-xs text-muted-foreground">Spotlight di /blog</span>
                 </div>
               </div>
             </div>
@@ -378,7 +486,7 @@ export default function AdminCmsBlogPage() {
               {publishOnSave ? "Status: Published" : "Status: Draft"}
             </Button>
             <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)} className="rounded-xl h-9 text-xs">
+              <Button type="button" variant="outline" disabled={saving} onClick={() => setDialogOpen(false)} className="rounded-xl h-9 text-xs">
                 Batal
               </Button>
               <Button type="button" onClick={handleSave} disabled={saving} className="rounded-xl h-9 text-xs font-bold">
@@ -394,7 +502,10 @@ export default function AdminCmsBlogPage() {
         open={mediaOpen}
         onOpenChange={setMediaOpen}
         mediaType="image"
-        onSelect={(media) => { setForm((f) => ({ ...f, cover_image: media.url })); setMediaOpen(false) }}
+        onSelect={(media) => {
+          setForm((f) => ({ ...f, cover_image: media.url }))
+          setMediaOpen(false)
+        }}
       />
 
       <ConfirmDialog

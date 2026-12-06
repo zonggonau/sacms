@@ -111,41 +111,55 @@ export async function calculateLiveFinancialReports() {
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
   const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1)
 
-  // 1. All Paid Invoices
-  const allPaidInvoices = await db.invoice.findMany({
-    where: { status: "paid" },
-    include: {
-      subscription: {
-        include: {
-          tenant: true,
-          user: { select: { id: true, name: true, email: true } },
-        }
-      }
-    },
-    orderBy: { paidAt: "desc" }
-  })
-
-  // 2. All Payment Transactions
-  const allTransactions = await db.paymentTransaction.findMany({
-    where: { status: { in: ["success", "settlement", "capture"] } },
-    orderBy: { createdAt: "desc" }
-  })
-
-  // 3. Active Subscriptions
-  const activeSubs = await db.subscription.findMany({
-    where: {
-      status: "active",
-      tenantSlugSnapshot: null,
-      AND: [
-        { OR: [{ userId: { not: null } }, { tenantId: { not: null } }] },
-        { OR: [{ currentPeriodEnd: { not: null } }, { plan: "free" }] },
-      ],
-    },
-    include: {
-      tenant: true,
-      user: { select: { id: true, name: true, email: true } }
-    }
-  })
+  // 1. Revenue Aggregates + 10 Most Recent Paid Invoices (narrow select, no full-table load or Tenant secret leak)
+  const [lifetimeAgg, thisMonthAgg, lastMonthAgg, recentInvoices, activeSubs] = await Promise.all([
+    db.invoice.aggregate({
+      where: { status: "paid" },
+      _sum: { amount: true },
+    }),
+    db.invoice.aggregate({
+      where: { status: "paid", paidAt: { gte: startOfMonth } },
+      _sum: { amount: true },
+    }),
+    db.invoice.aggregate({
+      where: { status: "paid", paidAt: { gte: lastMonth, lt: startOfMonth } },
+      _sum: { amount: true },
+    }),
+    db.invoice.findMany({
+      where: { status: "paid" },
+      select: {
+        id: true,
+        amount: true,
+        status: true,
+        paidAt: true,
+        createdAt: true,
+        subscription: {
+          select: {
+            id: true,
+            plan: true,
+            tenant: { select: { id: true, name: true, slug: true } },
+            user: { select: { id: true, name: true, email: true } },
+          },
+        },
+      },
+      orderBy: { paidAt: "desc" },
+      take: 10,
+    }),
+    db.subscription.findMany({
+      where: {
+        status: "active",
+        tenantSlugSnapshot: null,
+        AND: [
+          { OR: [{ userId: { not: null } }, { tenantId: { not: null } }] },
+          { OR: [{ currentPeriodEnd: { not: null } }, { plan: "free" }] },
+        ],
+      },
+      include: {
+        tenant: { select: { id: true, name: true, slug: true } },
+        user: { select: { id: true, name: true, email: true } },
+      },
+    }),
+  ])
 
   const [dynamicWorkspacePrices, dynamicAccountPrices, checkoutTerms, unitEconomics] = await Promise.all([
     getDynamicWorkspacePrices({ includeInactive: true }),
@@ -158,16 +172,10 @@ export async function calculateLiveFinancialReports() {
   // would let one category's entry silently shadow the other's.
   const economicsMap = new Map(unitEconomics.map(u => [`${u.category}:${u.slug}`, u]))
 
-  // Total Lifetime Revenue
-  const totalLifetimeRevenue = allPaidInvoices.reduce((sum, inv) => sum + inv.amount, 0)
-
-  // This Month Revenue
-  const thisMonthInvoices = allPaidInvoices.filter(inv => inv.paidAt && inv.paidAt >= startOfMonth)
-  const thisMonthRevenue = thisMonthInvoices.reduce((sum, inv) => sum + inv.amount, 0)
-
-  // Last Month Revenue
-  const lastMonthInvoices = allPaidInvoices.filter(inv => inv.paidAt && inv.paidAt >= lastMonth && inv.paidAt < startOfMonth)
-  const lastMonthRevenue = lastMonthInvoices.reduce((sum, inv) => sum + inv.amount, 0)
+  // Revenue totals from DB aggregates
+  const totalLifetimeRevenue = lifetimeAgg._sum.amount ?? 0
+  const thisMonthRevenue = thisMonthAgg._sum.amount ?? 0
+  const lastMonthRevenue = lastMonthAgg._sum.amount ?? 0
 
   // Use the same recurring amount as invoicing, normalized to one month.
   let liveMrr = 0
@@ -278,6 +286,6 @@ export async function calculateLiveFinancialReports() {
     categoryStats,
     unitEconomicsCatalog: unitEconomics,
     tenantBreakdown,
-    recentInvoices: allPaidInvoices.slice(0, 10),
+    recentInvoices,
   }
 }

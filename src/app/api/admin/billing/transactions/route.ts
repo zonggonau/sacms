@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server"
 import { db, type Prisma } from "@/lib/database"
-import { withAdminAuth } from "@/lib/api/route-helpers"
+import { withAdminAuth, apiError } from "@/lib/api/route-helpers"
+import { logAudit } from "@/lib/audit-log"
+import { rateLimit } from "@/lib/rate-limit"
 
 const transactionSelect = {
   id: true,
@@ -59,8 +61,22 @@ function exportTransactions(where: Prisma.PaymentTransactionWhereInput) {
       controller.enqueue(encoder.encode("\uFEFFOrder ID,Tenant,Name,Payment Method,Amount,Status,Fulfillment,Date\r\n"))
     },
     async pull(controller) {
+      const existingCreatedAt =
+        where.createdAt && typeof where.createdAt === "object" && !(where.createdAt instanceof Date)
+          ? where.createdAt
+          : undefined
+      const effectiveLte =
+        existingCreatedAt?.lte instanceof Date && existingCreatedAt.lte < cutoff
+          ? existingCreatedAt.lte
+          : cutoff
       const rows = await db.paymentTransaction.findMany({
-        where: { ...where, createdAt: { lte: cutoff } },
+        where: {
+          ...where,
+          createdAt: {
+            ...(existingCreatedAt ?? {}),
+            lte: effectiveLte,
+          },
+        },
         select: transactionSelect,
         orderBy: { id: "asc" },
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -87,16 +103,38 @@ function boundedNumber(value: string | null, fallback: number, max: number) {
   return Number.isSafeInteger(parsed) && parsed > 0 ? Math.min(parsed, max) : fallback
 }
 
-export const GET = withAdminAuth(async (request) => {
+function parseDateParam(value: string | null, endOfDay: boolean): Date | null {
+  if (!value) return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const parsed = new Date(`${trimmed}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z`)
+    return Number.isNaN(parsed.getTime()) ? null : parsed
+  }
+  const parsed = new Date(trimmed)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+export const GET = withAdminAuth(async (request, _context, { session }) => {
   const { searchParams } = new URL(request.url)
   const limit = boundedNumber(searchParams.get("limit"), 50, 100)
   const page = boundedNumber(searchParams.get("page"), 1, Math.floor(2_147_483_647 / limit))
   const status = searchParams.get("status")
   const search = searchParams.get("search")?.trim().slice(0, 200)
+  const fromParam = searchParams.get("from")
+  const toParam = searchParams.get("to")
+  const fromDate = parseDateParam(fromParam, false)
+  const toDate = parseDateParam(toParam, true)
   const where: Prisma.PaymentTransactionWhereInput = {}
 
   if (status === "needs_review") where.fulfillmentStatus = status
   else if (status && status !== "all") where.status = status
+  if (fromDate || toDate) {
+    where.createdAt = {
+      ...(fromDate ? { gte: fromDate } : {}),
+      ...(toDate ? { lte: toDate } : {}),
+    }
+  }
   if (search) {
     const match = { contains: search, mode: "insensitive" } as const
     where.OR = [
@@ -110,7 +148,29 @@ export const GET = withAdminAuth(async (request) => {
     ]
   }
 
-  if (searchParams.get("format") === "csv") return exportTransactions(where)
+  if (searchParams.get("format") === "csv") {
+    const rl = await rateLimit(`billing-tx-csv:${session.user.id}`, {
+      limit: 5,
+      windowSeconds: 60,
+    })
+    if (!rl.success) {
+      return apiError("rate_limited", {
+        message: "Terlalu banyak permintaan ekspor CSV. Coba lagi dalam 1 menit.",
+      })
+    }
+    logAudit({
+      userId: session.user.id,
+      action: "billing.transactions_exported",
+      entity: "PaymentTransaction",
+      data: {
+        status: status || "all",
+        hasSearch: Boolean(search),
+        from: fromParam || null,
+        to: toParam || null,
+      },
+    })
+    return exportTransactions(where)
+  }
   const [total, transactions] = await Promise.all([
     db.paymentTransaction.count({ where }),
     db.paymentTransaction.findMany({
@@ -124,5 +184,7 @@ export const GET = withAdminAuth(async (request) => {
   return NextResponse.json({
     transactions,
     pagination: { total, page, limit, totalPages: Math.ceil(total / limit) },
+  }, {
+    headers: { "Cache-Control": "no-store" },
   })
 }, { allowRoles: ["finance"] })

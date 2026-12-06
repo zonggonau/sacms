@@ -110,6 +110,11 @@ export const AuditAction = {
   FRONTEND_BUILD_UPDATED: "frontend_build.updated",
   FRONTEND_BUILD_DELETED: "frontend_build.deleted",
 
+  // Proposals
+  PROPOSAL_CREATED: "proposal.created",
+  PROPOSAL_UPDATED: "proposal.updated",
+  PROPOSAL_DELETED: "proposal.deleted",
+
   // Infrastructure
   VERCEL_PROJECT_DELETED: "vercel_project.deleted",
   DATABASE_TESTED: "database.tested",

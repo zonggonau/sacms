@@ -124,10 +124,10 @@ export function BillingSubSidebar() {
             <div className="p-3 rounded-xl bg-muted/40 border border-border/60 space-y-1.5">
               <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
                 <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                <span className="text-[10px] font-bold uppercase tracking-wider">Margin Terlindungi</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider">Model Estimasi</span>
               </div>
               <p className="text-[10px] text-muted-foreground leading-relaxed">
-                Target margin laba 500% aktif pada semua transaksi paket workspace.
+                Estimasi margin bersih ~83.5% berdasarkan alokasi COGS 15% & biaya Midtrans 1.5%.
               </p>
             </div>
           </div>

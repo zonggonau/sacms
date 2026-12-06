@@ -19,21 +19,44 @@ import { Loader2, Save, Trash2, Download, UserPlus, UserMinus, Send, Globe, Spar
 import { useToast } from "@/hooks/use-toast"
 import { useConfirm } from "@/components/ui/confirm-dialog"
 import { formatRupiah } from "@/lib/utils"
-import { getStageLabel } from "@/lib/proposal-stages"
+import { PROPOSAL_STAGES, getStageLabel, type ProposalStage } from "@/lib/proposal-stages"
 import { generateProposalPDF } from "@/lib/pdf-generator"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import QRCode from "qrcode"
 import type { Proposal, ProposalActivity } from "./types"
 
 const DEFAULT_FEATURES_TEXT = "CMS, Frontend, Domain & SSL, Storage 5GB"
 
+export interface ProposalStaffOption {
+  id: string
+  name: string | null
+  email: string
+  role: string
+}
+
 interface ProposalDetailDialogProps {
   proposal: Proposal | null
+  staffMembers?: ProposalStaffOption[]
   onOpenChange: (open: boolean) => void
   onUpdated: (proposal: Proposal) => void
   onDeleted: (id: string) => void
+  onStageChange?: (id: string, stage: ProposalStage, lostReason?: string) => Promise<boolean>
 }
 
-export function ProposalDetailDialog({ proposal, onOpenChange, onUpdated, onDeleted }: ProposalDetailDialogProps) {
+export function ProposalDetailDialog({
+  proposal,
+  staffMembers = [],
+  onOpenChange,
+  onUpdated,
+  onDeleted,
+  onStageChange,
+}: ProposalDetailDialogProps) {
   const { data: session } = useSession()
   const { toast } = useToast()
   const { confirm, dialog: confirmDialog } = useConfirm()
@@ -250,6 +273,30 @@ export function ProposalDetailDialog({ proposal, onOpenChange, onUpdated, onDele
 
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
+              {onStageChange && (
+                <div className="space-y-1.5 col-span-2">
+                  <Label className="text-xs font-bold">Stage Pipeline</Label>
+                  <Select
+                    value={proposal.stage}
+                    onValueChange={(nextStage) => {
+                      if (nextStage !== proposal.stage) {
+                        onStageChange(proposal.id, nextStage as ProposalStage)
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="h-9 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PROPOSAL_STAGES.map((st) => (
+                        <SelectItem key={st.key} value={st.key} className="text-xs">
+                          {st.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               <div className="space-y-1.5 col-span-2">
                 <Label className="text-xs font-bold">Nama Instansi</Label>
                 <Input value={institutionName} onChange={(e) => setInstitutionName(e.target.value)} className="text-xs" disabled={saving} />
@@ -325,20 +372,42 @@ export function ProposalDetailDialog({ proposal, onOpenChange, onUpdated, onDele
               </p>
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border border-border/70 px-3 py-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-border/70 px-3 py-2">
               <div className="text-xs">
                 <span className="text-muted-foreground">Ditugaskan ke: </span>
-                <span className="font-bold">{proposal.assignedTo ? proposal.assignedTo.name || proposal.assignedTo.email : "Belum ditugaskan"}</span>
+                <span className="font-bold">
+                  {proposal.assignedTo ? proposal.assignedTo.name || proposal.assignedTo.email : "Belum ditugaskan"}
+                </span>
               </div>
-              {proposal.assignedToId === session?.user?.id ? (
-                <Button size="sm" variant="ghost" className="h-7 text-[11px]" onClick={() => handleAssign(null)}>
-                  <UserMinus className="h-3 w-3 mr-1" /> Lepas Tugas
-                </Button>
-              ) : (
-                <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => handleAssign(session?.user?.id || null)}>
-                  <UserPlus className="h-3 w-3 mr-1" /> Tugaskan ke Saya
-                </Button>
-              )}
+              <div className="flex items-center gap-2">
+                {staffMembers.length > 0 && (
+                  <Select
+                    value={proposal.assignedToId || "__unassigned__"}
+                    onValueChange={(val) => handleAssign(val === "__unassigned__" ? null : val)}
+                  >
+                    <SelectTrigger className="h-7 w-[175px] text-[11px]">
+                      <SelectValue placeholder="Pilih PIC" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__unassigned__" className="text-xs">Belum ditugaskan</SelectItem>
+                      {staffMembers.map((staff) => (
+                        <SelectItem key={staff.id} value={staff.id} className="text-xs">
+                          {staff.name || staff.email}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                {proposal.assignedToId === session?.user?.id ? (
+                  <Button size="sm" variant="ghost" className="h-7 text-[11px]" onClick={() => handleAssign(null)}>
+                    <UserMinus className="h-3 w-3 mr-1" /> Lepas
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => handleAssign(session?.user?.id || null)}>
+                    <UserPlus className="h-3 w-3 mr-1" /> Saya
+                  </Button>
+                )}
+              </div>
             </div>
 
             {estimatedValueIdr && (
@@ -391,9 +460,12 @@ export function ProposalDetailDialog({ proposal, onOpenChange, onUpdated, onDele
           </div>
 
           <DialogFooter className="flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={handleDelete} className="text-destructive hover:text-destructive">
-              <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Hapus
-            </Button>
+            {(session?.user?.role === "super_admin" ||
+              (proposal.createdBy?.id === session?.user?.id && proposal.stage === "draft")) && (
+              <Button variant="outline" size="sm" onClick={handleDelete} className="text-destructive hover:text-destructive">
+                <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Hapus
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={handleDownloadPdf} disabled={generatingPdf}>
               {generatingPdf ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Download className="h-3.5 w-3.5 mr-1.5" />}
               Unduh Proposal (PDF)

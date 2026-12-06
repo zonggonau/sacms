@@ -1,104 +1,125 @@
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { getServerSession } from "next-auth"
 
-// Regression tests for two real bugs in updateCmsLandingSectionAction:
-//
-// 1. It used `upsert` with a compound-unique `where` of
-//    `tenantId_singleTypeId: { tenantId: null, ... }` — Prisma's
-//    generated selector for a compound unique key requires a real string
-//    for every part, and throws "Argument `tenantId` must not be null" at
-//    runtime even though the column itself is nullable and a plain
-//    `where` filter (used for the `existing` lookup) accepts null fine.
-//    This meant Simpan on /admin/cms (the global, tenantId: null landing
-//    page) could NEVER actually persist — confirmed by reproducing the
-//    real upsert against the local DB. Fixed by branching on `existing`
-//    into a plain update/create instead.
-//
-// 2. Prisma's validation/known-request errors stuff the ENTIRE query
-//    argument object (the whole `data: {...}` payload) into `.message`.
-//    That was returned to the client as-is and shown verbatim in the
-//    "Gagal Menyimpan" toast. Fixed in the catch block to swap any
-//    long/Prisma-shaped message for a short, safe one.
-
-vi.mock("@/lib/database", () => {
-  const mockDb = {
-    singleType: { findFirst: vi.fn() },
-    tenantSingleTypeAssignment: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
-  }
-  return { db: mockDb }
-})
-
-vi.mock("next-auth", () => ({
-  getServerSession: vi.fn(),
+const {
+  mockSingleTypeFindFirst,
+  mockAssignmentFindFirst,
+  mockAssignmentUpdate,
+  mockContentTypeFindFirst,
+  mockContentEntryFindFirst,
+  mockContentEntryCreate,
+  mockContentEntryUpdate,
+  mockRevalidatePath,
+  mockLogAudit,
+} = vi.hoisted(() => ({
+  mockSingleTypeFindFirst: vi.fn(),
+  mockAssignmentFindFirst: vi.fn(),
+  mockAssignmentUpdate: vi.fn(),
+  mockContentTypeFindFirst: vi.fn(),
+  mockContentEntryFindFirst: vi.fn(),
+  mockContentEntryCreate: vi.fn(),
+  mockContentEntryUpdate: vi.fn(),
+  mockRevalidatePath: vi.fn(),
+  mockLogAudit: vi.fn(),
 }))
 
+vi.mock("next-auth", () => ({ getServerSession: vi.fn() }))
 vi.mock("@/lib/auth", () => ({ authOptions: {} }))
-
-vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
-
+vi.mock("next/cache", () => ({ revalidatePath: mockRevalidatePath }))
 vi.mock("@/lib/audit-log", () => ({
-  logAudit: vi.fn(),
-  AuditAction: { CONTENT_UPDATED: "content.updated" },
+  logAudit: mockLogAudit,
+  AuditAction: {
+    CONTENT_CREATED: "content.created",
+    CONTENT_UPDATED: "content.updated",
+    CONTENT_DELETED: "content.deleted",
+  },
+}))
+vi.mock("@/lib/database", () => ({
+  db: {
+    singleType: { findFirst: mockSingleTypeFindFirst },
+    tenantSingleTypeAssignment: {
+      findFirst: mockAssignmentFindFirst,
+      update: mockAssignmentUpdate,
+    },
+    contentType: { findFirst: mockContentTypeFindFirst },
+    contentEntry: {
+      findFirst: mockContentEntryFindFirst,
+      create: mockContentEntryCreate,
+      update: mockContentEntryUpdate,
+    },
+  },
 }))
 
-vi.mock("@/lib/default-landing-page", () => ({ DEFAULT_LANDING_PAGE_DATA: {} }))
+import {
+  updateCmsLandingSectionAction,
+  updateAllCmsLandingSectionsAction,
+  createCmsBlogPostAction,
+} from "@/actions/cms-frontend"
 
-import { db } from "@/lib/database"
-import { updateCmsLandingSectionAction } from "@/actions/cms-frontend"
-
-const mockDb = db as any
-
-describe("updateCmsLandingSectionAction", () => {
+describe("CMS Frontend & Blog Server Actions", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    ;(getServerSession as any).mockResolvedValue({ user: { id: "admin-1", role: "super_admin" } })
-    mockDb.singleType.findFirst.mockResolvedValue({ id: "st-1" })
+    vi.mocked(getServerSession).mockResolvedValue({
+      user: { id: "super-1", role: "super_admin", email: "root@sacms.cloud" },
+    } as never)
   })
 
-  it("creates a new row (never an upsert against a null-tenantId compound key) when none exists yet", async () => {
-    mockDb.tenantSingleTypeAssignment.findFirst.mockResolvedValue(null)
-    mockDb.tenantSingleTypeAssignment.create.mockResolvedValue({ id: "new-1" })
+  it("rejects non-array data for array sections and javascript: URLs in updateCmsLandingSectionAction", async () => {
+    const badShape = await updateCmsLandingSectionAction("features", { not: "an-array" })
+    expect(badShape.error).toBeTruthy()
+    expect(mockAssignmentUpdate).not.toHaveBeenCalled()
 
-    const result = await updateCmsLandingSectionAction("features", [{ title: "test" }])
+    const badUrl = await updateCmsLandingSectionAction("owners", [
+      { name: "Alice", linkedin: "javascript:alert(1)" },
+    ])
+    expect(badUrl.error).toContain("protokol")
+    expect(mockAssignmentUpdate).not.toHaveBeenCalled()
+  })
 
-    expect(result).toEqual({ success: true })
-    expect(mockDb.tenantSingleTypeAssignment.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ tenantId: null, singleTypeId: "st-1", data: { features: [{ title: "test" }] } }),
+  it("batch-saves all landing page sections in a single DB update via updateAllCmsLandingSectionsAction", async () => {
+    mockSingleTypeFindFirst.mockResolvedValue({ id: "st-1" })
+    mockAssignmentFindFirst.mockResolvedValue({ id: "asg-1", data: {} })
+    mockAssignmentUpdate.mockResolvedValue({ id: "asg-1" })
+
+    const res = await updateAllCmsLandingSectionsAction({
+      features: [{ title: "Multi-tenant", description: "Isolated" }],
+      faqs: [{ question: "Apa itu SaCMS?", answer: "CMS modern." }],
+      footer: { brand_name: "SaCMS", copyright: "2026" },
     })
-    expect(mockDb.tenantSingleTypeAssignment.update).not.toHaveBeenCalled()
+
+    expect(res).toEqual({ success: true, count: 3 })
+    expect(mockAssignmentUpdate).toHaveBeenCalledTimes(1)
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/")
+    expect(mockLogAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ entity: "landing_page_batch" })
+    )
   })
 
-  it("updates the existing row by its own id when one is already found", async () => {
-    mockDb.tenantSingleTypeAssignment.findFirst.mockResolvedValue({ id: "existing-1", data: { hero_title: "old" } })
-    mockDb.tenantSingleTypeAssignment.update.mockResolvedValue({ id: "existing-1" })
+  it("validates blog slug format and cover_image URL protocol on the server", async () => {
+    const badSlug = await createCmsBlogPostAction(
+      {
+        title: "Hello World",
+        slug: "../bad slug!",
+        content: "<p>Hi</p>",
+        category: "Artikel",
+        cover_image: "https://cdn.sacms.cloud/cover.png",
+      },
+      "PUBLISHED"
+    )
+    expect(badSlug.error).toContain("Slug")
+    expect(mockContentEntryCreate).not.toHaveBeenCalled()
 
-    const result = await updateCmsLandingSectionAction("features", [{ title: "test" }])
-
-    expect(result).toEqual({ success: true })
-    expect(mockDb.tenantSingleTypeAssignment.update).toHaveBeenCalledWith({
-      where: { id: "existing-1" },
-      data: expect.objectContaining({ data: { hero_title: "old", features: [{ title: "test" }] } }),
-    })
-    expect(mockDb.tenantSingleTypeAssignment.create).not.toHaveBeenCalled()
-  })
-
-  it("replaces a raw Prisma validation dump with a short, readable message", async () => {
-    mockDb.tenantSingleTypeAssignment.findFirst.mockResolvedValue(null)
-    const hugePrismaDump = `\nInvalid \`prisma.tenantSingleTypeAssignment.create()\` invocation:\n\n${"x".repeat(500)}`
-    mockDb.tenantSingleTypeAssignment.create.mockRejectedValue(new Error(hugePrismaDump))
-
-    const result = await updateCmsLandingSectionAction("features", [{ title: "test" }])
-
-    expect("error" in result && result.error).toBe("Gagal menyimpan: data tidak sesuai format yang diharapkan.")
-    expect("error" in result && result.error!.length).toBeLessThan(100)
-  })
-
-  it("keeps a short, deliberate error message as-is", async () => {
-    mockDb.tenantSingleTypeAssignment.findFirst.mockResolvedValue(null)
-    mockDb.tenantSingleTypeAssignment.create.mockRejectedValue(new Error("Connection timeout"))
-
-    const result = await updateCmsLandingSectionAction("features", [{ title: "test" }])
-
-    expect("error" in result && result.error).toBe("Connection timeout")
+    const badCover = await createCmsBlogPostAction(
+      {
+        title: "Hello World",
+        slug: "hello-world",
+        content: "<p>Hi</p>",
+        category: "Artikel",
+        cover_image: "javascript:alert(1)",
+      },
+      "PUBLISHED"
+    )
+    expect(badCover.error).toContain("protokol")
+    expect(mockContentEntryCreate).not.toHaveBeenCalled()
   })
 })

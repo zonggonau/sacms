@@ -1,87 +1,128 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
   Loader2, DollarSign, TrendingUp, Users, RefreshCw,
-  Download, CreditCard, ArrowRight, TrendingDown, Clock,
-  CheckCircle2, XCircle, PieChart, ShieldCheck, Server, Layers,
-  Receipt, ArrowUpRight
+  CreditCard, ArrowRight, TrendingDown, AlertCircle,
+  PieChart, Layers, Receipt, ArrowUpRight
 } from "lucide-react"
 import Link from "next/link"
 import { formatRupiah } from "@/lib/utils"
 import { toast } from "sonner"
 import { useConfirm } from "@/components/ui/confirm-dialog"
 
+interface BillingPreviewResponse {
+  totalActiveSubscriptions: number
+  totalPendingInvoices: number
+  totalRevenue: number
+  totalRevenueFormatted: string
+}
+
 export default function AdminBillingOverviewPage() {
   const { data: session, status } = useSession()
   const router = useRouter()
   const [data, setData] = useState<any | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [generating, setGenerating] = useState(false)
   const { confirm, dialog: confirmDialog } = useConfirm()
+  const abortRef = useRef<AbortController | null>(null)
+
+  const isAuthorized = session?.user?.role === "super_admin" || session?.user?.role === "finance"
 
   useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/login")
+      router.push("/auth/login")
+    } else if (status === "authenticated" && !isAuthorized) {
+      router.push("/dashboard")
     }
-  }, [status, router])
+  }, [status, isAuthorized, router])
 
-  const fetchReports = async () => {
+  const fetchReports = useCallback(async () => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
     try {
       setLoading(true)
-      const res = await fetch("/api/admin/billing/reports")
-      if (res.ok) {
-        const json = await res.json()
-        setData(json)
+      setError(null)
+      const res = await fetch("/api/admin/billing/reports", { signal: controller.signal })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) {
+        throw new Error(json?.error || `Gagal memuat laporan keuangan (HTTP ${res.status})`)
       }
-    } catch (error) {
-      console.error("Failed to fetch billing reports:", error)
+      setData(json)
+    } catch (err) {
+      if ((err as Error).name === "AbortError") return
+      const message = err instanceof Error ? err.message : "Gagal memuat laporan keuangan"
+      setError(message)
+      toast.error(message)
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted) setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
-    if (session?.user?.role === "super_admin" || session?.user?.role === "finance") {
+    if (isAuthorized) {
       fetchReports()
     }
-  }, [session?.user?.id, session?.user?.role])
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [isAuthorized, fetchReports])
 
   const handleGenerateInvoices = async () => {
-    if (
-      !(await confirm({
-        title: "Jalankan siklus billing?",
-        description: "Faktur akan dibuat untuk semua langganan aktif.",
-        confirmLabel: "Jalankan sekarang",
-      }))
-    )
-      return
     setGenerating(true)
     try {
+      const previewRes = await fetch("/api/admin/billing/generate-invoices")
+      const rawPreview = await previewRes.json().catch(() => null)
+      if (!previewRes.ok || !rawPreview || typeof rawPreview.totalPendingInvoices !== "number") {
+        toast.error(rawPreview?.error || "Gagal memeriksa antrean faktur tertunda")
+        return
+      }
+      const previewJson = rawPreview as BillingPreviewResponse
+
+      const pendingCount = previewJson.totalPendingInvoices ?? 0
+      const description =
+        pendingCount > 0
+          ? `Ditemukan ${pendingCount} langganan jatuh tempo dari ${previewJson.totalActiveSubscriptions} langganan aktif dengan estimasi total ${previewJson.totalRevenueFormatted}. Lanjutkan pembuatan faktur?`
+          : `Saat ini tidak ada langganan jatuh tempo (0 dari ${previewJson.totalActiveSubscriptions} langganan aktif). Tetap jalankan pengecekan siklus tagihan?`
+
+      const approved = await confirm({
+        title: "Konfirmasi Siklus Tagihan Bulanan",
+        description,
+        confirmLabel: pendingCount > 0 ? `Buat ${pendingCount} Faktur` : "Tetap Jalankan",
+      })
+      if (!approved) return
+
       const res = await fetch("/api/admin/billing/generate-invoices", {
         method: "POST",
       })
+      const body = await res.json().catch(() => null)
       if (res.ok) {
-        toast.success("Faktur tagihan berhasil diproses!")
+        const processed = body?.results?.processed ?? body?.processed ?? 0
+        const skipped = body?.results?.skipped ?? body?.skipped ?? 0
+        const failed = body?.results?.failed ?? body?.failed ?? 0
+        toast.success(
+          `Siklus tagihan selesai: ${processed} faktur dibuat, ${skipped} dilewati${failed > 0 ? `, ${failed} gagal` : ""}.`
+        )
         fetchReports()
       } else {
-        const err = await res.json()
-        toast.error(err.error || "Gagal memproses faktur tagihan")
+        toast.error(body?.error || "Gagal memproses faktur tagihan")
       }
-    } catch (error) {
-      console.error("Failed to generate invoices:", error)
+    } catch (err) {
+      console.error("Failed to generate invoices:", err)
       toast.error("Gagal memproses faktur tagihan")
     } finally {
       setGenerating(false)
     }
   }
 
-  if (status === "loading" || loading) {
+  if (status === "loading" || (isAuthorized && loading && !data && !error)) {
     return (
       <div className="flex flex-1 min-h-[80vh] items-center justify-center flex-col w-full bg-background">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -90,13 +131,12 @@ export default function AdminBillingOverviewPage() {
     )
   }
 
-  if (session?.user?.role !== "super_admin" && session?.user?.role !== "finance") {
-    router.push("/dashboard")
+  if (!isAuthorized) {
     return null
   }
 
   const s = data?.summary || {}
-  const growth = s.revenueGrowthPercent || 0
+  const growth = s.revenueGrowthPercent ?? 0
 
   return (
     <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto space-y-6">
@@ -115,18 +155,19 @@ export default function AdminBillingOverviewPage() {
           </p>
         </div>
         <div className="flex items-center gap-2.5">
-          <Button 
-            variant="outline" 
-            onClick={fetchReports} 
+          <Button
+            variant="outline"
+            onClick={fetchReports}
+            disabled={loading}
             size="sm"
             className="rounded-xl h-9 text-xs font-bold shadow-xs border-border/80"
           >
-            <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+            <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh Data
           </Button>
-          <Button 
-            variant="outline" 
-            onClick={handleGenerateInvoices} 
+          <Button
+            variant="outline"
+            onClick={handleGenerateInvoices}
             disabled={generating}
             size="sm"
             className="rounded-xl h-9 text-xs font-bold shadow-xs border-border/80"
@@ -141,6 +182,18 @@ export default function AdminBillingOverviewPage() {
           </Button>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-destructive font-semibold">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={fetchReports} className="h-7 text-xs font-bold rounded-lg">
+            Coba Lagi
+          </Button>
+        </div>
+      )}
 
       {/* Top Level Metric Cards (4 Pillars) */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -160,7 +213,7 @@ export default function AdminBillingOverviewPage() {
               ) : (
                 <TrendingDown className="h-3.5 w-3.5 text-rose-500 mr-1" />
               )}
-              <span className={`text-xs font-bold ${growth >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+              <span className={`text-xs font-bold ${growth >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
                 {Math.abs(growth)}%
               </span>
               <span className="text-[10px] text-muted-foreground ml-1">vs bulan lalu ({formatRupiah(s.lastMonthRevenue || 0)})</span>
@@ -178,7 +231,7 @@ export default function AdminBillingOverviewPage() {
           </CardHeader>
           <CardContent className="p-5 pt-0">
             <div className="text-2xl font-black text-foreground tracking-tight">{formatRupiah(s.mrr || 0)}</div>
-            <p className="text-[10px] text-muted-foreground mt-1 font-medium">ARR Bersih: {formatRupiah(s.arr || 0)} / thn</p>
+            <p className="text-[10px] text-muted-foreground mt-1 font-medium">ARR Proyeksi: {formatRupiah(s.arr || 0)} / thn</p>
           </CardContent>
         </Card>
 
@@ -187,13 +240,13 @@ export default function AdminBillingOverviewPage() {
           <CardHeader className="flex flex-row items-center justify-between pb-2 p-5">
             <CardTitle className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Laba Kotor Bulanan (Gross)</CardTitle>
             <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold text-xs">
-              {s.grossMarginPercent || 0}%
+              {s.grossMarginPercent ?? 0}%
             </div>
           </CardHeader>
           <CardContent className="p-5 pt-0">
             <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight">{formatRupiah(s.monthlyGrossProfit || 0)}</div>
             <p className="text-[10px] text-muted-foreground mt-1 font-medium">
-              Margin Laba: <span className="font-bold text-emerald-600 dark:text-emerald-400">{s.grossMarginPercent}%</span> (COGS: {formatRupiah(s.estimatedMonthlyCogs || 0)})
+              Margin Laba: <span className="font-bold text-emerald-600 dark:text-emerald-400">{s.grossMarginPercent ?? 0}%</span> (COGS: {formatRupiah(s.estimatedMonthlyCogs || 0)})
             </p>
           </CardContent>
         </Card>
@@ -201,13 +254,13 @@ export default function AdminBillingOverviewPage() {
         {/* 4. Active Subscriptions */}
         <Card className="rounded-2xl border border-border/80 bg-card shadow-xs">
           <CardHeader className="flex flex-row items-center justify-between pb-2 p-5">
-            <CardTitle className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Workspace Berbayar</CardTitle>
+            <CardTitle className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Langganan Aktif</CardTitle>
             <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center">
               <Users className="h-4 w-4" />
             </div>
           </CardHeader>
           <CardContent className="p-5 pt-0">
-            <div className="text-2xl font-black text-foreground tracking-tight">{s.activeSubCount || 0} Tenant</div>
+            <div className="text-2xl font-black text-foreground tracking-tight">{s.activeSubCount || 0} Langganan</div>
             <p className="text-[10px] text-muted-foreground mt-1 font-medium">Total Akumulasi: {formatRupiah(s.totalLifetimeRevenue || 0)}</p>
           </CardContent>
         </Card>
@@ -237,14 +290,11 @@ export default function AdminBillingOverviewPage() {
                 <span className="text-foreground">{formatRupiah(data?.categoryStats?.cloud?.mrr || 0)}/bln</span>
               </div>
               <div className="flex justify-between text-[10px] text-muted-foreground">
-                <span>{data?.categoryStats?.cloud?.count || 0} Tenant Pro/Biz</span>
+                <span>{data?.categoryStats?.cloud?.count || 0} Tenant Workspace</span>
                 <span className="text-emerald-600 font-bold">Laba: {formatRupiah(data?.categoryStats?.cloud?.profit || 0)}</span>
               </div>
             </div>
 
-            {/* Account-level plans — only shown once there's actually a
-                personal/account subscription to report, so an install with
-                none doesn't carry a permanently-empty card. */}
             {(data?.categoryStats?.account?.count || 0) > 0 && (
               <div className="p-3 rounded-xl border border-border/70 bg-muted/20 space-y-1.5">
                 <div className="flex justify-between items-center text-xs font-bold">
@@ -264,7 +314,6 @@ export default function AdminBillingOverviewPage() {
 
         {/* Quick Report Access Cards */}
         <div className="lg:col-span-2 grid gap-4 sm:grid-cols-2">
-          {/* Laba Rugi Link */}
           <Link href="/admin/billing/laba-rugi" className="group">
             <Card className="rounded-2xl border border-border/80 shadow-xs bg-card p-5 h-full flex flex-col justify-between hover:border-primary/60 transition-all">
               <div className="space-y-2">
@@ -275,14 +324,13 @@ export default function AdminBillingOverviewPage() {
                   Laporan Laba & Rugi (P&L) <ArrowUpRight className="h-4 w-4 opacity-50 group-hover:opacity-100" />
                 </h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Rincian pendapatan, biaya server, dan laba bersih.
+                  Rincian pendapatan, estimasi biaya server, dan laba bersih.
                 </p>
               </div>
               <span className="text-[11px] font-bold text-primary mt-4 inline-block">Buka Laporan P&L &rarr;</span>
             </Card>
           </Link>
 
-          {/* Margin Keuntungan Link */}
           <Link href="/admin/billing/margin-keuntungan" className="group">
             <Card className="rounded-2xl border border-border/80 shadow-xs bg-card p-5 h-full flex flex-col justify-between hover:border-primary/60 transition-all">
               <div className="space-y-2">
@@ -293,14 +341,13 @@ export default function AdminBillingOverviewPage() {
                   Katalog Margin Paket <ArrowUpRight className="h-4 w-4 opacity-50 group-hover:opacity-100" />
                 </h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Margin tiap paket workspace berdasarkan kurs EUR/IDR.
+                  Margin tiap paket workspace & akun berdasarkan kurs EUR/IDR.
                 </p>
               </div>
               <span className="text-[11px] font-bold text-primary mt-4 inline-block">Buka Katalog Margin &rarr;</span>
             </Card>
           </Link>
 
-          {/* Tenant Unit Economics Link */}
           <Link href="/admin/billing/tenant-economics" className="group">
             <Card className="rounded-2xl border border-border/80 shadow-xs bg-card p-5 h-full flex flex-col justify-between hover:border-primary/60 transition-all">
               <div className="space-y-2">
@@ -311,14 +358,13 @@ export default function AdminBillingOverviewPage() {
                   Unit Economics per Tenant <ArrowUpRight className="h-4 w-4 opacity-50 group-hover:opacity-100" />
                 </h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Margin profit dan efisiensi biaya server per workspace.
+                  Margin profit dan efisiensi estimasi biaya server per workspace.
                 </p>
               </div>
               <span className="text-[11px] font-bold text-primary mt-4 inline-block">Buka Laporan Tenant &rarr;</span>
             </Card>
           </Link>
 
-          {/* Riwayat Transaksi Link */}
           <Link href="/admin/billing/transactions" className="group">
             <Card className="rounded-2xl border border-border/80 shadow-xs bg-card p-5 h-full flex flex-col justify-between hover:border-primary/60 transition-all">
               <div className="space-y-2">
@@ -329,7 +375,7 @@ export default function AdminBillingOverviewPage() {
                   Log Transaksi Midtrans <ArrowUpRight className="h-4 w-4 opacity-50 group-hover:opacity-100" />
                 </h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Transaksi Midtrans, status settlement, dan ekspor CSV.
+                  Transaksi Midtrans, rekonsiliasi status, dan ekspor CSV.
                 </p>
               </div>
               <span className="text-[11px] font-bold text-primary mt-4 inline-block">Buka Transaksi &rarr;</span>
