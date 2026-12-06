@@ -3,32 +3,48 @@ import { z } from "zod"
 import { getTenantDbById, Prisma } from "@/lib/database"
 import { invalidatePermissionCache } from "@/lib/permissions-engine"
 import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
+import { logAudit } from "@/lib/audit-log"
+
+const ALL_ACTIONS = ["find", "findOne", "create", "update", "delete"] as const
 
 const PermissionsSchema = z.object({
-  permissions: z.array(z.object({
-    contentTypeSlug: z.string().min(1),
-    action: z.enum(["find", "findOne", "create", "update", "delete"]),
-    granted: z.boolean().default(true),
-    conditions: z.record(z.string(), z.unknown()).optional(),
-  })),
+  permissions: z
+    .array(
+      z.object({
+        contentTypeSlug: z.string().min(1).max(80).regex(/^(\*|[a-z0-9-]+)$/, "Invalid contentTypeSlug"),
+        action: z.enum(ALL_ACTIONS),
+        granted: z.boolean().default(true),
+        conditions: z
+          .record(z.string(), z.unknown())
+          .refine((val) => JSON.stringify(val).length <= 8192, "Conditions payload too large")
+          .optional(),
+      }),
+    )
+    .max(500),
 })
 
-export const GET = withStaffAuth(async (_request, context, { access }) => {
-  const { roleId } = await context.params
-  const tenantDb = await getTenantDbById(access.tenantId)
-  const role = await tenantDb.memberRole.findFirst({
-    where: { id: roleId, tenantId: access.tenantId },
-    select: {
-      permissions: { orderBy: [{ contentTypeSlug: "asc" }, { action: "asc" }] },
-    },
-  })
-  if (!role) return apiError("not_found", { message: "Role not found" })
-  return NextResponse.json({ permissions: role.permissions })
-})
+export const GET = withStaffAuth(
+  async (_request, context, { access }) => {
+    const { roleId } = await context.params
+    const tenantDb = await getTenantDbById(access.tenantId)
+    const role = await tenantDb.memberRole.findFirst({
+      where: { id: roleId, tenantId: access.tenantId },
+      select: {
+        permissions: { orderBy: [{ contentTypeSlug: "asc" }, { action: "asc" }] },
+      },
+    })
+    if (!role) return apiError("not_found", { message: "Role not found" })
+    return NextResponse.json(
+      { permissions: role.permissions },
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
+  },
+  { minRole: "admin" },
+)
 
 /** PUT replaces the entire permission set for a role (idempotent matrix save). */
 export const PUT = withStaffAuth(
-  async (request, context, { access }) => {
+  async (request, context, { access, session }) => {
     const { roleId } = await context.params
     const tenantDb = await getTenantDbById(access.tenantId)
     const body = await readJson(request, PermissionsSchema)
@@ -44,23 +60,44 @@ export const PUT = withStaffAuth(
       `
       if (!lockedRole) return null
       await tx.memberRolePermission.deleteMany({ where: { memberRoleId: roleId } })
-      if (permissions.length > 0) {
-        await tx.memberRolePermission.createMany({
-          data: permissions.map(({ contentTypeSlug, action, granted, conditions }) => ({
-            memberRoleId: roleId,
-            contentTypeSlug,
-            action,
-            granted,
-            conditions: (conditions ?? Prisma.DbNull) as Prisma.InputJsonValue | typeof Prisma.DbNull,
-          })),
-        })
-      }
+      // If all permissions were unchecked, persist explicit deny-all rows on "*"
+      // so permissions-engine never treats an empty table as "unconfigured" and
+      // silently falls back to permissive DEFAULT_PUBLIC/AUTHENTICATED permissions.
+      const rowsToInsert =
+        permissions.length > 0
+          ? permissions.map(({ contentTypeSlug, action, granted, conditions }) => ({
+              memberRoleId: roleId,
+              contentTypeSlug,
+              action,
+              granted,
+              conditions: (conditions ?? Prisma.DbNull) as Prisma.InputJsonValue | typeof Prisma.DbNull,
+            }))
+          : ALL_ACTIONS.map((action) => ({
+              memberRoleId: roleId,
+              contentTypeSlug: "*",
+              action,
+              granted: false,
+              conditions: Prisma.DbNull,
+            }))
+
+      await tx.memberRolePermission.createMany({ data: rowsToInsert })
       return lockedRole
     })
     if (!role) return apiError("not_found", { message: "Role not found" })
 
     await invalidatePermissionCache(access.tenantId, role.slug)
-    return NextResponse.json({ ok: true, count: permissions.length })
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: "member_role.permissions_updated",
+      entity: "MemberRole",
+      entityId: roleId,
+      data: { roleSlug: role.slug, count: permissions.length, explicitDenyAll: permissions.length === 0 },
+    })
+    return NextResponse.json(
+      { ok: true, count: permissions.length },
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
   },
   { minRole: "admin" },
 )

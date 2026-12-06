@@ -51,7 +51,7 @@ export default async function TenantDashboardLayout({
   
   const session = await getServerSession(authOptions)
   if (!session?.user) {
-    redirect("/login")
+    redirect("/auth/login")
   }
 
   if (resolvedParams.tenant === "account") {

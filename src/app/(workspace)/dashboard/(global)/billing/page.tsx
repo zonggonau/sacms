@@ -10,7 +10,7 @@ export default async function BillingPage() {
   const session = await getServerSession(authOptions)
 
   if (!session) {
-    redirect("/login")
+    redirect("/auth/login")
   }
 
   // 1. Fetch Account Plans from the dedicated AccountPlan table

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server"
 import { db } from "@/lib/database"
 import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
 import { cancelTransaction, getTransactionStatus } from "@/lib/midtrans"
+import { rateLimit } from "@/lib/rate-limit"
+import { logAudit } from "@/lib/audit-log"
 
 const PAID_MIDTRANS_STATUSES = new Set(["settlement", "capture"])
 
@@ -15,9 +17,17 @@ const PAID_MIDTRANS_STATUSES = new Set(["settlement", "capture"])
  * was actually received is never refused.
  */
 export const POST = withStaffAuth(
-  async (_req, context, { access }) => {
+  async (_req, context, { access, session }) => {
     const { orderId } = await context.params
     const tenantId = access.tenantId
+
+    const rl = await rateLimit(`tenant-tx-cancel:${tenantId}:${session.user.id}`, {
+      limit: 10,
+      windowSeconds: 60,
+    })
+    if (!rl.success) {
+      return apiError("rate_limited", { message: "Terlalu banyak permintaan pembatalan transaksi. Coba lagi dalam 1 menit." })
+    }
 
     const transaction = await db.paymentTransaction.findUnique({
       where: { orderId },
@@ -64,7 +74,19 @@ export const POST = withStaffAuth(
       return apiError("conflict", { message: "Status transaksi sudah berubah. Muat ulang halaman lalu coba lagi." })
     }
 
-    return NextResponse.json({ success: true, orderId, status: "cancelled" })
+    logAudit({
+      tenantId,
+      userId: session.user.id,
+      action: "billing.transaction_cancelled",
+      entity: "PaymentTransaction",
+      entityId: transaction.id,
+      data: { orderId },
+    })
+
+    return NextResponse.json(
+      { success: true, orderId, status: "cancelled" },
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
   },
   { minRole: "admin" },
 )

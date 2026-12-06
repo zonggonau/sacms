@@ -1,6 +1,8 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { Shield, Plus, Users, Lock, Save, Trash2 } from "lucide-react"
 import { PageContainer } from "@/components/ui/page-container"
 import { PageHeader } from "@/components/ui/page-header"
@@ -117,11 +119,15 @@ function CreateRoleDialog({ tenantSlug, onCreated }: { tenantSlug: string; onCre
               value={form.name}
               onChange={(e) => {
                 const name = e.target.value
-                setForm((f) => ({
-                  ...f,
-                  name,
-                  slug: f.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
-                }))
+                const autoSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+                setForm((f) => {
+                  const prevAuto = f.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+                  return {
+                    ...f,
+                    name,
+                    slug: !f.slug || f.slug === prevAuto ? autoSlug : f.slug,
+                  }
+                })
               }}
             />
           </div>
@@ -159,14 +165,25 @@ function CreateRoleDialog({ tenantSlug, onCreated }: { tenantSlug: string; onCre
   )
 }
 
+function normalizeGrantedKeys(matrix: Record<string, boolean>): string {
+  return JSON.stringify(
+    Object.entries(matrix)
+      .filter(([, granted]) => granted)
+      .map(([key]) => key)
+      .sort(),
+  )
+}
+
 function PermissionMatrix({
   tenantSlug,
   role,
   contentTypes,
+  onSaved,
 }: {
   tenantSlug: string
   role: Role
   contentTypes: ContentType[]
+  onSaved?: () => void
 }) {
   const ACTION_LABELS: Record<Action, string> = {
     find: "Daftar",
@@ -176,9 +193,17 @@ function PermissionMatrix({
     delete: "Hapus",
   }
   const [matrix, setMatrix] = useState<Record<string, boolean>>(() => toMatrix(role.permissions))
+  const [savedSignature, setSavedSignature] = useState<string>(() => normalizeGrantedKeys(toMatrix(role.permissions)))
   const [saving, setSaving] = useState(false)
-  const initial = useMemo(() => JSON.stringify(toMatrix(role.permissions)), [role.permissions])
-  const dirty = JSON.stringify(matrix) !== initial
+
+  useEffect(() => {
+    const next = toMatrix(role.permissions)
+    setMatrix(next)
+    setSavedSignature(normalizeGrantedKeys(next))
+  }, [role.id, role.permissions])
+
+  const currentSignature = useMemo(() => normalizeGrantedKeys(matrix), [matrix])
+  const dirty = currentSignature !== savedSignature
 
   const rows: { slug: string; label: string }[] = [
     { slug: "*", label: "Semua tipe konten" },
@@ -203,11 +228,13 @@ function PermissionMatrix({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ permissions }),
       })
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error ?? "Terjadi kesalahan. Silakan coba lagi.")
+      setSavedSignature(currentSignature)
       toast.success(`Izin disimpan untuk "${role.name}"`)
-    } catch (err: any) {
-      toast.error(err.message)
+      onSaved?.()
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Terjadi kesalahan. Silakan coba lagi.")
     } finally {
       setSaving(false)
     }
@@ -276,23 +303,32 @@ function withBold(text: string) {
 }
 
 export function RolesClient({ tenantSlug, roles, contentTypes }: Props) {
+  const router = useRouter()
   const [selectedId, setSelectedId] = useState<string>(roles[0]?.id ?? "")
   const selected = roles.find((role) => role.id === selectedId) ?? roles[0]
   const [pendingDelete, setPendingDelete] = useState<Role | null>(null)
+  const isDeletingRef = useRef(false)
 
   const refresh = () => {
-    // Server component owns the data; a full refresh is the simplest correct path.
-    window.location.reload()
+    router.refresh()
   }
 
   const deleteRole = async (role: Role) => {
-    const res = await fetch(`/api/tenant/${tenantSlug}/member-roles/${role.id}`, { method: "DELETE" })
-    if (res.ok) {
-      toast.success("Peran dihapus")
-      refresh()
-    } else {
-      const data = await res.json().catch(() => ({}))
-      toast.error(data.error ?? "Terjadi kesalahan. Silakan coba lagi.")
+    if (isDeletingRef.current) return
+    isDeletingRef.current = true
+    try {
+      const res = await fetch(`/api/tenant/${tenantSlug}/member-roles/${role.id}`, { method: "DELETE" })
+      if (res.ok) {
+        toast.success("Peran dihapus")
+        refresh()
+      } else {
+        const data = await res.json().catch(() => ({}))
+        toast.error(data.error ?? "Terjadi kesalahan. Silakan coba lagi.")
+      }
+    } catch {
+      toast.error("Gagal menghapus peran karena kesalahan jaringan.")
+    } finally {
+      isDeletingRef.current = false
     }
   }
 
@@ -308,12 +344,12 @@ export function RolesClient({ tenantSlug, roles, contentTypes }: Props) {
         action={
           <>
             <Button variant="outline" size="sm" asChild>
-              <a
+              <Link
                 href={`/dashboard/${tenantSlug}/users-permissions/members`}
                 className="gap-2 flex items-center"
               >
                 <Users className="h-4 w-4" /> Anggota
-              </a>
+              </Link>
             </Button>
             <CreateRoleDialog tenantSlug={tenantSlug} onCreated={refresh} />
           </>
@@ -324,7 +360,7 @@ export function RolesClient({ tenantSlug, roles, contentTypes }: Props) {
         open={pendingDelete !== null}
         onOpenChange={(open) => !open && setPendingDelete(null)}
         title={`Hapus peran "${pendingDelete?.name ?? ""}"?`}
-        description='Anggota dengan peran ini kembali ke "authenticated".'
+        description="Peran hanya dapat dihapus jika tidak ada anggota aktif yang menggunakannya. Tindakan ini tidak dapat dibatalkan."
         confirmLabel="Hapus peran"
         variant="destructive"
         onConfirm={async () => { if (pendingDelete) await deleteRole(pendingDelete) }}

@@ -14,14 +14,14 @@ import { withStaffAuth } from "@/lib/api/route-helpers"
 // upload. Accept either a real absolute URL or a leading-slash path.
 export const imageUrlField = z
   .string()
-  .refine((v) => /^https?:\/\//i.test(v) || v.startsWith("/"), {
+  .refine((v) => /^https?:\/\//i.test(v) || (v.startsWith("/") && !v.startsWith("//")), {
     message: "Must be an absolute URL or a server-relative path starting with /",
   })
   .optional()
   .or(z.literal(""))
 
 export const whiteLabelSchema = z.object({
-  brandName: z.string().min(1).max(100).optional(),
+  brandName: z.string().min(1).max(100).optional().or(z.literal("")),
   brandLogo: imageUrlField,
   primaryColor: z
     .string()
@@ -33,22 +33,25 @@ export const whiteLabelSchema = z.object({
 })
 
 /** GET /api/tenant/[tenant]/white-label — branding + custom-domain state. */
-export const GET = withStaffAuth(async (_request, _context, { access }) => {
-  const tenantRecord = await db.tenant.findUnique({
-    where: { id: access.tenantId },
-    select: {
-      customDomain: true,
-      customDomainStatus: true,
-      customDomainVerifiedAt: true,
-      brandName: true,
-      brandLogo: true,
-      primaryColor: true,
-      customEmailSender: true,
-      faviconUrl: true,
-    },
-  })
-  return NextResponse.json(tenantRecord || {})
-})
+export const GET = withStaffAuth(
+  async (_request, _context, { access }) => {
+    const tenantRecord = await db.tenant.findUnique({
+      where: { id: access.tenantId },
+      select: {
+        customDomain: true,
+        customDomainStatus: true,
+        customDomainVerifiedAt: true,
+        brandName: true,
+        brandLogo: true,
+        primaryColor: true,
+        customEmailSender: true,
+        faviconUrl: true,
+      },
+    })
+    return NextResponse.json(tenantRecord || {}, { headers: { "Cache-Control": "private, no-store" } })
+  },
+  { minRole: "admin" },
+)
 
 /** PATCH /api/tenant/[tenant]/white-label — update branding (admin/owner only). */
 export const PATCH = withStaffAuth(
@@ -83,7 +86,7 @@ export const PATCH = withStaffAuth(
       data,
     })
 
-    return NextResponse.json(updated)
+    return NextResponse.json(updated, { headers: { "Cache-Control": "private, no-store" } })
   },
   { minRole: "admin" },
 )

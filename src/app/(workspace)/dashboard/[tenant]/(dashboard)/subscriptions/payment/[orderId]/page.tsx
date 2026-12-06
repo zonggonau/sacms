@@ -20,52 +20,72 @@ export default function PaymentResultPage() {
 
   useEffect(() => {
     if (sessionStatus === "unauthenticated") {
-      router.push("/login")
+      router.push("/auth/login")
       return
     }
-    if (!session?.user) return
+    if (!session?.user?.id) return
 
-    const fetchTransactionStatus = async () => {
+    const controller = new AbortController()
+    let active = true
+    let polls = 0
+    const MAX_POLLS = 40 // ~2 minutes max polling
+
+    const fetchTransactionStatus = async (): Promise<boolean> => {
       try {
-        const res = await fetch(`/api/billing/payment/${encodeURIComponent(orderId)}/status`)
-        
+        const res = await fetch(`/api/billing/payment/${encodeURIComponent(orderId)}/status`, {
+          signal: controller.signal,
+        })
+
         if (!res.ok) {
           throw new Error("Failed to fetch transaction status")
         }
 
         const data = await res.json()
+        if (!active) return false
         setTransaction(data)
 
-        // Set status based on transaction
         if (data.status === "success") {
           setStatus("success")
+          return false
         } else if (data.status === "failed") {
           setStatus("failed")
+          return false
         } else if (data.status === "needs_review") {
           setStatus("needs_review")
+          return false
         } else {
           setStatus("pending")
+          return true
         }
-      } catch (err) {
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === "AbortError" || !active) return false
         console.error("Error fetching transaction:", err)
         setError("Failed to load payment status")
         setStatus("failed")
+        return false
       }
     }
 
-    fetchTransactionStatus()
+    let timer: ReturnType<typeof setInterval> | null = null
+    fetchTransactionStatus().then((shouldContinue) => {
+      if (!shouldContinue || !active) return
+      timer = setInterval(async () => {
+        polls += 1
+        if (polls >= MAX_POLLS) {
+          if (timer) clearInterval(timer)
+          return
+        }
+        const keepGoing = await fetchTransactionStatus()
+        if (!keepGoing && timer) clearInterval(timer)
+      }, 3000)
+    })
 
-    // Poll for status updates every 3 seconds if still loading or pending
-    const interval = setInterval(() => {
-      if (status === "loading" || status === "pending") {
-        fetchTransactionStatus()
-      } else {
-        clearInterval(interval)
-      }
-    }, 3000)
-
-    return () => clearInterval(interval)
-  }, [session, sessionStatus, orderId, router, status])
+    return () => {
+      active = false
+      controller.abort()
+      if (timer) clearInterval(timer)
+    }
+  }, [session?.user?.id, sessionStatus, orderId, router])
 
   const formatPrice = (price: number) => {
     return new Intl.NumberFormat("id-ID", {
@@ -244,7 +264,14 @@ export default function PaymentResultPage() {
               )}
               {!transaction?.isDomainPurchase && (status === "failed" || status === "pending") && (
                 <Button
-                  onClick={() => router.push(`/dashboard/${tenantSlug}/subscriptions/checkout`)}
+                  onClick={() => {
+                    const retryPlan = transaction?.subscription?.plan
+                    router.push(
+                      retryPlan
+                        ? `/dashboard/${tenantSlug}/subscriptions/checkout?plan=${encodeURIComponent(retryPlan)}`
+                        : `/dashboard/${tenantSlug}/subscriptions`,
+                    )
+                  }}
                   className="flex-1 rounded-none font-bold uppercase text-xs h-12 bg-orange-500 hover:bg-orange-600 text-white border-none shadow-none"
                 >
                   Try Again

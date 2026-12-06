@@ -20,7 +20,8 @@ export const updateWorkspaceStaffSchema = z.strictObject({
   customPermissions,
 })
 
-export const workspaceStaffUserSelect = { id: true, name: true, email: true, image: true, role: true } as const
+export const workspaceStaffUserSelect = { id: true, name: true, email: true, image: true } as const
+const mirrorStaffUserSelect = { ...workspaceStaffUserSelect, role: true, emailVerified: true } as const
 
 export class WorkspaceStaffError extends Error {
   constructor(
@@ -107,7 +108,7 @@ export async function addWorkspaceStaff(
       })
     }
 
-    const select = { ...workspaceStaffUserSelect, emailVerified: true, password: true }
+    const select = { ...mirrorStaffUserSelect, password: true }
     let user = await tx.user.findFirst({ where: { email: { equals: input.email, mode: "insensitive" } }, select })
     if (!user || (!user.password && !user.emailVerified)) {
       const { isMailConfigured } = await import("@/lib/settings")
@@ -151,10 +152,13 @@ export async function updateWorkspaceStaff(
   const member = await withWorkspaceLock(tenantId, actor, async (tx, tenantDb, actorRole, ownerId) => {
     const existing = await tx.tenantMember.findFirst({
       where: { id: memberId, tenantId },
-      include: { user: { select: { ...workspaceStaffUserSelect, emailVerified: true } } },
+      include: { user: { select: mirrorStaffUserSelect } },
     })
     if (!existing) throw new WorkspaceStaffError("not_found", "Anggota tidak ditemukan")
     requireManageableRole(actorRole, existing.role)
+    if (existing.userId === ownerId && actor.id !== ownerId && !isPlatformStaff(actor.role)) {
+      throw new WorkspaceStaffError("forbidden", "Peran dan izin pemilik utama workspace tidak dapat diubah oleh anggota lain")
+    }
 
     if (input.role && input.role !== existing.role) {
       requireManageableRole(actorRole, input.role)

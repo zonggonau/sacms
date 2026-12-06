@@ -398,7 +398,7 @@ export default function TenantSubscriptionsPage() {
                 <div className="flex items-center gap-4">
                   <div className="text-right hidden md:block">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Biaya Tahunan</p>
-                    <p className="text-xl font-black text-foreground">{formatPrice((currentPlan?.yearlyPrice !== undefined ? currentPlan?.yearlyPrice : (currentPlan?.price || 0) * 12) * (subscription?.plan === 'free' ? 0 : 1))}</p>
+                    <p className="text-xl font-black text-foreground">{formatPrice((currentPlan?.yearlyPrice !== undefined ? currentPlan?.yearlyPrice : (currentPlan?.price || 0) * 10) * (subscription?.plan === 'free' ? 0 : 1))}</p>
                   </div>
                   {subscription?.status === 'trialing' ? (
                     <Button 
@@ -448,7 +448,7 @@ export default function TenantSubscriptionsPage() {
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {usage.map((item) => {
-                const percentage = Math.min(100, (item.current / item.limit) * 100)
+                const percentage = item.limit > 0 ? Math.min(100, (item.current / item.limit) * 100) : 0
                 const isNearingLimit = percentage > 80
                 
                 const formatValue = (val: number, unit: string) => {
@@ -927,7 +927,11 @@ function AddonCard({ addon, tenantSlug, activeAddons, router, formatPrice }: {
                     ? "bg-muted text-muted-foreground cursor-default hover:bg-muted"
                     : "bg-primary hover:bg-primary/90 text-primary-foreground"
                 )}
-                onClick={() => (addon.isTopup || !activeAddons.includes(addon.id)) && router.push(`/dashboard/${tenantSlug}/subscriptions/checkout?plan=${addon.id}`)}
+                onClick={() => {
+                  if (!addon.isTopup && activeAddons.includes(addon.id)) return
+                  const intervalQuery = addon.billingPeriod === "month" || !addon.isTopup ? "&interval=month" : ""
+                  router.push(`/dashboard/${tenantSlug}/subscriptions/checkout?plan=${addon.id}${intervalQuery}`)
+                }}
                 disabled={!addon.isTopup && activeAddons.includes(addon.id)}
               >
                 {!addon.isTopup && activeAddons.includes(addon.id) ? (

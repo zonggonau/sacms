@@ -29,7 +29,11 @@ function CheckoutContent() {
 
   useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/login")
+      router.push("/auth/login")
+    } else if (status === "authenticated" && !planId) {
+      setLoading(false)
+      toast({ variant: "destructive", title: "Paket Tidak Dipilih", description: "Silakan pilih paket langganan terlebih dahulu." })
+      router.replace("/dashboard/billing")
     } else if (status === "authenticated" && planId) {
       getAccountPricingAction(planId)
         .then(plan => {
@@ -102,12 +106,12 @@ function CheckoutContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           planId: planData.id,
-          type: "account",
+          type: planData.isAiCredit ? "ai_credits" : "account",
           interval: interval
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
 
       if (!res.ok) {
         throw new Error(data.error || "Gagal memproses transaksi checkout")

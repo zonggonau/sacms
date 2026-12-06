@@ -3,6 +3,21 @@
 import { db } from "@/lib/database"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
+import { rateLimit } from "@/lib/rate-limit"
+
+function sanitizePayUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== "string") return null
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol === "https:") return parsed.toString()
+    if (process.env.NODE_ENV !== "production" && parsed.protocol === "http:" && parsed.hostname === "localhost") {
+      return parsed.toString()
+    }
+    return null
+  } catch {
+    return null
+  }
+}
 
 /**
  * Whether this workspace is covered by an Enterprise License — either its
@@ -19,15 +34,13 @@ export async function checkEnterpriseModeAction(tenantSlugOrId: string): Promise
     const session = await getServerSession(authOptions)
     if (!session?.user?.id || !tenantSlugOrId) return false
 
-    const tenant = await db.tenant.findFirst({
-      where: { OR: [{ id: tenantSlugOrId }, { slug: tenantSlugOrId }] },
-      select: { id: true },
-    })
-    if (!tenant) return false
+    const { getTenantAccess } = await import("@/lib/tenant-access")
+    const access = await getTenantAccess(session, tenantSlugOrId)
+    if (!access) return false
 
     const { isEnterpriseTenant } = await import("@/lib/license")
-    return await isEnterpriseTenant(tenant.id, session.user.id)
-  } catch (err) {
+    return await isEnterpriseTenant(access.tenantId, session.user.id)
+  } catch {
     return false
   }
 }
@@ -92,9 +105,11 @@ export async function getAccountPricingAction(planId: string) {
 }
 
 export async function getTransactionHistoryAction(page: number = 1, limit: number = 50) {
+  const safePage = Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1
+  const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.floor(limit))) : 50
   try {
     const session = await getServerSession(authOptions)
-    if (!session?.user?.id) return { transactions: [], total: 0, page, totalPages: 1 }
+    if (!session?.user?.id) return { transactions: [], total: 0, page: safePage, totalPages: 1 }
 
     // Fetch user memberships to also get tenant subscriptions — only for
     // tenants this user can actually manage billing for. Without the role
@@ -127,7 +142,7 @@ export async function getTransactionHistoryAction(page: number = 1, limit: numbe
       ]
     }
 
-    const skip = (page - 1) * limit
+    const skip = (safePage - 1) * safeLimit
 
     // Unpaid orders past the payment window are expired before they are listed.
     await expireStalePendingPayments(where)
@@ -152,19 +167,11 @@ export async function getTransactionHistoryAction(page: number = 1, limit: numbe
         },
         orderBy: { createdAt: 'desc' },
         skip,
-        take: limit,
+        take: safeLimit,
       }),
       db.paymentTransaction.count({ where }),
     ])
 
-    // Each transaction is enriched with the real purchased item (addon id,
-    // or the plan slug being bought) and its display name, resolved from
-    // rawResponse rather than Subscription.plan — see resolvePurchaseLabel
-    // for why: an addon/top-up never touches that field, and a plan's
-    // CURRENT value can drift from what a given historical order actually
-    // bought. Without this, every transaction on one subscription row
-    // showed that subscription's current plan, and "Bayar Sekarang" on a
-    // pending addon had no real id to resume checkout at.
     const { resolvePurchaseLabel } = await import("@/lib/billing/purchase-label")
     const enrichedTransactions = await Promise.all(
       transactions.map(async (t) => {
@@ -173,22 +180,24 @@ export async function getTransactionHistoryAction(page: number = 1, limit: numbe
           rawResponse: t.rawResponse,
           fallbackPlanSlug: t.subscription?.plan || "unknown",
         })
-        const raw = t.rawResponse as { redirectUrl?: unknown } | null
+        const raw = t.rawResponse as { redirectUrl?: unknown; type?: unknown } | null
+        const { rawResponse: _redactedRawResponse, ...safeTx } = t
+        void _redactedRawResponse
         return {
-          ...t,
+          ...safeTx,
           purchasedId,
           purchasedLabel,
-          // Midtrans payment page, for pending template orders (see the purchase route).
-          payUrl: t.status === "pending" && typeof raw?.redirectUrl === "string" ? raw.redirectUrl : null,
+          isAiCreditOrder: t.orderId.startsWith("AIC-") || raw?.type === "ai_credits",
+          payUrl: t.status === "pending" ? sanitizePayUrl(raw?.redirectUrl) : null,
           expiresAt: t.status === "pending" ? paymentDeadline(t.createdAt) : null,
         }
       })
     )
 
-    return { transactions: enrichedTransactions, total, page, totalPages: Math.ceil(total / limit) }
+    return { transactions: enrichedTransactions, total, page: safePage, totalPages: Math.max(1, Math.ceil(total / safeLimit)) }
   } catch (error) {
     console.error("Error fetching transactions:", error)
-    return { transactions: [], total: 0, page, totalPages: 1 }
+    return { transactions: [], total: 0, page: safePage, totalPages: 1 }
   }
 }
 
@@ -202,8 +211,21 @@ export async function checkTransactionStatusAction(orderId: string) {
     const session = await getServerSession(authOptions)
     if (!session?.user?.id) return { success: false, error: "Unauthorized" }
 
+    const normalizedOrderId = typeof orderId === "string" ? orderId.trim() : ""
+    if (!normalizedOrderId || normalizedOrderId.length > 128) {
+      return { success: false, error: "Order ID tidak valid" }
+    }
+
+    const rl = await rateLimit(`billing-check-status:${session.user.id}`, {
+      limit: 15,
+      windowSeconds: 60,
+    })
+    if (!rl.success) {
+      return { success: false, error: "Terlalu banyak permintaan cek status. Coba lagi dalam 1 menit." }
+    }
+
     const transaction = await db.paymentTransaction.findUnique({
-      where: { orderId },
+      where: { orderId: normalizedOrderId },
       include: { subscription: true }
     })
 
@@ -264,8 +286,8 @@ export async function checkTransactionStatusAction(orderId: string) {
 
     const payment = await db.paymentTransaction.findUniqueOrThrow({ where: { id: transaction.id } })
     return { success: true, status: paymentStatusForCheckout(payment) }
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Error checking transaction status:", error)
-    return { success: false, error: error.message || "Failed to check status" }
+    return { success: false, error: "Gagal memeriksa status transaksi. Silakan coba lagi." }
   }
 }

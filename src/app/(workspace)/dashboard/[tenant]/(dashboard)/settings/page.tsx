@@ -89,6 +89,7 @@ export default function TenantSettingsPage() {
   // Modals state
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [deleteConfirm, setDeleteConfirm] = useState("")
+  const [deleting, setDeleting] = useState(false)
   const [showPurgeDialog, setShowPurgeDialog] = useState(false)
   const [purgeConfirm, setPurgeConfirm] = useState("")
   const [purging, setPurging] = useState(false)
@@ -139,19 +140,19 @@ export default function TenantSettingsPage() {
 
   useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/login")
+      router.push("/auth/login")
     }
   }, [status, router])
 
   useEffect(() => {
+    if (!tenantSlug || !session?.user?.id) return
+    const controller = new AbortController()
     async function fetchData() {
-      if (!tenantSlug || !session?.user) return
-
       try {
         const [ctData, settingsRes, wlRes] = await Promise.all([
           getContentTypesAction(tenantSlug).catch(() => ({ contentTypes: [] })),
-          fetch(`/api/tenant/${tenantSlug}/settings`),
-          fetch(`/api/tenant/${tenantSlug}/white-label`).catch(() => null),
+          fetch(`/api/tenant/${tenantSlug}/settings`, { signal: controller.signal }),
+          fetch(`/api/tenant/${tenantSlug}/white-label`, { signal: controller.signal }).catch(() => null),
         ])
 
         if (ctData && !("error" in ctData)) {
@@ -176,6 +177,9 @@ export default function TenantSettingsPage() {
           setSmtpPassword(settings.smtpPassword || "")
           setFromEmail(settings.fromEmail || "")
           setFromName(settings.fromName || "")
+        } else {
+          const err = await settingsRes.json().catch(() => ({}))
+          toast.error(err.error || "Gagal memuat pengaturan workspace")
         }
 
         if (wlRes && wlRes.ok) {
@@ -186,18 +190,18 @@ export default function TenantSettingsPage() {
           setCustomEmailSender(wlData.customEmailSender || "")
           setFaviconUrl(wlData.faviconUrl || "")
         }
-      } catch (error) {
+      } catch (error: unknown) {
+        if ((error as { name?: string })?.name === "AbortError") return
         console.error("Failed to fetch settings:", error)
         toast.error("Gagal memuat pengaturan workspace")
       } finally {
-        setLoading(false)
+        if (!controller.signal.aborted) setLoading(false)
       }
     }
 
-    if (tenantSlug && session?.user) {
-      fetchData()
-    }
-  }, [tenantSlug, session])
+    fetchData()
+    return () => controller.abort()
+  }, [tenantSlug, session?.user?.id])
 
   // Unified Save: Saves both general settings and branding simultaneously
   const handleSave = async () => {
@@ -279,7 +283,7 @@ export default function TenantSettingsPage() {
           toast.error("Gagal mendapatkan URL berkas yang diunggah")
         }
       } else {
-        const data = await res.json()
+        const data = await res.json().catch(() => ({}))
         toast.error(data.error || "Gagal mengunggah berkas gambar")
       }
     } catch (err) {
@@ -319,7 +323,7 @@ export default function TenantSettingsPage() {
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
         toast.success(data.message || `Email uji coba berhasil dikirim ke ${testEmailRecipient}`)
         setShowTestEmailDialog(false)
@@ -416,7 +420,7 @@ export default function TenantSettingsPage() {
         method: "DELETE",
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
         toast.success(data.message || "Seluruh entri konten berhasil dikosongkan.")
         setShowPurgeDialog(false)
@@ -433,18 +437,21 @@ export default function TenantSettingsPage() {
   }
 
   const handleDeleteWorkspace = async () => {
+    if (deleting) return
     if (deleteConfirm !== tenantSlug) {
       toast.error("Silakan ketik slug workspace untuk konfirmasi penghapusan")
       return
     }
 
-    if (!currentTenant?.id) {
+    const targetTenantId = tenantId || currentTenant?.id
+    if (!targetTenantId) {
       toast.error("ID workspace tidak ditemukan")
       return
     }
 
+    setDeleting(true)
     try {
-      const res = await fetch(`/api/tenants/${currentTenant.id}`, {
+      const res = await fetch(`/api/tenants/${targetTenantId}`, {
         method: "DELETE",
       })
 
@@ -452,12 +459,14 @@ export default function TenantSettingsPage() {
         toast.success("Workspace berhasil dihapus")
         window.location.href = "/dashboard"
       } else {
-        const data = await res.json()
+        const data = await res.json().catch(() => ({}))
         toast.error(data.error || "Gagal menghapus workspace")
       }
     } catch (error) {
       console.error("Delete failed:", error)
       toast.error("Terjadi kesalahan saat menghapus workspace")
+    } finally {
+      setDeleting(false)
     }
   }
 

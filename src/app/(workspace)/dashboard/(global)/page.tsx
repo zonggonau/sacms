@@ -38,7 +38,7 @@ function lifecycleOf(t: LifecycleRow, enterprise: boolean) {
 
 export default async function WorkspaceSelectionPage({ searchParams }: { searchParams: Promise<{ page?: string; q?: string; env?: string }> }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { page: pageParam, q: qParam, env: envParam } = await searchParams
   const q = (qParam ?? "").trim().slice(0, 100)
@@ -132,13 +132,14 @@ export default async function WorkspaceSelectionPage({ searchParams }: { searchP
     }),
   ])
 
-  // Redirect to billing if all workspaces are suspended, unless enterprise mode is active
-  if (!isGlobalEnterprise && summaryRows.length > 0 && summaryRows.every(t => t.status === "suspended")) {
+  const isOwnerOrAdmin = session.user.role === "admin" || isStaffAccess || session.user.role === "owner" || adminMemberships > 0
+
+  // Redirect to billing if all workspaces are suspended (only for owners/admins who can actually pay), unless enterprise mode is active
+  if (!isGlobalEnterprise && isOwnerOrAdmin && summaryRows.length > 0 && summaryRows.every(t => t.status === "suspended")) {
     redirect("/dashboard/billing")
   }
 
   // If non-admin / non-owner team member belongs to a single workspace, forward directly to its CMS studio
-  const isOwnerOrAdmin = session.user.role === "admin" || isStaffAccess || session.user.role === "owner" || adminMemberships > 0
   if (!isOwnerOrAdmin && total === 1 && summaryRows.length === 1) {
     redirect(`/dashboard/${summaryRows[0].slug || summaryRows[0].id}/cms`)
   }
@@ -276,11 +277,15 @@ export default async function WorkspaceSelectionPage({ searchParams }: { searchP
       icon: a.icon || "Sparkles"
     }))
 
-    // Check user plan limits using centralized enforcement (handles enterprise/admin bypasses)
+    // Use the real account-level owned workspace quota from enforceUserPlanLimit
+    // (fallback to unfiltered `allCount`, never `total` which is filtered by ?q= / ?env=).
+    const currentOwned = typeof limitResult.current === "number" ? limitResult.current : allCount
     usage = {
-      current: total, // Every workspace this account has, not just this page
+      current: currentOwned,
       max: limitResult.max,
-      allowed: limitResult.max === null || limitResult.max > 9000 || total < limitResult.max,
+      allowed: typeof limitResult.allowed === "boolean"
+        ? limitResult.allowed
+        : (limitResult.max === null || limitResult.max > 9000 || currentOwned < limitResult.max),
       plan: limitResult.planSlug
     }
 

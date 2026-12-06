@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils"
 import { EnterpriseLicenseBanner } from "@/components/dashboard/enterprise-license-banner"
 import { generateInvoicePDF } from "@/lib/pdf-generator"
 import { InvoiceDetailDialog, TransactionInvoiceItem } from "@/components/dashboard/invoice-detail-dialog"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 
 export default function BillingClient({
   initialAccountPlans,
@@ -45,6 +46,7 @@ export default function BillingClient({
 }) {
   const { data: session, status, update } = useSafeSession()
   const router = useRouter()
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   const [accountPlans, setAccountPlans] = useState<any[]>(initialAccountPlans)
   const [updatingPlanId, setUpdatingPlanId] = useState<string | null>(null)
@@ -56,6 +58,24 @@ export default function BillingClient({
   const [transactionsTotalPages, setTransactionsTotalPages] = useState(initialTransactionsTotalPages || 1)
   const [loadingMoreTx, setLoadingMoreTx] = useState(false)
   const [checkingOrderId, setCheckingOrderId] = useState<string | null>(null)
+
+  // Keep client state synced when router.refresh() delivers updated server props
+  useEffect(() => {
+    setAccountPlans(initialAccountPlans)
+    setActiveWorkspacesCount(initialActiveWorkspacesCount)
+    setUsage(initialUsage)
+    setAiUsage(initialAiCreditUsage || null)
+    setTransactions(initialTransactions)
+    setTransactionsPage(1)
+    setTransactionsTotalPages(initialTransactionsTotalPages || 1)
+  }, [
+    initialAccountPlans,
+    initialActiveWorkspacesCount,
+    initialUsage,
+    initialAiCreditUsage,
+    initialTransactions,
+    initialTransactionsTotalPages,
+  ])
 
   // Invoice Modal & Filter State
   const [selectedInvoice, setSelectedInvoice] = useState<TransactionInvoiceItem | null>(null)
@@ -87,7 +107,7 @@ export default function BillingClient({
   // Helper status checkers
   const isPaidStatus = (s: string) => {
     const st = (s || "").toLowerCase()
-    return st === "success" || st === "settlement" || st === "paid"
+    return st === "success" || st === "settlement" || st === "paid" || st === "capture"
   }
   const isPendingStatus = (s: string) => {
     const st = (s || "").toLowerCase()
@@ -137,8 +157,8 @@ export default function BillingClient({
   }, [transactions, historyStatusFilter, debouncedHistorySearch])
 
   const handlePayNow = (tx: any) => {
-    // Template orders keep their Midtrans page; open it directly.
-    if (tx.payUrl) {
+    // Template orders keep their Midtrans page; open only validated HTTPS URLs.
+    if (typeof tx.payUrl === "string" && (tx.payUrl.startsWith("https://") || tx.payUrl.startsWith("http://localhost"))) {
       window.open(tx.payUrl, "_blank", "noopener,noreferrer")
       return
     }
@@ -162,7 +182,7 @@ export default function BillingClient({
     // plan.type === "ai_plan"). An AI-credit subscription is never tied to
     // one tenant (checkout always creates those with tenantId: null), so
     // any tenant the user owns works just to reach the checkout page from.
-    const isAccountScopedOrder = tx.orderId.startsWith("AIC-") || tx.rawResponse?.type === "ai_credits"
+    const isAccountScopedOrder = tx.orderId.startsWith("AIC-") || Boolean(tx.isAiCreditOrder)
     const tenantSlug = tx.subscription?.tenant?.slug
       || (isAccountScopedOrder ? (session?.user?.tenants?.[0]?.slug || session?.user?.tenants?.[0]?.id) : null)
     if (!tenantSlug) {
@@ -199,6 +219,14 @@ export default function BillingClient({
   }
 
   const handleUpdateUserPlan = async (planId: string) => {
+    if (planId === "free") {
+      const approved = await confirm({
+        title: "Turunkan ke Paket Gratis?",
+        description: "Kapasitas akun Anda akan disesuaikan menjadi maksimal 1 Workspace sesuai ketentuan paket Gratis.",
+        confirmLabel: "Ya, Gunakan Paket Gratis",
+      })
+      if (!approved) return
+    }
     setUpdatingPlanId(planId)
     try {
       if (planId === "free") {
@@ -207,16 +235,23 @@ export default function BillingClient({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ plan: "free" }),
         })
+        const data = await res.json().catch(() => ({}))
         if (res.ok) {
           toast({ title: "Paket Akun Diperbarui", description: "Akun Anda kini berada pada paket Gratis." })
           await update?.()
           router.refresh()
+        } else {
+          toast({
+            variant: "destructive",
+            title: "Gagal Mengubah Paket",
+            description: data.error || "Tidak dapat menurunkan paket saat ini.",
+          })
         }
       } else {
         router.push(`/dashboard/billing/checkout?plan=${planId}&type=account&interval=year`)
       }
-    } catch (err) {
-      toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal memulai proses pembayaran." })
+    } catch {
+      toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal memulai proses perubahan paket." })
     } finally {
       setUpdatingPlanId(null)
     }
@@ -232,6 +267,7 @@ export default function BillingClient({
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
+      {confirmDialog}
       <div>
         <h2 className="text-2xl lg:text-3xl font-black tracking-tight text-foreground">Billing & Quota Akun</h2>
         <p className="text-xs text-muted-foreground mt-1">Kelola kapasitas total akun dan langganan workspace.</p>

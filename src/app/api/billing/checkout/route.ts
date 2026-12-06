@@ -9,6 +9,37 @@ import { checkoutSchema } from "@/lib/validations"
 import { USER_PLAN_LIMITS } from "@/lib/constants/tenant-limits"
 import { resolveYearlyPrice } from "@/lib/billing/plan-price"
 import { STORAGE_QUOTA_TYPE, storageAddonRenewalRefusal } from "@/lib/billing/storage-addon"
+import { rateLimit } from "@/lib/rate-limit"
+import { logAudit } from "@/lib/audit-log"
+
+function isCrossOriginCsrf(request: NextRequest): boolean {
+  const origin = request.headers.get("origin")
+  if (!origin) return false
+  try {
+    const originHost = new URL(origin).host.toLowerCase()
+    const requestHost = (
+      request.headers.get("x-forwarded-host") ||
+      request.headers.get("host") ||
+      request.nextUrl.host ||
+      ""
+    )
+      .split(",")[0]
+      .trim()
+      .toLowerCase()
+    if (!requestHost || originHost === requestHost) return false
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL
+    if (appUrl) {
+      try {
+        if (originHost === new URL(appUrl).host.toLowerCase()) return false
+      } catch {
+        // ignore invalid env
+      }
+    }
+    return true
+  } catch {
+    return true
+  }
+}
 
 /**
  * POST /api/checkout
@@ -17,15 +48,31 @@ import { STORAGE_QUOTA_TYPE, storageAddonRenewalRefusal } from "@/lib/billing/st
  */
 export async function POST(request: NextRequest) {
   try {
+    if (isCrossOriginCsrf(request)) {
+      return NextResponse.json({ error: "Cross-origin request forbidden" }, { status: 403 })
+    }
+
     const session = await getServerSession(authOptions)
 
     if (!session?.user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 
+    const rl = await rateLimit(`billing-checkout:${session.user.id}`, {
+      limit: 10,
+      windowSeconds: 60,
+    })
+    if (!rl.success) {
+      return NextResponse.json(
+        { error: "Terlalu banyak permintaan checkout. Coba lagi dalam 1 menit." },
+        { status: 429 },
+      )
+    }
+
     const result = await validateBody(request, checkoutSchema)
     if ("error" in result) return result.error
-    const { planId, tenantId, interval, type, renewsAddonId } = result.data
+    const { planId, tenantId: rawTenantId, interval, type, renewsAddonId } = result.data
+    const tenantId = rawTenantId ?? undefined
 
     const { getAiCreditPack: lookupAiPack } = await import("@/lib/pricing")
     const matchedDbAiPack =
@@ -372,14 +419,34 @@ export async function POST(request: NextRequest) {
       ],
     })
 
-    return NextResponse.json({
-      token: paymentResult.token,
-      redirect_url: paymentResult.redirectUrl,
-      provider: provider.name,
-      orderId,
-      subscriptionId: subscription.id,
-      transactionId: transaction.id,
+    logAudit({
+      userId: session.user.id,
+      tenantId: dbTenant?.id ?? undefined,
+      action: "billing.checkout_created",
+      entity: "PaymentTransaction",
+      entityId: transaction.id,
+      data: {
+        orderId,
+        planId,
+        interval,
+        amount: totalAmount,
+        isAccountPlan,
+        isAiCreditPack,
+        isAddon,
+      },
     })
+
+    return NextResponse.json(
+      {
+        token: paymentResult.token,
+        redirect_url: paymentResult.redirectUrl,
+        provider: provider.name,
+        orderId,
+        subscriptionId: subscription.id,
+        transactionId: transaction.id,
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    )
   } catch (error) {
     console.error("Error creating checkout session:", error)
     const message = error instanceof Error ? error.message : String(error)

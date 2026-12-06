@@ -1,6 +1,7 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
+import Link from "next/link"
 import { Users, UserPlus, Search, Shield, MoreHorizontal, CheckCircle, XCircle, Clock, ChevronLeft, ChevronRight, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -174,7 +175,7 @@ function AddMemberDialog({ tenantSlug, roles, onSuccess }: { tenantSlug: string;
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Tambah Pengguna Aplikasi</DialogTitle>
-          <DialogDescription>{`${roles.length} anggota end-user di seluruh aplikasi Anda`}</DialogDescription>
+          <DialogDescription>Buat akun end-user baru untuk mengakses aplikasi headless Anda.</DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4 mt-2">
           <div className="space-y-1">
@@ -194,7 +195,7 @@ function AddMemberDialog({ tenantSlug, roles, onSuccess }: { tenantSlug: string;
             <Select value={form.role} onValueChange={v => setForm(f => ({ ...f, role: v }))}>
               <SelectTrigger id="role"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {roles.map(r => <SelectItem key={r.id} value={r.slug}>{r.name}</SelectItem>)}
+                {roles.filter(r => r.slug !== "public").map(r => <SelectItem key={r.id} value={r.slug}>{r.name}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -224,6 +225,7 @@ export function MembersClient({ tenantSlug, initialMembers, roles, total, policy
   const [pageCount, setPageCount] = useState(Math.max(1, Math.ceil(total / 25)))
   const [totalMembers, setTotalMembers] = useState(total)
   const [loading, setLoading] = useState(false)
+  const isFirstRender = useRef(true)
 
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -238,6 +240,10 @@ export function MembersClient({ tenantSlug, initialMembers, roles, total, policy
   }, [statusFilter, roleFilter])
 
   useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false
+      return
+    }
     const controller = new AbortController()
     const fetchMembers = async () => {
       setLoading(true)
@@ -249,18 +255,22 @@ export function MembersClient({ tenantSlug, initialMembers, roles, total, policy
         const res = await fetch(`/api/tenant/${tenantSlug}/app-members?${params.toString()}`, {
           signal: controller.signal,
         })
-        if (res.ok) {
-          const data = await res.json()
-          setMembers(data.members ?? [])
-          setTotalMembers(data.pagination?.total ?? 0)
-          setPageCount(Math.max(1, data.pagination?.pageCount ?? 1))
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          toast.error(data.error || "Gagal memuat daftar pengguna")
+          return
         }
-      } catch (err: any) {
-        if (err?.name !== "AbortError") {
+        setMembers(data.members ?? [])
+        setTotalMembers(data.pagination?.total ?? 0)
+        setPageCount(Math.max(1, data.pagination?.pageCount ?? 1))
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name !== "AbortError") {
           toast.error("Gagal memuat daftar pengguna")
         }
       } finally {
-        setLoading(false)
+        if (!controller.signal.aborted) {
+          setLoading(false)
+        }
       }
     }
     fetchMembers()
@@ -271,23 +281,37 @@ export function MembersClient({ tenantSlug, initialMembers, roles, total, policy
 
   const handleSuspend = async (member: Member) => {
     const newStatus = member.status === "active" ? "suspended" : "active"
-    const res = await fetch(`/api/tenant/${tenantSlug}/app-members/${member.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: newStatus }),
-    })
-    if (res.ok) {
-      setMembers(prev => prev.map(mem => mem.id === member.id ? { ...mem, status: newStatus } : mem))
-      toast.success(newStatus === "active" ? "Pengguna diaktifkan kembali" : "Pengguna ditangguhkan")
+    try {
+      const res = await fetch(`/api/tenant/${tenantSlug}/app-members/${member.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: newStatus }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok) {
+        setMembers(prev => prev.map(mem => mem.id === member.id ? { ...mem, status: newStatus } : mem))
+        toast.success(newStatus === "active" ? "Pengguna diaktifkan kembali" : "Pengguna ditangguhkan")
+      } else {
+        toast.error(data.error || "Gagal mengubah status pengguna")
+      }
+    } catch {
+      toast.error("Gagal mengubah status pengguna karena kesalahan jaringan")
     }
   }
 
   const handleDelete = async (memberId: string) => {
-    const res = await fetch(`/api/tenant/${tenantSlug}/app-members/${memberId}`, { method: "DELETE" })
-    if (res.ok) {
-      setMembers(prev => prev.filter(mem => mem.id !== memberId))
-      setTotalMembers(t => Math.max(0, t - 1))
-      toast.success("Pengguna dihapus")
+    try {
+      const res = await fetch(`/api/tenant/${tenantSlug}/app-members/${memberId}`, { method: "DELETE" })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok) {
+        setMembers(prev => prev.filter(mem => mem.id !== memberId))
+        setTotalMembers(t => Math.max(0, t - 1))
+        toast.success("Pengguna dihapus")
+      } else {
+        toast.error(data.error || "Gagal menghapus pengguna")
+      }
+    } catch {
+      toast.error("Gagal menghapus pengguna karena kesalahan jaringan")
     }
   }
 
@@ -299,9 +323,9 @@ export function MembersClient({ tenantSlug, initialMembers, roles, total, policy
         action={
           <>
             <Button variant="outline" size="sm" asChild>
-              <a href={`/dashboard/${tenantSlug}/users-permissions/roles`} className="gap-2 flex items-center">
+              <Link href={`/dashboard/${tenantSlug}/users-permissions/roles`} className="gap-2 flex items-center">
                 <Shield className="h-4 w-4" /> Kelola Peran
-              </a>
+              </Link>
             </Button>
             <AddMemberDialog tenantSlug={tenantSlug} roles={roles} onSuccess={mem => {
               setMembers(prev => [mem, ...prev])
@@ -409,7 +433,7 @@ export function MembersClient({ tenantSlug, initialMembers, roles, total, policy
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onClick={() => handleSuspend(member)}>
-                        {member.status === "active" ? "Ditangguhkan" : "Pengguna diaktifkan kembali"}
+                        {member.status === "active" ? "Tangguhkan" : "Aktifkan kembali"}
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem className="text-destructive" onClick={() => setPendingDelete(member.id)}>Hapus Pengguna</DropdownMenuItem>

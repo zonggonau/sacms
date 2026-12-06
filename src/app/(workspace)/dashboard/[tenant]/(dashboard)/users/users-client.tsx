@@ -164,13 +164,13 @@ const PermissionsMatrix = React.memo(function PermissionsMatrix({
         {WORKFLOW_PERMISSION_OPTIONS.map((opt) => {
           const checked = safePermissions.includes(opt.key)
           return (
-            <div 
-              key={opt.key} 
-              className="flex items-start space-x-3 hover:bg-muted/40 p-1.5 rounded-lg transition-colors cursor-pointer select-none" 
-              onClick={(e) => {
-                e.preventDefault()
-                onTogglePermission(opt.key)
-              }}
+            <button
+              key={opt.key}
+              type="button"
+              role="checkbox"
+              aria-checked={checked}
+              className="w-full text-left flex items-start space-x-3 hover:bg-muted/40 p-1.5 rounded-lg transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              onClick={() => onTogglePermission(opt.key)}
             >
               <div className={cn(
                 "w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors shrink-0 mt-0.5",
@@ -182,7 +182,7 @@ const PermissionsMatrix = React.memo(function PermissionsMatrix({
                 <p className="text-xs font-bold text-foreground leading-none">{opt.label}</p>
                 <p className="text-[10px] text-muted-foreground">{opt.desc}</p>
               </div>
-            </div>
+            </button>
           )
         })}
       </div>

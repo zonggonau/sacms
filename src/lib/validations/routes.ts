@@ -43,7 +43,7 @@ export const updateContentEntrySchema = z.object({
 
 export const checkoutSchema = z.object({
   planId: z.string().min(1),
-  tenantId: z.string().min(1).optional(),
+  tenantId: z.string().min(1).nullish(),
   type: z.enum(["workspace", "account", "ai_credits"]).optional().default("workspace"),
   interval: z.enum(["month", "year"]).optional().default("month"),
   /** Storage add-on being renewed: the new month starts when that one expires. */

@@ -1,12 +1,23 @@
 import { NextResponse } from "next/server"
 import { db, getTenantDb } from "@/lib/database"
-import { withStaffAuth } from "@/lib/api/route-helpers"
+import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
 import { BACKUP_VERSION, BACKUP_UNSUPPORTED } from "@/lib/workspace-backup"
+import { rateLimit } from "@/lib/rate-limit"
+import { logAudit } from "@/lib/audit-log"
 
 export const GET = withStaffAuth(
-  async (_request, context, { access }) => {
+  async (_request, context, { access, session }) => {
     const { tenant: tenantSlug } = await context.params
     const tenantId = access.tenantId
+
+    const rl = await rateLimit(`tenant-export:${tenantId}:${session.user.id}`, {
+      limit: 5,
+      windowSeconds: 60,
+    })
+    if (!rl.success) {
+      return apiError("rate_limited", { message: "Terlalu banyak permintaan ekspor cadangan. Coba lagi dalam 1 menit." })
+    }
+
     const tenantDb = await getTenantDb(tenantSlug)
 
     // Fetch all exportable data
@@ -72,13 +83,23 @@ export const GET = withStaffAuth(
     }
 
     const jsonString = JSON.stringify(exportData, null, 2)
-    
+    const safeFilenameSlug = (access.tenant.slug || "workspace").replace(/[^a-z0-9-_]/gi, "") || "workspace"
+
+    logAudit({
+      tenantId,
+      userId: session.user.id,
+      action: "workspace.backup_exported",
+      entity: "Tenant",
+      entityId: tenantId,
+      data: { counts: exportData.manifest.counts },
+    })
+
     // Return as a downloadable file
     return new NextResponse(jsonString, {
       headers: {
         "Content-Type": "application/json",
         "Cache-Control": "private, no-store",
-        "Content-Disposition": `attachment; filename="${tenantSlug}-export-${new Date().toISOString().split("T")[0]}.json"`,
+        "Content-Disposition": `attachment; filename="${safeFilenameSlug}-export-${new Date().toISOString().split("T")[0]}.json"`,
       },
     })
   },

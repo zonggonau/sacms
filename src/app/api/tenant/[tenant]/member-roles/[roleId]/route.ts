@@ -3,25 +3,29 @@ import { z } from "zod"
 import { getTenantDbById } from "@/lib/database"
 import { invalidatePermissionCache } from "@/lib/permissions-engine"
 import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
+import { logAudit } from "@/lib/audit-log"
 
 const UpdateSchema = z.object({
   name: z.string().min(1).max(60).trim().optional(),
-  description: z.string().optional(),
+  description: z.string().max(300).optional(),
 })
 
-export const GET = withStaffAuth(async (_request, context, { access }) => {
-  const { roleId } = await context.params
-  const tenantDb = await getTenantDbById(access.tenantId)
-  const role = await tenantDb.memberRole.findFirst({
-    where: { id: roleId, tenantId: access.tenantId },
-    include: { permissions: { orderBy: [{ contentTypeSlug: "asc" }, { action: "asc" }] } },
-  })
-  if (!role) return apiError("not_found", { message: "Role not found" })
-  return NextResponse.json({ role })
-})
+export const GET = withStaffAuth(
+  async (_request, context, { access }) => {
+    const { roleId } = await context.params
+    const tenantDb = await getTenantDbById(access.tenantId)
+    const role = await tenantDb.memberRole.findFirst({
+      where: { id: roleId, tenantId: access.tenantId },
+      include: { permissions: { orderBy: [{ contentTypeSlug: "asc" }, { action: "asc" }] } },
+    })
+    if (!role) return apiError("not_found", { message: "Role not found" })
+    return NextResponse.json({ role }, { headers: { "Cache-Control": "private, no-store" } })
+  },
+  { minRole: "admin" },
+)
 
 export const PATCH = withStaffAuth(
-  async (request, context, { access }) => {
+  async (request, context, { access, session }) => {
     const { roleId } = await context.params
     const tenantDb = await getTenantDbById(access.tenantId)
     const role = await tenantDb.memberRole.findFirst({ where: { id: roleId, tenantId: access.tenantId } })
@@ -31,31 +35,57 @@ export const PATCH = withStaffAuth(
     const body = await readJson(request, UpdateSchema)
     if (!body.ok) return body.response
 
-    const updated = await tenantDb.memberRole.update({ where: { id: roleId }, data: body.data })
+    const updated = await tenantDb.memberRole.update({
+      where: { id: roleId, tenantId: access.tenantId },
+      data: body.data,
+    })
     await invalidatePermissionCache(access.tenantId, role.slug)
-    return NextResponse.json({ role: updated })
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: "member_role.updated",
+      entity: "MemberRole",
+      entityId: roleId,
+      data: { slug: role.slug, changes: body.data },
+    })
+    return NextResponse.json({ role: updated }, { headers: { "Cache-Control": "private, no-store" } })
   },
   { minRole: "admin" },
 )
 
 export const DELETE = withStaffAuth(
-  async (_request, context, { access }) => {
+  async (_request, context, { access, session }) => {
     const { roleId } = await context.params
     const tenantDb = await getTenantDbById(access.tenantId)
     const role = await tenantDb.memberRole.findFirst({ where: { id: roleId, tenantId: access.tenantId } })
     if (!role) return apiError("not_found", { message: "Role not found" })
     if (role.isSystem) return apiError("forbidden", { message: "System roles cannot be deleted" })
 
-    // Member.role is a plain slug with no foreign key, so deleting a role in use
-    // would silently move those members to the Authenticated defaults.
-    const inUse = await tenantDb.member.count({ where: { tenantId: access.tenantId, role: role.slug } })
+    // Member.role is a plain slug with no foreign key, so check & delete atomically when supported.
+    const runDelete = async (tx: typeof tenantDb) => {
+      const count = await tx.member.count({ where: { tenantId: access.tenantId, role: role.slug } })
+      if (count > 0) return count
+      await tx.memberRole.delete({ where: { id: roleId } })
+      return 0
+    }
+    const inUse =
+      typeof tenantDb.$transaction === "function"
+        ? await tenantDb.$transaction((tx) => runDelete(tx as unknown as typeof tenantDb))
+        : await runDelete(tenantDb)
     if (inUse > 0) {
       return apiError("conflict", { message: `Role ini masih dipakai ${inUse} anggota. Pindahkan anggota itu ke role lain dulu, lalu hapus.` })
     }
 
-    await tenantDb.memberRole.delete({ where: { id: roleId } })
     await invalidatePermissionCache(access.tenantId, role.slug)
-    return NextResponse.json({ ok: true })
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: "member_role.deleted",
+      entity: "MemberRole",
+      entityId: roleId,
+      data: { slug: role.slug, name: role.name },
+    })
+    return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "private, no-store" } })
   },
   { minRole: "admin" },
 )

@@ -80,11 +80,12 @@ export default function CheckoutPage() {
   )
 
   useEffect(() => {
-    if (status === "unauthenticated") router.push("/login")
+    if (status === "unauthenticated") router.push("/auth/login")
     if (status === "authenticated") setInitializing(false)
   }, [status, router])
 
   useEffect(() => {
+    const controller = new AbortController()
     async function fetchData() {
       if (!tenantSlug || !planId) {
         setLoadingPlan(false)
@@ -93,13 +94,14 @@ export default function CheckoutPage() {
       setLoadingPlan(true)
       try {
         const [plansRes, prorateRes, usageRes, globalId] = await Promise.all([
-          fetch(`/api/tenant/${tenantSlug}/subscriptions/plans`),
+          fetch(`/api/tenant/${tenantSlug}/subscriptions/plans`, { signal: controller.signal }),
           fetch(`/api/tenant/${tenantSlug}/subscription/prorate`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ newPlan: planId })
+            body: JSON.stringify({ newPlan: planId, interval }),
+            signal: controller.signal,
           }),
-          fetch(`/api/tenant/${tenantSlug}/billing/usage`),
+          fetch(`/api/tenant/${tenantSlug}/billing/usage`, { signal: controller.signal }),
           getGlobalWorkspaceIdAction(),
         ])
 
@@ -122,14 +124,16 @@ export default function CheckoutPage() {
         }
 
         setGlobalTenantId(globalId)
-      } catch (error) {
+      } catch (error: unknown) {
+        if ((error as { name?: string })?.name === "AbortError") return
         console.error("Failed to fetch checkout data", error)
       } finally {
-        setLoadingPlan(false)
+        if (!controller.signal.aborted) setLoadingPlan(false)
       }
     }
     fetchData()
-  }, [tenantSlug, planId])
+    return () => controller.abort()
+  }, [tenantSlug, planId, interval])
 
   // Reliable Midtrans Snap Loader
   const ensureSnapLoaded = (): Promise<any> => {
@@ -140,7 +144,11 @@ export default function CheckoutPage() {
       }
 
       const snapScript = process.env.NEXT_PUBLIC_MIDTRANS_SNAP_URL || "https://app.sandbox.midtrans.com/snap/snap.js"
-      const clientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || "SB-Mid-client-iJwnVpDaskjQe2Z2"
+      const clientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || ""
+      if (!clientKey) {
+        console.warn("NEXT_PUBLIC_MIDTRANS_CLIENT_KEY is not configured.")
+        return resolve(null)
+      }
 
       let script = document.getElementById("midtrans-snap-script") as HTMLScriptElement
       if (!script) {
@@ -173,7 +181,7 @@ export default function CheckoutPage() {
 
   const handleCheckout = async () => {
     const isAccount = tenantSlug === "account"
-    const isSystemTenant = tenantSlug === globalTenantId
+    const isSystemTenant = Boolean(globalTenantId && (currentTenant?.id === globalTenantId || tenantSlug === globalTenantId))
     if (!currentTenant && !isAccount && !isSystemTenant) {
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Informasi workspace tidak ditemukan." })
       return
@@ -184,6 +192,7 @@ export default function CheckoutPage() {
     }
     
     const isAiPack = plan.id?.startsWith("ai_pack_") || plan.type === "ai_plan"
+    const resolvedTenantId = (isAccount || isAiPack) ? undefined : (currentTenant?.id || tenantSlug)
 
     setLoading(true)
     try {
@@ -192,14 +201,14 @@ export default function CheckoutPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           planId: plan.id,
-          tenantId: (isAccount || isAiPack) ? null : (currentTenant?.id || tenantSlug),
+          ...(resolvedTenantId ? { tenantId: resolvedTenantId } : {}),
           interval: interval,
           type: isAiPack ? "ai_credits" : (isAccount ? "account" : "workspace"),
           ...(renewsAddonId ? { renewsAddonId } : {}),
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
 
       if (!res.ok) {
         throw new Error(data.error || "Inisialisasi checkout gagal.")

@@ -17,7 +17,7 @@ export default async function GlobalDashboardLayout({
 }) {
   const session = await getServerSession(authOptions)
   if (!session?.user) {
-    redirect("/login")
+    redirect("/auth/login")
   }
 
   // "Infrastruktur" (BYODB/BYOS) nav item only shows for an owner who can
@@ -33,9 +33,9 @@ export default async function GlobalDashboardLayout({
       where: { contentType: { slug: "sacms-footer" }, status: "PUBLISHED" },
       select: { data: true }
     })
-    if (footerEntry?.data) {
-      const data = typeof footerEntry.data === 'string' ? JSON.parse(footerEntry.data) : footerEntry.data
-      brandName = data.brand_name || ""
+    if (footerEntry?.data && typeof footerEntry.data === "object" && !Array.isArray(footerEntry.data)) {
+      const data = footerEntry.data as Record<string, unknown>
+      brandName = typeof data.brand_name === "string" ? data.brand_name : ""
     }
   } catch (e) {
     console.error("Failed to fetch brand name", e)

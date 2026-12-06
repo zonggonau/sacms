@@ -4,8 +4,11 @@ import { authOptions } from "@/lib/auth"
 import { db } from "@/lib/database"
 import { isPaymentAwaitingFulfillment, paymentStatusForCheckout } from "@/lib/billing/payment-success"
 import { syncPaymentStatus } from "@/lib/billing/sync-payment"
+import { rateLimit } from "@/lib/rate-limit"
 
-const billingSubscription = { include: { tenant: true } } as const
+const billingSubscription = {
+  include: { tenant: { select: { slug: true, name: true } } },
+} as const
 
 export async function GET(
   request: NextRequest,
@@ -19,6 +22,13 @@ export async function GET(
     }
 
     const { orderId } = await params
+    const rl = await rateLimit(`payment-status:${session.user.id}`, {
+      limit: 30,
+      windowSeconds: 60,
+    })
+    if (!rl.success) {
+      return NextResponse.json({ error: "Terlalu banyak permintaan cek status. Coba lagi sebentar lagi." }, { status: 429 })
+    }
 
     // Find transaction
     let transaction = await db.paymentTransaction.findUnique({
@@ -37,10 +47,11 @@ export async function GET(
     const tenantId = domainTenantId ?? transaction.subscription?.tenantId
     const membership = tenantId ? await db.tenantMember.findUnique({
       where: { tenantId_userId: { tenantId, userId: session.user.id } },
-      select: { userId: true },
+      select: { userId: true, role: true },
     }) : null
+    const isTenantBillingAdmin = !!membership && (membership.role === "owner" || membership.role === "admin")
     const hasAccess = session.user.role === "super_admin" || (tenantId
-      ? !!membership
+      ? isTenantBillingAdmin
       : !isDomainPurchase && transaction.subscription?.status !== "archived" && transaction.subscription?.userId === session.user.id)
     if (!hasAccess) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
@@ -64,30 +75,33 @@ export async function GET(
     const workspace = domainTenantId
       ? await db.tenant.findUnique({ where: { id: domainTenantId }, select: { slug: true, name: true } })
       : transaction.subscription?.tenant
-    return NextResponse.json({
-      isDomainPurchase,
-      workspace: workspace ? { slug: workspace.slug, name: workspace.name } : null,
-      orderId: transaction.orderId,
-      status: paymentStatusForCheckout(transaction),
-      paymentStatus: transaction.status,
-      fulfillmentStatus: transaction.fulfillmentStatus,
-      paymentType: transaction.paymentType,
-      paymentMethod: transaction.paymentMethod,
-      amount: transaction.amount,
-      transactionId: transaction.transactionId,
-      createdAt: transaction.createdAt,
-      transactionTime: transaction.transactionTime,
-      subscription: transaction.subscription
-        ? {
-            plan: transaction.subscription.plan,
-            status: transaction.subscription.status,
-            tenant: transaction.subscription.tenant ? {
-              slug: transaction.subscription.tenant.slug,
-              name: transaction.subscription.tenant.name,
-            } : null
-          }
-        : null,
-    })
+    return NextResponse.json(
+      {
+        isDomainPurchase,
+        workspace: workspace ? { slug: workspace.slug, name: workspace.name } : null,
+        orderId: transaction.orderId,
+        status: paymentStatusForCheckout(transaction),
+        paymentStatus: transaction.status,
+        fulfillmentStatus: transaction.fulfillmentStatus,
+        paymentType: transaction.paymentType,
+        paymentMethod: transaction.paymentMethod,
+        amount: transaction.amount,
+        transactionId: transaction.transactionId,
+        createdAt: transaction.createdAt,
+        transactionTime: transaction.transactionTime,
+        subscription: transaction.subscription
+          ? {
+              plan: transaction.subscription.plan,
+              status: transaction.subscription.status,
+              tenant: transaction.subscription.tenant ? {
+                slug: transaction.subscription.tenant.slug,
+                name: transaction.subscription.tenant.name,
+              } : null
+            }
+          : null,
+      },
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
   } catch (error) {
     console.error("Error fetching transaction status:", error)
     return NextResponse.json(

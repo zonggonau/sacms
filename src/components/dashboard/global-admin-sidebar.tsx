@@ -32,6 +32,13 @@ import {
   Boxes,
   ShieldCheck,
   ChevronDown,
+  LayoutGrid,
+  FileText,
+  Code2,
+  TrendingUp,
+  Cloud,
+  Cpu,
+  Crown,
 } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useState, useEffect } from "react"
@@ -52,12 +59,14 @@ interface NavItem {
 
 interface NavSection {
   label: string
+  icon: React.ElementType
   items: NavItem[]
 }
 
 const adminNavSections: NavSection[] = [
   {
     label: "OPERATIONS",
+    icon: LayoutGrid,
     items: [
       { title: "Dashboard", href: "/admin", icon: LayoutDashboard, exact: true },
       { title: "Support & Chat CS", href: "/admin/support", icon: Headphones },
@@ -68,12 +77,14 @@ const adminNavSections: NavSection[] = [
   },
   {
     label: "KONTEN",
+    icon: FileText,
     items: [
       { title: "CMS Frontend", href: "/admin/cms", icon: Layout, superAdminOnly: true },
     ],
   },
   {
     label: "DEVELOPER",
+    icon: Code2,
     items: [
       { title: "MCP Server", href: "/admin/developer/mcp", icon: Server, superAdminOnly: true },
       { title: "Website Template", href: "/admin/developer/templates", icon: LayoutTemplate, superAdminOnly: true },
@@ -83,18 +94,21 @@ const adminNavSections: NavSection[] = [
   },
   {
     label: "PENJUALAN",
+    icon: TrendingUp,
     items: [
       { title: "Penawaran", href: "/admin/proposals", icon: Handshake },
     ],
   },
   {
     label: "IDENTITY & ACCESS",
+    icon: Shield,
     items: [
       { title: "Users & Access", href: "/admin/users", icon: Users },
     ],
   },
   {
     label: "INFRASTRUCTURE",
+    icon: Cloud,
     items: [
       { title: "Custom Domains", href: "/admin/domains", icon: Globe },
       { title: "Webhooks & DLQ", href: "/admin/webhooks", icon: Webhook },
@@ -103,6 +117,7 @@ const adminNavSections: NavSection[] = [
   },
   {
     label: "SYSTEM & AUDIT",
+    icon: Cpu,
     items: [
       { title: "Monitoring", href: "/admin/monitoring", icon: Activity, superAdminOnly: true },
       { title: "Audit Logs", href: "/admin/audit-logs", icon: ClipboardList, superAdminOnly: true },
@@ -112,6 +127,7 @@ const adminNavSections: NavSection[] = [
   },
   {
     label: "ENTERPRISE",
+    icon: Crown,
     items: [
       { title: "Enterprise Licenses", href: "/admin/enterprise/licenses", icon: Gem },
     ],
@@ -270,14 +286,21 @@ export function GlobalAdminSidebar() {
           {filteredNavSections.map((section) => {
             const hasActiveItem = section.items.some(isActive)
             const sectionOpen = section.label in openSections ? openSections[section.label] : hasActiveItem
+            const SectionIcon = section.icon
             return (
               <div key={section.label} className="pb-1">
                 <button
                   type="button"
                   onClick={() => toggleSection(section.label, sectionOpen)}
-                  className="w-full flex items-center justify-between gap-2 px-2 py-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase hover:text-foreground transition-colors rounded-lg"
+                  className={cn(
+                    "w-full flex items-center justify-between gap-2 px-2 py-2 text-xs font-semibold tracking-wider uppercase hover:text-foreground hover:bg-muted/40 transition-colors rounded-lg",
+                    hasActiveItem ? "text-foreground" : "text-muted-foreground"
+                  )}
                 >
-                  <span>{section.label}</span>
+                  <span className="flex items-center gap-2 min-w-0">
+                    <SectionIcon className={cn("h-3.5 w-3.5 shrink-0 transition-colors", hasActiveItem ? "text-primary" : "text-muted-foreground")} />
+                    <span className="truncate">{section.label}</span>
+                  </span>
                   <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", sectionOpen && "rotate-180")} />
                 </button>
                 {sectionOpen && (

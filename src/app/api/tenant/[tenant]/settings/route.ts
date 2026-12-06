@@ -7,12 +7,11 @@ import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { parseCorsOrigins, readWorkspaceApiPolicy } from "@/lib/workspace-api-policy"
 
+const SECRET_MASK = "••••••••"
+
 // GET /api/tenant/[tenant]/settings - Get tenant settings
 export const GET = withStaffAuth(async (_request, _context, { access, session }) => {
-    // Secrets (DB DSN, storage keys, SMTP password, API key) are only handed
-    // to the workspace owner; a plain admin sees them masked.
-    const canSeeSecrets = access.role === "owner" || session.user.role === "super_admin"
-    const mask = (v: string) => (v ? "••••••••" : "")
+    const mask = (v: string) => (v ? SECRET_MASK : "")
 
     const tenant = await db.tenant.findUnique({
       where: { id: access.tenantId },
@@ -101,7 +100,8 @@ export const GET = withStaffAuth(async (_request, _context, { access, session })
         smtpHost: settingsMap.smtpHost || "",
         smtpPort: settingsMap.smtpPort || "",
         smtpUser: settingsMap.smtpUser || "",
-        smtpPassword: canSeeSecrets ? settingsMap.smtpPassword || "" : mask(settingsMap.smtpPassword || ""),
+        smtpPassword: mask(settingsMap.smtpPassword || ""),
+        smtpPasswordConfigured: Boolean(settingsMap.smtpPassword),
         fromEmail: settingsMap.fromEmail || "",
         fromName: settingsMap.fromName || "",
         // Security settings
@@ -110,7 +110,7 @@ export const GET = withStaffAuth(async (_request, _context, { access, session })
         allowedIps: "",
         auditLogging: true,
       },
-    })
+    }, { headers: { "Cache-Control": "private, no-store" } })
 }, { minRole: "admin" })
 
 // PUT /api/tenant/[tenant]/settings - Update tenant settings
@@ -179,7 +179,9 @@ export const PUT = withStaffAuth(
     if (smtpHost !== undefined) settingsToUpdate.smtpHost = String(smtpHost || "")
     if (smtpPort !== undefined) settingsToUpdate.smtpPort = String(smtpPort || "")
     if (smtpUser !== undefined) settingsToUpdate.smtpUser = String(smtpUser || "")
-    if (smtpPassword !== undefined) settingsToUpdate.smtpPassword = String(smtpPassword || "")
+    if (smtpPassword !== undefined && smtpPassword !== SECRET_MASK) {
+      settingsToUpdate.smtpPassword = String(smtpPassword || "")
+    }
     if (fromEmail !== undefined) settingsToUpdate.fromEmail = String(fromEmail || "")
     if (fromName !== undefined) settingsToUpdate.fromName = String(fromName || "")
 
@@ -207,7 +209,7 @@ export const PUT = withStaffAuth(
       },
     })
 
-    return NextResponse.json({ success: true })
+    return NextResponse.json({ success: true }, { headers: { "Cache-Control": "private, no-store" } })
   },
   { minRole: "admin" },
 )

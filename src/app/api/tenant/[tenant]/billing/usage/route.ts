@@ -5,7 +5,8 @@ import { withStaffAuth } from "@/lib/api/route-helpers"
 
 export const dynamic = "force-dynamic"
 
-export const GET = withStaffAuth(async (_request, _context, { access }) => {
+export const GET = withStaffAuth(
+  async (_request, _context, { access }) => {
     const tenantId = access.tenantId
     const [entriesLimit, storageLimit, membersLimit] = await Promise.all([
       enforcePlanLimit(tenantId, "content_entries"),
@@ -50,5 +51,7 @@ export const GET = withStaffAuth(async (_request, _context, { access }) => {
       }
     ]
 
-    return NextResponse.json({ usage: usageData })
-})
+    return NextResponse.json({ usage: usageData }, { headers: { "Cache-Control": "private, no-store" } })
+  },
+  { minRole: "admin" },
+)

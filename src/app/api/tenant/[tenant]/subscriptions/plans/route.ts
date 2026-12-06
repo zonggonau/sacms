@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
+import { getServerSession } from "next-auth"
+import { authOptions } from "@/lib/auth"
+import { getTenantAccess } from "@/lib/tenant-access"
 import { getAccountPlans, getWorkspacePlans, getAddons, getAiCreditPacks } from "@/lib/pricing"
 import { db } from "@/lib/database"
 
@@ -11,6 +14,19 @@ export async function GET(
   try {
     const { tenant } = await context.params
     const isAccount = tenant === "account"
+
+    let authorizedTenant: { id: string; plan: string } | null = null
+    if (!isAccount) {
+      const session = await getServerSession(authOptions)
+      if (!session?.user) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+      }
+      const access = await getTenantAccess(session, tenant)
+      if (!access) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+      }
+      authorizedTenant = { id: access.tenantId, plan: access.tenant.plan }
+    }
 
     let workspacePlans: any[] = []
 
@@ -69,10 +85,9 @@ export async function GET(
     // the one workspace that's already on free (always show a tenant its
     // own current plan; it's disabled from re-selection client-side
     // anyway via isCurrent).
-    if (!isAccount) {
-      const tenantRow = await db.tenant.findFirst({ where: { OR: [{ id: tenant }, { slug: tenant }] }, select: { id: true, plan: true } })
-      if (tenantRow && tenantRow.plan !== "free") {
-        const owner = await db.tenantMember.findFirst({ where: { tenantId: tenantRow.id, role: "owner" }, select: { userId: true } })
+    if (!isAccount && authorizedTenant) {
+      if (authorizedTenant.plan !== "free") {
+        const owner = await db.tenantMember.findFirst({ where: { tenantId: authorizedTenant.id, role: "owner" }, select: { userId: true } })
         const ownerUser = owner ? await db.user.findUnique({ where: { id: owner.userId }, select: { plan: true, freeWorkspaceUsed: true } }) : null
         if (ownerUser && (ownerUser.plan !== "free" || ownerUser.freeWorkspaceUsed)) {
           workspacePlans = workspacePlans.filter(p => p.id !== "free")
@@ -321,7 +336,10 @@ export async function GET(
 
     const plans = [...workspacePlans, ...addonPlans, ...aiCreditPlans]
 
-    return NextResponse.json({ plans, aiCreditPacks: aiCreditPlans })
+    return NextResponse.json(
+      { plans, aiCreditPacks: aiCreditPlans },
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
   } catch (error) {
     console.error("Error fetching pricing plans:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })

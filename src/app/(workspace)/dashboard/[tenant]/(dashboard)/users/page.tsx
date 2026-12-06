@@ -3,15 +3,21 @@ import { getTenantUsersAction } from "@/actions/users"
 import { UsersClient } from "./users-client"
 import { enforcePlanLimit } from "@/lib/plan-enforcement"
 import { getServerSession } from "next-auth"
+import { redirect } from "next/navigation"
 import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
+import { isWorkspaceAdmin } from "@/lib/rbac/staff"
 import { db } from "@/lib/database"
 
 export default async function TenantUsersPage({ params }: { params: Promise<{ tenant: string }> }) {
   const { tenant } = await params
-  
+
   const session = await getServerSession(authOptions)
-  const access = session ? await getTenantAccess(session, tenant) : null
+  if (!session?.user) redirect("/auth/login")
+  const access = await getTenantAccess(session, tenant)
+  if (!access || !isWorkspaceAdmin(access.role)) {
+    redirect(`/dashboard/${tenant}/cms`)
+  }
   
   const usersData = await getTenantUsersAction(tenant)
   

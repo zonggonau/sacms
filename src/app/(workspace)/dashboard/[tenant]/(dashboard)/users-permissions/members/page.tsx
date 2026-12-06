@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth"
 import { redirect } from "next/navigation"
 import { db, getTenantDbById } from "@/lib/database"
 import { getTenantAccess } from "@/lib/tenant-access"
+import { isWorkspaceAdmin } from "@/lib/rbac/staff"
 import { MembersClient } from "./members-client"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ensureSystemRoles } from "@/lib/permissions-engine"
@@ -18,10 +19,10 @@ export default async function MembersPage({
 }) {
   const { tenant: tenantSlug } = await params
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const access = await getTenantAccess(session, tenantSlug)
-  if (!access) redirect(`/dashboard/${tenantSlug}`)
+  if (!access || !isWorkspaceAdmin(access.role)) redirect(`/dashboard/${tenantSlug}/cms`)
 
   const tenantDb = await getTenantDbById(access.tenantId)
   await ensureSystemRoles(access.tenantId, tenantDb)

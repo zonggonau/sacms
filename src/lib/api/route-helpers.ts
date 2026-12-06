@@ -228,7 +228,7 @@ function isCrossOriginSubdomainCsrf(request: NextRequest): boolean {
   }
 }
 
-const SUSPENDED_ALLOWED_PATH_RE = /\/api\/tenant\/[^/]+\/(subscriptions|billing|support)(\/|$)/
+const SUSPENDED_ALLOWED_PATH_RE = /\/api\/tenant\/[^/]+\/(subscriptions?|billing|invoices|transactions|support)(\/|$)/
 
 export function withStaffAuth(
   handler: (request: NextRequest, context: RouteContext, ctx: StaffContext) => Promise<Response> | Response,

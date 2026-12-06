@@ -7,6 +7,8 @@ import { authOptions } from "@/lib/auth"
 import { db } from "@/lib/database"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { isWorkspaceAdmin } from "@/lib/rbac/staff"
+import { isPlatformStaff } from "@/lib/platform-roles"
+import { rateLimit } from "@/lib/rate-limit"
 import {
   addWorkspaceStaff,
   addWorkspaceStaffSchema,
@@ -22,11 +24,12 @@ export async function getTenantUsersAction(tenantSlug: string) {
     const session = await getServerSession(authOptions)
     if (!session?.user) return { error: "Unauthorized" }
     const access = await getTenantAccess(session, tenantSlug)
-    if (!access) return { error: "Forbidden" }
+    if (!access || !isWorkspaceAdmin(access.role)) return { error: "Forbidden" }
     const members = await db.tenantMember.findMany({
       where: { tenantId: access.tenantId },
       include: { user: { select: workspaceStaffUserSelect } },
       orderBy: { joinedAt: "asc" },
+      take: 200,
     })
     return { members }
   } catch (error) {
@@ -44,9 +47,23 @@ async function mutateStaff<T>(
     if (!session?.user) return { error: "Unauthorized" }
     const access = await getTenantAccess(session, tenantSlug)
     if (!access || !isWorkspaceAdmin(access.role)) return { error: "Forbidden" }
+    if (access.tenant.status !== "active" && !isPlatformStaff(session.user.role)) {
+      return { error: "Workspace sedang ditangguhkan. Selesaikan pembayaran terlebih dahulu." }
+    }
+
+    const rl = await rateLimit(`workspace-staff:${access.tenantId}:${session.user.id}`, {
+      limit: 20,
+      windowSeconds: 60,
+    })
+    if (!rl.success) {
+      return { error: "Terlalu banyak permintaan manajemen anggota. Coba lagi dalam 1 menit." }
+    }
 
     const result = await mutate(access.tenantId, session.user)
     revalidatePath(`/dashboard/${access.tenant.slug}/users`)
+    if (tenantSlug !== access.tenant.slug) {
+      revalidatePath(`/dashboard/${tenantSlug}/users`)
+    }
     return result
   } catch (error) {
     if (error instanceof WorkspaceStaffError) return { error: error.message }

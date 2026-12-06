@@ -67,42 +67,20 @@ export default function TenantAuditLogsPage() {
   const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null)
   const [copied, setCopied] = useState(false)
 
-  const [liveTenants, setLiveTenants] = useState<any[]>([])
-  const [loadingTenants, setLoadingTenants] = useState(true)
-
   useEffect(() => {
-    async function fetchLiveTenants() {
-      try {
-        setLoadingTenants(true)
-        const res = await fetch("/api/tenants")
-        if (res.ok) {
-          const data = await res.json()
-          setLiveTenants(data.tenants || [])
-        }
-      } catch (error) {
-        console.error("Failed to fetch live tenants in audit logs:", error)
-      } finally {
-        setLoadingTenants(false)
-      }
-    }
-    if (status === "authenticated" && session?.user) {
-      fetchLiveTenants()
-    } else if (status === "unauthenticated") {
-      setLoadingTenants(false)
-    }
-  }, [session, status])
-
-  useEffect(() => {
-    if (status === "unauthenticated") router.push("/login")
+    if (status === "unauthenticated") router.push("/auth/login")
   }, [status, router])
 
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 400)
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim())
+      setPage(1)
+    }, 400)
     return () => clearTimeout(t)
   }, [searchQuery])
 
-  const fetchLogs = async (p: number = 1) => {
-    if (!tenantSlug || !session?.user) return
+  const fetchLogs = async (p: number = 1, signal?: AbortSignal) => {
+    if (!tenantSlug || !session?.user?.id) return
     setRefreshing(true)
     try {
       const queryParams = new URLSearchParams({
@@ -112,43 +90,60 @@ export default function TenantAuditLogsPage() {
       if (actionFilter !== "all") queryParams.set("action", actionFilter)
       if (debouncedSearch) queryParams.set("search", debouncedSearch)
 
-      const res = await fetch(`/api/tenant/${tenantSlug}/audit-logs?${queryParams}`)
-      if (res.ok) {
-        const data = await res.json()
-        setLogs(data.logs || [])
-        setTotalPages(data.meta?.totalPages || 1)
-        setPage(data.meta?.page || 1)
+      const res = await fetch(`/api/tenant/${tenantSlug}/audit-logs?${queryParams}`, { signal })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast({
+          variant: "destructive",
+          title: "Gagal Memuat Log",
+          description: data.error || `Gagal memuat log aktivitas (HTTP ${res.status})`,
+        })
+        return
       }
-    } catch (err) {
+      setLogs(data.logs || [])
+      setTotalPages(data.meta?.totalPages || 1)
+      setPage(data.meta?.page || 1)
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name === "AbortError") return
       console.error("Failed to fetch audit logs:", err)
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal memuat log aktivitas" })
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if (!signal?.aborted) {
+        setLoading(false)
+        setRefreshing(false)
+      }
     }
   };
 
   useEffect(() => {
-    setPage(1)
-  }, [debouncedSearch])
+    if (!session?.user?.id) return
+    const controller = new AbortController()
+    fetchLogs(page, controller.signal)
+    return () => controller.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenantSlug, session?.user?.id, page, actionFilter, debouncedSearch])
 
-  useEffect(() => {
-    if (session?.user) fetchLogs(page)
-  }, [tenantSlug, session, page, actionFilter, debouncedSearch])
+  const safeParseLogData = (raw: unknown) => {
+    if (typeof raw !== "string") return raw
+    try {
+      return JSON.parse(raw)
+    } catch {
+      return { raw }
+    }
+  }
 
   const handleCopyJson = () => {
     if (!selectedLog?.data) return
-    const jsonStr = typeof selectedLog.data === 'string' 
-      ? JSON.stringify(JSON.parse(selectedLog.data), null, 2)
-      : JSON.stringify(selectedLog.data, null, 2)
-    
+    const parsed = safeParseLogData(selectedLog.data)
+    const jsonStr = JSON.stringify(parsed, null, 2)
+
     copyToClipboard(jsonStr)
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
 
   const getActionBadge = (action: string) => {
-    const act = action.toUpperCase().replace('.', ' ')
+    const act = action.toUpperCase().replaceAll(".", " ")
     if (act.includes("CREATE")) return <Badge className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 font-bold text-[9px] px-2 py-0.5 rounded-full">{act}</Badge>
     if (act.includes("UPDATE")) return <Badge className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20 font-bold text-[9px] px-2 py-0.5 rounded-full">{act}</Badge>
     if (act.includes("DELETE")) return <Badge variant="outline" className="border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold text-[9px] px-2 py-0.5 rounded-full">{act}</Badge>
@@ -156,7 +151,7 @@ export default function TenantAuditLogsPage() {
     return <Badge variant="outline" className="font-bold text-[9px] px-2 py-0.5 rounded-full border-border/80 text-muted-foreground">{act}</Badge>
   }
 
-  if (status === "loading" || loadingTenants || (loading && !refreshing)) {
+  if (status === "loading" || (loading && !refreshing)) {
     return (
       <div className="flex flex-1 flex-col w-full">
         <div className="flex-1 bg-background text-foreground flex flex-col w-full">
@@ -429,7 +424,7 @@ export default function TenantAuditLogsPage() {
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-muted-foreground">Payload Data (JSON)</Label>
                 <div className="rounded-xl border border-border/80 bg-muted/20 p-2 text-xs">
-                  <JsonViewer data={typeof selectedLog?.data === 'string' ? JSON.parse(selectedLog?.data) : selectedLog?.data} />
+                  <JsonViewer data={safeParseLogData(selectedLog?.data)} />
                 </div>
               </div>
             </div>

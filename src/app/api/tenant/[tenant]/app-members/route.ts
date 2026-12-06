@@ -3,11 +3,27 @@ import { z } from "zod"
 import { db, getTenantDbById } from "@/lib/database"
 import { hashMemberPassword } from "@/lib/member-auth"
 import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
+import { logAudit } from "@/lib/audit-log"
 
 const LIST_FIELDS = {
   id: true, email: true, name: true, avatar: true, role: true, status: true,
   metadata: true, createdAt: true, updatedAt: true, lastLoginAt: true, emailVerified: true,
 } as const
+
+const safeRedirectUrlSchema = z
+  .string()
+  .url()
+  .refine((u) => {
+    try {
+      const protocol = new URL(u).protocol
+      return protocol === "https:" || protocol === "http:"
+    } catch {
+      return false
+    }
+  }, "Redirect URL must use http or https")
+  .or(z.literal(""))
+  .nullable()
+  .optional()
 
 const CreateMemberSchema = z.object({
   email: z.string().email().toLowerCase().trim(),
@@ -15,23 +31,32 @@ const CreateMemberSchema = z.object({
   password: z.string().min(8).max(128),
   role: z.string().regex(/^[a-z0-9-]{1,60}$/).default("authenticated"),
   status: z.enum(["active", "suspended", "pending_verification"]).default("active"),
-  metadata: z.record(z.string(), z.unknown()).optional(),
+  metadata: z
+    .record(z.string(), z.unknown())
+    .refine((val) => JSON.stringify(val).length <= 16384, "Metadata payload too large")
+    .optional(),
 })
 
 const PolicySchema = z.object({
   allowMemberRegistration: z.boolean().optional(),
   requireMemberEmailVerification: z.boolean().optional(),
-  memberEmailConfirmationRedirect: z.string().url().or(z.literal("")).nullable().optional(),
-  memberPasswordResetRedirect: z.string().url().or(z.literal("")).nullable().optional(),
+  memberEmailConfirmationRedirect: safeRedirectUrlSchema,
+  memberPasswordResetRedirect: safeRedirectUrlSchema,
 })
+
+function boundedInt(raw: string | null, fallback: number, min: number, max: number): number {
+  const parsed = Number(raw ?? fallback)
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) return fallback
+  return Math.min(max, Math.max(min, parsed))
+}
 
 export const GET = withStaffAuth(async (request, _context, { access }) => {
   const url = new URL(request.url)
-  const page = Math.max(1, parseInt(url.searchParams.get("page") ?? "1"))
-  const pageSize = Math.min(100, Math.max(1, parseInt(url.searchParams.get("pageSize") ?? "25")))
-  const search = url.searchParams.get("search") ?? ""
-  const role = url.searchParams.get("role") ?? ""
-  const status = url.searchParams.get("status") ?? ""
+  const page = boundedInt(url.searchParams.get("page"), 1, 1, 100_000)
+  const pageSize = boundedInt(url.searchParams.get("pageSize"), 25, 1, 100)
+  const search = (url.searchParams.get("search") ?? "").trim().slice(0, 120)
+  const role = (url.searchParams.get("role") ?? "").trim().slice(0, 60)
+  const status = (url.searchParams.get("status") ?? "").trim().slice(0, 40)
 
   const where: Record<string, unknown> = { tenantId: access.tenantId }
   if (search) {
@@ -55,15 +80,18 @@ export const GET = withStaffAuth(async (request, _context, { access }) => {
     tenantDb.member.count({ where }),
   ])
 
-  return NextResponse.json({
-    members,
-    pagination: { page, pageSize, total, pageCount: Math.ceil(total / pageSize) },
-  })
+  return NextResponse.json(
+    {
+      members,
+      pagination: { page, pageSize, total, pageCount: Math.max(1, Math.ceil(total / pageSize)) },
+    },
+    { headers: { "Cache-Control": "private, no-store" } },
+  )
 }, { minRole: "admin" })
 
 /** PATCH — update the workspace's headless member-auth policy. */
 export const PATCH = withStaffAuth(
-  async (request, _context, { access }) => {
+  async (request, _context, { access, session }) => {
     const body = await readJson(request, PolicySchema)
     if (!body.ok) return body.response
 
@@ -89,16 +117,28 @@ export const PATCH = withStaffAuth(
         memberPasswordResetRedirect: true,
       },
     })
-    return NextResponse.json({ policy: tenant })
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: "app_members.policy_updated",
+      entity: "Tenant",
+      entityId: access.tenantId,
+      data,
+    })
+    return NextResponse.json({ policy: tenant }, { headers: { "Cache-Control": "private, no-store" } })
   },
   { minRole: "admin" },
 )
 
 export const POST = withStaffAuth(
-  async (request, _context, { access }) => {
+  async (request, _context, { access, session }) => {
     const body = await readJson(request, CreateMemberSchema)
     if (!body.ok) return body.response
     const { email, name, password, role, status, metadata } = body.data
+
+    if (role === "public") {
+      return apiError("validation", { message: 'The "public" role is reserved for unauthenticated requests' })
+    }
 
     const tenantDb = await getTenantDbById(access.tenantId)
 
@@ -116,9 +156,17 @@ export const POST = withStaffAuth(
     const passwordHash = await hashMemberPassword(password)
     const member = await tenantDb.member.create({
       data: { tenantId: access.tenantId, email, name, passwordHash, role, status, metadata: metadata as any },
-      select: { id: true, email: true, name: true, avatar: true, role: true, status: true, metadata: true, createdAt: true },
+      select: LIST_FIELDS,
     })
-    return NextResponse.json({ member }, { status: 201 })
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: "app_member.created",
+      entity: "Member",
+      entityId: member.id,
+      data: { email, role, status },
+    })
+    return NextResponse.json({ member }, { status: 201, headers: { "Cache-Control": "private, no-store" } })
   },
   { minRole: "admin" },
 )

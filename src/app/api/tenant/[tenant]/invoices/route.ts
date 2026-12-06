@@ -15,6 +15,20 @@ function itemTypeOf(orderId: string, raw: any): BillingItemType {
   return "plan"
 }
 
+function sanitizePayUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== "string") return null
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol === "https:") return parsed.toString()
+    if (process.env.NODE_ENV !== "production" && parsed.protocol === "http:" && parsed.hostname === "localhost") {
+      return parsed.toString()
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 export const GET = withStaffAuth(async (_request, _context, { access }) => {
   const subscriptions = await db.subscription.findMany({ where: { tenantId: access.tenantId } })
   const subscriptionIds = subscriptions.map((s) => s.id)
@@ -33,11 +47,12 @@ export const GET = withStaffAuth(async (_request, _context, { access }) => {
 
   const [invoices, transactions] = await Promise.all([
     subscriptionIds.length > 0
-      ? db.invoice.findMany({ where: { subscriptionId: { in: subscriptionIds } }, orderBy: { createdAt: "desc" } })
+      ? db.invoice.findMany({ where: { subscriptionId: { in: subscriptionIds } }, orderBy: { createdAt: "desc" }, take: 100 })
       : Promise.resolve([]),
     db.paymentTransaction.findMany({
       where: { status: { in: ["pending", "cancelled", "expired", "failed"] }, ...ownTransactions },
       orderBy: { createdAt: "desc" },
+      take: 100,
     }),
   ])
 
@@ -105,7 +120,7 @@ export const GET = withStaffAuth(async (_request, _context, { access }) => {
         createdAt: t.createdAt,
         isTransaction: true,
         itemType: itemTypeOf(t.orderId, raw),
-        payUrl: t.status === "pending" && typeof raw?.redirectUrl === "string" ? raw.redirectUrl : null,
+        payUrl: t.status === "pending" ? sanitizePayUrl(raw?.redirectUrl) : null,
         expiresAt: t.status === "pending" ? paymentDeadline(t.createdAt) : null,
         plan: purchasedId,
         planLabel: purchasedLabel,
@@ -114,5 +129,8 @@ export const GET = withStaffAuth(async (_request, _context, { access }) => {
   ])
   combinedHistory.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
 
-  return NextResponse.json({ invoices: combinedHistory })
+  return NextResponse.json(
+    { invoices: combinedHistory },
+    { headers: { "Cache-Control": "private, no-store" } },
+  )
 }, { minRole: "admin" })
