@@ -141,14 +141,13 @@ function getHandlerForProfile(profile: WorkspaceMcpProfile): McpHandlerFn {
           content: {
             type: "text" as const,
             text: `${goal ? `Tujuan: "${goal}".\n\n` : ""}` +
-              "Ikuti alur resmi SaCMS Workspace MCP (v5.3) agar hasil website berkelas agency:\n" +
-              "1. Baca `get_agent_playbook` (atau resource `sacms://workspace/playbook`), cek `get_project_status`, dan panggil `start_website_build`.\n" +
-              "2. Panggil `get_design_presets` untuk memilih palet OKLCH Light/Dark, pasangan font `next/font`, dan ritme 5–7 section beranda, lalu simpan arsitektur + `designSpec` via `save_build_plan`.\n" +
-              "3. Inspeksi skema aktual via `get_full_schema` & `list_field_types`, validasi perubahan lewat `plan_schema_migration`, lalu sinkronkan `site-settings` (brand, logo, warna hex preset).\n" +
-              "4. Impor foto nyata berlisensi via `import_media_from_url` (atau `upload_media`), lalu isi konten realistis via `seed_sample_content(mediaIds: [...])` / `create_content_entry`.\n" +
-              "5. Buka Sandbox via `start_preview`, cek struktur via `list_preview_files`, pasang komponen shadcn via `run_preview_command({ command: 'shadcn_add', args: [...] })`, dan terapkan desain bespoke di `apply_preview_changes`.\n" +
-              "6. WAJIB jalankan `verify_preview_build` (harus `visualClean: true`, 0 broken images/raw HTML leak) dan `audit_website_quality` (target Grade A/B) sebelum `save_preview_changes`, `tag_system_release`, dan `run_release_readiness_check`.\n" +
-              "7. Berikan link pratinjau dan arahkan admin untuk merilis production di Infrastructure → Hosting.",
+              "Ikuti alur resmi SaCMS Workspace MCP (v5.4) agar hasil website berkelas agency:\n" +
+              "1. WAJIB mulai dengan memanggil `begin_website_project({ brief })` untuk inisialisasi build run, ringkasan skema aktual, rekomendasi preset OKLCH Light/Dark, aturan Agent Skill, dan panduan `_workflow` langkah demi langkah.\n" +
+              "2. Inspeksi skema detail via `get_full_schema` & `list_field_types`, simpan blueprint arsitektur + `designSpec` via `save_build_plan`, validasi perubahan lewat `plan_schema_migration`, lalu sinkronkan `site-settings` (brand, logo, warna hex preset).\n" +
+              "3. Impor foto nyata berlisensi via `import_media_from_url` (atau `upload_media`), lalu isi konten realistis via `seed_sample_content(mediaIds: [...])` / `create_content_entry`.\n" +
+              "4. Ambil `get_starter_template`, buka Sandbox via `start_preview`, cek struktur via `list_preview_files`, pasang komponen shadcn via `run_preview_command({ command: 'shadcn_add', args: [...] })`, dan terapkan desain bespoke di `apply_preview_changes`.\n" +
+              "5. WAJIB jalankan `verify_preview_build` (harus `visualClean: true`, 0 broken images/raw HTML leak) dan `audit_website_quality` (target Grade A/B) sebelum `save_preview_changes`, `tag_system_release`, dan `run_release_readiness_check`.\n" +
+              "6. Berikan link pratinjau dan arahkan admin untuk merilis production di Infrastructure → Hosting.",
           },
         }],
       }),

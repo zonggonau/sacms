@@ -10,6 +10,7 @@ export const WORKSPACE_TOOL_SCOPES: Record<string, Scope> = {
   apply_website_template: "write",
   assign_content_type_to_group: "schema",
   audit_website_quality: "read",
+  begin_website_project: "write",
   call_external_api: "env",
   check_sdk_availability: "read",
   check_upstream_updates: "read",

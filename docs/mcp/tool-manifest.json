@@ -2,6 +2,7 @@
   "global": [
     "apply_preview_changes",
     "audit_website_quality",
+    "begin_website_project",
     "claim_agent_task",
     "clear_demo_sample_batch",
     "create_global_component",
@@ -68,6 +69,7 @@
     "apply_website_template",
     "assign_content_type_to_group",
     "audit_website_quality",
+    "begin_website_project",
     "call_external_api",
     "check_sdk_availability",
     "check_upstream_updates",

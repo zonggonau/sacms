@@ -12,6 +12,7 @@ import { activeSchema, compareSchema } from "@/lib/infrastructure/site-schema-co
 import { getLatestDeploymentSource } from "@/lib/infrastructure/mcp-deployment-source"
 import { getTenantCustomEnvVarList, resolveApiOrigin } from "@/lib/infrastructure/frontend-env"
 import { listDesignPresets, getDesignPreset } from "@/lib/mcp/design-presets"
+import { EMBEDDED_SKILL_RULES, WORKFLOW_PHASES, buildWorkflowEnvelope } from "@/lib/mcp/workflow-orchestrator"
 import { WORKSPACE_MCP_VERSION } from "@/lib/mcp/workspace-guidance"
 import { auditWebsiteQuality, type AuditSourceFile, type AuditMediaCoverage } from "@/lib/infrastructure/website-quality-audit"
 import { reportable } from "@/lib/infrastructure/mcp-preview"
@@ -70,6 +71,133 @@ const ProposedModelSchema = z.object({
 })
 
 export function registerPlanningTools(server: McpServer) {
+  // ── begin_website_project ────────────────────────────────────────────────
+  server.registerTool(
+    "begin_website_project",
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      title: "Begin Website Project (Recommended Entrypoint)",
+      description:
+        "Recommended entrypoint whenever the user asks to build, create, redesign, or upgrade this workspace's website. In a single call it initializes/resumes a build run, summarizes the workspace's live schema, matches curated OKLCH Light/Dark design presets, embeds the SaCMS Agent Skill rules, and returns the exact server-driven next steps.",
+      inputSchema: {
+        brief: z.string().min(3).max(2000).describe("User's prompt or website brief (e.g. 'buatkan website klinik gigi modern lengkap dengan jadwal dokter dan artikel')."),
+        intent: z.enum(["create", "update"]).default("create").describe("Whether building a new website or upgrading an existing one."),
+        industryHint: z.string().max(80).optional().describe("Optional industry/mood keyword for preset matching (e.g. 'clinic', 'coffee', 'corporate', 'saas')."),
+        targetVersion: z.string().max(40).optional().describe("Optional target semantic version, e.g. '1.0.0' or '1.1.0'."),
+      },
+      outputSchema: {
+        scope: z.literal("workspace"),
+        runId: z.string(),
+        intent: z.enum(["create", "update"]),
+        tenantSlug: z.string(),
+        brief: z.string(),
+        schemaSummary: z.object({
+          contentTypes: z.array(z.string()),
+          singleTypes: z.array(z.string()),
+          components: z.array(z.string()),
+        }),
+        recommendedPresets: z.array(z.object({ id: z.string(), name: z.string(), category: z.string(), summary: z.string() })),
+        embeddedSkillRules: z.array(z.string()),
+        phases: z.array(z.object({ id: z.string(), title: z.string(), tools: z.array(z.string()), goal: z.string() })),
+        workflow: z.object({
+          scope: z.literal("workspace"),
+          phase: z.string(),
+          completedAction: z.string(),
+          nextRequiredTools: z.array(z.string()),
+          instruction: z.string(),
+          skillRules: z.array(z.string()),
+        }),
+      },
+    },
+    async ({ brief, intent, industryHint, targetVersion }) => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "write")) return permissionDenied("write")
+
+      const tenantDb = await getTenantDb(auth.tenantSlug)
+      const [existingSource, contentTypes, singleTypes, components] = await Promise.all([
+        getLatestDeploymentSource(auth.tenantId).catch(() => null),
+        tenantDb.contentType.findMany({
+          where: {
+            draftTemplateId: null,
+            OR: [
+              { tenantId: auth.tenantId },
+              { tenantId: null, tenants: { some: { tenantId: auth.tenantId, enabled: true } } },
+            ],
+          },
+          select: { slug: true },
+          take: 50,
+        }),
+        tenantDb.singleType.findMany({
+          where: {
+            draftTemplateId: null,
+            OR: [
+              { tenantId: auth.tenantId },
+              { tenantId: null, tenants: { some: { tenantId: auth.tenantId, enabled: true } } },
+            ],
+          },
+          select: { slug: true },
+          take: 50,
+        }),
+        tenantDb.component.findMany({
+          where: {
+            draftTemplateId: null,
+            OR: [{ tenantId: auth.tenantId }, { tenantId: null }],
+          },
+          select: { slug: true },
+          take: 50,
+        }),
+      ])
+
+      const resolvedIntent: "create" | "update" = existingSource ? "update" : intent
+      const run = await db.mcpBuildRun.create({
+        data: {
+          tenantId: auth.tenantId,
+          intent: resolvedIntent,
+          stage: "discover",
+          plan: {
+            systemGoal: brief,
+            ...(targetVersion ? { targetVersion } : {}),
+            startedVia: "begin_website_project",
+            savedAt: new Date().toISOString(),
+            mcpVersion: WORKSPACE_MCP_VERSION,
+          },
+        },
+      })
+
+      const matchedPresets = listDesignPresets(industryHint || brief.slice(0, 80)).slice(0, 3)
+      const recommendedPresets = (matchedPresets.length > 0 ? matchedPresets : listDesignPresets().slice(0, 3)).map((p) => ({
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        summary: p.mood,
+      }))
+
+      const workflow = buildWorkflowEnvelope("workspace", "begin_website_project")!
+      const structured = {
+        scope: "workspace" as const,
+        runId: run.id,
+        intent: resolvedIntent,
+        tenantSlug: auth.tenantSlug,
+        brief,
+        schemaSummary: {
+          contentTypes: [...new Set(contentTypes.map((c) => c.slug))],
+          singleTypes: [...new Set(singleTypes.map((s) => s.slug))],
+          components: [...new Set(components.map((c) => c.slug))],
+        },
+        recommendedPresets,
+        embeddedSkillRules: EMBEDDED_SKILL_RULES.workspace,
+        phases: WORKFLOW_PHASES.workspace,
+        workflow: { ...workflow, scope: "workspace" as const },
+      }
+
+      return {
+        structuredContent: structured,
+        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+      }
+    }
+  )
+
   // ── get_design_presets ───────────────────────────────────────────────────
   server.registerTool(
     "get_design_presets",

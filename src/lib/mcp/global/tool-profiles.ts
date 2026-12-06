@@ -33,7 +33,8 @@ export function resolveGlobalProfile(raw: string | null | undefined): GlobalMcpP
 }
 
 const GLOBAL_BUILDER_TOOLS = new Set([
-  // Identity, Guides & Design System
+  // Identity, Entrypoint, Guides & Design System
+  "begin_website_project",
   "whoami",
   "get_builder_guide",
   "get_website_agent_workflow",

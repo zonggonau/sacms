@@ -8,7 +8,7 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 
 ## Workspace MCP (`/api/mcp`)
 
-109 tools.
+110 tools.
 
 | Tool | Hints | Description |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 | `apply_website_template` | external | Materializes a published Website Template's schema (Content Types/Single Types/Components) into THIS workspace and saves its bundled frontend for Sandbox editing — the same "Terapkan" action available from the dashboard's Website Template tab/gallery. Works ONLY on an empty workspace (no Content Types, Components, or Single Types other than the default 'site-settings'); non-empty workspaces are rejected with WORKSPACE_NOT_EMPTY so existing data is never wiped accidentally. Call list_catalog_templates or get_starter_template to browse templates first, then call apply_website_template with dryRun: true to verify eligibility before applying. Templates without a price are free on every plan; priced templates must be bought in the dashboard first. |
 | `assign_content_type_to_group` | write | Put a Content Type into a group, move it to a different group, or ungroup it (omit groupId / pass null). |
 | `audit_website_quality` | read-only | Run an automated UI/UX & engineering quality gate (Grade A–D, score 0–100) against the active Sandbox preview or latest saved source. Verifies next/font loading, Tailwind + shadcn/ui semantic OKLCH tokens (flagging hardcoded bg-white/text-gray-*), next/image remotePatterns, absence of placeholder copy, SEO/responsive/404/error hygiene, security sanitization, site-settings branding, and real media coverage. |
+| `begin_website_project` | write | Recommended entrypoint whenever the user asks to build, create, redesign, or upgrade this workspace's website. In a single call it initializes/resumes a build run, summarizes the workspace's live schema, matches curated OKLCH Light/Dark design presets, embeds the SaCMS Agent Skill rules, and returns the exact server-driven next steps. |
 | `call_external_api` | external | Requires the env scope, because stored secrets are substituted into the request and sent over HTTPS only. Call ANY third-party API (Printful, a payment gateway, a maps provider, etc.) using a secret already stored on this workspace's Environment tab — WITHOUT ever exposing that secret's value to you or this conversation. Write {{ENV_KEY}} anywhere a secret belongs (a header value, a query param, or the body) — e.g. headers: { "Authorization": "Bearer {{PRINTFUL_API_KEY}}" } — and SaCMS substitutes the real value server-side right before the request goes out, then returns the response to you. Use this instead of asking the user for a raw API key, and instead of generating code that tries to call the third-party API directly from your own sandbox (it has no access to this workspace's secrets — only SaCMS's own deployed runtime and this tool do). Call list_deployment_env first if you're not sure which {{KEY}} names are available. The response body is truncated at 20,000 characters and any stored secret value that appears in it is redacted. |
 | `check_sdk_availability` | read-only, external | Live-checks whether the official @sacms/sdk npm package is currently published, and returns a ready-to-use init snippet pre-filled with THIS workspace's real base URL and tenant slug — call this before hand-writing fetch()/GraphQL boilerplate if you'd rather use a typed client with retries, pagination, and the filter DSL built in. Never assume the package is or isn't published without calling this first. If it comes back unavailable, fall back to the REST/GraphQL tools (query_content, get_content_entry, create_content_entry, ...) or get_api_info's raw fetch() sample instead of telling the user to npm install something unconfirmed. |
 | `check_upstream_updates` | read-only, external | Check whether the official SaCMS starter repository or this workspace's parent catalog Website Template has newer versions available for system upgrade. |
@@ -124,12 +125,13 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 
 ## Global MCP (`/api/mcp/global-schema`)
 
-61 tools.
+62 tools.
 
 | Tool | Hints | Description |
 | --- | --- | --- |
 | `apply_preview_changes` | external | Write changed files (and optionally delete obsolete files) to the same live preview. Automatically runs `npm install` when `package.json` changes and restarts Next.js dev server when `package.json` or `next.config.*` changes. |
 | `audit_website_quality` | read-only | Run an automated UI/UX & engineering quality gate (Grade A–D, score 0–100) on a Website Template's active Sandbox preview or saved bundle, plus its linked demo workspace branding & media coverage. Checks next/font loading, Tailwind + shadcn/ui OKLCH tokens, hardcoded color classes, next/image remotePatterns, placeholder copy, SEO/404/error/security hygiene, and real media coverage. |
+| `begin_website_project` | read-only | Recommended entrypoint whenever the user asks to build, design, or analyze a new Website Template in SaCMS Global MCP. In one call, it inspects matching catalog templates, recommends curated OKLCH Light/Dark design presets, returns the embedded SaCMS Agent Skill rules, and provides the exact server-driven next steps. |
 | `claim_agent_task` | write | Claim one of the 8 roadmap.sh agent roles (pm, architect, designer, content, backend, frontend, qa, devops). Enforces DAG dependencies and the hard QA-to-DevOps gate. |
 | `clear_demo_sample_batch` | destructive | Removes the entries one demo sample batch created, so the demo can be re-seeded from a clean state. Entries are soft-deleted and Single Type content the batch wrote is emptied. Only ids the batch recorded are touched. A second call does nothing. Requires confirm: true. Needs the demo scope. |
 | `create_global_component` | write | Create a new reusable Component field-definition (e.g. 'Testimonial', 'Pricing Tier', 'Team Member') other templates and workspaces can reuse once published. This is catalog data, same as Schema/Website Templates — it never touches any tenant's own live schema or content. Call list_global_components first to avoid creating a near-duplicate, and list_field_types before writing any field. |

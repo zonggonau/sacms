@@ -133,6 +133,22 @@ const PLATFORMS: PlatformInfo[] = [
     ],
   },
   {
+    id: "chatgpt",
+    name: "ChatGPT",
+    icon: "🟢",
+    badge: "OAuth 2.1",
+    badgeColor: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
+    configType: "url-token",
+    steps: [
+      "Buka ChatGPT > Settings > Apps & Connectors > Create / Add MCP Server (Developer Mode).",
+      "Masukkan Server URL di bawah (default sudah menggunakan ?profile=builder agar daftar tool ringkas & akurat).",
+      "Login lewat OAuth 2.1 SaCMS atau tempel header Authorization Bearer token. Cukup ketik prompt brief website, ChatGPT akan otomatis memanggil begin_website_project dan mengikuti alur _workflow.",
+    ],
+    notes: [
+      "Profile Builder direkomendasikan untuk ChatGPT agar daftar tool tetap ramping dan setiap aturan Agent Skill terkirim otomatis melalui server MCP.",
+    ],
+  },
+  {
     id: "antigravity",
     name: "Antigravity",
     icon: "🚀",

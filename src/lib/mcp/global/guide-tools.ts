@@ -9,6 +9,7 @@ import { composeTemplateStarterSchema, protectedSchemaModelIssues } from "@/lib/
 import { serializeTenantSchema, type SchemaBlob } from "@/lib/schema-template-sync"
 import { DEMO_MEDIA_MAX_BYTES, DEMO_MEDIA_TYPES, DemoContentError, getDemoSingleTypeEntry, updateDemoSingleTypeEntry, listDemoContentEntries, saveDemoContentEntry, uploadDemoMedia, importDemoMediaFromUrl, resetDemoContent } from "@/lib/infrastructure/demo-content"
 import { listDesignPresets, getDesignPreset } from "@/lib/mcp/design-presets"
+import { EMBEDDED_SKILL_RULES, WORKFLOW_PHASES, buildWorkflowEnvelope } from "@/lib/mcp/workflow-orchestrator"
 import { McpServer, authContext, UNAUTHORIZED, notFound, APPROVAL_OUTPUT, DEMO_IDENTITY, DEMO_SINGLE_ENTRY, DEMO_COLLECTION_ENTRY, DEMO_TEMPLATE_INPUT, DEMO_SINGLE_INPUT, DEMO_COLLECTION_INPUT, DEMO_ENTRY_DATA, demoFailure, runDemoOperation, describeSchemaDemoWorkspace, SCHEMA_TEMPLATE_OUTPUT_SHAPE, serializeSchemaTemplate, requiresPublishScope, queueApprovals, approvalNote, invalidSchema, warningsNote, referenceIssuesResponse, dedupeSlug, readWebsiteWorkflow, buildFieldTypeReference, buildBuilderGuide } from "./context"
 
 export function registerGuideTools(server: McpServer) {
@@ -34,6 +35,101 @@ export function registerGuideTools(server: McpServer) {
         if (!auth) return UNAUTHORIZED
 
         return { content: [{ type: "text" as const, text: buildBuilderGuide() }] }
+      },
+    )
+
+    // ── begin_website_project ─────────────────────────────────────────────
+    server.registerTool(
+      "begin_website_project",
+      {
+        title: "Begin Website Template Project (Recommended Entrypoint)",
+        description:
+          "Recommended entrypoint whenever the user asks to build, design, or analyze a new Website Template in SaCMS Global MCP. In one call, it inspects matching catalog templates, recommends curated OKLCH Light/Dark design presets, returns the embedded SaCMS Agent Skill rules, and provides the exact server-driven next steps.",
+        inputSchema: {
+          brief: z.string().min(3).max(2000).describe("User's prompt or website brief (e.g. 'company profile klinik gigi modern', 'portal berita daerah')."),
+          templateName: z.string().max(120).optional().describe("Optional display name for the Website Template."),
+          category: z.string().max(80).optional().describe("Optional industry/category hint (e.g. 'healthcare', 'fnb', 'news', 'corporate', 'saas')."),
+          mode: z.enum(["new_template", "update_template", "analysis_only"]).default("new_template").describe("Whether to build a new template, update an existing one, or analyze only."),
+        },
+        outputSchema: {
+          scope: z.literal("global"),
+          mode: z.enum(["new_template", "update_template", "analysis_only"]),
+          brief: z.string(),
+          matchingWebsiteTemplates: z.array(z.object({ id: z.string(), name: z.string(), slug: z.string(), description: z.string().nullable() })),
+          matchingSchemaTemplates: z.array(z.object({ id: z.string(), name: z.string(), slug: z.string(), category: z.string().nullable() })),
+          recommendedPresets: z.array(z.object({ id: z.string(), name: z.string(), category: z.string(), summary: z.string() })),
+          embeddedSkillRules: z.array(z.string()),
+          phases: z.array(z.object({ id: z.string(), title: z.string(), tools: z.array(z.string()), goal: z.string() })),
+          workflow: z.object({
+            scope: z.literal("global"),
+            phase: z.string(),
+            completedAction: z.string(),
+            nextRequiredTools: z.array(z.string()),
+            instruction: z.string(),
+            skillRules: z.array(z.string()),
+          }),
+        },
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      async ({ brief, templateName, category, mode }) => {
+        if (!authContext.getStore()) return UNAUTHORIZED
+
+        const searchHint = (templateName || category || brief).trim().slice(0, 80)
+        const [matchingWebsiteTemplates, matchingSchemaTemplates] = await Promise.all([
+          db.websiteTemplate.findMany({
+            where: { deletedAt: null },
+            select: { id: true, name: true, slug: true, description: true },
+            orderBy: { updatedAt: "desc" },
+            take: 8,
+          }),
+          db.schemaTemplate.findMany({
+            where: { deletedAt: null },
+            select: { id: true, name: true, slug: true, category: true },
+            orderBy: { updatedAt: "desc" },
+            take: 8,
+          }),
+        ])
+
+        const presets = listDesignPresets(category || searchHint).slice(0, 3)
+        const recommendedPresets = (presets.length > 0 ? presets : listDesignPresets().slice(0, 3)).map((p) => ({
+          id: p.id,
+          name: p.name,
+          category: p.category,
+          summary: p.mood,
+        }))
+
+        const baseEnvelope = buildWorkflowEnvelope("global", "begin_website_project")!
+        const workflow =
+          mode === "analysis_only"
+            ? {
+                ...baseEnvelope,
+                nextRequiredTools: ["list_schema_templates", "list_website_templates", "list_field_types"],
+                instruction: "Mode is analysis_only: inspect catalog templates and field types, then deliver a detailed schema & UI/UX architecture recommendation without mutating templates.",
+              }
+            : mode === "update_template"
+              ? {
+                  ...baseEnvelope,
+                  nextRequiredTools: ["get_website_template", "get_schema_template", "start_website_template_preview"],
+                  instruction: "Inspect the target Website Template and its demo schema (`includeDemoSchema: true`), then iterate in Sandbox and pass quality gates before saving.",
+                }
+              : baseEnvelope
+
+        const structured = {
+          scope: "global" as const,
+          mode,
+          brief,
+          matchingWebsiteTemplates,
+          matchingSchemaTemplates,
+          recommendedPresets,
+          embeddedSkillRules: EMBEDDED_SKILL_RULES.global,
+          phases: WORKFLOW_PHASES.global,
+          workflow: { ...workflow, scope: "global" as const },
+        }
+
+        return {
+          structuredContent: structured,
+          content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+        }
       },
     )
 

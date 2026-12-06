@@ -4,7 +4,7 @@ Gunakan alur ini untuk membangun Website Template dan pratinjau di workspace dem
 
 ## 1. Analisis sistem dan bagi pekerjaan
 
-Baca `get_builder_guide`, lalu cek `list_website_templates` dan `list_schema_templates` untuk mencari target yang sudah ada. Ringkas tujuan, audiens, alur pengguna, rute prioritas, data publik dan privat, serta siapa yang akan menyunting konten. Jadikan perilaku yang bisa diperiksa sebagai kriteria penerimaan. Catat asumsi yang memengaruhi hasil dan minta keputusan jika pilihannya mengubah ruang lingkup secara signifikan.
+Mulai dengan memanggil `begin_website_project` (membaca katalog eksisting, preset desain OKLCH, aturan skill, dan panduan `_workflow`), serta baca `get_builder_guide` bila butuh detail kontrak error. Ringkas tujuan, audiens, alur pengguna, rute prioritas, data publik dan privat, serta siapa yang akan menyunting konten. Jadikan perilaku yang bisa diperiksa sebagai kriteria penerimaan. Catat asumsi yang memengaruhi hasil dan minta keputusan jika pilihannya mengubah ruang lingkup secara signifikan.
 
 Satu koordinator mengurus target, keputusan, dan penulisan lewat Global MCP. Jika subagen tersedia dan diizinkan, bagikan pekerjaan dengan input dan keluaran yang jelas. Agen tunggal menjalankan tanggung jawab yang sama secara bertahap.
 

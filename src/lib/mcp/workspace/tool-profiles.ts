@@ -33,7 +33,8 @@ export function resolveWorkspaceProfile(raw: string | null | undefined): Workspa
 }
 
 const BUILDER_TOOLS = new Set([
-  // Planning & Discovery
+  // Planning, Entrypoint & Discovery
+  "begin_website_project",
   "get_agent_playbook",
   "get_project_status",
   "get_infrastructure_status",

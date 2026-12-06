@@ -37,6 +37,7 @@ export function resolveGlobalMcpScopes(permissions: unknown): GlobalMcpScope[] {
 }
 
 const READ_TOOLS = [
+  "begin_website_project",
   "get_builder_guide",
   "get_website_agent_workflow",
   "get_design_presets",

@@ -52,7 +52,7 @@ describe("Workspace MCP v5.2.0 — End-to-End Professional System Lifecycle", ()
       expect(WORKSPACE_TOOL_SCOPES[tool], `${tool} should have a scope`).toBeDefined()
     }
     expect(manifest.global).toContain("verify_preview_build")
-    expect(WORKSPACE_MCP_VERSION).toBe("5.3.0")
+    expect(WORKSPACE_MCP_VERSION).toBe("5.4.0")
   })
 
   it("Tahap 3: classifies starter extension zones (locked / mergeable / open) and computes accurate 3-way upgrade plan", () => {

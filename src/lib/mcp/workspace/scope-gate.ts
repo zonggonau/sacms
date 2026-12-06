@@ -5,6 +5,7 @@
 import { authContext, hasScope, permissionDenied, type McpServer } from "./context"
 import { WORKSPACE_TOOL_SCOPES } from "./tool-scopes"
 import { isToolInProfile, type WorkspaceMcpProfile } from "./tool-profiles"
+import { attachWorkflowEnvelope } from "@/lib/mcp/workflow-orchestrator"
 
 type ToolHandler = (...args: unknown[]) => unknown
 type RegisterTool = (name: string, config: unknown, handler: ToolHandler) => unknown
@@ -18,11 +19,12 @@ export function withWorkspaceScopeGate(server: McpServer, profile: WorkspaceMcpP
         const scope = WORKSPACE_TOOL_SCOPES[name]
         if (!scope) throw new Error(`Workspace MCP tool "${name}" has no entry in WORKSPACE_TOOL_SCOPES`)
         if (!isToolInProfile(name, profile)) return undefined
-        return registerTool(name, config, (...args: unknown[]) => {
+        return registerTool(name, config, async (...args: unknown[]) => {
           // With no auth in the store, the handler's own UNAUTHORIZED check answers.
           const auth = authContext.getStore()
           if (auth && !hasScope(auth, scope)) return permissionDenied(scope)
-          return handler(...args)
+          const result = await handler(...args)
+          return attachWorkflowEnvelope(result, "workspace", name)
         })
       }
     },

@@ -197,8 +197,8 @@ describe("MCP v5.3 Website Quality Upgrades (Tahap 1-4)", () => {
     })
 
     it("removes the old catalog contradiction from workspace playbook and bumps versions", () => {
-      expect(WORKSPACE_MCP_VERSION).toBe("5.3.0")
-      expect(GLOBAL_MCP_VERSION).toBe("2.1.0")
+      expect(WORKSPACE_MCP_VERSION).toBe("5.4.0")
+      expect(GLOBAL_MCP_VERSION).toBe("2.2.0")
       const playbook = buildWorkspacePlaybook("Acme")
       expect(playbook).not.toContain("not through this MCP server")
       expect(playbook).toContain("get_design_presets")

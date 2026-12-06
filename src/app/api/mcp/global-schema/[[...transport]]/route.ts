@@ -13,6 +13,7 @@ import { registerGlobalComponentTools } from "@/lib/mcp/global/global-component-
 import { registerSampleContentTools as registerGlobalSampleContentTools } from "@/lib/mcp/global/sample-content-tools"
 import { registerAgentTeamTools } from "@/lib/mcp/agent-team/register-tools"
 import { isGlobalToolInProfile, resolveGlobalProfile, type GlobalMcpProfile } from "@/lib/mcp/global/tool-profiles"
+import { attachWorkflowEnvelope } from "@/lib/mcp/workflow-orchestrator"
 
 const handlersByProfile = new Map<GlobalMcpProfile, ReturnType<typeof createMcpHandler>>()
 
@@ -31,7 +32,8 @@ function getGlobalHandler(profile: GlobalMcpProfile) {
           const auth = authContext.getStore()
           const required = requiredScopeForTool(name)
           if (auth && !auth.scopes.includes(required)) return scopeDenied(name, required)
-          return toolHandler(...args)
+          const result = await toolHandler(...args)
+          return attachWorkflowEnvelope(result, "global", name)
         })
       }
 
@@ -88,10 +90,32 @@ function getGlobalHandler(profile: GlobalMcpProfile) {
           content: {
             type: "text" as const,
             text: `Bangun sebuah Website Template baru berkelas profesional untuk: "${topic}"${name ? ` (nama template: "${name}")` : ""}.\n\n` +
-              "1. Ambil dan ikuti `get_website_agent_workflow`, `get_builder_guide`, serta panggil `get_design_presets` untuk memilih palet OKLCH Light/Dark, pasangan font `next/font`, dan ritme 5–7 section yang cocok dengan topik.\n" +
-              "2. Siapkan Schema Template + workspace demo, inspeksi skema aktualnya (`includeDemoSchema: true`), lalu impor foto nyata via `import_demo_media_from_url` dan isi data demo + `site-settings` (`seed_demo_sample_content(mediaIds: [...])`).\n" +
-              "3. Bangun frontend Next.js 16 App Router + TypeScript + Tailwind v4 + shadcn/ui (zona UI, layout, header, footer, `globals.css`, dan `package.json` bebas dikustomisasi penuh — hanya file bridge inti SaCMS yang terkunci).\n" +
+              "1. WAJIB mulai dengan memanggil `begin_website_project({ brief, templateName, mode: 'new_template' })` (dan rujuk `get_website_agent_workflow` bila butuh detail alur lengkap) untuk mengecek katalog eksisting, memilih preset OKLCH Light/Dark, dan menerima aturan skill serta panduan `_workflow` langkah demi langkah.\n" +
+              "2. Siapkan Schema Template + workspace demo (`create_schema_template` tanpa `schema`), inspeksi skema aktualnya (`get_schema_template(includeDemoSchema: true)` + `list_field_types`), lalu impor foto nyata via `import_demo_media_from_url` dan isi data demo + `site-settings` (`seed_demo_sample_content(mediaIds: [...])`).\n" +
+              "3. Ambil `get_starter_template` dan bangun frontend Next.js 16 App Router + TypeScript + Tailwind v4 + shadcn/ui (zona UI, layout, header, footer, `globals.css`, dan `package.json` bebas dikustomisasi penuh — hanya file bridge inti SaCMS yang terkunci).\n" +
               "4. Iterasi di Sandbox (`start_website_template_preview` → `list_preview_files` → `run_preview_command(shadcn_add)` → `apply_preview_changes`), lalu WAJIB lulus `verify_preview_build` (`visualClean: true`) dan `audit_website_quality` (target Grade A/B) serta pemeriksaan keamanan sebelum `save_preview_changes` dan melaporkan URL pratinjau.",
+          },
+        }],
+      }),
+    )
+
+    server.registerPrompt(
+      "build-website",
+      {
+        title: "Build New Website Template (Guided Workflow)",
+        description: "One-click guided entrypoint (aligned with Workspace MCP) to plan, scaffold, and verify a Website Template end-to-end.",
+        argsSchema: {
+          brief: z.string().describe("Website brief or topic, e.g. 'company profile klinik gigi modern'"),
+          templateName: z.string().optional().describe("Optional display name for the Website Template"),
+        },
+      },
+      async ({ brief, templateName }) => ({
+        messages: [{
+          role: "user" as const,
+          content: {
+            type: "text" as const,
+            text: `Build a production-grade SaCMS Website Template for: "${brief}"${templateName ? ` (name: "${templateName}")` : ""}.\n\n` +
+              "Start immediately by calling `begin_website_project` with this brief, then follow every `_workflow.nextRequiredTools` step strictly through schema setup, real media/content seeding, Next.js starter customization in Sandbox, `verify_preview_build`, `audit_website_quality`, and `save_preview_changes`.",
           },
         }],
       }),

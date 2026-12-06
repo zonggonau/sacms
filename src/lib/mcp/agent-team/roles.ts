@@ -28,8 +28,8 @@ export const AGENT_ROLE_DEFINITIONS: Record<AgentTeamRole, AgentRoleDefinition> 
         "Analisis brief workspace, panggil `get_project_status` / `get_build_plan`, susun sitemap, daftar fitur, dan acceptance criteria. Simpan juga ke `save_build_plan` bila relevan, lalu serahkan `backlog`.",
     },
     recommendedTools: {
-      global: ["whoami", "get_website_agent_workflow", "get_project_status", "list_schema_templates", "list_website_templates"],
-      workspace: ["get_agent_playbook", "get_project_status", "start_website_build", "get_build_run", "save_build_plan", "get_build_plan"],
+      global: ["begin_website_project", "whoami", "get_website_agent_workflow", "get_project_status", "list_schema_templates", "list_website_templates"],
+      workspace: ["begin_website_project", "get_agent_playbook", "get_project_status", "start_website_build", "get_build_run", "save_build_plan", "get_build_plan"],
     },
   },
   architect: {

@@ -57,7 +57,7 @@ Inventaris lengkap dan SOP operasional resmi untuk **SaCMS Global MCP (`v2.1.0` 
 
 ## Inventaris Lengkap & Urutan Penggunaan (56 Global + 104 Workspace)
 
-### MCP Global (61 Tools)
+### MCP Global (62 Tools)
 
 #### 1. Identitas, panduan, desain, katalog, dan orkestrasi tim agen (17 tools)
 
@@ -70,6 +70,7 @@ Inventaris lengkap dan SOP operasional resmi untuk **SaCMS Global MCP (`v2.1.0` 
 | `submit_agent_handoff` | Mengirim output handoff tervalidasi Zod untuk membuka fase berikutnya atau memicu loop perbaikan QA (maks 3 iterasi). |
 | `reset_or_abort_agent_team` | Membatalkan sesi Tim AI Agent atau mengulang dari role tertentu. |
 | `get_website_agent_workflow` | Membaca alur kerja agen website SaCMS Global dari brief, skema demo, desain, frontend, keamanan, hingga verifikasi pratinjau. |
+| `begin_website_project` | Entrypoint utama Global MCP: analisis brief, cek template katalog eksisting, rekomendasi preset OKLCH, embedded Agent Skill rules, dan `_workflow` langkah demi langkah. |
 | `get_builder_guide` | Panduan teknis penuh kontrak Global MCP: urutan build, zone-based starter lock, dry-run, binary base64 assets, approvals, dan kode error. |
 | `get_design_presets` | Mengambil 8 preset desain OKLCH Light/Dark teruji WCAG (pasangan `next/font`, token `globals.css`, hex `site-settings`, ritme 5–7 section, anti-patterns). |
 | `list_field_types` | Daftar 36 tipe field SaCMS dengan bentuk `options`/`relationSlug`, `entryValueShape`, opsi yang diabaikan, dan `contentApiContract`. |
@@ -152,13 +153,14 @@ Inventaris lengkap dan SOP operasional resmi untuk **SaCMS Global MCP (`v2.1.0` 
 
 ---
 
-### MCP Workspace (109 Tools)
+### MCP Workspace (110 Tools)
 
 #### 7. Identitas, perencanaan, desain, penemuan sistem, dan tim agen (25 tools)
 
 | Tool | Kegunaan dan kondisi |
 | :--- | :--- |
-| `get_agent_playbook` | Baca PERTAMA kali saat terhubung ke Workspace MCP; berisi alur resmi 5 fase (v5.3) termasuk Quality Gate & Semantic Versioning. |
+| `begin_website_project` | Entrypoint utama Workspace MCP: inisialisasi build run, ringkasan skema live, rekomendasi preset OKLCH, embedded Agent Skill rules, dan `_workflow` langkah demi langkah. |
+| `get_agent_playbook` | Baca PERTAMA kali saat terhubung ke Workspace MCP; berisi alur resmi 5 fase (v5.4) termasuk Quality Gate & Semantic Versioning. |
 | `start_agent_team_session` | Memulai sesi Tim 8 AI Agent (PM, Architect, Designer, Content, Backend, Frontend, QA, DevOps) dengan phase gates & handoff tervalidasi. |
 | `get_agent_team_status` | Memantau status sesi Tim 8 AI Agent, role yang siap berjalan paralel, jumlah iterasi QA, dan handoff artifact. |
 | `claim_agent_task` | Mengklaim tugas role tertentu dengan penegakan dependensi DAG dan QA-to-DevOps Gate. |

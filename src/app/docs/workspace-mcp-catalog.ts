@@ -131,6 +131,7 @@ type RawToolDef = Omit<WorkspaceToolDoc, "scope" | "profiles">
 
 const RAW_TOOLS: RawToolDef[] = [
   // ── Planning, Status & Templates ──
+  { name: "begin_website_project", category: "planning", hint: "write", summary: "Entrypoint utama server-driven: daftarkan build run, ringkas skema live, rekomendasikan preset OKLCH, sematkan Agent Skill rules, dan kembalikan panduan _workflow langkah demi langkah.", args: ["brief", "intent?", "industryHint?", "targetVersion?"] },
   { name: "get_agent_playbook", category: "planning", hint: "read-only", summary: "Baca panduan alur kerja resmi (Phase 0–4) saat pertama kali terhubung ke Workspace MCP." },
   { name: "get_project_status", category: "planning", hint: "read-only", summary: "Laporan progres fase project (schema → content → preview → staging → live), daftar blocker, dan 1 tool berikutnya." },
   { name: "get_next_step", category: "planning", hint: "read-only", summary: "Menampilkan langkah tunggal berikutnya beserta tautan halaman dashboard yang relevan." },

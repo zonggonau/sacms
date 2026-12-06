@@ -65,7 +65,8 @@ export default function AdminDeveloperMcpPage() {
   const { confirm, dialog: confirmDialog } = useConfirm()
 
   const [loading, setLoading] = useState(true)
-  const [mcpUrl, setMcpUrl] = useState("")
+  const [mcpOrigin, setMcpOrigin] = useState("")
+  const [mcpProfile, setMcpProfile] = useState<"builder" | "catalog" | "full">("builder")
   const [tokens, setTokens] = useState<GlobalMcpToken[]>([])
   const [revealed, setRevealed] = useState<{ tokenId: string; value: string } | null>(null)
   const [nameInput, setNameInput] = useState("Developer MCP Client")
@@ -77,13 +78,17 @@ export default function AdminDeveloperMcpPage() {
   const isAdmin = session?.user?.role === "super_admin"
 
   useEffect(() => {
-    if (status === "unauthenticated") router.push("/login")
+    if (status === "unauthenticated") router.push("/auth/login")
   }, [status, router])
 
   useEffect(() => {
     const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000"
-    setMcpUrl(`${origin}/api/mcp/global-schema`)
+    setMcpOrigin(origin)
   }, [])
+
+  const mcpUrl = mcpOrigin
+    ? `${mcpOrigin}/api/mcp/global-schema${mcpProfile === "full" ? "" : `?profile=${mcpProfile}`}`
+    : ""
 
   useEffect(() => {
     if (!isAdmin) return
@@ -210,7 +215,27 @@ export default function AdminDeveloperMcpPage() {
                 <Server className="h-4 w-4 text-primary" /> URL Server
               </CardTitle>
             </CardHeader>
-            <CardContent className="pt-0">
+            <CardContent className="pt-0 space-y-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ["builder", "Builder (Rekomendasi)"],
+                    ["catalog", "Catalog"],
+                    ["full", "Full"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <Button
+                    key={value}
+                    type="button"
+                    size="sm"
+                    variant={mcpProfile === value ? "default" : "outline"}
+                    onClick={() => setMcpProfile(value)}
+                    className="h-7 px-2.5 rounded-lg text-[11px] font-semibold"
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
               <div className="flex items-center gap-2">
                 <Input value={mcpUrl} readOnly className="font-mono text-xs bg-muted/30 border-border/80 rounded-xl h-9" />
                 <Button variant="secondary" size="sm" onClick={() => handleCopy(mcpUrl, "URL")} className="h-9 px-3 rounded-xl text-xs font-bold shrink-0">
