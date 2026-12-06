@@ -20,6 +20,7 @@ import { registerReleaseTools } from "@/lib/mcp/workspace/release-tools"
 import { registerPlatformTools } from "@/lib/mcp/workspace/platform-tools"
 import { registerBuildTools } from "@/lib/mcp/workspace/build-tools"
 import { registerDeployTools } from "@/lib/mcp/workspace/deploy-tools"
+import { registerAgentTeamTools } from "@/lib/mcp/agent-team/register-tools"
 import { publicOrigin } from "@/lib/mcp/oauth/protocol"
 import { workspaceScopeError } from "@/lib/mcp/workspace-scope"
 import { withWorkspaceScopeGate } from "@/lib/mcp/workspace/scope-gate"
@@ -55,6 +56,16 @@ function getHandlerForProfile(profile: WorkspaceMcpProfile): McpHandlerFn {
     registerPlatformTools(gated)
     registerBuildTools(gated)
     registerDeployTools(gated)
+    registerAgentTeamTools(gated, "workspace", () => {
+      const auth = authContext.getStore()
+      if (!auth) return undefined
+      return {
+        namespaceKey: auth.tenantId,
+        tenantId: auth.tenantId,
+        canRead: hasScope(auth, "read"),
+        canWrite: hasScope(auth, "write"),
+      }
+    })
 
     // ── Resources (MCP Parity with Global MCP) ───────────────────────────────
     server.registerResource(

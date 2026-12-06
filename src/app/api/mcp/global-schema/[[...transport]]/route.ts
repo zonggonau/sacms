@@ -11,6 +11,7 @@ import { registerWebsiteTemplateTools } from "@/lib/mcp/global/website-template-
 import { registerProjectStatusTools } from "@/lib/mcp/global/project-status-tools"
 import { registerGlobalComponentTools } from "@/lib/mcp/global/global-component-tools"
 import { registerSampleContentTools as registerGlobalSampleContentTools } from "@/lib/mcp/global/sample-content-tools"
+import { registerAgentTeamTools } from "@/lib/mcp/agent-team/register-tools"
 import { isGlobalToolInProfile, resolveGlobalProfile, type GlobalMcpProfile } from "@/lib/mcp/global/tool-profiles"
 
 const handlersByProfile = new Map<GlobalMcpProfile, ReturnType<typeof createMcpHandler>>()
@@ -41,6 +42,15 @@ function getGlobalHandler(profile: GlobalMcpProfile) {
     registerProjectStatusTools(server)
     registerGlobalComponentTools(server)
     registerGlobalSampleContentTools(server)
+    registerAgentTeamTools(server, "global", () => {
+      const auth = authContext.getStore()
+      if (!auth) return undefined
+      return {
+        namespaceKey: auth.tokenId || "global",
+        canRead: auth.scopes.includes("read"),
+        canWrite: auth.scopes.includes("write"),
+      }
+    })
     // ── Resources ───────────────────────────────────────────────────────
     // Audit recommendation: expose the reference material as resources too.
     // Every token has `read`, so a valid token is all a read needs.

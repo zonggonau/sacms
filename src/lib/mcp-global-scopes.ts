@@ -67,6 +67,7 @@ const READ_TOOLS = [
   "plan_demo_sample_content",
   "list_demo_sample_batches",
   "verify_demo_sample_batch",
+  "get_agent_team_status",
 ]
 
 // Deletes of catalog data. Separate from write, like the workspace's delete scope.

@@ -34,8 +34,9 @@ function buildManifest(root = ROOT) {
   const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8")
   const preview = toolNames(read(FILES.preview))
   const workspacePreview = preview.filter((name) => !GLOBAL_ONLY_PREVIEW.has(name))
-  const global = [...new Set([...toolNames(read(FILES.global) + sourcesIn(root, "src/lib/mcp/global")), ...preview])].sort()
-  const workspace = [...new Set([...toolNames(read(FILES.workspace) + sourcesIn(root, "src/lib/mcp/workspace")), ...workspacePreview])].sort()
+  const sharedAgentTeam = toolNames(sourcesIn(root, "src/lib/mcp/agent-team"))
+  const global = [...new Set([...toolNames(read(FILES.global) + sourcesIn(root, "src/lib/mcp/global")), ...preview, ...sharedAgentTeam])].sort()
+  const workspace = [...new Set([...toolNames(read(FILES.workspace) + sourcesIn(root, "src/lib/mcp/workspace")), ...workspacePreview, ...sharedAgentTeam])].sort()
   return { global, workspace, sharedPreview: workspacePreview }
 }
 

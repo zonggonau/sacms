@@ -170,10 +170,10 @@ export function DocsClient() {
   )
 
   const profileCounts = useMemo(() => {
-    const counts: Record<WorkspaceMcpProfile, number> = { full: 0, builder: 0, content: 0, ops: 0 }
+    const counts: Partial<Record<WorkspaceMcpProfile, number>> = { full: 0, builder: 0, content: 0, ops: 0 }
     for (const t of WORKSPACE_MCP_TOOLS) {
       for (const p of t.profiles) {
-        counts[p] += 1
+        counts[p] = (counts[p] ?? 0) + 1
       }
     }
     return counts

@@ -1,16 +1,33 @@
-// Tool profiles for Global MCP (`/api/mcp/global-schema?profile=builder|catalog|full`).
-// Keeps `tools/list` lean for chat-based agents (ChatGPT, Claude.ai) and removes
-// duplicate preview aliases (`start_preview`/`get_preview_url`) plus IDE-only
-// `sync_dev_env` from the default `builder` profile to avoid collisions when
-// connected alongside a Workspace MCP server.
+// Tool profiles for Global MCP (`/api/mcp/global-schema?profile=builder|catalog|full|role:<role>`).
+// Keeps `tools/list` lean for chat-based agents and enforces least-privilege tool sets
+// when running the 8-role Multi-AI Agent Team.
 
-export const GLOBAL_MCP_PROFILES = ["full", "builder", "catalog"] as const
+import { AGENT_ROLE_DEFINITIONS } from "@/lib/mcp/agent-team/roles"
+import { AGENT_TEAM_ROLES, type AgentTeamRole } from "@/lib/mcp/agent-team/types"
+
+export const GLOBAL_ROLE_PROFILES = AGENT_TEAM_ROLES.map((r) => `role:${r}` as const)
+export type GlobalRoleProfile = `role:${AgentTeamRole}`
+
+export const GLOBAL_MCP_PROFILES = ["full", "builder", "catalog", ...GLOBAL_ROLE_PROFILES] as const
 export type GlobalMcpProfile = (typeof GLOBAL_MCP_PROFILES)[number]
+
+const AGENT_TEAM_TOOLS = [
+  "start_agent_team_session",
+  "get_agent_team_status",
+  "claim_agent_task",
+  "submit_agent_handoff",
+  "reset_or_abort_agent_team",
+] as const
+
+const ROLE_PROFILE_SET = new Set<string>(GLOBAL_ROLE_PROFILES)
 
 export function resolveGlobalProfile(raw: string | null | undefined): GlobalMcpProfile {
   const normalized = (raw || "").trim().toLowerCase()
   if (normalized === "builder" || normalized === "catalog") {
     return normalized
+  }
+  if (ROLE_PROFILE_SET.has(normalized)) {
+    return normalized as GlobalRoleProfile
   }
   return "full"
 }
@@ -23,6 +40,8 @@ const GLOBAL_BUILDER_TOOLS = new Set([
   "get_design_presets",
   "list_field_types",
   "get_starter_template",
+  // Multi-Agent Team Orchestration
+  ...AGENT_TEAM_TOOLS,
   // Catalog Discovery & Authoring
   "list_schema_templates",
   "get_schema_template",
@@ -99,9 +118,27 @@ const GLOBAL_CATALOG_TOOLS = new Set([
   "reset_demo_content",
 ])
 
+const GLOBAL_ROLE_TOOL_SETS: Record<AgentTeamRole, Set<string>> = Object.fromEntries(
+  AGENT_TEAM_ROLES.map((role) => [
+    role,
+    new Set([
+      "whoami",
+      "get_agent_team_status",
+      "claim_agent_task",
+      "submit_agent_handoff",
+      ...(role === "pm" ? ["start_agent_team_session", "reset_or_abort_agent_team"] : []),
+      ...AGENT_ROLE_DEFINITIONS[role].recommendedTools.global,
+    ]),
+  ]),
+) as Record<AgentTeamRole, Set<string>>
+
 export function isGlobalToolInProfile(toolName: string, profile: GlobalMcpProfile): boolean {
   if (profile === "full") return true
   if (profile === "builder") return GLOBAL_BUILDER_TOOLS.has(toolName)
   if (profile === "catalog") return GLOBAL_CATALOG_TOOLS.has(toolName)
+  if (profile.startsWith("role:")) {
+    const role = profile.slice(5) as AgentTeamRole
+    return GLOBAL_ROLE_TOOL_SETS[role]?.has(toolName) ?? false
+  }
   return true
 }

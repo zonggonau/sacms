@@ -1,14 +1,33 @@
-// Tool profiles for Workspace MCP (`/api/mcp/w/<slug>?profile=builder|content|ops|full`).
-// Keeps `tools/list` lean and focused for chat-based agents (ChatGPT, Claude Desktop)
+// Tool profiles for Workspace MCP (`/api/mcp/w/<slug>?profile=builder|content|ops|full|role:<role>`).
+// Keeps `tools/list` lean and enforces least-privilege tool sets for the 8-role Multi-AI Agent Team
 // while preserving full backward-compatibility when `profile` is omitted (`full`).
 
-export const WORKSPACE_MCP_PROFILES = ["full", "builder", "content", "ops"] as const
+import { AGENT_ROLE_DEFINITIONS } from "@/lib/mcp/agent-team/roles"
+import { AGENT_TEAM_ROLES, type AgentTeamRole } from "@/lib/mcp/agent-team/types"
+
+export const WORKSPACE_ROLE_PROFILES = AGENT_TEAM_ROLES.map((r) => `role:${r}` as const)
+export type WorkspaceRoleProfile = `role:${AgentTeamRole}`
+
+export const WORKSPACE_MCP_PROFILES = ["full", "builder", "content", "ops", ...WORKSPACE_ROLE_PROFILES] as const
 export type WorkspaceMcpProfile = (typeof WORKSPACE_MCP_PROFILES)[number]
+
+const AGENT_TEAM_TOOLS = [
+  "start_agent_team_session",
+  "get_agent_team_status",
+  "claim_agent_task",
+  "submit_agent_handoff",
+  "reset_or_abort_agent_team",
+] as const
+
+const ROLE_PROFILE_SET = new Set<string>(WORKSPACE_ROLE_PROFILES)
 
 export function resolveWorkspaceProfile(raw: string | null | undefined): WorkspaceMcpProfile {
   const normalized = (raw || "").trim().toLowerCase()
   if (normalized === "builder" || normalized === "content" || normalized === "ops") {
     return normalized
+  }
+  if (ROLE_PROFILE_SET.has(normalized)) {
+    return normalized as WorkspaceRoleProfile
   }
   return "full"
 }
@@ -27,6 +46,8 @@ const BUILDER_TOOLS = new Set([
   "list_catalog_templates",
   "apply_website_template",
   "inspect_member_roles",
+  // Multi-Agent Team Orchestration
+  ...AGENT_TEAM_TOOLS,
   // Schema & Safety
   "get_full_schema",
   "list_field_types",
@@ -135,10 +156,28 @@ const OPS_TOOLS = new Set([
   "test_webhook",
 ])
 
+const WORKSPACE_ROLE_TOOL_SETS: Record<AgentTeamRole, Set<string>> = Object.fromEntries(
+  AGENT_TEAM_ROLES.map((role) => [
+    role,
+    new Set([
+      "get_project_status",
+      "get_agent_team_status",
+      "claim_agent_task",
+      "submit_agent_handoff",
+      ...(role === "pm" ? ["start_agent_team_session", "reset_or_abort_agent_team"] : []),
+      ...AGENT_ROLE_DEFINITIONS[role].recommendedTools.workspace,
+    ]),
+  ]),
+) as Record<AgentTeamRole, Set<string>>
+
 export function isToolInProfile(toolName: string, profile: WorkspaceMcpProfile): boolean {
   if (profile === "full") return true
   if (profile === "builder") return BUILDER_TOOLS.has(toolName)
   if (profile === "content") return CONTENT_TOOLS.has(toolName)
   if (profile === "ops") return OPS_TOOLS.has(toolName)
+  if (profile.startsWith("role:")) {
+    const role = profile.slice(5) as AgentTeamRole
+    return WORKSPACE_ROLE_TOOL_SETS[role]?.has(toolName) ?? false
+  }
   return true
 }

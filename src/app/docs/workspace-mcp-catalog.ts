@@ -248,6 +248,13 @@ const RAW_TOOLS: RawToolDef[] = [
   { name: "inspect_api_capabilities", category: "platform", hint: "read-only", summary: "Periksa scope aktif MCP token (read, write, delete, schema, webhooks, env) untuk menentukan operasi yang diizinkan." },
   { name: "inspect_member_roles", category: "platform", hint: "read-only", summary: "Inspeksi daftar Member Role (public, authenticated, custom) dan matriks izin Content Type tanpa mengekspos PII." },
   { name: "get_api_info", category: "platform", hint: "read-only", summary: "Dokumentasi REST/GraphQL API spesifik workspace ini beserta base URL, sintaks filter, dan contoh kode Next.js.", args: ["baseUrl?"] },
+
+  // ── Multi-AI Agent Team Orchestration (8 Roles) ──
+  { name: "start_agent_team_session", category: "planning", hint: "write", summary: "Inisialisasi sesi Tim 8 AI Agent (PM, Architect, Designer, Content, Backend, Frontend, QA, DevOps) dengan phase gates & handoff tervalidasi.", args: ["goal", "mode?", "executionStyle?", "targetSlug?"] },
+  { name: "get_agent_team_status", category: "planning", hint: "read-only", summary: "Inspeksi status sesi Tim 8 AI Agent, role yang siap jalan paralel, jumlah iterasi QA, dan handoff artifact.", args: ["sessionId?"] },
+  { name: "claim_agent_task", category: "planning", hint: "write", summary: "Klaim satu role agen (pm, architect, designer, content, backend, frontend, qa, devops) dengan penegakan dependensi DAG & QA Gate.", args: ["role", "sessionId?", "agentId?"] },
+  { name: "submit_agent_handoff", category: "planning", hint: "write", summary: "Kirim output handoff terstruktur tervalidasi Zod untuk membuka fase berikutnya atau memicu loop perbaikan QA (maks 3 iterasi).", args: ["role", "handoff", "sessionId?"] },
+  { name: "reset_or_abort_agent_team", category: "planning", hint: "write", summary: "Batalkan sesi Tim AI Agent aktif atau ulang dari role tertentu tanpa menghapus pekerjaan fase sebelumnya.", args: ["action", "fromRole?", "sessionId?"] },
   { name: "get_openapi_spec", category: "platform", hint: "read-only", summary: "Generate dokumen OpenAPI 3.0.3 langsung dari skema CMS aktual workspace (sama dengan GET /api/public/{tenant}/openapi.json)." },
   { name: "get_or_create_api_key", category: "platform", hint: "write", summary: "Ambil atau buat sekali API Key utama REST/GraphQL untuk runtime frontend workspace." },
   { name: "check_sdk_availability", category: "platform", hint: "read-only", summary: "Cek langsung ketersediaan paket @sacms/sdk di npm dan hasilkan snippet inisialisasi siap pakai untuk workspace ini." },
