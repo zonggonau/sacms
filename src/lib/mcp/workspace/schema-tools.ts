@@ -8,7 +8,7 @@ import { getFullSchemaForTenant, listContentTypesForTenant, getContentTypeForTen
 import { buildGroupTree } from "@/lib/content-type-groups"
 import { removeMemberGrantsForContentTypes } from "@/lib/member-permission-cleanup"
 import { listContentTypeGroups, createContentTypeGroup, renameContentTypeGroup, reparentContentTypeGroup, reorderContentTypeGroups, deleteContentTypeGroup, assignContentTypeToGroup } from "@/lib/content-type-group-service"
-import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, toSafeSlug, checkRelationDependents } from "./context"
+import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, toSafeSlug, checkRelationDependents, SchemaFieldOptionsSchema } from "./context"
 
 export function registerSchemaTools(server: McpServer) {
     // ── get_full_schema ──────────────────────────────────────────────────────
@@ -209,8 +209,8 @@ export function registerSchemaTools(server: McpServer) {
               required: z.boolean().optional().default(false),
               unique: z.boolean().optional().default(false),
               localizable: z.boolean().optional().default(true),
-              relationSlug: z.string().optional().describe("For relation type: slug of target content type"),
-              options: z.record(z.string(), z.any()).optional().describe("Extra field options (e.g. { currencyCode: 'IDR' }, { choices: [{label, value}] }, { componentSlug: 'hero' })"),
+              relationSlug: z.string().optional().describe("For relation type pointing to another Content Type: slug of target content type. Omit when linking Members (use options.targetModel: 'member') or for non-relation fields — never pass null."),
+              options: SchemaFieldOptionsSchema.optional(),
             })
           ).optional().describe("List of field definitions to create for this Content Type"),
         },
@@ -247,8 +247,8 @@ export function registerSchemaTools(server: McpServer) {
                 required: f.required || false,
                 unique: f.unique || false,
                 localizable: f.localizable ?? true,
-                relationSlug: f.relationSlug || null,
-                options: f.options || {},
+                relationSlug: f.relationSlug?.trim() || null,
+                options: (f.options || {}) as any,
                 order: idx,
               }))
             },
@@ -278,12 +278,24 @@ export function registerSchemaTools(server: McpServer) {
       {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
         title: "Update Content Type",
-        description: "Update an existing Content Type's name, description, or add/replace its schema fields.",
+        description: "Update an existing Content Type's name, description, add/upsert individual fields via `addFields`, or replace all fields via `fields`. Prefer `addFields` when appending new fields so existing fields are preserved safely.",
         inputSchema: {
           slug: z.string().describe("Current slug or ID of the Content Type to update"),
-          name: z.string().optional().describe("New display name"),
-          description: z.string().optional().describe("New description"),
+          name: z.string().optional().describe("New display name. Omit if unchanged — do not pass null."),
+          description: z.string().optional().describe("New description. Omit if unchanged — do not pass null."),
           showInCms: z.boolean().optional().describe("Show in CMS navigation"),
+          addFields: z.array(
+            z.object({
+              name: z.string(),
+              slug: z.string(),
+              type: z.enum(VALID_FIELD_TYPES),
+              required: z.boolean().optional().default(false),
+              unique: z.boolean().optional().default(false),
+              localizable: z.boolean().optional().default(true),
+              relationSlug: z.string().optional().describe("Target Content Type slug for content-type relations. Omit for member relations or non-relations — never pass null."),
+              options: SchemaFieldOptionsSchema.optional(),
+            })
+          ).optional().describe("Add or update specific fields by slug without replacing existing fields. Safer than `fields` when adding new columns."),
           fields: z.array(
             z.object({
               name: z.string(),
@@ -292,13 +304,13 @@ export function registerSchemaTools(server: McpServer) {
               required: z.boolean().optional().default(false),
               unique: z.boolean().optional().default(false),
               localizable: z.boolean().optional().default(true),
-              relationSlug: z.string().optional(),
-              options: z.record(z.string(), z.any()).optional(),
+              relationSlug: z.string().optional().describe("Target Content Type slug for content-type relations. Omit for member relations or non-relations — never pass null."),
+              options: SchemaFieldOptionsSchema.optional(),
             })
-          ).optional().describe("New list of fields. If provided (including an empty array), replaces the schema field set."),
+          ).optional().describe("Full replacement list of fields. If provided (including an empty array), replaces the entire schema field set."),
         },
       },
-      async ({ slug, name, description, showInCms, fields }) => {
+      async ({ slug, name, description, showInCms, addFields, fields }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (!hasScope(auth, "schema")) return permissionDenied("schema")
@@ -311,7 +323,10 @@ export function registerSchemaTools(server: McpServer) {
               { slug, tenantId: auth.tenantId },
               { id: slug, tenantId: auth.tenantId },
             ]
-          }
+          },
+          include: {
+            schemaFields: { orderBy: { order: "asc" } },
+          },
         })
         if (!ct) return { content: [{ type: "text" as const, text: `❌ Content Type '${slug}' not found.` }], structuredContent: { ok: false, code: "NOT_FOUND", message: "Content Type not found." }, isError: true }
 
@@ -330,11 +345,47 @@ export function registerSchemaTools(server: McpServer) {
                 required: f.required || false,
                 unique: f.unique || false,
                 localizable: f.localizable ?? true,
-                relationSlug: f.relationSlug || null,
-                options: f.options || {},
+                relationSlug: f.relationSlug?.trim() || null,
+                options: (f.options || {}) as any,
                 order: idx,
               }))
             })
+          }
+        } else if (addFields && addFields.length > 0) {
+          const existingBySlug = new Map(ct.schemaFields.map((f) => [f.slug, f]))
+          let nextOrder = ct.schemaFields.reduce((max, f) => Math.max(max, f.order), -1) + 1
+          for (const f of addFields) {
+            const cleanFieldSlug = toSafeSlug(f.slug)
+            const prev = existingBySlug.get(cleanFieldSlug)
+            if (prev) {
+              await tenantDb.schemaField.update({
+                where: { id: prev.id },
+                data: {
+                  name: f.name,
+                  type: f.type,
+                  required: f.required ?? prev.required,
+                  unique: f.unique ?? prev.unique,
+                  localizable: f.localizable ?? prev.localizable,
+                  relationSlug: f.relationSlug?.trim() || null,
+                  options: (f.options ?? prev.options ?? {}) as any,
+                },
+              })
+            } else {
+              await tenantDb.schemaField.create({
+                data: {
+                  contentTypeId: ct.id,
+                  name: f.name,
+                  slug: cleanFieldSlug,
+                  type: f.type,
+                  required: f.required || false,
+                  unique: f.unique || false,
+                  localizable: f.localizable ?? true,
+                  relationSlug: f.relationSlug?.trim() || null,
+                  options: (f.options || {}) as any,
+                  order: nextOrder++,
+                },
+              })
+            }
           }
         }
 

@@ -4,7 +4,7 @@ import { db, getTenantDb } from "@/lib/database"
 import { VALID_FIELD_TYPES } from "@/lib/field-types"
 import { invalidateSingleTypePublication, singleTypeContentWrite } from "@/lib/single-type-publication"
 import { listComponentsForTenant, buildRenderHints } from "@/lib/cms-introspection"
-import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, toSafeSlug, checkRelationDependents, countComponentDependents } from "./context"
+import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, toSafeSlug, checkRelationDependents, countComponentDependents, SchemaFieldOptionsSchema } from "./context"
 
 export function registerSingleTypeAndComponentTools(server: McpServer) {
     // ── list_single_types ────────────────────────────────────────────────────
@@ -124,7 +124,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
               slug: z.string(),
               type: z.enum(VALID_FIELD_TYPES),
               required: z.boolean().optional().default(false),
-              options: z.record(z.string(), z.any()).optional(),
+              options: SchemaFieldOptionsSchema.optional(),
             })
           ).optional().describe("Field definitions"),
           initialData: z.record(z.string(), z.any()).optional().describe("Initial singleton content values"),
@@ -156,7 +156,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
                 slug: toSafeSlug(f.slug),
                 type: f.type,
                 required: f.required || false,
-                options: f.options || {},
+                options: (f.options || {}) as any,
                 order: idx,
               }))
             },
@@ -255,7 +255,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
               slug: z.string(),
               type: z.enum(VALID_FIELD_TYPES),
               required: z.boolean().optional().default(false),
-              options: z.record(z.string(), z.any()).optional(),
+              options: SchemaFieldOptionsSchema.optional(),
             })
           ).optional().describe("New list of fields. If provided (including an empty array), replaces the schema field set."),
         },
@@ -290,7 +290,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
                 slug: toSafeSlug(f.slug),
                 type: f.type,
                 required: f.required || false,
-                options: f.options || {},
+                options: (f.options || {}) as any,
                 order: idx,
               }))
             })
@@ -475,7 +475,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
               slug: z.string(),
               type: z.enum(VALID_FIELD_TYPES),
               required: z.boolean().optional().default(false),
-              options: z.record(z.string(), z.any()).optional(),
+              options: SchemaFieldOptionsSchema.optional(),
             })
           ).optional().describe("List of component field definitions"),
         },
@@ -506,7 +506,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
                 slug: toSafeSlug(f.slug),
                 type: f.type,
                 required: f.required || false,
-                options: f.options || {},
+                options: (f.options || {}) as any,
                 order: idx,
               }))
             },
@@ -597,7 +597,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
               slug: z.string(),
               type: z.enum(VALID_FIELD_TYPES),
               required: z.boolean().optional().default(false),
-              options: z.record(z.string(), z.any()).optional(),
+              options: SchemaFieldOptionsSchema.optional(),
             })
           ).optional().describe("New list of fields. If provided (including an empty array), replaces the component's field set."),
         },
@@ -632,7 +632,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
                 slug: toSafeSlug(f.slug),
                 type: f.type,
                 required: f.required || false,
-                options: f.options || {},
+                options: (f.options || {}) as any,
                 order: idx,
               }))
             })

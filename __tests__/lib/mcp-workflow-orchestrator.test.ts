@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+vi.mock("server-only", () => ({}))
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import {
@@ -13,6 +14,7 @@ import { isGlobalToolInProfile } from "@/lib/mcp/global/tool-profiles"
 import { isToolInProfile } from "@/lib/mcp/workspace/tool-profiles"
 import { requiredScopeForTool } from "@/lib/mcp-global-scopes"
 import { WORKSPACE_TOOL_SCOPES } from "@/lib/mcp/workspace/tool-scopes"
+import { SchemaFieldOptionsSchema } from "@/lib/mcp/workspace/context"
 
 const ROOT = process.cwd()
 
@@ -73,5 +75,18 @@ describe("Server-Driven Guided Workflow Orchestrator (Global & Workspace MCP)", 
     const workspaceSkill = readFileSync(join(ROOT, ".agents/skills/sacms-workspace-website/SKILL.md"), "utf8")
     expect(globalSkill).toContain("begin_website_project")
     expect(workspaceSkill).toContain("begin_website_project")
+  })
+
+  it("emits explicit properties on SchemaFieldOptionsSchema for Gemini / Android Studio MCP compatibility", () => {
+    const parsed = SchemaFieldOptionsSchema.parse({
+      targetModel: "member",
+      relationType: "oneToOne",
+      choices: [{ label: "Email", value: "EMAIL" }],
+    })
+    expect(parsed.targetModel).toBe("member")
+    expect(parsed.relationType).toBe("oneToOne")
+    expect((parsed as Record<string, unknown>).choices).toEqual([{ label: "Email", value: "EMAIL" }])
+    expect(Object.keys(SchemaFieldOptionsSchema.shape)).toContain("targetModel")
+    expect(Object.keys(SchemaFieldOptionsSchema.shape)).toContain("relationType")
   })
 })

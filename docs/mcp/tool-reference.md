@@ -114,7 +114,7 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 | `test_webhook` | write | Dispatch a mock test event to a webhook endpoint to verify its connectivity and response status. Check `delivered` (true only for an HTTP 2xx response), not just that this tool call itself succeeded — a real, confirmed bug: an endpoint that rejected the test with HTTP 405 used to come back looking like a success (no isError, a ✅ message) with no structured field distinguishing "the endpoint responded" from "the endpoint actually accepted it". |
 | `update_component` | write | Update an existing Component's name, category, description, or add/replace its schema fields. |
 | `update_content_entry` | write | Update an existing content entry record by its ID. |
-| `update_content_type` | write | Update an existing Content Type's name, description, or add/replace its schema fields. |
+| `update_content_type` | write | Update an existing Content Type's name, description, add/upsert individual fields via `addFields`, or replace all fields via `fields`. Prefer `addFields` when appending new fields so existing fields are preserved safely. |
 | `update_single_type` | write | Update an existing Single Type's name, description, or add/replace its schema fields. |
 | `update_single_type_content` | write | Save or update the singleton content values stored in a Single Type (e.g. hero banner title, footer links). |
 | `update_webhook` | write | Update an existing webhook configuration (name, URL, subscribed events, active state). |
