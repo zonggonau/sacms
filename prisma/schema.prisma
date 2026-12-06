@@ -212,6 +212,7 @@ model Tenant {
   siteLockRedirectActive          Boolean                       @default(false)
   apiKeys                         ApiKey[]
   apiRequests                     ApiRequest[]
+  locales                         TenantLocale[]
   apiTokens                       ApiToken[]
   mcpBuildRuns                    McpBuildRun[]
   mcpDeploymentSources            McpDeploymentSource[]
@@ -416,12 +417,14 @@ model ContentEntry {
   searchVector      Unsupported("tsvector")?
   data              Json
   documentId        String?
+  locale            String                    @default("id")
   contentType       ContentType               @relation(fields: [contentTypeId], references: [id], onDelete: Cascade)
   tenant            Tenant?                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   reviewAssignments ContentReviewAssignment[]
   versions          ContentVersion[]
 
   @@index([documentId])
+  @@index([tenantId, locale])
   @@index([tenantId, contentTypeId, status])
   @@index([status, scheduledAt])
   @@index([tenantId, status])
@@ -1722,4 +1725,17 @@ model McpPreviewSession {
 
   @@unique([scope, targetId])
   @@map("mcp_preview_sessions")
+}
+
+model TenantLocale {
+  id        String  @id @default(cuid())
+  tenantId  String
+  code      String
+  name      String
+  isDefault Boolean @default(false)
+  isEnabled Boolean @default(true)
+  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, code])
+  @@map("tenant_locales")
 }
