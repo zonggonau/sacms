@@ -17,7 +17,7 @@ export default async function CMSEditEntryPage({
   params: Promise<{ tenant: string; slug: string; id: string }>
 }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant: tenantSlug, slug: contentTypeSlug, id: entryId } = await params
   const access = await getTenantAccess(session, tenantSlug)
@@ -99,7 +99,7 @@ export default async function CMSEditEntryPage({
       previewUrl={previewSetting?.value}
       userRole={access.role}
       currentUserId={session.user.id}
-      customPermissions={(access as any).customPermissions}
+      customPermissions={access.customPermissions ?? null}
     />
   )
 }

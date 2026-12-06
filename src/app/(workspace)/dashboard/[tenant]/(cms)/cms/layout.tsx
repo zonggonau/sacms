@@ -44,7 +44,7 @@ export default async function CMSLayout({
   const { tenant: tenantIdOrSlug } = await params
 
   if (!session?.user) {
-    redirect("/login")
+    redirect("/auth/login")
   }
 
   const access = await getTenantAccess(session, tenantIdOrSlug)
@@ -83,6 +83,8 @@ export default async function CMSLayout({
   })
   const enterprise = await isEnterpriseTenant(tenantId, tenantMeta?.ownerId || session.user.id)
 
+  const isSuspended = tenantMeta?.status === "suspended"
+  let isExpired = false
   if (!enterprise) {
     const activeSub = await db.subscription.findFirst({
       where: {
@@ -94,34 +96,33 @@ export default async function CMSLayout({
       select: { currentPeriodEnd: true },
     })
 
-    const isSuspended = tenantMeta?.status === "suspended"
-    const isExpired = Boolean(
+    isExpired = Boolean(
       activeSub?.currentPeriodEnd && new Date(activeSub.currentPeriodEnd).getTime() <= Date.now(),
     )
+  }
 
-    if (isSuspended || isExpired) {
-      if (canManageWorkspace) {
-        redirect(`/dashboard/${tenantSlug}/subscriptions?expired=true`)
-      }
-      return (
-        <div className="min-h-screen flex items-center justify-center p-6 bg-muted/10">
-          <Card className="w-full max-w-md rounded-2xl border-amber-500/30 shadow-sm">
-            <CardContent className="p-6 text-center space-y-3">
-              <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center">
-                <ShieldAlert className="h-6 w-6" />
-              </div>
-              <h1 className="text-base font-bold text-foreground">
-                {isSuspended ? "Workspace Sedang Ditangguhkan" : "Langganan Workspace Berakhir"}
-              </h1>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Akses CMS Studio sementara dijeda. Hubungi Owner atau Admin workspace{" "}
-                <span className="font-semibold text-foreground">{tenant.name}</span> untuk mengaktifkan kembali langganan.
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-      )
+  if (isSuspended || isExpired) {
+    if (canManageWorkspace) {
+      redirect(`/dashboard/${tenantSlug}/subscriptions?expired=true`)
     }
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 bg-muted/10">
+        <Card className="w-full max-w-md rounded-2xl border-amber-500/30 shadow-sm">
+          <CardContent className="p-6 text-center space-y-3">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+              <ShieldAlert className="h-6 w-6" />
+            </div>
+            <h1 className="text-base font-bold text-foreground">
+              {isSuspended ? "Workspace Sedang Ditangguhkan" : "Langganan Workspace Berakhir"}
+            </h1>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Akses CMS Studio sementara dijeda. Hubungi Owner atau Admin workspace{" "}
+              <span className="font-semibold text-foreground">{tenant.name}</span> untuk mengaktifkan kembali langganan.
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+    )
   }
 
   let availableContentTypes: { id: string; name: string; slug: string; groupId: string | null; groupOrder: number }[] = []

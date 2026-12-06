@@ -20,7 +20,10 @@ vi.mock("@/lib/database", () => ({ db: fixtures.db, getTenantDb: async () => fix
 vi.mock("@/lib/cache", () => fixtures.cache)
 vi.mock("@/lib/auth", () => ({ authOptions: {} }))
 vi.mock("@/lib/rate-limit", () => ({ rateLimit: vi.fn(async () => ({ success: true })), RATE_LIMITS: {} }))
-vi.mock("@/lib/plan-enforcement", () => ({ checkApiCallQuota: vi.fn(async () => ({ allowed: true })) }))
+vi.mock("@/lib/plan-enforcement", () => ({
+  checkApiCallQuota: vi.fn(async () => ({ allowed: true })),
+  enforcePlanLimit: vi.fn(async () => ({ allowed: true, current: 1, max: 100, planSlug: "pro", message: "OK" })),
+}))
 vi.mock("@/lib/monitoring", () => ({ logApiRequest: vi.fn(async () => undefined) }))
 vi.mock("@/lib/slug", () => ({ processAutoSlugs: vi.fn(async (_tenant, _type, _fields, data: unknown) => data) }))
 vi.mock("@/lib/audit-log", () => ({ logAudit: vi.fn(), AuditAction: { CONTENT_UPDATED: "content.updated" } }))

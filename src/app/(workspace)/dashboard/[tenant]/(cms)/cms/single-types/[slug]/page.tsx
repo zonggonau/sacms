@@ -111,6 +111,10 @@ export default function CMSSingleTypeDetailPage() {
   const canManageStaticPages = gateRole === "owner" || gateRole === "admin"
 
   useEffect(() => {
+    if (status === "unauthenticated") {
+      router.replace("/auth/login")
+      return
+    }
     if (status === "authenticated" && !canManageStaticPages) {
       router.replace(`/dashboard/${tenantSlug}/cms`)
     }
@@ -185,11 +189,14 @@ export default function CMSSingleTypeDetailPage() {
     try {
       const res = await unpublishSingleTypeAction(tenantSlug, singleType.id)
       if (res.success) {
-        setSingleType({ ...singleType, publishedAt: null, hasPendingDraft: true })
+        setSingleType((prev) => (prev ? { ...prev, publishedAt: null, hasPendingDraft: true } : prev))
         toast({ title: "Halaman Ditarik", description: "Halaman tidak lagi tampil di API publik." })
       } else {
         toast({ variant: "destructive", title: "Gagal Menarik Publikasi", description: res.error })
       }
+    } catch (error) {
+      console.error(error)
+      toast({ variant: "destructive", title: "Koneksi Error", description: "Gagal menghubungi server" })
     } finally {
       setSaving(false)
     }
@@ -201,12 +208,19 @@ export default function CMSSingleTypeDetailPage() {
     try {
       const res = await discardSingleTypeDraftAction(tenantSlug, singleType.id)
       if (res.success && res.data) {
-        setSingleType({ ...singleType, data: res.data, publishedAt: res.publishedAt ?? null, hasPendingDraft: false })
+        setSingleType((prev) =>
+          prev
+            ? { ...prev, data: res.data!, publishedAt: res.publishedAt ?? null, hasPendingDraft: false }
+            : prev,
+        )
         setFormData(res.data)
         toast({ title: "Draft Dibuang", description: "Konten dikembalikan ke versi terbit terakhir." })
       } else {
         toast({ variant: "destructive", title: "Gagal Membuang Draft", description: res.error })
       }
+    } catch (error) {
+      console.error(error)
+      toast({ variant: "destructive", title: "Koneksi Error", description: "Gagal menghubungi server" })
     } finally {
       setSaving(false)
     }

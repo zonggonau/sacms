@@ -4,8 +4,27 @@ import { checkPermission, hasPermission, PERMISSIONS } from "@/lib/rbac"
 import { assignReviewers, getReviewAssignments, submitReview } from "@/lib/content-workflow"
 import { triggerWebhooks, WebhookEvents } from "@/lib/webhooks"
 import { logAudit, AuditAction } from "@/lib/audit-log"
-import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
+import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
 import { invalidateContentCaches } from "@/lib/content/entry-service"
+import { z } from "zod/v4"
+
+const assignReviewersBodySchema = z.object({
+  entryId: z.string().min(1),
+  reviewers: z
+    .array(
+      z.object({
+        userId: z.string().min(1),
+        name: z.string().max(200).optional(),
+      }),
+    )
+    .max(20),
+})
+
+const submitReviewBodySchema = z.object({
+  entryId: z.string().min(1),
+  decision: z.enum(["approved", "rejected"]),
+  comment: z.string().max(2000).optional(),
+})
 
 async function findTenantEntry(tenantSlug: string, tenantId: string, entryId: string) {
   const tenantDb = await getTenantDb(tenantSlug)
@@ -28,27 +47,23 @@ export const GET = withStaffAuth(async (request, context, { access }) => {
   const { tenantDb, entry } = await findTenantEntry(tenantSlug, access.tenantId, entryId)
   if (!entry) return apiError("not_found", { message: "Entry not found" })
 
-  return NextResponse.json({ reviewers: await getReviewAssignments(entryId, tenantDb) })
+  return NextResponse.json(
+    { reviewers: await getReviewAssignments(entryId, tenantDb) },
+    { headers: { "Cache-Control": "private, no-store" } },
+  )
 })
 
 /** POST — assign reviewers to an entry (admin/owner). */
 export const POST = withStaffAuth(
   async (request, context, { access, session }) => {
     const { tenant: tenantSlug } = await context.params
-    const { entryId, reviewers } = await request.json()
-
-    if (
-      !entryId ||
-      !Array.isArray(reviewers) ||
-      reviewers.length > 20 ||
-      reviewers.some((r) => !r || typeof r.userId !== "string" || !r.userId)
-    ) {
-      return apiError("validation", { message: "Invalid payload" })
-    }
+    const parsed = await readJson(request, assignReviewersBodySchema)
+    if (!parsed.ok) return parsed.response
+    const { entryId, reviewers } = parsed.data
 
     const normalizedReviewers = reviewers.map((r) => ({
       userId: r.userId,
-      name: typeof r.name === "string" ? r.name.trim().slice(0, 200) : undefined,
+      name: r.name ? r.name.trim().slice(0, 200) : undefined,
     }))
 
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_UPDATE)
@@ -84,7 +99,15 @@ export const POST = withStaffAuth(
     }
 
     await assignReviewers(entry.id, normalizedReviewers, session.user.id, tenantDb)
-    return NextResponse.json({ success: true })
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: AuditAction.CONTENT_UPDATED,
+      entity: "content_review_assignment",
+      entityId: entry.id,
+      data: { reviewerIds },
+    })
+    return NextResponse.json({ success: true }, { headers: { "Cache-Control": "private, no-store" } })
   },
   { minRole: "admin" },
 )
@@ -96,13 +119,11 @@ export const PATCH = withStaffAuth(async (request, context, { access, session })
   const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_READ)
   if (!rbac.allowed) return apiError("forbidden", { message: "Missing content.read permission" })
 
-  const body = await request.json()
-  const entryId = typeof body.entryId === "string" ? body.entryId : ""
-  const decision = body.decision
-  const comment = typeof body.comment === "string" ? body.comment.trim().slice(0, 2000) : undefined
-  if (!entryId || !["approved", "rejected"].includes(decision)) {
-    return apiError("validation", { message: "Invalid review decision" })
-  }
+  const parsed = await readJson(request, submitReviewBodySchema)
+  if (!parsed.ok) return parsed.response
+  const entryId = parsed.data.entryId
+  const decision = parsed.data.decision
+  const comment = parsed.data.comment ? parsed.data.comment.trim().slice(0, 2000) : undefined
 
   const { tenantDb, entry } = await findTenantEntry(tenantSlug, access.tenantId, entryId)
   if (!entry) return apiError("not_found", { message: "Entry not found" })
@@ -118,7 +139,7 @@ export const PATCH = withStaffAuth(async (request, context, { access, session })
     if (result.allApproved || result.rejected) {
       nextStatus = result.allApproved ? "APPROVED" : "REJECTED"
       const updated = await tenantDb.contentEntry.updateMany({
-        where: { id: entry.id, status: "IN_REVIEW", deletedAt: null },
+        where: { id: entry.id, tenantId: access.tenantId, status: "IN_REVIEW", deletedAt: null },
         data: { status: nextStatus, reviewComment: comment || null },
       })
       if (updated.count > 0) {
@@ -140,7 +161,10 @@ export const PATCH = withStaffAuth(async (request, context, { access, session })
       data: { decision, nextStatus, comment: comment || null },
     })
 
-    return NextResponse.json({ success: true, ...result, status: nextStatus })
+    return NextResponse.json(
+      { success: true, ...result, status: nextStatus },
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
   } catch (error) {
     // submitReview throws domain errors ("not your turn", "already decided") — surface as 409.
     const message = error instanceof Error ? error.message : "Review failed"

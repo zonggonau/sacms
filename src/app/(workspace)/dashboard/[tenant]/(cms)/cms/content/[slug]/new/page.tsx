@@ -16,7 +16,7 @@ export default async function CMSCreateEntryPage({
   params: Promise<{ tenant: string; slug: string }>
 }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant: tenantSlug, slug: contentTypeSlug } = await params
   const access = await getTenantAccess(session, tenantSlug)
@@ -73,7 +73,7 @@ export default async function CMSCreateEntryPage({
       initialIsLimitReached={isLimitReached}
       initialEntriesLimit={entriesLimit}
       userRole={access.role}
-      customPermissions={(access as any).customPermissions}
+      customPermissions={access.customPermissions ?? null}
     />
   )
 }

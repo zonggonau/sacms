@@ -2,10 +2,11 @@ import { Session } from "next-auth"
 import { db } from "@/lib/database"
 import { isPlatformStaff } from "@/lib/platform-roles"
 
-interface TenantAccess {
+export interface TenantAccess {
   tenantId: string
   userId: string
   role: string
+  customPermissions?: string[] | null
   tenant: {
     id: string
     name: string
@@ -13,6 +14,18 @@ interface TenantAccess {
     plan: string
     status?: string
   }
+}
+
+/**
+ * Returns false when a workspace is suspended/inactive for regular tenant members.
+ * Platform staff (super_admin, developer) retain administrative access.
+ */
+export function isWorkspaceActiveForActor(
+  access: Pick<TenantAccess, "tenant">,
+  userRole?: string | null,
+): boolean {
+  const status = access.tenant?.status
+  return !status || status === "active" || isPlatformStaff(userRole)
 }
 
 /**
@@ -65,6 +78,7 @@ export async function getTenantAccess(
     select: {
       tenantId: true,
       role: true,
+      customPermissions: true,
       tenant: {
         select: {
           id: true,
@@ -82,6 +96,9 @@ export async function getTenantAccess(
     tenantId: membership.tenantId, 
     userId: session.user.id,
     role: membership.role,
+    customPermissions: Array.isArray(membership.customPermissions)
+      ? (membership.customPermissions as string[])
+      : null,
     tenant: membership.tenant,
   }
 }

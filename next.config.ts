@@ -36,6 +36,18 @@ const nextConfig: NextConfig = {
     ignoreBuildErrors: false,
   },
   reactStrictMode: false,
+  async headers() {
+    return [
+      {
+        source: "/upload/:path*.svg",
+        headers: [
+          { key: "Content-Security-Policy", value: "default-src 'none'; sandbox" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Content-Disposition", value: "attachment" },
+        ],
+      },
+    ]
+  },
   async rewrites() {
     // OAuth discovery (RFC 9728 / RFC 8414) lives at /.well-known/*, which clients
     // expect at the origin root. The handler sits under /api/oauth/.

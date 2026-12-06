@@ -112,7 +112,11 @@ export function MediaLibraryView({
   const [selectedMedia, setSelectedMedia] = useState<MediaFile[]>([])
   const [previewMedia, setPreviewMedia] = useState<MediaFile | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
   const [mimeFilter, setMimeFilter] = useState<string>("all")
+  const [page, setPage] = useState(1)
+  const [totalPages, setTotalPages] = useState(1)
+  const [totalItems, setTotalItems] = useState(0)
   const [folders, setFolders] = useState<MediaFolderItem[]>([])
   const [activeFolderId, setActiveFolderId] = useState<string>("all")
   const [creatingFolder, setCreatingFolder] = useState(false)
@@ -143,19 +147,37 @@ export function MediaLibraryView({
   const [isBulkDeleting, setIsBulkDeleting] = useState(false)
 
   useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim())
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [searchQuery])
+
+  useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/login")
+      router.push("/auth/login")
     }
   }, [status, router])
 
   const fetchMedia = useCallback(async (signal?: AbortSignal) => {
     if (!tenantSlug) return
     try {
-      const res = await fetch(`/api/tenant/${tenantSlug}/media`, { signal })
+      const sp = new URLSearchParams({
+        page: String(page),
+        pageSize: "48",
+      })
+      if (debouncedSearch) sp.set("q", debouncedSearch)
+      if (mimeFilter && mimeFilter !== "all") sp.set("mime", mimeFilter)
+      if (activeFolderId && activeFolderId !== "all") sp.set("folderId", activeFolderId)
+
+      const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/media?${sp.toString()}`, { signal })
       if (!res.ok) throw new Error(`Media request failed (${res.status})`)
       const data = await res.json()
       if (signal?.aborted) return
       setMedia(data.media || [])
+      setTotalPages(Math.max(1, Number(data.meta?.totalPages ?? 1)))
+      setTotalItems(Number(data.meta?.total ?? (data.media?.length || 0)))
       setMediaPermissions({ upload: data.permissions?.upload === true, delete: data.permissions?.delete === true })
       setLoadError(false)
     } catch (error) {
@@ -165,7 +187,7 @@ export function MediaLibraryView({
     } finally {
       if (!signal?.aborted) setLoading(false)
     }
-  }, [tenantSlug])
+  }, [tenantSlug, page, debouncedSearch, mimeFilter, activeFolderId])
 
   const fetchFolders = useCallback(async (signal?: AbortSignal) => {
     if (!tenantSlug) return
@@ -257,7 +279,7 @@ export function MediaLibraryView({
     })
 
     try {
-      const res = await fetch(`/api/tenant/${tenantSlug}/media`, {
+      const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/media`, {
         method: "POST",
         body: formData,
       })
@@ -298,7 +320,7 @@ export function MediaLibraryView({
     if (!deleteItem) return
     setIsDeleting(true)
     try {
-      const res = await fetch(`/api/tenant/${tenantSlug}/media/${deleteItem.id}`, {
+      const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/media/${encodeURIComponent(deleteItem.id)}`, {
         method: "DELETE",
       })
 
@@ -340,7 +362,7 @@ export function MediaLibraryView({
     try {
       const results = await Promise.allSettled(
         selection.map(async ({ id }) => {
-          const response = await fetch(`/api/tenant/${tenantSlug}/media/${id}`, {
+          const response = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/media/${encodeURIComponent(id)}`, {
             method: "DELETE",
           })
           return response.ok || response.status === 404
@@ -653,16 +675,22 @@ export function MediaLibraryView({
             type="button"
             variant={activeFolderId === "all" ? "secondary" : "outline"}
             size="sm"
-            onClick={() => setActiveFolderId("all")}
+            onClick={() => {
+              setActiveFolderId("all")
+              setPage(1)
+            }}
             className="h-7 rounded-lg text-[11px] font-semibold gap-1.5"
           >
-            <Folder className="h-3 w-3" /> Semua ({media.length})
+            <Folder className="h-3 w-3" /> Semua ({activeFolderId === "all" ? totalItems : media.length})
           </Button>
           <Button
             type="button"
             variant={activeFolderId === "root" ? "secondary" : "outline"}
             size="sm"
-            onClick={() => setActiveFolderId("root")}
+            onClick={() => {
+              setActiveFolderId("root")
+              setPage(1)
+            }}
             className="h-7 rounded-lg text-[11px] font-semibold"
           >
             Tanpa Folder ({media.filter((m) => !m.folderId).length})
@@ -673,12 +701,15 @@ export function MediaLibraryView({
               type="button"
               variant={activeFolderId === folder.id ? "secondary" : "outline"}
               size="sm"
-              onClick={() => setActiveFolderId(folder.id)}
+              onClick={() => {
+                setActiveFolderId(folder.id)
+                setPage(1)
+              }}
               className="h-7 rounded-lg text-[11px] font-semibold gap-1.5"
             >
               <Folder className="h-3 w-3 text-primary" />
               <span>{folder.name}</span>
-              <span className="text-[10px] text-muted-foreground">({media.filter((m) => m.folderId === folder.id).length})</span>
+              <span className="text-[10px] text-muted-foreground">({folder.count ?? media.filter((m) => m.folderId === folder.id).length})</span>
             </Button>
           ))}
           {mediaPermissions.upload && (
@@ -728,7 +759,10 @@ export function MediaLibraryView({
                   key={filter}
                   variant="ghost"
                   size="sm"
-                  onClick={() => setMimeFilter(filter)}
+                  onClick={() => {
+                    setMimeFilter(filter)
+                    setPage(1)
+                  }}
                   className={cn(
                     "h-7 rounded-lg text-xs font-semibold px-3 transition-all cursor-pointer",
                     active ? "bg-card text-foreground shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
@@ -917,6 +951,37 @@ export function MediaLibraryView({
               </TableBody>
             </Table>
           </Card>
+        )}
+
+        {totalPages > 1 && !loadError && (
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <p className="text-xs text-muted-foreground">
+              Menampilkan halaman <span className="font-bold text-foreground">{page}</span> dari{" "}
+              <span className="font-bold text-foreground">{totalPages}</span> ({totalItems} aset)
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={page <= 1 || loading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="h-8 rounded-xl text-xs"
+              >
+                Sebelumnya
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages || loading}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="h-8 rounded-xl text-xs"
+              >
+                Berikutnya
+              </Button>
+            </div>
+          </div>
         )}
 
         {/* Asset Details & Metadata Editor Modal */}

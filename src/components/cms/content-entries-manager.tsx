@@ -244,7 +244,7 @@ export function ContentEntriesManager({
     }
 
     return () => { request.cancelled = true }
-  }, [query, tenantSlug, contentTypeSlug, initialEntries, initialRelationLabels, searchAttempt])
+  }, [query, tenantSlug, contentTypeSlug, initialEntries, initialRelationLabels, initialHasMore, searchAttempt])
 
   const toggleSort = (column: "createdAt" | "updatedAt" | "status") => {
     if (sortBy === column) {

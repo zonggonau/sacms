@@ -108,27 +108,39 @@ export function validateMagicBytes(buffer: Buffer, mimeType: string): boolean {
  * SMIL animation tags, and DTD entities.
  */
 function looksLikeSvg(buffer: Buffer): boolean {
+  if (buffer.includes(0)) return false
   const head = buffer.subarray(0, 1024).toString("utf8").trimStart().toLowerCase()
   if (!(head.includes("<svg") || head.includes("<?xml"))) return false
   const fullText = buffer.toString("utf8").toLowerCase()
   if (!fullText.includes("<svg")) return false
+  // Strip ASCII control/whitespace chars when inspecting URI schemes (browsers strip tabs/newlines inside schemes)
+  const schemeNormalized = Array.from(fullText, (ch) => (ch.charCodeAt(0) <= 0x20 ? "" : ch)).join("")
+  if (fullText.includes("<![cdata[")) return false
   // Reject <script> and XML-namespaced <foo:script>
   if (/<(?:[a-z0-9_-]+:)?script[\s>/]/.test(fullText)) return false
   // Reject any inline event handler (`onload=`, `<svg/onload=`, `"onload=`, etc.)
   if (/[\s/"'>]on[a-z0-9_-]+\s*=/.test(fullText)) return false
-  // Reject XML numeric/hex character entities that can hide javascript: or tag syntax
-  if (/&#x?[0-9a-f]+;/.test(fullText)) return false
-  if (/(?:javascript|vbscript)\s*:/.test(fullText)) return false
+  // Reject XML character entities and named colon/paren entities used for URI obfuscation
+  if (/&#x?[0-9a-f]+;/.test(fullText) || /&(?:colon|newline|tab|lpar);/.test(fullText)) return false
+  if (/(?:javascript|vbscript):/.test(schemeNormalized)) return false
+  // Reject CSS exfiltration / legacy scriptable CSS constructs
+  if (/@import|expression\s*\(|behavior\s*:|-moz-binding\s*:/.test(fullText)) return false
   // Reject data: URIs unless explicitly a safe base64 raster image
-  const dataUris = fullText.match(/data\s*:[^"'\s)>]*/g)
+  const dataUris = schemeNormalized.match(/data:[^"'\s)>]*/g)
   if (dataUris && dataUris.some((uri) => !/^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(uri))) {
     return false
   }
-  if (/<(?:[a-z0-9_-]+:)?(?:foreignobject|iframe|embed|object|applet|animate|animatetransform|set|handler|base|meta)[\s>/]/.test(fullText)) {
+  if (
+    /<(?:[a-z0-9_-]+:)?(?:foreignobject|iframe|embed|object|applet|animate|animatetransform|animatemotion|set|handler|base|meta|link|feimage|tref)[\s>/]/.test(
+      fullText,
+    )
+  ) {
     return false
   }
-  // Reject <use> referencing external URLs or data URIs (only fragment `#id` allowed)
-  if (/<(?:[a-z0-9_-]+:)?use\b[^>]*\b(?:xlink:)?href\s*=\s*["']?\s*(?!#)/.test(fullText)) {
+  // Reject external/non-fragment href or xlink:href on <use>, <image>, <a>, etc.
+  if (
+    /<(?:[a-z0-9_-]+:)?(?:use|image|a)\b[^>]*\b(?:xlink:)?href\s*=\s*["']?\s*(?!#)/.test(fullText)
+  ) {
     return false
   }
   if (/<!(?:entity|doctype)/.test(fullText)) return false

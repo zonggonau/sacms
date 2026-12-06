@@ -7,6 +7,8 @@ import { resolveContentData } from "@/lib/content-resolver"
 import { rewritePublicMediaUrls } from "@/lib/public-media-url"
 import { triggerWebhooks, executeSyncHooks, WebhookEvents } from "@/lib/webhooks"
 import { snapshotVersion } from "@/lib/content/entry-service"
+import { hashPasswordFieldsRecursive, redactPasswordFields } from "@/lib/content/password-redaction"
+import { enforcePlanLimit } from "@/lib/plan-enforcement"
 import { validateContentEntry } from "@/lib/content-validations"
 import { validateDynamicContent } from "@/lib/validations/dynamic-validator"
 import { parseSingleTypeData, readSingleTypeAssignment } from "@/lib/single-type-publication"
@@ -256,6 +258,11 @@ export async function resolveMutationCreate(
   const contentType = await requireWritableModel(tenantId, model, _db)
   const { slug } = contentType
 
+  const limitCheck = await enforcePlanLimit(tenantId, "content_entries", userId)
+  if (!limitCheck.allowed) {
+    throw new Error(limitCheck.message)
+  }
+
   // B2 Fix: Execute sync hooks (beforeCreate) before writing
   const hookResult = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_CREATE, args.data)
   if (!hookResult.allowed) {
@@ -273,13 +280,14 @@ export async function resolveMutationCreate(
     _db
   )
   const validatedData = await validateMutationData(_db, tenantId, contentType, dataWithSlugs, status !== "DRAFT")
+  const hashedData = await hashPasswordFieldsRecursive(validatedData, null, contentType.schemaFields)
 
   const entry = await _db.$transaction(async (tx) => {
     const newEntry = await tx.contentEntry.create({
       data: {
         contentTypeId: contentType.id,
         tenantId,
-        data: validatedData as Prisma.InputJsonObject,
+        data: hashedData as Prisma.InputJsonObject,
         status,
         publishedAt: status === "PUBLISHED" ? new Date() : null,
         createdBy: userId,
@@ -313,14 +321,16 @@ export async function resolveMutationCreate(
     data: { contentType: slug, source: "graphql" }
   })
 
+  const safeData = redactPasswordFields(parseSingleTypeData(entry.data), contentType.schemaFields)
+
   // B2 Fix: Trigger async webhooks after create
   triggerWebhooks(tenantId, WebhookEvents.CONTENT_CREATED, {
-    entry: { id: entry.id, data: entry.data, status: entry.status },
+    entry: { id: entry.id, data: safeData, status: entry.status },
     contentType: slug,
     source: "graphql",
   })
 
-  return graphQLEntry(entry, parseSingleTypeData(entry.data))
+  return graphQLEntry(entry, safeData)
 }
 
 export async function resolveMutationUpdate(
@@ -333,6 +343,11 @@ export async function resolveMutationUpdate(
   assertContentData(args.data)
   const contentType = await requireWritableModel(tenantId, model, _db)
   const { slug } = contentType
+
+  const limitCheck = await enforcePlanLimit(tenantId, "content_entries", userId)
+  if (!limitCheck.allowed) {
+    throw new Error(limitCheck.message)
+  }
 
   const existing = await _db.contentEntry.findFirst({
     where: { id: args.id, contentTypeId: contentType.id, tenantId, deletedAt: null },
@@ -357,12 +372,17 @@ export async function resolveMutationUpdate(
     _db
   )
   const validatedData = await validateMutationData(_db, tenantId, contentType, dataWithSlugs, existing.status !== "DRAFT", args.id)
+  const hashedData = await hashPasswordFieldsRecursive(
+    validatedData,
+    parseSingleTypeData(existing.data),
+    contentType.schemaFields,
+  )
 
   const updated = await _db.$transaction(async (tx) => {
     const result = await tx.contentEntry.update({
       where: { id: args.id },
       data: {
-        data: validatedData as Prisma.InputJsonObject,
+        data: hashedData as Prisma.InputJsonObject,
         updatedBy: userId,
         updatedAt: new Date()
       },
@@ -382,14 +402,16 @@ export async function resolveMutationUpdate(
     data: { contentType: slug, source: "graphql" }
   })
 
+  const safeUpdatedData = redactPasswordFields(parseSingleTypeData(updated.data), contentType.schemaFields)
+
   // B2 Fix: Trigger async webhooks after update
   triggerWebhooks(tenantId, WebhookEvents.CONTENT_UPDATED, {
-    entry: { id: updated.id, data: updated.data, status: updated.status },
+    entry: { id: updated.id, data: safeUpdatedData, status: updated.status },
     contentType: slug,
     source: "graphql",
   })
 
-  return graphQLEntry(updated, parseSingleTypeData(updated.data))
+  return graphQLEntry(updated, safeUpdatedData)
 }
 
 async function resolveMutationDelete(
@@ -402,15 +424,25 @@ async function resolveMutationDelete(
   const contentType = await requireWritableModel(tenantId, model, _db)
   const { slug } = contentType
 
+  const limitCheck = await enforcePlanLimit(tenantId, "content_entries", userId)
+  if (!limitCheck.allowed) {
+    throw new Error(limitCheck.message)
+  }
+
   const existing = await _db.contentEntry.findFirst({
     where: { id, contentTypeId: contentType.id, tenantId, deletedAt: null },
   })
   if (!existing) throw new Error("Entry not found")
 
+  const safeExistingData = redactPasswordFields(
+    parseSingleTypeData(existing.data),
+    contentType.schemaFields,
+  )
+
   // B2 Fix: Execute sync hooks (beforeDelete) before deleting
   const hookResult = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_DELETE, {
     id,
-    data: existing.data as Record<string, unknown>,
+    data: safeExistingData,
   })
   if (!hookResult.allowed) {
     throw new Error(hookResult.rejectMessage || "Rejected by webhook")
@@ -432,7 +464,7 @@ async function resolveMutationDelete(
 
   // B2 Fix: Trigger async webhooks after delete
   triggerWebhooks(tenantId, WebhookEvents.CONTENT_DELETED, {
-    entry: { id, data: existing.data },
+    entry: { id, data: safeExistingData },
     contentType: slug,
     source: "graphql",
   })
@@ -451,6 +483,11 @@ async function resolveMutationPublish(
   const contentType = await requireWritableModel(tenantId, model, _db)
   const { slug } = contentType
 
+  const limitCheck = await enforcePlanLimit(tenantId, "content_entries", userId)
+  if (!limitCheck.allowed) {
+    throw new Error(limitCheck.message)
+  }
+
   const existing = await _db.contentEntry.findFirst({
     where: { id, contentTypeId: contentType.id, tenantId, deletedAt: null },
   })
@@ -468,10 +505,12 @@ async function resolveMutationPublish(
   }
   await validateMutationData(_db, tenantId, contentType, parseSingleTypeData(existing.data), true, id)
 
+  const safeBeforePublish = redactPasswordFields(parseSingleTypeData(existing.data), contentType.schemaFields)
+
   // B2 Fix: Execute sync hooks (beforePublish) before publishing
   const hookResult = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_PUBLISH, {
     id,
-    data: existing.data as Record<string, unknown>,
+    data: safeBeforePublish,
     currentStatus: existing.status,
   })
   if (!hookResult.allowed) {
@@ -496,14 +535,16 @@ async function resolveMutationPublish(
     data: { contentType: slug, source: "graphql" }
   })
 
+  const safePublishedData = redactPasswordFields(parseSingleTypeData(updated.data), contentType.schemaFields)
+
   // B2 Fix: Trigger async webhooks after publish
   triggerWebhooks(tenantId, WebhookEvents.CONTENT_PUBLISHED, {
-    entry: { id: updated.id, data: updated.data, status: updated.status },
+    entry: { id: updated.id, data: safePublishedData, status: updated.status },
     contentType: slug,
     source: "graphql",
   })
 
-  return graphQLEntry(updated, parseSingleTypeData(updated.data))
+  return graphQLEntry(updated, safePublishedData)
 }
 
 async function resolveSingleType(

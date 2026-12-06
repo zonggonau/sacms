@@ -468,7 +468,13 @@ export async function uploadToLocal(
     }
   }
 
-  return { url: `/${storageKey}`, storageKey, thumbnailUrl, mediumUrl: null, width, height, variantBytes }
+  // Serve tenant-scoped SVGs through the hardened proxy (strict CSP + attachment) even on local disk
+  const publicPath =
+    mimeType === "image/svg+xml" && tenantSlug !== "global" && tenantSlug !== "avatars"
+      ? `/api/media/serve?key=${storageKey}`
+      : `/${storageKey}`
+
+  return { url: publicPath, storageKey, thumbnailUrl, mediumUrl: null, width, height, variantBytes }
 }
 
 /**

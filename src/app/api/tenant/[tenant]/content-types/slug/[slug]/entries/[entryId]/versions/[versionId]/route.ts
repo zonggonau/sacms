@@ -31,10 +31,13 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
     include: { schemaFields: { select: { slug: true, type: true, options: true } } },
   })
 
-  return NextResponse.json({
-    version: {
-      ...version,
-      data: redactPasswordFields(version.data, contentType?.schemaFields ?? []),
+  return NextResponse.json(
+    {
+      version: {
+        ...version,
+        data: redactPasswordFields(version.data, contentType?.schemaFields ?? []),
+      },
     },
-  })
+    { headers: { "Cache-Control": "private, no-store" } },
+  )
 })

@@ -77,6 +77,7 @@ import { roleMeets } from "@/lib/rbac/staff"
 import { AISmartFill } from "@/components/content/ai-smart-fill"
 import { SEOAnalyzerPanel } from "@/components/cms/seo-analyzer-panel"
 import { AiCopilotPanel } from "@/components/cms/ai-copilot-panel"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 import { createEntryAction } from "@/actions/content"
 
 interface Field {
@@ -154,6 +155,7 @@ export default function CMSCreateEntryClient({
 }) {
   const { data: session } = useSession()
   const router = useRouter()
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   const draftStorageKey = `sacms:draft:new:${tenantSlug}:${contentTypeSlug}`
 
@@ -773,6 +775,7 @@ export default function CMSCreateEntryClient({
 
   return (
     <div className="flex flex-1 flex-col w-full">
+      {confirmDialog}
       <div className="flex-1 bg-background text-foreground flex flex-col w-full">
         {/* Sticky Action Bar */}
         <div className="sticky top-0 z-20 border-b border-border/70 bg-background/90 backdrop-blur-md">
@@ -781,7 +784,17 @@ export default function CMSCreateEntryClient({
               <Button
                 variant="outline"
                 size="icon"
-                onClick={() => router.push(`/dashboard/${tenantSlug}/cms/content/${contentTypeSlug}`)}
+                onClick={async () => {
+                  if (hasUnsavedChanges) {
+                    const proceed = await confirm({
+                      title: "Perubahan belum disimpan",
+                      description: "Tinggalkan halaman ini tanpa menyimpan draf baru?",
+                      confirmLabel: "Tinggalkan",
+                    })
+                    if (!proceed) return
+                  }
+                  router.push(`/dashboard/${tenantSlug}/cms/content/${contentTypeSlug}`)
+                }}
                 className="h-9 w-9 rounded-xl border-border/80 hover:bg-muted shrink-0"
               >
                 <ArrowLeft className="h-4 w-4" />

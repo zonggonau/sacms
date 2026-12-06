@@ -25,6 +25,7 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
     const folders = await tenantDb.mediaFolder.findMany({
       where: { tenantId: access.tenantId },
       orderBy: { name: "asc" },
+      take: 200,
       select: {
         id: true,
         name: true,
@@ -41,11 +42,15 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
         createdAt: f.createdAt,
         count: f._count.media,
       })),
+    }, {
+      headers: { "Cache-Control": "private, no-store" },
     })
   } catch (err) {
     // Graceful empty fallback for older BYODB schemas without media_folders
     console.warn("[media/folders GET] fallback to empty list:", err instanceof Error ? err.message : "unknown")
-    return NextResponse.json({ folders: [] })
+    return NextResponse.json({ folders: [] }, {
+      headers: { "Cache-Control": "private, no-store" },
+    })
   }
 })
 
@@ -93,7 +98,10 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
     data: { name: folder.name },
   })
 
-  return NextResponse.json({ folder: { ...folder, count: 0 } }, { status: 201 })
+  return NextResponse.json({ folder: { ...folder, count: 0 } }, {
+    status: 201,
+    headers: { "Cache-Control": "private, no-store" },
+  })
 })
 
 export const DELETE = withStaffAuth(async (request, context, { access, session }) => {
@@ -131,5 +139,7 @@ export const DELETE = withStaffAuth(async (request, context, { access, session }
     data: { name: existing.name },
   })
 
-  return NextResponse.json({ success: true })
+  return NextResponse.json({ success: true }, {
+    headers: { "Cache-Control": "private, no-store" },
+  })
 })

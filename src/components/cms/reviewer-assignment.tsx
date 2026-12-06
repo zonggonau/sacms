@@ -62,13 +62,15 @@ export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisio
     currentReviewer?.reviewerId === session?.user?.id
 
   useEffect(() => {
+    const controller = new AbortController()
     const fetchData = async () => {
       try {
         const [membersRes, reviewersRes] = await Promise.all([
-          fetch(`/api/tenant/${tenantSlug}/members`),
-          fetch(`/api/tenant/${tenantSlug}/workflow/reviewers?entryId=${entryId}`)
+          fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/members`, { signal: controller.signal }),
+          fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/workflow/reviewers?entryId=${encodeURIComponent(entryId)}`, { signal: controller.signal }),
         ])
 
+        if (controller.signal.aborted) return
         if (membersRes.ok) {
           const data = await membersRes.json()
           setMembers(data.members || [])
@@ -77,13 +79,19 @@ export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisio
           const data = await reviewersRes.json()
           setReviewers(data.reviewers || [])
         }
+        if (!reviewersRes.ok) {
+          toast({ variant: "destructive", title: "Gagal Memuat Peninjau", description: "Tidak dapat mengambil daftar peninjau." })
+        }
       } catch (err) {
+        if (controller.signal.aborted) return
         console.error("Failed to load workflow data:", err)
+        toast({ variant: "destructive", title: "Gagal Memuat Alur Peninjauan" })
       } finally {
-        setLoading(false)
+        if (!controller.signal.aborted) setLoading(false)
       }
     }
-    fetchData()
+    void fetchData()
+    return () => controller.abort()
   }, [tenantSlug, entryId])
 
   const handleAddReviewer = async (member: Member) => {

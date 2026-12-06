@@ -212,7 +212,11 @@ export function CmsPreviewClient({
 }: CmsPreviewClientProps) {
   const [viewport, setViewport] = useState<ViewportMode>("desktop")
   const [tab, setTab] = useState<"rendered" | "live">("rendered")
-  const safeLiveUrl = safeHrefOrUndefined(liveSiteUrl)
+  const safeCandidate = safeHrefOrUndefined(liveSiteUrl)
+  const safeLiveUrl = (() => {
+    if (!safeCandidate || !safeCandidate.startsWith("http")) return undefined
+    return safeCandidate
+  })()
 
   const containerWidth =
     viewport === "mobile"
@@ -323,7 +327,7 @@ export function CmsPreviewClient({
                 src={safeLiveUrl}
                 title={`Live Preview ${title}`}
                 className="w-full h-[75vh] bg-white"
-                sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                sandbox="allow-scripts allow-forms allow-popups"
               />
             </div>
           </div>

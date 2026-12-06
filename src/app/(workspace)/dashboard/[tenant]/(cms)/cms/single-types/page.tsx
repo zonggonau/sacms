@@ -52,6 +52,10 @@ export default function CMSSingleTypesPage() {
   const canManageStaticPages = effectiveRole === "owner" || effectiveRole === "admin"
 
   useEffect(() => {
+    if (status === "unauthenticated") {
+      router.replace("/auth/login")
+      return
+    }
     if (status === "authenticated" && !canManageStaticPages) {
       router.replace(`/dashboard/${tenantSlug}/cms`)
     }

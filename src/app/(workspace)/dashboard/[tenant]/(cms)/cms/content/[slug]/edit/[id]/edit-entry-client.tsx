@@ -198,7 +198,7 @@ export default function CMSEditEntryClient({
 }) {
   const { data: session } = useSession()
   const router = useRouter()
-  const { dialog: confirmDialog } = useConfirm()
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   const draftStorageKey = `sacms:draft:edit:${tenantSlug}:${contentTypeSlug}:${entryId}`
 
@@ -239,7 +239,7 @@ export default function CMSEditEntryClient({
     if (roleMeets(effectiveRole, "editor")) return true
     if (customPermissions?.includes("content.update")) return true
     if (effectiveRole === "author" || effectiveRole === "contributor") {
-      return !savedEntry?.createdBy || !activeUserId || savedEntry.createdBy === activeUserId
+      return Boolean(savedEntry?.createdBy && activeUserId && savedEntry.createdBy === activeUserId)
     }
     return false
   }, [session?.user?.role, effectiveRole, customPermissions, savedEntry?.createdBy, activeUserId])
@@ -905,7 +905,17 @@ export default function CMSEditEntryClient({
               <Button
                 variant="outline"
                 size="icon"
-                onClick={() => router.push(`/dashboard/${tenantSlug}/cms/content/${contentTypeSlug}`)}
+                onClick={async () => {
+                  if (hasUnsavedChanges) {
+                    const proceed = await confirm({
+                      title: "Perubahan belum disimpan",
+                      description: "Tinggalkan halaman ini tanpa menyimpan perubahan?",
+                      confirmLabel: "Tinggalkan",
+                    })
+                    if (!proceed) return
+                  }
+                  router.push(`/dashboard/${tenantSlug}/cms/content/${contentTypeSlug}`)
+                }}
                 className="h-9 w-9 rounded-xl border-border/80 hover:bg-muted shrink-0"
               >
                 <ArrowLeft className="h-4 w-4" />
@@ -1178,7 +1188,7 @@ export default function CMSEditEntryClient({
                   </Card>
 
                   {savedEntry && (
-                    <fieldset key={savedEntry.id} className="space-y-5" disabled={busy}>
+                    <div key={savedEntry.id} className="space-y-5">
                       <ReviewerAssignment
                         tenantSlug={tenantSlug}
                         entryId={savedEntry.id}
@@ -1192,7 +1202,7 @@ export default function CMSEditEntryClient({
                         currentData={formData}
                         onRestoreSuccess={(data, entry) => applyEntry({ ...savedEntry, ...entry }, readEntryData(data))}
                       />
-                    </fieldset>
+                    </div>
                   )}
                 </TabsContent>
 

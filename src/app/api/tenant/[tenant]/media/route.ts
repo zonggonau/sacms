@@ -6,6 +6,7 @@ import { isAllowedMimeType, isAllowedFileSize, validateMagicBytes, sniffMimeType
 import { deleteFromStorage, uploadTenantMedia, type UploadResult } from "@/lib/r2"
 import type { Media } from "@/lib/database"
 import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
+import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
 import { triggerWebhooks, WebhookEvents } from "@/lib/webhooks"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 
@@ -62,6 +63,8 @@ export const GET = withStaffAuth(async (request, context, { access }) => {
       upload: roleHasPermission(access.role, PERMISSIONS.MEDIA_UPLOAD),
       delete: roleHasPermission(access.role, PERMISSIONS.MEDIA_DELETE),
     },
+  }, {
+    headers: { "Cache-Control": "private, no-store" },
   })
 })
 
@@ -74,6 +77,11 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
   const tenantId = access.tenantId
   const userId = session.user.id
 
+  const rl = await rateLimit(`media:upload:${tenantId}:${userId}`, RATE_LIMITS.api)
+  if (rl && !rl.success) {
+    return apiError("rate_limited", { message: "Too many media uploads. Please slow down." })
+  }
+
   const formData = await request.formData()
   const rawFolderId = formData.get("folderId")
   const folderId = typeof rawFolderId === "string" && rawFolderId.trim() && rawFolderId !== "all" && rawFolderId !== "root"
@@ -83,9 +91,16 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
     .filter((value): value is File => typeof value !== "string")
 
   if (files.length === 0) return apiError("validation", { message: "No files provided" })
+  if (files.length > 20) {
+    return apiError("validation", { message: "Maximum 20 files per upload batch" })
+  }
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
+  if (totalBytes > 50 * 1024 * 1024) {
+    return apiError("validation", { message: "Total upload batch exceeds 50 MB limit" })
+  }
 
   const { checkStorageUpload } = await import("@/lib/plan-enforcement")
-  const storage = await checkStorageUpload(tenantId, files.reduce((sum, file) => sum + file.size, 0))
+  const storage = await checkStorageUpload(tenantId, totalBytes)
   if (!storage.allowed) return apiError("plan_limit", { message: storage.message })
 
   // Validate the entire request before touching storage or creating any records.
@@ -218,5 +233,8 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
     failures,
     duplicates,
     error: uploadedMedia.length === 0 ? failures[0]?.error : undefined,
-  }, { status: uploadedMedia.length > 0 ? 200 : 503 })
+  }, {
+    status: uploadedMedia.length > 0 ? 200 : 503,
+    headers: { "Cache-Control": "private, no-store" },
+  })
 })

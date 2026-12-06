@@ -69,7 +69,7 @@ export default async function CMSDashboardPage({
   params: Promise<{ tenant: string }>
 }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant: tenantParam } = await params
 
@@ -100,6 +100,7 @@ export default async function CMSDashboardPage({
   const visibleEntries = { tenantId, deletedAt: null, contentType: visibleCollections }
 
   let collections: Array<{ id: string; name: string; slug: string; description: string | null }> = []
+  let totalCollectionsCount = 0
   let entriesByStatus: Array<{ status: string; _count: { _all: number } }> = []
   let entriesByType: Array<{ contentTypeId: string; _count: { _all: number } }> = []
   let mediaCount = 0
@@ -118,13 +119,14 @@ export default async function CMSDashboardPage({
   let superAdmins: Array<{ id: string }> = []
 
   try {
-    ;[collections, entriesByStatus, entriesByType, mediaCount, recentEntries, superAdmins] = await Promise.all([
+    ;[collections, totalCollectionsCount, entriesByStatus, entriesByType, mediaCount, recentEntries, superAdmins] = await Promise.all([
       tenantDb.contentType.findMany({
         where: visibleCollections,
         select: { id: true, name: true, slug: true, description: true },
         orderBy: { updatedAt: "desc" },
         take: 12,
       }),
+      tenantDb.contentType.count({ where: visibleCollections }),
       canReadContent
         ? tenantDb.contentEntry.groupBy({
             by: ["status"],
@@ -189,7 +191,7 @@ export default async function CMSDashboardPage({
   const firstCollection = collections[0]
 
   const stats = {
-    contentTypeCount: collections.length,
+    contentTypeCount: totalCollectionsCount,
     totalEntries,
     mediaCount,
     recentEntries: filteredRecentEntries.map((e) => ({
@@ -295,7 +297,7 @@ export default async function CMSDashboardPage({
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Koleksi Anda</h2>
-            <span className="text-[11px] text-muted-foreground">{collections.length} koleksi aktif</span>
+            <span className="text-[11px] text-muted-foreground">{stats.contentTypeCount} koleksi aktif</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {collections.slice(0, 8).map((ct) => (
@@ -419,12 +421,18 @@ export default async function CMSDashboardPage({
               <Button variant="outline" className="w-full font-bold rounded-xl border-border/80 h-8 text-xs bg-muted/30 hover:bg-muted/60" asChild>
                 <Link
                   href={
-                    firstCollection
+                    firstCollection && canCreateContent
                       ? `/dashboard/${tenantSlug}/cms/content/${firstCollection.slug}/new`
-                      : `/dashboard/${tenantSlug}/cms/media`
+                      : firstCollection
+                        ? `/dashboard/${tenantSlug}/cms/content/${firstCollection.slug}`
+                        : `/dashboard/${tenantSlug}/cms/media`
                   }
                 >
-                  {firstCollection ? `Tulis ${firstCollection.name} dengan AI` : "Buka Media Library"}
+                  {firstCollection && canCreateContent
+                    ? `Tulis ${firstCollection.name} dengan AI`
+                    : firstCollection
+                      ? `Lihat ${firstCollection.name}`
+                      : "Buka Media Library"}
                 </Link>
               </Button>
             </CardContent>

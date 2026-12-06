@@ -23,6 +23,7 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
   const versions = await tenantDb.contentVersion.findMany({
     where: { contentEntryId: entryId },
     orderBy: { version: "desc" },
+    take: 100,
     select: {
       id: true,
       version: true,
@@ -49,5 +50,8 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
     changedByName: v.changedBy ? authorMap.get(v.changedBy) ?? v.changedBy : null,
   }))
 
-  return NextResponse.json({ versions: enriched })
+  return NextResponse.json(
+    { versions: enriched },
+    { headers: { "Cache-Control": "private, no-store" } },
+  )
 })

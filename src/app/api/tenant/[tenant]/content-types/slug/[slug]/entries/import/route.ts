@@ -1,10 +1,19 @@
 import { NextResponse } from "next/server"
 import { db, getTenantDb } from "@/lib/database"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
-import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
+import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
 import { createContentEntry, type EntryWriteContext, type ContentActor } from "@/lib/content/entry-service"
+import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
+import { z } from "zod/v4"
 
 const MAX_IMPORT_ENTRIES = 500
+
+const importBodySchema = z.object({
+  entries: z
+    .array(z.unknown())
+    .min(1, "No entries to import")
+    .max(MAX_IMPORT_ENTRIES, `Cannot import more than ${MAX_IMPORT_ENTRIES} entries at once`),
+})
 
 /**
  * POST /api/tenant/[tenant]/content-types/slug/[slug]/entries/import
@@ -22,19 +31,17 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
   const { tenant: tenantSlug, slug: contentTypeSlug } = await context.params
   const canonicalSlug = access.tenant?.slug ?? tenantSlug
 
+  const rl = await rateLimit(`entries:import:${access.tenantId}:${session.user.id}`, RATE_LIMITS.api)
+  if (rl && !rl.success) {
+    return apiError("rate_limited", { message: "Terlalu banyak permintaan impor. Coba lagi nanti." })
+  }
+
   const rbac = await checkPermission(canonicalSlug, PERMISSIONS.CONTENT_CREATE)
   if (!rbac.allowed) return apiError("forbidden", { message: "Missing content.create permission" })
 
-  const body = await request.json().catch(() => null)
-  if (!body || !Array.isArray(body.entries)) {
-    return apiError("validation", { message: "Body must be { entries: [...] } — the shape produced by the export endpoint" })
-  }
-  if (body.entries.length === 0) {
-    return apiError("validation", { message: "No entries to import" })
-  }
-  if (body.entries.length > MAX_IMPORT_ENTRIES) {
-    return apiError("validation", { message: `Cannot import more than ${MAX_IMPORT_ENTRIES} entries at once` })
-  }
+  const parsed = await readJson(request, importBodySchema)
+  if (!parsed.ok) return parsed.response
+  const entries = parsed.data.entries
 
   const tenantDb = await getTenantDb(canonicalSlug)
   const contentType = await tenantDb.contentType.findFirst({
@@ -55,13 +62,18 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
     tenantSlug: canonicalSlug,
     enforcePlan: true,
   }
-  const actor: ContentActor = { kind: "staff", userId: session.user.id, role: access.role }
+  const actor: ContentActor = {
+    kind: "staff",
+    userId: session.user.id,
+    role: access.role,
+    customPermissions: access.customPermissions ?? null,
+  }
 
   let imported = 0
   const failures: Array<{ index: number; error: string }> = []
 
-  for (let i = 0; i < body.entries.length; i++) {
-    const row = body.entries[i]
+  for (let i = 0; i < entries.length; i++) {
+    const row = entries[i] as Record<string, any>
     if (!row || typeof row !== "object" || !row.data || typeof row.data !== "object" || Array.isArray(row.data)) {
       failures.push({ index: i, error: "Missing or invalid 'data' object" })
       continue
@@ -93,10 +105,13 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
     }
   }
 
-  return NextResponse.json({
-    success: failures.length === 0,
-    imported,
-    failed: failures.length,
-    failures: failures.slice(0, 50), // cap payload size on large failed batches
-  })
+  return NextResponse.json(
+    {
+      success: failures.length === 0,
+      imported,
+      failed: failures.length,
+      failures: failures.slice(0, 50), // cap payload size on large failed batches
+    },
+    { headers: { "Cache-Control": "private, no-store" } },
+  )
 })

@@ -29,6 +29,9 @@ vi.mock("@/lib/audit-log", () => ({
 }))
 
 vi.mock("@/lib/database", () => ({ db: {} }))
+vi.mock("@/lib/plan-enforcement", () => ({
+  enforcePlanLimit: vi.fn(async () => ({ allowed: true, current: 1, max: 100, planSlug: "pro", message: "OK" })),
+}))
 
 function makeMockDb(contentType: any, existingEntry: any, createdEntry: any, updatedAfterDocId: any) {
   const tx = {

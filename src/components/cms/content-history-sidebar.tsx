@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { useTheme } from "next-themes"
 import { 
   History, Clock, RotateCcw, User, 
@@ -59,24 +59,35 @@ export function ContentHistorySidebar({
   const [diffData, setDiffData] = useState<any>(null)
   const [loadingDiff, setLoadingDiff] = useState(false)
 
-  const fetchVersions = async () => {
+  const fetchVersions = useCallback(async (signal?: AbortSignal) => {
     setLoading(true)
     try {
-      const res = await fetch(`/api/tenant/${tenantSlug}/content-types/slug/${contentTypeSlug}/entries/${entryId}/versions`)
+      const res = await fetch(
+        `/api/tenant/${encodeURIComponent(tenantSlug)}/content-types/slug/${encodeURIComponent(contentTypeSlug)}/entries/${encodeURIComponent(entryId)}/versions`,
+        { signal },
+      )
+      if (signal?.aborted) return
       if (res.ok) {
         const data = await res.json()
         setVersions(data.versions || [])
+      } else {
+        toast({ variant: "destructive", title: "Gagal Memuat Riwayat Versi" })
       }
     } catch (error) {
+      if (signal?.aborted) return
       console.error("Error fetching versions:", error)
+      toast({ variant: "destructive", title: "Gagal Memuat Riwayat Versi" })
     } finally {
-      setLoading(false)
+      if (!signal?.aborted) setLoading(false)
     }
-  }
+  }, [tenantSlug, contentTypeSlug, entryId])
 
   useEffect(() => {
-    if (open) fetchVersions()
-  }, [open, entryId])
+    if (!open) return
+    const controller = new AbortController()
+    void fetchVersions(controller.signal)
+    return () => controller.abort()
+  }, [open, fetchVersions])
 
   const handleRestore = async (versionId: string) => {
     if (
@@ -120,10 +131,15 @@ export function ContentHistorySidebar({
     setLoadingDiff(true)
     setDiffVersionId(versionId)
     try {
-      const res = await fetch(`/api/tenant/${tenantSlug}/content-types/slug/${contentTypeSlug}/entries/${entryId}/versions/${versionId}`)
+      const res = await fetch(
+        `/api/tenant/${encodeURIComponent(tenantSlug)}/content-types/slug/${encodeURIComponent(contentTypeSlug)}/entries/${encodeURIComponent(entryId)}/versions/${encodeURIComponent(versionId)}`,
+      )
       if (res.ok) {
         const data = await res.json()
         setDiffData(data.version.data)
+      } else {
+        toast({ variant: "destructive", title: "Gagal memuat perbandingan versi" })
+        setDiffVersionId(null)
       }
     } catch (error) {
       console.error("Error fetching version data for diff:", error)

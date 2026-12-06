@@ -31,7 +31,7 @@ export default async function CMSContentTypeEntriesPage({
   params: Promise<{ tenant: string; slug: string }> 
 }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant: tenantSlug, slug: contentTypeSlug } = await params
 
@@ -202,7 +202,7 @@ export default async function CMSContentTypeEntriesPage({
       limit={limit}
       currentCount={currentCount}
       userRole={access.role}
-      customPermissions={null}
+      customPermissions={access.customPermissions ?? null}
     />
   )
 }

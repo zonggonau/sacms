@@ -3,8 +3,10 @@ import { sanitizePermissions, type ApiKeyPermission } from "@/lib/api-token-regi
 import {
   buildSchema, execute, getOperationAST, parse, validate, specifiedRules,
   NoSchemaIntrospectionCustomRule, GraphQLError,
-  type ValidationRule, type ASTNode,
+  type ValidationRule, type ASTNode, type DocumentNode, type SelectionSetNode,
 } from "graphql"
+import { isCrossOriginSubdomainCsrf } from "@/lib/api/route-helpers"
+import { getClientIp } from "@/lib/client-ip"
 
 const MAX_QUERY_DEPTH = 10
 const MAX_QUERY_NODES = 300
@@ -104,6 +106,32 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { roleHasPermission, PERMISSIONS } from "@/lib/rbac/staff"
+
+function collectRootMutationFieldNames(
+  selectionSet: SelectionSetNode,
+  document: DocumentNode,
+  visitedFragments: Set<string>,
+): string[] {
+  const names: string[] = []
+  for (const sel of selectionSet.selections) {
+    if (sel.kind === "Field") {
+      names.push(sel.name.value)
+    } else if (sel.kind === "InlineFragment") {
+      names.push(...collectRootMutationFieldNames(sel.selectionSet, document, visitedFragments))
+    } else if (sel.kind === "FragmentSpread") {
+      const fragName = sel.name.value
+      if (visitedFragments.has(fragName)) continue
+      visitedFragments.add(fragName)
+      const frag = document.definitions.find(
+        (d) => d.kind === "FragmentDefinition" && d.name.value === fragName,
+      )
+      if (frag && frag.kind === "FragmentDefinition") {
+        names.push(...collectRootMutationFieldNames(frag.selectionSet, document, visitedFragments))
+      }
+    }
+  }
+  return names
+}
 
 // POST /api/public/[tenant]/graphql - GraphQL endpoint
 export async function POST(
@@ -249,6 +277,20 @@ export async function POST(
         ? tokenPermissions.includes("write") || tokenPermissions.includes("delete")
         : apiTokenType === "full-access"
     } else {
+      if (isCrossOriginSubdomainCsrf(request)) {
+        return logResponse(NextResponse.json(
+          { errors: [{ message: "Forbidden: cross-origin session requests are not allowed" }] },
+          { status: 403 }
+        ))
+      }
+      const contentType = request.headers.get("content-type")?.toLowerCase() ?? ""
+      if (!contentType.includes("application/json")) {
+        return logResponse(NextResponse.json(
+          { errors: [{ message: "Session-authenticated GraphQL requires Content-Type: application/json" }] },
+          { status: 415 }
+        ))
+      }
+
       // Fallback: Check if session exists (e.g. for Apollo Sandbox/GraphiQL)
       const session = await getServerSession(authOptions)
       if (!session?.user) {
@@ -344,9 +386,7 @@ export async function POST(
         ))
       }
       if (isMutation) {
-        const rootFields = operation.selectionSet.selections.flatMap((sel) =>
-          sel.kind === "Field" ? [sel.name.value] : [],
-        )
+        const rootFields = collectRootMutationFieldNames(operation.selectionSet, document, new Set())
         const wantsDelete = rootFields.some((name) => name.startsWith("delete"))
         const wantsWrite = rootFields.some((name) => !name.startsWith("delete"))
         if (wantsDelete && !tokenPermissions.includes("delete")) {
@@ -453,6 +493,15 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ tenant: string }> }
 ) {
+  const ip = getClientIp(request)
+  const limitRes = await rateLimit(`graphql:get:${ip}`, RATE_LIMITS.publicApi)
+  if (limitRes && !limitRes.success) {
+    return NextResponse.json(
+      { error: "Rate limit exceeded" },
+      { status: 429, headers: { "Cache-Control": "private, no-store" } }
+    )
+  }
+
   const startTime = Date.now()
   const { tenant: tenantSlug } = await params
 
@@ -482,5 +531,7 @@ export async function GET(
     example: {
       query: '{ articles(page: 1, limit: 10) { data { id } meta { total page limit totalPages } } }',
     },
+  }, {
+    headers: { "Cache-Control": "private, no-store" },
   }))
 }

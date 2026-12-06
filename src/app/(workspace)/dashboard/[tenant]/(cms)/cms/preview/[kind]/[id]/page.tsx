@@ -33,7 +33,7 @@ export default async function ContentPreview({
   params: Promise<{ tenant: string; kind: string; id: string }>
 }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant, kind, id } = await params
   const access = await getTenantAccess(session, tenant)

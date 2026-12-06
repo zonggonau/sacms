@@ -6,9 +6,10 @@ import { findEntryInTenant } from "@/lib/content/entry-access"
 import { invalidateContentCaches } from "@/lib/content/entry-service"
 import { roleHasPermission, PERMISSIONS } from "@/lib/rbac/staff"
 import { validateContentEntry } from "@/lib/content-validations"
+import { validateDynamicContent } from "@/lib/validations/dynamic-validator"
 import { parseSchemaFieldOptions } from "@/actions/content-pipeline"
 import { executeSyncHooks, triggerWebhooks, WebhookEvents } from "@/lib/webhooks"
-import { redactPasswordFields } from "@/lib/content/password-redaction"
+import { hashPasswordFieldsRecursive, redactPasswordFields } from "@/lib/content/password-redaction"
 import { z } from "zod"
 
 const RestoreSchema = z.object({ versionId: z.string().min(1) })
@@ -68,9 +69,31 @@ export const POST = withStaffAuth(
           details: validation.errors ?? undefined,
         })
       }
+      const dynamic = await validateDynamicContent(entry.contentTypeId, access.tenantId, restoredRaw, entryId, {
+        client: tenantDb,
+        enforceRequired: entry.status === "PUBLISHED",
+      })
+      if (!dynamic.success) {
+        return apiError("validation", {
+          message: "Versi lama tidak lagi kompatibel dengan aturan dinamis saat ini.",
+          details: dynamic.errors ?? undefined,
+        })
+      }
     }
 
-    let finalRestoredData = restoredRaw
+    const currentEntry = await tenantDb.contentEntry.findFirst({
+      where: { id: entryId, tenantId: access.tenantId },
+      select: { data: true },
+    })
+    const existingEntryData =
+      typeof currentEntry?.data === "string"
+        ? (() => { try { return JSON.parse(currentEntry.data as string) } catch { return {} } })()
+        : ((currentEntry?.data as Record<string, unknown>) ?? {})
+    let finalRestoredData = await hashPasswordFieldsRecursive(
+      restoredRaw,
+      existingEntryData,
+      schemaFields,
+    )
     const beforeUpdate = await executeSyncHooks(access.tenantId, WebhookEvents.BEFORE_UPDATE, finalRestoredData)
     if (!beforeUpdate.allowed) {
       return apiError("conflict", { message: beforeUpdate.rejectMessage || "Rejected by hook" })
@@ -78,9 +101,15 @@ export const POST = withStaffAuth(
     finalRestoredData = (beforeUpdate.modifiedData as Record<string, unknown>) || finalRestoredData
 
     const { updatedEntry, newVersionNumber } = await tenantDb.$transaction(async (tx) => {
-      const updated = await tx.contentEntry.update({
-        where: { id: entryId },
+      const updatedRes = await tx.contentEntry.updateMany({
+        where: { id: entryId, tenantId: access.tenantId },
         data: { data: finalRestoredData as any, updatedBy: session.user.id },
+      })
+      if (updatedRes.count === 0) {
+        throw new Error("Entry not found")
+      }
+      const updated = await tx.contentEntry.findFirstOrThrow({
+        where: { id: entryId, tenantId: access.tenantId },
       })
       const lastVersion = await tx.contentVersion.findFirst({
         where: { contentEntryId: entryId },
@@ -115,13 +144,16 @@ export const POST = withStaffAuth(
     })
 
     await invalidateContentCaches(access.tenant.slug, slug, access.tenantId)
-    return NextResponse.json({
-      success: true,
-      entry: {
-        ...updatedEntry,
-        data: redactPasswordFields(updatedEntry.data, schemaFields),
+    return NextResponse.json(
+      {
+        success: true,
+        entry: {
+          ...updatedEntry,
+          data: redactPasswordFields(updatedEntry.data, schemaFields),
+        },
       },
-    })
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
   },
   { minRole: "editor" },
 )

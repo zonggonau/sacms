@@ -1,11 +1,9 @@
-import { NextRequest, NextResponse } from "next/server"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/lib/auth"
-import { getTenantAccess } from "@/lib/tenant-access"
+import { NextResponse } from "next/server"
 import { getTenantDb } from "@/lib/database"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { invalidatePattern } from "@/lib/cache"
-import { isPlatformStaff } from "@/lib/platform-roles"
+import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
+import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
 import { z } from "zod/v4"
 
 const purgeContentSchema = z.object({
@@ -16,28 +14,18 @@ const purgeContentSchema = z.object({
  * DELETE /api/tenant/[tenant]/content
  * Purges all content entries for the tenant (Owner-only + explicit confirmation token)
  */
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ tenant: string }> }
-) {
-  try {
-    const session = await getServerSession(authOptions)
-    if (!session?.user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+export const DELETE = withStaffAuth(
+  async (request, _context, { access, session }) => {
+    const rl = await rateLimit(`content-purge:${access.tenantId}:${session.user.id}`, RATE_LIMITS.auth)
+    if (rl && !rl.success) {
+      return apiError("rate_limited", { message: "Terlalu banyak permintaan. Coba lagi nanti." })
     }
 
-    const { tenant } = await params
-    const access = await getTenantAccess(session, tenant)
-    if (!access || (access.role !== "owner" && !isPlatformStaff(session.user.role))) {
-      return NextResponse.json({ error: "Forbidden - Workspace Owner role required" }, { status: 403 })
-    }
-
-    const rawBody = await request.json().catch(() => null)
-    const parsed = purgeContentSchema.safeParse(rawBody)
-    if (!parsed.success) {
+    const parsed = await readJson(request, purgeContentSchema)
+    if (!parsed.ok) {
       return NextResponse.json(
         { error: 'Konfirmasi wajib dikirim dengan body { "confirm": "PURGE_ALL_CONTENT" }.' },
-        { status: 400 },
+        { status: 400, headers: { "Cache-Control": "private, no-store" } },
       )
     }
 
@@ -62,13 +50,14 @@ export async function DELETE(
       data: { action: "purge_all_content", deletedCount: deleteResult.count },
     })
 
-    return NextResponse.json({
-      success: true,
-      deletedCount: deleteResult.count,
-      message: `${deleteResult.count} entri konten berhasil dikosongkan.`,
-    })
-  } catch (error) {
-    console.error("Error purging tenant content:", error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
-  }
-}
+    return NextResponse.json(
+      {
+        success: true,
+        deletedCount: deleteResult.count,
+        message: `${deleteResult.count} entri konten berhasil dikosongkan.`,
+      },
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
+  },
+  { minRole: "owner" },
+)

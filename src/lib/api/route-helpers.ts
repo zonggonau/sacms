@@ -197,7 +197,7 @@ interface StaffAuthOptions {
  *
  * The `[tenant]` param is read from `context.params`.
  */
-function isCrossOriginSubdomainCsrf(request: NextRequest): boolean {
+export function isCrossOriginSubdomainCsrf(request: NextRequest): boolean {
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return false
   const origin = request.headers.get("origin")
   if (!origin) return false

@@ -1,12 +1,12 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useRef, useState, useTransition } from "react"
 import { useSession } from "next-auth/react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Loader2, Save, User as UserIcon, Mail, Shield, Key } from "lucide-react"
+import { Loader2, Save, User as UserIcon, Mail, Shield, Key, Camera, Trash2 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { updateProfileAction } from "@/actions/profile"
 
@@ -15,6 +15,7 @@ interface UserProfileProps {
     name: string
     email: string
     role: string
+    image?: string | null
   }
 }
 
@@ -23,13 +24,63 @@ export function UserProfile({ initialData }: UserProfileProps) {
   const { toast } = useToast()
   const [isPending, startTransition] = useTransition()
   const [saving, setSaving] = useState(false)
+  const [avatarLoading, setAvatarLoading] = useState(false)
+  const avatarInputRef = useRef<HTMLInputElement>(null)
 
   const [name, setName] = useState(initialData?.name || "")
-  const [email, setEmail] = useState(initialData?.email || "")
-  const [role, setRole] = useState(initialData?.role || "user")
+  const [email] = useState(initialData?.email || "")
+  const [role] = useState(initialData?.role || "user")
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(initialData?.image ?? null)
   const [password, setPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
   const [currentPassword, setCurrentPassword] = useState("")
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (!file) return
+
+    setAvatarLoading(true)
+    try {
+      const formData = new FormData()
+      formData.append("file", file)
+      const res = await fetch("/api/user/avatar", { method: "POST", body: formData })
+      const result = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast({
+          title: "Gagal Mengunggah Foto",
+          description: result.error || "Format atau ukuran gambar tidak didukung.",
+          variant: "destructive",
+        })
+        return
+      }
+      setAvatarUrl(result.url || null)
+      await update({ image: result.url || null })
+      toast({ title: "Foto Profil Diperbarui", description: "Avatar akun berhasil diperbarui." })
+    } catch {
+      toast({ title: "Koneksi Gagal", description: "Tidak dapat mengunggah foto profil.", variant: "destructive" })
+    } finally {
+      setAvatarLoading(false)
+    }
+  }
+
+  const handleAvatarRemove = async () => {
+    setAvatarLoading(true)
+    try {
+      const res = await fetch("/api/user/avatar", { method: "DELETE" })
+      if (!res.ok) {
+        toast({ title: "Gagal Menghapus Foto", description: "Tidak dapat menghapus avatar.", variant: "destructive" })
+        return
+      }
+      setAvatarUrl(null)
+      await update({ image: null })
+      toast({ title: "Foto Profil Dihapus" })
+    } catch {
+      toast({ title: "Koneksi Gagal", description: "Tidak dapat menghubungi server.", variant: "destructive" })
+    } finally {
+      setAvatarLoading(false)
+    }
+  }
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -102,8 +153,48 @@ export function UserProfile({ initialData }: UserProfileProps) {
           <Card className="rounded-2xl border-border/80">
             <CardContent className="pt-6">
               <div className="flex flex-col items-center text-center">
-                <div className="w-24 h-24 rounded-2xl bg-gradient-to-br from-primary/80 to-primary flex items-center justify-center text-primary-foreground text-3xl font-bold shadow-md mb-4">
-                  {name?.[0]?.toUpperCase() ?? "U"}
+                {avatarUrl ? (
+                  <img
+                    src={avatarUrl}
+                    alt={name || "Foto profil"}
+                    className="w-24 h-24 rounded-2xl object-cover border border-border/80 shadow-md mb-4 bg-muted"
+                  />
+                ) : (
+                  <div className="w-24 h-24 rounded-2xl bg-gradient-to-br from-primary/80 to-primary flex items-center justify-center text-primary-foreground text-3xl font-bold shadow-md mb-4">
+                    {name?.[0]?.toUpperCase() ?? "U"}
+                  </div>
+                )}
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+                  className="hidden"
+                  onChange={handleAvatarUpload}
+                />
+                <div className="flex items-center gap-2 mb-4">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={avatarLoading}
+                    onClick={() => avatarInputRef.current?.click()}
+                    className="h-7 px-2.5 text-[11px] font-semibold rounded-lg gap-1"
+                  >
+                    {avatarLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Camera className="h-3 w-3" />}
+                    {avatarUrl ? "Ganti Foto" : "Unggah Foto"}
+                  </Button>
+                  {avatarUrl && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={avatarLoading}
+                      onClick={handleAvatarRemove}
+                      className="h-7 px-2 text-[11px] font-semibold rounded-lg text-destructive hover:text-destructive"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </Button>
+                  )}
                 </div>
                 <h3 className="text-lg font-bold">{name}</h3>
                 <p className="text-xs text-muted-foreground">{email}</p>

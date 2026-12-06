@@ -4,6 +4,16 @@ import { db, getTenantDb } from "@/lib/database"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
+import { isPlatformStaff } from "@/lib/platform-roles"
+import { z } from "zod/v4"
+
+function isWorkspaceActive(
+  access: { tenant?: { status?: string } },
+  userRole?: string | null,
+): boolean {
+  const status = access.tenant?.status
+  return !status || status === "active" || isPlatformStaff(userRole)
+}
 import { revalidatePath } from "next/cache"
 import { checkPermission, hasPermission, PERMISSIONS } from "@/lib/rbac"
 import { validateContentEntry } from "@/lib/content-validations"
@@ -52,6 +62,9 @@ async function resolveWriteContext(
 
   const access = await getTenantAccess(session, tenantSlug)
   if (!access) return { ok: false, error: "Forbidden" }
+  if (!isWorkspaceActive(access, session.user.role)) {
+    return { ok: false, error: "Workspace ini sedang ditangguhkan. Hubungi tim support atau selesaikan langganan terlebih dahulu." }
+  }
 
   const member = await db.tenantMember.findUnique({
     where: { tenantId_userId: { tenantId: access.tenantId, userId: session.user.id } },
@@ -606,9 +619,9 @@ export async function updateEntryAction(tenantSlug: string, contentTypeSlug: str
 
     for (const path of contentRevalidatePaths(tenantSlug, contentTypeSlug)) revalidatePath(path)
     return actionOk(result.data)
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error updating entry:", error)
-    return actionError(error.message || "Internal server error")
+    return actionError("Gagal memperbarui entri konten.")
   }
 }
 
@@ -625,9 +638,9 @@ export async function deleteEntryAction(tenantSlug: string, contentTypeSlug: str
 
     for (const path of contentRevalidatePaths(tenantSlug, contentTypeSlug)) revalidatePath(path)
     return { success: true }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error deleting entry:", error)
-    return actionError(error.message || "Internal server error")
+    return actionError("Gagal menghapus entri konten.")
   }
 }
 
@@ -644,9 +657,9 @@ export async function restoreEntryAction(tenantSlug: string, contentTypeSlug: st
 
     for (const path of contentRevalidatePaths(tenantSlug, contentTypeSlug)) revalidatePath(path)
     return { success: true }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error restoring entry:", error)
-    return actionError(error.message || "Internal server error")
+    return actionError("Gagal mengembalikan entri konten.")
   }
 }
 
@@ -663,9 +676,9 @@ export async function permanentlyDeleteEntryAction(tenantSlug: string, contentTy
     if (!result.ok) return serviceFailure(result)
 
     return { success: true }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error permanently deleting entry:", error)
-    return actionError(error.message || "Internal server error")
+    return actionError("Gagal menghapus permanen entri konten.")
   }
 }
 
@@ -691,11 +704,13 @@ export async function updateContentEntryStatusAction(tenantSlug: string, content
 
     for (const path of contentRevalidatePaths(tenantSlug, contentTypeSlug)) revalidatePath(path)
     return actionOk(result.data)
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error updating entry status:", error)
-    return actionError(error.message || "Internal server error")
+    return actionError("Gagal mengubah status entri konten.")
   }
 }
+
+const bulkEntryIdsSchema = z.array(z.string().min(1)).min(1, "Minimal 1 entri dipilih").max(200, "Maksimal 200 entri per aksi massal")
 
 /**
  * Perform bulk action on multiple entries. `fieldUpdate` is required when
@@ -709,6 +724,12 @@ export async function bulkContentAction(
   fieldUpdate?: { slug: string; value: unknown },
 ) {
   try {
+    const parsedIds = bulkEntryIdsSchema.safeParse(entryIds)
+    if (!parsedIds.success) {
+      return { error: parsedIds.error.issues[0]?.message || "Daftar ID entri tidak valid." }
+    }
+    const uniqueEntryIds = [...new Set(parsedIds.data)]
+
     const session = await getServerSession(authOptions)
     if (!session?.user) return { error: "Unauthorized" }
 
@@ -722,7 +743,7 @@ export async function bulkContentAction(
 
       if (action === "delete") {
         await db.contentEntry.updateMany({
-          where: { id: { in: entryIds }, contentTypeId: globalType.id, tenantId: null, deletedAt: null },
+          where: { id: { in: uniqueEntryIds }, contentTypeId: globalType.id, tenantId: null, deletedAt: null },
           data: { deletedAt: new Date() },
         })
       } else if (["DRAFT", "PUBLISHED", "ARCHIVED"].includes(action)) {
@@ -730,7 +751,7 @@ export async function bulkContentAction(
         if (action === "PUBLISHED") updateData.publishedAt = new Date()
         else updateData.publishedAt = null
         await db.contentEntry.updateMany({
-          where: { id: { in: entryIds }, contentTypeId: globalType.id, tenantId: null, deletedAt: null },
+          where: { id: { in: uniqueEntryIds }, contentTypeId: globalType.id, tenantId: null, deletedAt: null },
           data: updateData,
         })
       } else {
@@ -741,7 +762,7 @@ export async function bulkContentAction(
         action: AuditAction.CONTENT_UPDATED,
         entity: "content_entry_bulk",
         entityId: globalType.id,
-        data: { contentType: contentTypeSlug, action, count: entryIds.length },
+        data: { contentType: contentTypeSlug, action, count: uniqueEntryIds.length },
       })
       revalidatePath(`/admin/content/${contentTypeSlug}`)
       return { success: true }
@@ -749,11 +770,10 @@ export async function bulkContentAction(
 
     const access = await getTenantAccess(session, tenantSlug)
     if (!access) return { error: "Forbidden" }
+    if (!isWorkspaceActive(access, session.user.role)) {
+      return { error: "Workspace ini sedang ditangguhkan. Hubungi tim support atau selesaikan langganan terlebih dahulu." }
+    }
 
-    // Coarse "can this role do bulk writes at all" gate — per-entry
-    // ownership (author/contributor touching only their own entries) is
-    // enforced downstream by updateEntryAction/deleteEntryAction for each
-    // entry individually, same as the single-entry actions.
     const allowed = await hasAnyPermission(tenantSlug, [
       PERMISSIONS.CONTENT_UPDATE,
       PERMISSIONS.CONTENT_UPDATE_OWN,
@@ -762,7 +782,10 @@ export async function bulkContentAction(
     ])
     if (!allowed) return actionError("Forbidden: Missing content.update permission")
 
-    const tenantDb = await getTenantDb(tenantSlug)
+    const resolved = await resolveWriteContext(tenantSlug)
+    if (!resolved.ok) return { error: resolved.error }
+
+    const tenantDb = resolved.ctx.client
 
     const contentType = await tenantDb.contentType.findFirst({
       where: {
@@ -778,7 +801,7 @@ export async function bulkContentAction(
     if (!contentType) return { error: "Content type not found" }
 
     const entries = await tenantDb.contentEntry.findMany({
-      where: { id: { in: entryIds }, contentTypeId: contentType.id, tenantId: access.tenantId }
+      where: { id: { in: uniqueEntryIds }, contentTypeId: contentType.id, tenantId: access.tenantId, deletedAt: null }
     })
 
     if (entries.length === 0) return { error: "No entries found" }
@@ -787,37 +810,28 @@ export async function bulkContentAction(
     const failures: Array<{ entryId: string; error: string }> = []
 
     if (action === "delete") {
-      // Per-entry role/ownership (editor: any; author/contributor: own
-      // only) is enforced inside deleteEntryAction → entry-service.ts,
-      // matching the single-entry delete path exactly.
       for (const entry of entries) {
-        const result = await deleteEntryAction(tenantSlug, contentTypeSlug, entry.id)
-        if ("success" in result && result.success) successCount++
-        else failures.push({ entryId: entry.id, error: ("error" in result && result.error) || "Delete failed" })
+        const result = await deleteContentEntry(resolved.ctx, resolved.actor, { contentTypeSlug, entryId: entry.id })
+        if (result.ok) successCount++
+        else failures.push({ entryId: entry.id, error: result.message || "Delete failed" })
       }
     } else if (action === "publish" || action === "unpublish" || action === "draft") {
-      // "draft" is the bulk toolbar's own action name for the same
-      // publish->DRAFT transition "unpublish" already does — the client
-      // (content-entries-manager.tsx) sends "draft", not "unpublish".
       const targetStatus = action === "publish" ? "PUBLISHED" : "DRAFT"
       for (const entry of entries) {
         if (entry.status !== targetStatus) {
-           const result = await updateEntryAction(tenantSlug, contentTypeSlug, entry.id, {
-             data: undefined,
-             status: targetStatus,
-           })
-           if ("success" in result && result.success) successCount++
-           else failures.push({ entryId: entry.id, error: ("error" in result && result.error) || `${action} failed` })
+          const result = await transitionContentEntryStatus(resolved.ctx, resolved.actor, {
+            contentTypeSlug,
+            entryId: entry.id,
+            status: targetStatus,
+          })
+          if (result.ok) successCount++
+          else failures.push({ entryId: entry.id, error: result.message || `${action} failed` })
         }
       }
     } else if (action === "setField") {
       if (!fieldUpdate || !fieldUpdate.slug) return { error: "fieldUpdate.slug is required for setField" }
       const targetField = await tenantDb.schemaField.findFirst({ where: { contentTypeId: contentType.id, slug: fieldUpdate.slug } })
       if (!targetField) return { error: `Field '${fieldUpdate.slug}' not found on this content type` }
-      // Relation/component/media/repeater values need real structural merging
-      // per field type (arrays vs single ids, JSON shape) — mass-writing a
-      // single scalar into them safely isn't well-defined here, so bulk
-      // set is scoped to plain scalar field types for now.
       const SCALAR_BULK_TYPES = new Set([
         "text", "textarea", "richText", "markdown", "number", "currency", "percent",
         "date", "datetime", "time", "select", "boolean", "email", "url", "phone", "uid", "rating", "color",
@@ -826,26 +840,41 @@ export async function bulkContentAction(
         return { error: `Bulk edit belum didukung untuk tipe field '${targetField.type}'` }
       }
       for (const entry of entries) {
-        const existingData = (typeof entry.data === "string" ? JSON.parse(entry.data) : entry.data) || {}
-        const result = await updateEntryAction(tenantSlug, contentTypeSlug, entry.id, {
+        let existingData: Record<string, unknown> = {}
+        if (typeof entry.data === "string") {
+          try {
+            const parsed = JSON.parse(entry.data)
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) existingData = parsed
+          } catch {
+            existingData = {}
+          }
+        } else if (entry.data && typeof entry.data === "object" && !Array.isArray(entry.data)) {
+          existingData = entry.data as Record<string, unknown>
+        }
+        const result = await updateContentEntry(resolved.ctx, resolved.actor, {
+          contentTypeSlug,
+          entryId: entry.id,
           data: { ...existingData, [fieldUpdate.slug]: fieldUpdate.value },
         })
-        if ("success" in result && result.success) successCount++
-        else failures.push({ entryId: entry.id, error: ("error" in result && result.error) || "setField failed" })
+        if (result.ok) successCount++
+        else failures.push({ entryId: entry.id, error: result.message || "setField failed" })
       }
     } else {
       return { error: "Invalid action" }
     }
+
+    for (const path of contentRevalidatePaths(tenantSlug, contentTypeSlug)) revalidatePath(path)
 
     return {
       success: failures.length === 0,
       count: successCount,
       failed: failures.length,
       failures,
+      error: failures.length > 0 ? failures[0]?.error || "Sebagian entri gagal diproses." : undefined,
     }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error performing bulk action:", error)
-    return { error: error.message || "Internal server error" }
+    return { error: "Gagal menjalankan aksi massal pada entri konten." }
   }
 }
 
@@ -856,6 +885,9 @@ export async function assignReviewersAction(tenantSlug: string, entryId: string,
 
     const access = await getTenantAccess(session, tenantSlug)
     if (!access) return { error: "Forbidden" }
+    if (!isWorkspaceActive(access, session.user.role)) {
+      return { error: "Workspace ini sedang ditangguhkan. Hubungi tim support atau selesaikan langganan terlebih dahulu." }
+    }
 
     if (!["owner", "admin"].includes(access.role)) {
       return { error: "Only workspace owners and admins can assign reviewers" }
@@ -907,6 +939,14 @@ export async function assignReviewersAction(tenantSlug: string, entryId: string,
     }
 
     await assignReviewers(entry.id, normalizedReviewers, session.user.id, tenantDb)
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: AuditAction.CONTENT_UPDATED,
+      entity: "content_review_assignment",
+      entityId: entry.id,
+      data: { reviewerIds },
+    })
     revalidatePath(`/dashboard/${tenantSlug}/cms/content`)
     return { success: true }
   } catch (error) {
@@ -922,6 +962,9 @@ export async function submitReviewAction(tenantSlug: string, entryId: string, de
 
     const access = await getTenantAccess(session, tenantSlug)
     if (!access) return { error: "Forbidden" }
+    if (!isWorkspaceActive(access, session.user.role)) {
+      return { error: "Workspace ini sedang ditangguhkan. Hubungi tim support atau selesaikan langganan terlebih dahulu." }
+    }
 
     // Check if user is an allowed reviewer
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_READ)
@@ -945,7 +988,7 @@ export async function submitReviewAction(tenantSlug: string, entryId: string, de
       const status: ContentStatus = result.allApproved ? "APPROVED" : "REJECTED"
       
       const updated = await tenantDb.contentEntry.updateMany({
-        where: { id: entryId, status: "IN_REVIEW", deletedAt: null },
+        where: { id: entryId, tenantId: access.tenantId, status: "IN_REVIEW", deletedAt: null },
         data: { status, reviewComment: normalizedComment },
       })
 
@@ -957,15 +1000,20 @@ export async function submitReviewAction(tenantSlug: string, entryId: string, de
           await invalidateContentCaches(access.tenant.slug, entry.contentType.slug, access.tenantId)
         }
       }
-      logAudit({
-        tenantId: access.tenantId,
-        userId: session.user.id,
-        action: AuditAction.CONTENT_UPDATED,
-        entity: "content_review",
-        entityId: entry.id,
-        data: { decision, status, comment: normalizedComment || null },
-      })
     }
+
+    logAudit({
+      tenantId: access.tenantId,
+      userId: session.user.id,
+      action: AuditAction.CONTENT_UPDATED,
+      entity: "content_review",
+      entityId: entry.id,
+      data: {
+        decision,
+        status: result.allApproved ? "APPROVED" : result.rejected ? "REJECTED" : entry.status,
+        comment: normalizedComment || null,
+      },
+    })
 
     revalidatePath(`/dashboard/${tenantSlug}/cms/content`)
     return { success: true, ...result }
