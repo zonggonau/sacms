@@ -17,13 +17,18 @@ vi.mock("@/lib/rate-limit", () => ({
   rateLimit: vi.fn().mockResolvedValue({ success: true, limit: 60, remaining: 59, resetAt: Date.now() + 60_000 }),
 }))
 
-vi.mock("@/lib/database", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>()
-  return {
-    ...actual,
-    Prisma: { DbNull: null },
-  }
+const { mockDb, mockTenantDb } = vi.hoisted(() => {
+  const mockDb: Record<string, any> = {}
+  const mockTenantDb: Record<string, any> = {}
+  return { mockDb, mockTenantDb }
 })
+
+vi.mock("@/lib/database", () => ({
+  db: mockDb,
+  getTenantDb: vi.fn().mockResolvedValue(mockTenantDb),
+  getTenantDbById: vi.fn().mockResolvedValue(mockTenantDb),
+  Prisma: { DbNull: null },
+}))
 
 vi.mock("@/lib/permissions-engine", () => ({
   ensureSystemRoles: vi.fn().mockResolvedValue(undefined),
@@ -32,7 +37,6 @@ vi.mock("@/lib/permissions-engine", () => ({
 
 import { getServerSession } from "next-auth"
 import { getTenantAccess } from "@/lib/tenant-access"
-import { db, getTenantDbById } from "@/lib/database"
 import { checkoutSchema } from "@/lib/validations/routes"
 import { PUT as putRolePermissions } from "@/app/api/tenant/[tenant]/member-roles/[roleId]/permissions/route"
 import { PATCH as patchAppMembersPolicy, POST as postAppMember, GET as getAppMembers } from "@/app/api/tenant/[tenant]/app-members/route"
@@ -40,7 +44,6 @@ import { GET as getAuditLogs } from "@/app/api/tenant/[tenant]/audit-logs/route"
 import { GET as getSubscriptionsPlans } from "@/app/api/tenant/[tenant]/subscriptions/plans/route"
 import { GET as getMembers } from "@/app/api/tenant/[tenant]/members/route"
 
-const mockDb = db as any
 const mockGetSession = getServerSession as unknown as ReturnType<typeof vi.fn>
 const mockGetAccess = getTenantAccess as unknown as ReturnType<typeof vi.fn>
 
@@ -69,8 +72,7 @@ describe("workspace users, roles, audit-logs & subscriptions security regression
       $queryRaw: vi.fn().mockResolvedValue([{ slug: "public" }]),
       memberRolePermission: { deleteMany, createMany },
     }
-    const tenantDb = await getTenantDbById("t-1")
-    ;(tenantDb as any).$transaction = vi.fn((fn: (t: unknown) => unknown) => fn(tx))
+    mockTenantDb.$transaction = vi.fn((fn: (t: unknown) => unknown) => fn(tx))
 
     const req = new NextRequest("http://localhost:3000/api/tenant/acme/member-roles/r-1/permissions", {
       method: "PUT",
@@ -110,15 +112,14 @@ describe("workspace users, roles, audit-logs & subscriptions security regression
     })
     expect((await postAppMember(publicRoleReq, { params: Promise.resolve({ tenant: "acme" }) })).status).toBe(400)
 
-    const tenantDb = await getTenantDbById("t-1")
-    ;(tenantDb as any).member = {
+    mockTenantDb.member = {
       findMany: vi.fn().mockResolvedValue([]),
       count: vi.fn().mockResolvedValue(0),
     }
     const nanPageReq = new NextRequest("http://localhost:3000/api/tenant/acme/app-members?page=abc&pageSize=-5")
     const res = await getAppMembers(nanPageReq, { params: Promise.resolve({ tenant: "acme" }) })
     expect(res.status).toBe(200)
-    expect((tenantDb as any).member.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 0, take: 1 }))
+    expect(mockTenantDb.member.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 0, take: 1 }))
   })
 
   it("scopes audit-logs actor search strictly to current tenant members and sets no-store", async () => {
