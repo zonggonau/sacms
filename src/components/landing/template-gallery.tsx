@@ -84,7 +84,7 @@ export function TemplateGallery({
       )}
 
       <Dialog open={!!active} onOpenChange={(open) => !open && setActive(null)}>
-        <DialogContent className="max-w-4xl w-[95vw] p-0 gap-0 rounded-none border border-border overflow-hidden">
+        <DialogContent className="max-w-4xl w-[95vw] p-0 gap-0 rounded-2xl border-border/80 shadow-2xl overflow-hidden">
           <DialogHeader className="p-4 pb-3 border-b border-border/60 text-left">
             <DialogTitle className="text-sm font-bold flex items-center gap-2">
               <span className="text-base">{active?.icon}</span> {active?.name}

@@ -57,7 +57,7 @@ export function FieldTypeSelector({
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl sm:max-w-3xl max-h-[85vh] overflow-hidden flex flex-col p-0 border border-border/80 shadow-lg rounded-2xl bg-card text-foreground">
+      <DialogContent className="max-w-3xl sm:max-w-3xl max-h-[85vh] overflow-hidden flex flex-col p-0 border-border/80 shadow-2xl rounded-2xl bg-card text-foreground">
         
         {/* Header */}
         <DialogHeader className="px-6 py-4.5 bg-card border-b border-border/60 shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4 pr-12">

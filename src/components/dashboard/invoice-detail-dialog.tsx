@@ -172,7 +172,7 @@ export function InvoiceDetailDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl p-0 overflow-hidden rounded-3xl border-border/80 bg-card shadow-2xl max-h-[92vh] flex flex-col">
+      <DialogContent className="sm:max-w-2xl p-0 overflow-hidden rounded-2xl border-border/80 bg-card shadow-2xl max-h-[92vh] flex flex-col">
         
         {/* Invoice Header */}
         <div className="p-6 pb-5 bg-muted/30 border-b border-border/70 shrink-0">

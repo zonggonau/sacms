@@ -74,10 +74,10 @@ export function WebhookLogsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[900px] p-0 overflow-hidden border border-border shadow-none rounded-2xl h-[80vh] flex flex-col bg-card">
-        <div className="bg-muted/30 p-6 border-b border-border shrink-0">
+      <DialogContent className="sm:max-w-[900px] p-0 overflow-hidden border-border/80 shadow-2xl rounded-2xl h-[80vh] flex flex-col bg-card">
+        <div className="bg-muted/30 p-6 border-b border-border/60 shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-none border border-border bg-orange-500 flex items-center justify-center text-white">
+            <div className="w-10 h-10 rounded-xl border border-primary/20 bg-primary/10 flex items-center justify-center text-primary">
               <History className="h-5 w-5" />
             </div>
             <div>

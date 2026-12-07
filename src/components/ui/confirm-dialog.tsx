@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { AlertTriangle, HelpCircle, Loader2 } from "lucide-react"
 
 import {
   AlertDialog,
@@ -69,10 +70,28 @@ function ConfirmDialog({
     <AlertDialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          {description ? (
-            <AlertDialogDescription>{description}</AlertDialogDescription>
-          ) : null}
+          <div className="flex items-start gap-3">
+            <div
+              className={cn(
+                "mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border",
+                variant === "destructive"
+                  ? "border-destructive/25 bg-destructive/10 text-destructive"
+                  : "border-primary/20 bg-primary/10 text-primary",
+              )}
+            >
+              {variant === "destructive" ? (
+                <AlertTriangle className="h-5 w-5" />
+              ) : (
+                <HelpCircle className="h-5 w-5" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <AlertDialogTitle>{title}</AlertDialogTitle>
+              {description ? (
+                <AlertDialogDescription>{description}</AlertDialogDescription>
+              ) : null}
+            </div>
+          </div>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>{cancelLabel}</AlertDialogCancel>
@@ -80,11 +99,13 @@ function ConfirmDialog({
             onClick={handleConfirm}
             disabled={pending}
             className={cn(
+              "gap-1.5",
               variant === "destructive" &&
                 buttonVariants({ variant: "destructive" }),
             )}
           >
-            {pending ? "Working…" : confirmLabel}
+            {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            {pending ? "Memproses…" : confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
