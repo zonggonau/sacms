@@ -7,6 +7,8 @@ import { aiFormContextSchema, aiFormTargetSchema, filterAiContext, isAiQuotaErro
 import { formatBrandVoicePrompt, getTenantBrandVoice } from "@/lib/content/brand-voice"
 import { rateLimit } from "@/lib/rate-limit"
 
+const DEFAULT_CONTENT_ASSIST_MODEL = "google/gemini-2.5-flash"
+
 const assistSchema = z.object({
   action: z.enum(["generate", "improve", "summarize", "seo", "translate"]),
   form: aiFormTargetSchema,
@@ -16,6 +18,7 @@ const assistSchema = z.object({
   context: aiFormContextSchema.default({}),
   tone: z.enum(["formal", "casual", "persuasive", "technical", "neutral"]).optional(),
   targetLanguage: z.enum(["id", "en"]).optional(),
+  model: z.string().trim().min(1).max(120).optional(),
 })
 
 const instructions = {
@@ -34,7 +37,7 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
 
   const parsed = await readJson(request, assistSchema)
   if (!parsed.ok) return parsed.response
-  const { action, form, fieldSlug, tone, prompt, content, targetLanguage } = parsed.data
+  const { action, form, fieldSlug, tone, prompt, content, targetLanguage, model: requestedModel } = parsed.data
   const definition = await loadAiFormSchema(form, access)
   if (!definition) return apiError("not_found", { message: "Formulir tidak tersedia untuk AI Assist." })
 
@@ -81,7 +84,18 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
   const brandVoiceRule = formatBrandVoicePrompt(brandVoice)
 
   try {
-    const { safeGenerateContent } = await import("@/lib/ai")
+    const { safeGenerateContent, fetchGatewayLanguageModels } = await import("@/lib/ai")
+    let selectedModel = DEFAULT_CONTENT_ASSIST_MODEL
+    if (requestedModel && requestedModel !== DEFAULT_CONTENT_ASSIST_MODEL) {
+      const catalog = await fetchGatewayLanguageModels().catch(() => [])
+      const allowed = catalog.length === 0
+        ? requestedModel === DEFAULT_CONTENT_ASSIST_MODEL || requestedModel === "openai/gpt-4o" || requestedModel === "openai/gpt-4o-mini"
+        : catalog.some((m) => m.value === requestedModel)
+      if (!allowed) {
+        return apiError("validation", { message: "Model AI tidak dikenal. Pilih salah satu dari daftar model yang tersedia." })
+      }
+      selectedModel = requestedModel
+    }
     const result = await safeGenerateContent(
       [instructions[action], rule, languageRule, brandVoiceRule, format].filter(Boolean).join(" "),
       JSON.stringify({ field: field.name, tone: tone ?? brandVoice.tone, prompt: polishOnly ? undefined : prompt, content, context: polishOnly ? undefined : context }),
@@ -91,6 +105,7 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
         creditsCost: 1,
         refundOnFailure: true,
         action: "content_assist_" + action,
+        overrideModel: selectedModel,
         responseFormat: seo || titleAlternatives ? "json_object" : "text",
         maxTokens: seo || titleAlternatives ? 500 : 2500,
       },

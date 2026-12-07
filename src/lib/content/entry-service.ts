@@ -33,6 +33,7 @@ import { executeSyncHooks, triggerWebhooks, WebhookEvents } from "@/lib/webhooks
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { invalidatePattern } from "@/lib/cache"
 import { hashPasswordFieldsRecursive } from "@/lib/content/password-redaction"
+import { normalizeWorldLocale } from "@/lib/world-locales"
 
 // ── Actor ────────────────────────────────────────────────────────────────
 
@@ -322,6 +323,7 @@ export interface CreateEntryInput {
   contentTypeSlug: string
   data: Record<string, unknown>
   status?: string
+  locale?: string
   scheduledAt?: Date | string | null
   /** Existing destination document from the same import, never a source ID. */
   importDocumentId?: string
@@ -413,12 +415,15 @@ export async function createContentEntry(
   const uid = actorUserId(actor)
   const ts = timestampsFor(targetStatus, null, scheduledAt)
 
+  const entryLocale = normalizeWorldLocale(input.locale, "id")
+
   const entry = await client.$transaction(async (tx) => {
     const created = await tx.contentEntry.create({
       data: {
         contentTypeId: contentType.id,
         tenantId,
         documentId: input.importDocumentId,
+        locale: entryLocale,
         data: finalData as any,
         status: targetStatus as any,
         publishedAt: ts.publishedAt ?? null,
@@ -476,6 +481,7 @@ export interface UpdateEntryInput {
   /** Omit to change only the status. */
   data?: Record<string, unknown>
   status?: string
+  locale?: string
   scheduledAt?: Date | string | null
   /**
    * The `updatedAt` the caller's editor last loaded for this entry.
@@ -642,6 +648,7 @@ export async function updateContentEntry(
 
       const ts = timestampsFor(targetStatus, prevStatus, effectiveScheduledAt)
       const updateData: Record<string, unknown> = { updatedBy: uid }
+      if (input.locale !== undefined) updateData.locale = normalizeWorldLocale(input.locale, existingEntry.locale || "id")
       if (finalData) updateData.data = finalData as any
       if (input.status || targetStatus !== prevStatus) {
         updateData.status = targetStatus

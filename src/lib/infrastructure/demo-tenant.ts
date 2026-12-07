@@ -500,14 +500,14 @@ export async function seedSampleContent(tenantDb: Awaited<ReturnType<typeof getT
   for (const singleType of singleTypes) {
     const fields = singleType.schemaFields.map((f) => ({ slug: f.slug, name: f.name, type: f.type, required: f.required, options: f.options as any }))
     const singleDummyRows = findDummyData(schemaBlob.singleTypes as any, singleType.slug)
-    const key = { tenantId, singleTypeId: singleType.id }
+    const key = { tenantId, singleTypeId: singleType.id, locale: "id" }
     const built = buildEntryData(fields, 0, singleDummyRows?.[0])
     if (built.autoFilled.length) {
       warnings.push({ model: singleType.slug, message: `dummyData[0] omits required field(s) ${built.autoFilled.join(", ")} — filled with a generic placeholder.` })
     }
     const content = { enabled: true, data: built.data as any, publishedAt: new Date() }
     if (preserveExisting) {
-      const current = await tenantDb.tenantSingleTypeAssignment.findUnique({ where: { tenantId_singleTypeId: key } })
+      const current = await tenantDb.tenantSingleTypeAssignment.findUnique({ where: { tenantId_singleTypeId_locale: key } })
       if (current) {
         if (current.publishedAt || current.draftData != null || !current.enabled || Object.keys(parseSingleTypeData(current.data)).length) continue
         await tenantDb.tenantSingleTypeAssignment.updateMany({ where: { id: current.id, updatedAt: current.updatedAt }, data: content })
@@ -528,7 +528,7 @@ export async function seedSampleContent(tenantDb: Awaited<ReturnType<typeof getT
     // live). upsert instead of create, onto whichever row already exists.
     await tenantDb.tenantSingleTypeAssignment
       .upsert({
-        where: { tenantId_singleTypeId: key },
+        where: { tenantId_singleTypeId_locale: key },
         create: { ...key, ...content },
         update: content,
       })

@@ -207,9 +207,10 @@ export async function restoreBackupContent(tx: Prisma.TransactionClient, tenantI
       data: value === undefined ? undefined : remapReferences(value, references) ?? Prisma.DbNull,
       draftData: draftData === undefined ? undefined : remapReferences(draftData, references) ?? Prisma.DbNull,
     }
+    const rowLocale = typeof (record as any).locale === "string" && (record as any).locale ? (record as any).locale : "id"
     await tx.tenantSingleTypeAssignment.upsert({
-      where: { tenantId_singleTypeId: { tenantId, singleTypeId } },
-      create: { tenantId, singleTypeId, ...values, createdAt: createdAt ?? undefined, updatedAt: updatedAt ?? undefined },
+      where: { tenantId_singleTypeId_locale: { tenantId, singleTypeId, locale: rowLocale } },
+      create: { tenantId, singleTypeId, locale: rowLocale, ...values, createdAt: createdAt ?? undefined, updatedAt: updatedAt ?? undefined },
       update: { ...values, updatedAt: updatedAt ?? undefined },
     })
     imported.singleTypeData++

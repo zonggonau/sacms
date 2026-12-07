@@ -20,6 +20,12 @@ import {
   readSingleTypeAssignment,
   singleTypeContentWrite,
 } from "@/lib/single-type-publication"
+import { DEFAULT_LOCALE } from "@/lib/content-locales"
+
+function resolveSingleTypeLocale(locale?: string | null): string {
+  const clean = typeof locale === "string" ? locale.trim().toLowerCase() : ""
+  return clean && /^[a-z0-9_-]{2,20}$/.test(clean) ? clean : DEFAULT_LOCALE
+}
 
 // Halaman Statis (Single Types) content is meant to be entered by the
 // workspace owner/admin, not regular members — unlike normal Content Types,
@@ -29,7 +35,7 @@ function isStaticPageManager(role: string): boolean {
   return role === "owner" || role === "admin"
 }
 
-export async function getSingleTypesAction(tenantSlug: string, scope?: "studio") {
+export async function getSingleTypesAction(tenantSlug: string, scope?: "studio", locale?: string) {
   try {
     const session = await getServerSession(authOptions)
     if (!session?.user) return { error: "Unauthorized" }
@@ -43,6 +49,7 @@ export async function getSingleTypesAction(tenantSlug: string, scope?: "studio")
     if (!rbacContentType.allowed && !rbacContent.allowed) return { error: "Forbidden" }
 
     const tenantId = access.tenantId
+    const activeLocale = resolveSingleTypeLocale(locale)
     const tenantDb = await getTenantDb(tenantSlug)
 
     const singleTypes = await tenantDb.singleType.findMany({
@@ -66,7 +73,7 @@ export async function getSingleTypesAction(tenantSlug: string, scope?: "studio")
     })
 
     const assignments = await tenantDb.tenantSingleTypeAssignment.findMany({
-      where: { tenantId }
+      where: { tenantId, locale: activeLocale }
     })
     const assignmentsByType = new Map(assignments.map((assignment) => [assignment.singleTypeId, assignment]))
 
@@ -102,7 +109,7 @@ export async function getSingleTypesAction(tenantSlug: string, scope?: "studio")
   }
 }
 
-export async function getSingleTypeBySlugAction(tenantSlug: string, slug: string, scope?: "studio") {
+export async function getSingleTypeBySlugAction(tenantSlug: string, slug: string, scope?: "studio", locale?: string) {
   try {
     const session = await getServerSession(authOptions)
     if (!session?.user) return { error: "Unauthorized" }
@@ -116,6 +123,7 @@ export async function getSingleTypeBySlugAction(tenantSlug: string, slug: string
     if (!rbacContentType.allowed && !rbacContent.allowed) return { error: "Forbidden" }
 
     const tenantId = access.tenantId
+    const activeLocale = resolveSingleTypeLocale(locale)
     const tenantDb = await getTenantDb(tenantSlug)
     // No draftTemplateId:null filter — single-item lookup by slug is also
     // how the edit page reaches a template's materialized draft rows.
@@ -139,22 +147,49 @@ export async function getSingleTypeBySlugAction(tenantSlug: string, slug: string
 
     if (!singleType) return { error: "Single type not found" }
 
-    const assignment = await tenantDb.tenantSingleTypeAssignment.findFirst({
-      where: { tenantId, singleTypeId: singleType.id }
-    })
+    const [allAssignments, tenantLocales] = await Promise.all([
+      tenantDb.tenantSingleTypeAssignment.findMany({
+        where: { tenantId, singleTypeId: singleType.id },
+        orderBy: { locale: "asc" },
+      }),
+      tenantDb.tenantLocale
+        .findMany({
+          where: { tenantId, isEnabled: true },
+          orderBy: [{ isDefault: "desc" }, { code: "asc" }],
+        })
+        .catch(() => []),
+    ])
 
+    const assignment = allAssignments.find((a) => a.locale === activeLocale) || null
     const formattedFields = parseSchemaFieldOptions(singleType.schemaFields)
+
+    const localeStatuses = allAssignments.map((a) => {
+      const snap = readSingleTypeAssignment(a, true).data
+      return {
+        locale: a.locale,
+        publishedAt: a.publishedAt || null,
+        hasPendingDraft: a.draftData != null,
+        hasData: Object.keys(snap || {}).length > 0,
+      }
+    })
 
     return {
       singleType: {
         ...singleType,
         fields: formattedFields,
+        locale: activeLocale,
         data: assignment
           ? redactPasswordFields(readSingleTypeAssignment(assignment, true).data, formattedFields)
           : {},
         hasPendingDraft: assignment?.draftData != null,
         publishedAt: assignment?.publishedAt || null,
         isGlobal: singleType.tenantId === null,
+        localeStatuses,
+        workspaceLocales: tenantLocales.map((l) => ({
+          code: l.code,
+          name: l.name,
+          isDefault: l.isDefault,
+        })),
       }
     }
   } catch (error) {
@@ -219,6 +254,8 @@ export async function createSingleTypeAction(tenantSlug: string, data: any) {
           create: {
             tenantId: tenantId,
             enabled: true,
+            data: {},
+            publishedAt: new Date(),
           }
         }
       },
@@ -434,7 +471,7 @@ export async function deleteSingleTypeAction(tenantSlug: string, id: string) {
  * a newer draft already exists), so nothing is lost and republishing puts
  * the same content back.
  */
-export async function unpublishSingleTypeAction(tenantSlug: string, singleTypeId: string) {
+export async function unpublishSingleTypeAction(tenantSlug: string, singleTypeId: string, locale?: string) {
   try {
     const session = await getServerSession(authOptions)
     if (!session?.user) return { error: "Unauthorized" }
@@ -447,6 +484,7 @@ export async function unpublishSingleTypeAction(tenantSlug: string, singleTypeId
     if (!rbac.allowed) return { error: "Forbidden" }
 
     const tenantId = access.tenantId
+    const activeLocale = resolveSingleTypeLocale(locale)
     const tenantDb = await getTenantDb(tenantSlug)
     const singleType = await tenantDb.singleType.findFirst({
       where: {
@@ -462,7 +500,7 @@ export async function unpublishSingleTypeAction(tenantSlug: string, singleTypeId
     if (!singleType) return { error: "Single type not found" }
 
     const assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
-      where: { tenantId_singleTypeId: { tenantId, singleTypeId } },
+      where: { tenantId_singleTypeId_locale: { tenantId, singleTypeId, locale: activeLocale } },
     })
     if (!assignment?.publishedAt) return { error: "Single type ini belum terbit." }
 
@@ -495,7 +533,7 @@ export async function unpublishSingleTypeAction(tenantSlug: string, singleTypeId
   }
 }
 
-export async function discardSingleTypeDraftAction(tenantSlug: string, singleTypeId: string) {
+export async function discardSingleTypeDraftAction(tenantSlug: string, singleTypeId: string, locale?: string) {
   try {
     const session = await getServerSession(authOptions)
     if (!session?.user) return { error: "Unauthorized" }
@@ -508,6 +546,7 @@ export async function discardSingleTypeDraftAction(tenantSlug: string, singleTyp
     if (!rbac.allowed) return { error: "Forbidden" }
 
     const tenantId = access.tenantId
+    const activeLocale = resolveSingleTypeLocale(locale)
     const tenantDb = await getTenantDb(tenantSlug)
     const singleType = await tenantDb.singleType.findFirst({
       where: {
@@ -523,7 +562,7 @@ export async function discardSingleTypeDraftAction(tenantSlug: string, singleTyp
     if (!singleType) return { error: "Single type not found" }
 
     const assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
-      where: { tenantId_singleTypeId: { tenantId, singleTypeId } },
+      where: { tenantId_singleTypeId_locale: { tenantId, singleTypeId, locale: activeLocale } },
     })
     if (!assignment || assignment.draftData == null) {
       return { error: "Tidak ada draft perubahan untuk dibuang." }
@@ -565,6 +604,7 @@ export async function saveSingleTypeDataAction(
   data: unknown,
   publish?: boolean,
   scope?: "studio",
+  locale?: string,
 ) {
   try {
     const session = await getServerSession(authOptions)
@@ -591,6 +631,7 @@ export async function saveSingleTypeDataAction(
     }
 
     const tenantId = access.tenantId
+    const activeLocale = resolveSingleTypeLocale(locale)
     const tenantDb = await getTenantDb(tenantSlug)
     const singleType = await tenantDb.singleType.findFirst({
       where: {
@@ -609,7 +650,7 @@ export async function saveSingleTypeDataAction(
 
     const schemaFields = parseSchemaFieldOptions(singleType.schemaFields)
     const existingAssignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
-      where: { tenantId_singleTypeId: { tenantId, singleTypeId } },
+      where: { tenantId_singleTypeId_locale: { tenantId, singleTypeId, locale: activeLocale } },
     })
     const existingData = existingAssignment ? readSingleTypeAssignment(existingAssignment, true).data : {}
 
@@ -646,8 +687,8 @@ export async function saveSingleTypeDataAction(
     const processedData = await hashPasswordFieldsRecursive(slugProcessed, existingData, schemaFields)
     const content = singleTypeContentWrite(processedData, shouldPublish)
     const assignment = await tenantDb.tenantSingleTypeAssignment.upsert({
-      where: { tenantId_singleTypeId: { tenantId, singleTypeId } },
-      create: { tenantId, singleTypeId, ...content },
+      where: { tenantId_singleTypeId_locale: { tenantId, singleTypeId, locale: activeLocale } },
+      create: { tenantId, singleTypeId, locale: activeLocale, ...content },
       update: content,
     })
 

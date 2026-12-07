@@ -253,7 +253,12 @@ export async function materializeSchemaIntoTenant(
           description: st.description || "",
           isPublished: true,
           schemaFields: { create: fieldsToCreateInput(st.fields) },
-          tenants: { create: { tenantId } },
+          tenants: {
+            create: {
+              tenantId,
+              ...(extraData.draftTemplateId ? {} : { data: {}, publishedAt: new Date() }),
+            },
+          },
           ...extraData,
         },
       })

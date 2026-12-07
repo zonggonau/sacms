@@ -52,7 +52,7 @@ async function loadSingleType(client: DemoClient, demo: DemoWorkspace, input: Si
   })
   if (!singleType) throw new DemoContentError("NOT_FOUND", "Single Type not found in this demo workspace.")
   const assignment = await client.tenantSingleTypeAssignment.findUnique({
-    where: { tenantId_singleTypeId: { tenantId: demo.id, singleTypeId: singleType.id } },
+    where: { tenantId_singleTypeId_locale: { tenantId: demo.id, singleTypeId: singleType.id, locale: "id" } },
   })
   return { singleType, assignment }
 }

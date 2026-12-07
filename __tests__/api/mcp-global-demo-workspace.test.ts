@@ -263,7 +263,7 @@ describe("Global MCP starter schema and demo workspace", () => {
       status: "published", hasPendingDraft: true, data: { title: "Belum terbit" }, publishedData: { title: "Kopi Demo" },
     })
     expect(mocks.tx.tenantSingleTypeAssignment.findUnique).toHaveBeenCalledWith({
-      where: { tenantId_singleTypeId: { tenantId: workspace.id, singleTypeId: "st-settings" } },
+      where: { tenantId_singleTypeId_locale: { tenantId: workspace.id, singleTypeId: "st-settings", locale: "id" } },
     })
   })
 

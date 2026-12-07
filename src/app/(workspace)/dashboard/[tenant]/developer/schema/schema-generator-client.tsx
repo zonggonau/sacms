@@ -46,6 +46,7 @@ export function SchemaGeneratorClient({
   const [showGenerator, setShowGenerator] = useState(false)
   const [showFullscreenDiagram, setShowFullscreenDiagram] = useState(false)
   const [schema, setSchema] = useState<SchemaExport>(EMPTY_SCHEMA)
+  const [schemaLoaded, setSchemaLoaded] = useState(false)
 
   // Draft/Final lock — enforced server-side on every dashboard-facing
   // schema mutation (content-types/single-types/components actions +
@@ -89,7 +90,10 @@ export function SchemaGeneratorClient({
     fetch(`/api/tenant/${tenantSlug}/ai-builder/export-schema`)
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Gagal memuat skema"))))
       .then((data: SchemaExport) => {
-        if (!cancelled) setSchema(data)
+        if (!cancelled) {
+          setSchema(data)
+          setSchemaLoaded(true)
+        }
       })
       .catch(() => {})
     return () => {
@@ -100,7 +104,32 @@ export function SchemaGeneratorClient({
   const onSchemaReady = () => {
     setRefreshKey((k) => k + 1)
     setShowGenerator(false)
+    router.refresh()
   }
+
+  const liveSchemaSummary = schemaLoaded
+    ? {
+        contentTypes: (schema.contentTypes || []).map((ct) => ({
+          name: ct.name,
+          slug: ct.slug,
+          fieldCount: ct.fields?.length || 0,
+        })),
+        singleTypes: (schema.singleTypes || []).map((st) => ({
+          name: st.name,
+          slug: st.slug,
+          fieldCount: st.fields?.length || 0,
+        })),
+      }
+    : existingSchemaSummary
+
+  const liveHasSchema = schemaLoaded
+    ? ((liveSchemaSummary.contentTypes.length > 0 || liveSchemaSummary.singleTypes.length > 0) &&
+        !(
+          liveSchemaSummary.contentTypes.length > 0 &&
+          liveSchemaSummary.singleTypes.length === 0 &&
+          liveSchemaSummary.contentTypes.every((ct) => ct.slug === "services" || ct.slug === "articles")
+        ))
+    : hasSchema
 
   const handleToggleLock = async () => {
     setIsTogglingLock(true)
@@ -269,8 +298,8 @@ export function SchemaGeneratorClient({
             <div className="flex-1 min-h-0 overflow-y-auto">
               <SchemaStep
                 tenantSlug={tenantSlug}
-                hasSchema={hasSchema}
-                existingSchemaSummary={existingSchemaSummary}
+                hasSchema={liveHasSchema}
+                existingSchemaSummary={liveSchemaSummary}
                 onSchemaReady={onSchemaReady}
               />
             </div>

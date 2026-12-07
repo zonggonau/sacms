@@ -45,7 +45,7 @@ async function workspaceAdapters(tenantDb: Awaited<ReturnType<typeof getTenantDb
       const st = await tenantDb.singleType.findFirst({ where: { tenantId, slug, draftTemplateId: null }, select: { id: true } })
       if (!st) return null
       const assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
-        where: { tenantId_singleTypeId: { tenantId, singleTypeId: st.id } },
+        where: { tenantId_singleTypeId_locale: { tenantId, singleTypeId: st.id, locale: "id" } },
         select: { data: true },
       })
       return assignment ? { published: assignment.data != null } : null

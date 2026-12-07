@@ -75,6 +75,7 @@ import { AIAssistantDialog } from "@/components/content/ai-assistant-dialog"
 import { aiFormContext, applyAiFieldValue, applyAiSuggestions, type AiFieldValue } from "@/lib/content/field-ai"
 import { roleMeets } from "@/lib/rbac/staff"
 import { AISmartFill } from "@/components/content/ai-smart-fill"
+import { LocalePicker } from "@/components/cms/locale-picker"
 import { SEOAnalyzerPanel } from "@/components/cms/seo-analyzer-panel"
 import { AiCopilotPanel } from "@/components/cms/ai-copilot-panel"
 import { useConfirm } from "@/components/ui/confirm-dialog"
@@ -163,6 +164,7 @@ export default function CMSCreateEntryClient({
   const [generatingSeo, setGeneratingSeo] = useState(false)
   const [formData, setFormData] = useState<Record<string, unknown>>({})
   const [entryStatus, setEntryStatus] = useState<string>("DRAFT")
+  const [entryLocale, setEntryLocale] = useState<string>("id")
   const [scheduledAt, setScheduledAt] = useState<Date | undefined>(undefined)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [recoverableDraft, setRecoverableDraft] = useState<{ data: Record<string, unknown>; savedAt: number } | null>(null)
@@ -250,6 +252,7 @@ export default function CMSCreateEntryClient({
         const res = await createEntryAction(tenantSlug, contentTypeSlug, {
           data: formData,
           status: targetStatus,
+          locale: entryLocale,
           scheduledAt: targetStatus === "SCHEDULED" ? scheduledAt : undefined,
         })
 
@@ -290,7 +293,7 @@ export default function CMSCreateEntryClient({
         setSaving(false)
       }
     },
-    [saving, isLimitReached, scheduledAt, tenantSlug, contentTypeSlug, formData, draftStorageKey, contentType?.name, router],
+    [saving, isLimitReached, scheduledAt, tenantSlug, contentTypeSlug, formData, entryLocale, draftStorageKey, contentType?.name, router],
   )
 
   useEffect(() => {
@@ -975,6 +978,14 @@ export default function CMSCreateEntryClient({
                     </CardHeader>
                     <CardContent className="p-4 space-y-4">
                       <div className="space-y-1.5">
+                        <Label className="text-xs font-bold text-foreground">Bahasa / Locale</Label>
+                        <LocalePicker value={entryLocale} onValueChange={setEntryLocale} disabled={saving} />
+                        <p className="text-[11px] text-muted-foreground">
+                          Default: Bahasa Indonesia (<span className="font-mono font-bold text-foreground">id</span>). Pilih dari 115+ bahasa dunia.
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5 pt-3 border-t border-border/60">
                         <Label className="text-xs font-bold text-foreground">Status Awal</Label>
                         <Select value={entryStatus} onValueChange={setEntryStatus} disabled={saving}>
                           <SelectTrigger className="h-9 rounded-xl text-xs font-bold bg-background border-border/80">

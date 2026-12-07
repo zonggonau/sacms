@@ -758,7 +758,14 @@ export function ContentEntriesManager({
         toast({ title: "Entri Diduplikasi", description: "Salinan baru dibuat sebagai Draft." })
         router.push(`${navBasePath}/content/${contentTypeSlug}/edit/${res.entry.id}`)
       } else {
-        toast({ variant: "destructive", title: "Gagal Menduplikasi", description: res.error })
+        const detailMsg = res.details && typeof res.details === "object"
+          ? Object.values(res.details).filter(Boolean).join(", ")
+          : ""
+        toast({
+          variant: "destructive",
+          title: "Gagal Menduplikasi",
+          description: detailMsg ? `${res.error || "Validasi gagal"} (${detailMsg})` : res.error,
+        })
       }
     } catch (error: any) {
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: error.message || "Gagal menduplikasi entri" })

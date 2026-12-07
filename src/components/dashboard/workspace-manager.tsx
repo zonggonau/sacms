@@ -510,7 +510,7 @@ export function WorkspaceManager({
                                   </Link>
                                 </DropdownMenuItem>
                                 <DropdownMenuItem asChild className="text-xs cursor-pointer rounded-lg">
-                                  <Link href={`/dashboard/${tenant.id}/cms`}>
+                                  <Link href={`/dashboard/${tenant.id}/cms`} target="_blank" rel="noopener noreferrer">
                                     <ExternalLink className="mr-2 h-3.5 w-3.5" /> CMS Content Studio
                                   </Link>
                                 </DropdownMenuItem>
@@ -534,7 +534,7 @@ export function WorkspaceManager({
                               </>
                             ) : (
                               <DropdownMenuItem asChild className="text-xs cursor-pointer rounded-lg">
-                                <Link href={`/dashboard/${tenant.id}/cms`}>
+                                <Link href={`/dashboard/${tenant.id}/cms`} target="_blank" rel="noopener noreferrer">
                                   <ExternalLink className="mr-2 h-3.5 w-3.5" /> CMS Content Studio
                                 </Link>
                               </DropdownMenuItem>
@@ -750,7 +750,7 @@ export function WorkspaceManager({
                                   </>
                                 ) : (
                                   <DropdownMenuItem asChild className="text-xs cursor-pointer rounded-lg">
-                                    <Link href={`/dashboard/${tenant.id}/cms`}>
+                                    <Link href={`/dashboard/${tenant.id}/cms`} target="_blank" rel="noopener noreferrer">
                                       <ExternalLink className="mr-2 h-3.5 w-3.5" /> CMS Content Studio
                                     </Link>
                                   </DropdownMenuItem>

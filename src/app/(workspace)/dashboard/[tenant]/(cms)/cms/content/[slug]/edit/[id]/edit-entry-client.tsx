@@ -78,6 +78,7 @@ import { AIAssistantDialog } from "@/components/content/ai-assistant-dialog"
 import { aiFormContext, applyAiFieldValue, applyAiSuggestions, type AiFieldValue } from "@/lib/content/field-ai"
 import { roleMeets } from "@/lib/rbac/staff"
 import { AISmartFill } from "@/components/content/ai-smart-fill"
+import { LocalePicker } from "@/components/cms/locale-picker"
 import { ContentHistorySidebar } from "@/components/cms/content-history-sidebar"
 import { ReviewerAssignment } from "@/components/cms/reviewer-assignment"
 import { SEOAnalyzerPanel } from "@/components/cms/seo-analyzer-panel"
@@ -208,6 +209,7 @@ export default function CMSEditEntryClient({
   const [savedData, setSavedData] = useState(() => readEntryData(initialEntry.data))
   const [formData, setFormData] = useState(savedData)
   const [entryStatus, setEntryStatus] = useState(initialEntry.status)
+  const [entryLocale, setEntryLocale] = useState<string>((initialEntry as any).locale || "id")
   const [scheduledAt, setScheduledAt] = useState<Date | undefined>(() =>
     initialEntry.scheduledAt ? new Date(initialEntry.scheduledAt) : undefined,
   )
@@ -366,6 +368,7 @@ export default function CMSEditEntryClient({
         const res = await updateEntryAction(tenantSlug, contentTypeSlug, entryId, {
           data: formData,
           status: resolvedStatus,
+          locale: entryLocale,
           scheduledAt: resolvedStatus === "SCHEDULED" ? scheduledAt : undefined,
           expectedUpdatedAt: savedEntry?.updatedAt ?? null,
         })
@@ -408,7 +411,7 @@ export default function CMSEditEntryClient({
         setSaving(false)
       }
     },
-    [busy, entryStatus, scheduledAt, tenantSlug, contentTypeSlug, entryId, formData, savedEntry?.updatedAt, applyEntry, contentType?.name],
+    [busy, entryStatus, entryLocale, scheduledAt, tenantSlug, contentTypeSlug, entryId, formData, savedEntry?.updatedAt, applyEntry, contentType?.name],
   )
 
   // Ctrl+S / Cmd+S shortcut
@@ -1136,6 +1139,14 @@ export default function CMSEditEntryClient({
                     </CardHeader>
                     <CardContent className="p-4 space-y-4">
                       <div className="space-y-1.5">
+                        <Label className="text-xs font-bold text-foreground">Bahasa / Locale</Label>
+                        <LocalePicker value={entryLocale} onValueChange={setEntryLocale} disabled={busy} />
+                        <p className="text-[11px] text-muted-foreground">
+                          Pilih bahasa konten dari 115+ bahasa dunia.
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5 pt-3 border-t border-border/60">
                         <Label className="text-xs font-bold text-foreground">Status Konten</Label>
                         <Select value={entryStatus} onValueChange={setEntryStatus} disabled={busy}>
                           <SelectTrigger className="h-9 rounded-xl text-xs font-bold bg-background border-border/80">

@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { AiModelSelect, DEFAULT_AI_MODEL } from "@/components/content/ai-model-select"
 import { aiPreviewText, fieldAiActions, getFieldAiMode, isAiFieldEmpty, normalizeAiFieldValue, type AiField, type AiFieldValue, type AiFormTarget, type FieldAiAction } from "@/lib/content/field-ai"
 
 interface AIAssistantDialogProps {
@@ -31,6 +32,7 @@ export function AIAssistantDialog({ tenantSlug, form, field, value, context, onA
   const polishOnly = getFieldAiMode(field, form) === "polish"
   const [open, setOpen] = useState(false)
   const [action, setAction] = useState<FieldAiAction>(actions[0] ?? "improve")
+  const [model, setModel] = useState(DEFAULT_AI_MODEL)
   const [prompt, setPrompt] = useState("")
   const [suggestions, setSuggestions] = useState<AiFieldValue[]>([])
   const [selected, setSelected] = useState(0)
@@ -75,7 +77,7 @@ export function AIAssistantDialog({ tenantSlug, form, field, value, context, onA
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          form, fieldSlug: field.slug, action, prompt,
+          form, fieldSlug: field.slug, action, prompt, model,
           content, context: polishOnly ? {} : context,
         }),
       })
@@ -109,6 +111,8 @@ export function AIAssistantDialog({ tenantSlug, form, field, value, context, onA
           <DialogTitle>{field.name}</DialogTitle>
           <DialogDescription>Tinjau saran AI sebelum menerapkannya ke field.</DialogDescription>
         </DialogHeader>
+
+        <AiModelSelect id={"field-ai-model-" + field.slug} value={model} onValueChange={setModel} disabled={loading} />
 
         {actions.length > 1 && (
           <div className="space-y-1.5">

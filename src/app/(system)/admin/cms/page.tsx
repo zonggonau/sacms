@@ -150,7 +150,7 @@ export default function AdminCmsPage() {
   }
 
   const handleExport = () => {
-    const payload = buildCompleteLandingJson(CMS_SECTIONS, data)
+    const payload = buildCompleteLandingJson(CMS_SECTIONS, data, { fillEmptyFromDefault: true })
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" })
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
@@ -159,8 +159,8 @@ export default function AdminCmsPage() {
     a.click()
     URL.revokeObjectURL(url)
     toast({
-      title: "Export Berhasil",
-      description: `Seluruh ${CMS_SECTIONS.length} section & field lengkap diekspor ke cms-landing-page.json.`,
+      title: "Export Full JSON Berhasil",
+      description: `Seluruh ${CMS_SECTIONS.length} komponen (fitur, cara kerja, FAQ, tim, testimoni, sektor, local pride, CTA, tentang kami, WhatsApp, footer) lengkap diekspor ke cms-landing-page.json.`,
     })
   }
 

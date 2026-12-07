@@ -119,9 +119,9 @@ export function registerSampleContentTools(server: McpServer) {
           const publish = status === "PUBLISHED"
           const content = singleTypeContentWrite(data, publish)
           const assignment = await tenantDb.tenantSingleTypeAssignment.upsert({
-            where: { tenantId_singleTypeId: { tenantId: auth.tenantId, singleTypeId: st.id } },
+            where: { tenantId_singleTypeId_locale: { tenantId: auth.tenantId, singleTypeId: st.id, locale: "id" } },
             update: content,
-            create: { tenantId: auth.tenantId, singleTypeId: st.id, ...content },
+            create: { tenantId: auth.tenantId, singleTypeId: st.id, locale: "id", ...content },
           })
           if (publish) await invalidateSingleTypePublication(auth.tenantId, slug)
           return { ok: true as const, id: assignment.id }

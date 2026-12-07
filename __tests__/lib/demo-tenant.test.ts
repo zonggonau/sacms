@@ -280,7 +280,7 @@ describe("ensureDemoTenantForSchemaTemplate", () => {
     // published". upsert fixes it regardless of which call ran first.
     expect(tenantSingleTypeAssignmentUpsert).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { tenantId_singleTypeId: { tenantId: "demo-tenant-new", singleTypeId: "st_home" } },
+        where: { tenantId_singleTypeId_locale: { tenantId: "demo-tenant-new", singleTypeId: "st_home", locale: "id" } },
         create: expect.objectContaining({ singleTypeId: "st_home", enabled: true, data: { headline: expect.any(String) }, publishedAt: expect.any(Date) }),
         update: expect.objectContaining({ enabled: true, data: { headline: expect.any(String) }, publishedAt: expect.any(Date) }),
       }),

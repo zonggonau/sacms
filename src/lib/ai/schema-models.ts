@@ -21,8 +21,8 @@
  * model, so the server must enforce the same list it renders.
  */
 export const SCHEMA_MODEL_OPTIONS = [
-  { value: "openai/gpt-4o", label: "GPT-4o", hint: "Flagship — paling presisi untuk relasi data kompleks" },
   { value: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash", hint: "Cepat & hemat untuk iterasi singkat" },
+  { value: "openai/gpt-4o", label: "GPT-4o", hint: "Flagship — paling presisi untuk relasi data kompleks" },
 ] as const
 
 export type SchemaModelValue = (typeof SCHEMA_MODEL_OPTIONS)[number]["value"]
@@ -34,4 +34,4 @@ export function isAllowedSchemaModel(model: string | undefined | null): model is
   return !!model && VALID_SCHEMA_MODEL_VALUES.has(model)
 }
 
-export const DEFAULT_SCHEMA_MODEL: SchemaModelValue = SCHEMA_MODEL_OPTIONS[0].value
+export const DEFAULT_SCHEMA_MODEL: SchemaModelValue = "google/gemini-2.5-flash"

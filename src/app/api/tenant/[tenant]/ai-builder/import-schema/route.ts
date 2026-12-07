@@ -7,6 +7,7 @@ import { validateBundleReferences, splitIssuesBySeverity, type SchemaBundleRef }
 import { VALID_FIELD_TYPES } from "@/lib/field-types"
 import { assertSchemaEditable } from "@/lib/schema-lock"
 import { schemaTemplateGroupSchema } from "@/lib/validations/schema-template"
+import { logAudit } from "@/lib/audit-log"
 
 // Model-level slug shape (Content Type / Single Type / Component) enforced
 // everywhere a human fills the form by hand (see createContentTypeSchema in
@@ -151,6 +152,19 @@ export const POST = withStaffAuth(
     }
 
     const { imported } = await materializeSchemaIntoTenant(tenantDb, tenant.id, schema)
+
+    logAudit({
+      tenantId: tenant.id,
+      userId: access.userId,
+      action: "schema.imported",
+      entity: "schema",
+      data: {
+        imported,
+        contentTypes: schema.contentTypes.length,
+        singleTypes: schema.singleTypes.length,
+        components: schema.components.length,
+      },
+    })
 
     return NextResponse.json({ success: true, imported, warnings })
   },

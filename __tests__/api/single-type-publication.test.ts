@@ -93,7 +93,7 @@ describe("workspace Single Type publication", () => {
     const result = await saveSingleTypeDataAction("tenant", "single-id", { heading: "Pending" }, false, "studio")
     expect(result.singleType?.data).toEqual({ heading: "Pending" })
     expect(mocks.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { tenantId_singleTypeId: { tenantId: "tenant-id", singleTypeId: "single-id" } },
+      where: { tenantId_singleTypeId_locale: { tenantId: "tenant-id", singleTypeId: "single-id", locale: "id" } },
       update: { draftData: { heading: "Pending" } },
     }))
 

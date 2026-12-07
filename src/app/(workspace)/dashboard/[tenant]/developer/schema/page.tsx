@@ -16,6 +16,10 @@ export default async function SchemaGeneratorPage({ params }: { params: Promise<
   const access = await getTenantAccess(session, tenantSlug)
   if (!access) redirect("/dashboard")
 
+  if (access.role !== "owner" && access.role !== "admin") {
+    redirect(`/dashboard/${encodeURIComponent(tenantSlug)}/cms`)
+  }
+
   const tenant = access.tenant
 
   // Schema-gate: does the tenant already have a real (non-default) CMS

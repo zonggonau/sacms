@@ -3,6 +3,7 @@ import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
 import { assertSchemaEditable } from "@/lib/schema-lock"
 import { resetSchemaToStarter } from "@/lib/schema-reset"
 import { isGlobalWorkspace } from "@/lib/global-workspace"
+import { logAudit } from "@/lib/audit-log"
 
 /**
  * Nuclear option: wipes every Content Type, Single Type, and Component this
@@ -29,6 +30,14 @@ export const POST = withStaffAuth(
     if (lockError) return apiError("forbidden", { message: lockError.error })
 
     const deleted = await resetSchemaToStarter(access.tenantId, access.tenant.slug)
+
+    logAudit({
+      tenantId: access.tenantId,
+      userId: access.userId,
+      action: "schema.reset",
+      entity: "schema",
+      data: { deleted },
+    })
 
     return NextResponse.json({ success: true, deleted })
   },

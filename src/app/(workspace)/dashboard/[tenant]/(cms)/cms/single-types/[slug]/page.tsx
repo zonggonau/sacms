@@ -6,7 +6,7 @@ import { useSession } from "next-auth/react"
 import { isPlatformStaff } from "@/lib/platform-roles"
 import { 
   ArrowLeft, Save, FileText, Loader2, 
-  ShieldCheck, Send, Zap, Eye, RotateCcw, EyeOff, Search, Sparkles
+  ShieldCheck, Send, Zap, Eye, RotateCcw, EyeOff, Search, Sparkles, Globe, Languages
 } from "lucide-react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
@@ -15,6 +15,9 @@ import { Badge } from "@/components/ui/badge"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { DEFAULT_AI_MODEL } from "@/components/content/ai-model-select"
+import { LocalePicker } from "@/components/cms/locale-picker"
+import { getWorldLocale, WORLD_LOCALES } from "@/lib/world-locales"
 import { SEOAnalyzerPanel } from "@/components/cms/seo-analyzer-panel"
 import { AiCopilotPanel } from "@/components/cms/ai-copilot-panel"
 import { toast } from "@/hooks/use-toast"
@@ -60,8 +63,7 @@ import { RatingField } from "@/components/content/field-renderers/rating-field"
 import { UrlField } from "@/components/content/field-renderers/url-field"
 import { isFieldVisible } from "@/lib/field-visibility"
 import { AIAssistantDialog } from "@/components/content/ai-assistant-dialog"
-import { AISmartFill } from "@/components/content/ai-smart-fill"
-import { aiFormContext, applyAiFieldValue, applyAiSuggestions } from "@/lib/content/field-ai"
+import { aiFormContext, applyAiFieldValue, applyAiSuggestions, isAiFieldEmpty, normalizeAiFieldValue, smartFillFields, type AiFieldValue } from "@/lib/content/field-ai"
 import { buildPlaceholderValues } from "@/lib/content/placeholder-values"
 
 interface Field {
@@ -75,15 +77,41 @@ interface Field {
   relationSlug?: string
 }
 
+interface LocaleStatusItem {
+  locale: string
+  publishedAt: Date | null
+  hasPendingDraft: boolean
+  hasData: boolean
+}
+
+interface WorkspaceLocaleItem {
+  code: string
+  name: string
+  isDefault: boolean
+}
+
 interface SingleType {
   id: string
   name: string
   slug: string
   description: string | null
   fields: Field[]
+  locale?: string
   data: Record<string, unknown> | null
   publishedAt: Date | null
   hasPendingDraft: boolean
+  localeStatuses?: LocaleStatusItem[]
+  workspaceLocales?: WorkspaceLocaleItem[]
+}
+
+function getLocaleMeta(code: string, workspaceLocales?: WorkspaceLocaleItem[]) {
+  const ws = workspaceLocales?.find((l) => l.code === code)
+  const world = getWorldLocale(code)
+  return {
+    code: world.code,
+    label: ws?.name || world.name,
+    flag: world.flag,
+  }
 }
 
 export default function CMSSingleTypeDetailPage() {
@@ -98,6 +126,9 @@ export default function CMSSingleTypeDetailPage() {
   const [loadError, setLoadError] = useState(false)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [saving, setSaving] = useState(false)
+  const [fillingPlaceholders, setFillingPlaceholders] = useState(false)
+  const [activeLocale, setActiveLocale] = useState("id")
+  const [generatingLocale, setGeneratingLocale] = useState(false)
   const [formData, setFormData] = useState<Record<string, unknown>>({})
 
   // Halaman Statis is meant to be entered by the owner/admin only — a
@@ -128,7 +159,7 @@ export default function CMSSingleTypeDetailPage() {
       setLoading(true)
       setLoadError(false)
       try {
-        const result = await getSingleTypeBySlugAction(tenantSlug, singleTypeSlug, "studio")
+        const result = await getSingleTypeBySlugAction(tenantSlug, singleTypeSlug, "studio", activeLocale)
         if (ignore) return
         if (result.singleType) {
           setSingleType(result.singleType)
@@ -149,7 +180,7 @@ export default function CMSSingleTypeDetailPage() {
 
     void loadPage()
     return () => { ignore = true }
-  }, [canManageStaticPages, session?.user?.id, singleTypeSlug, tenantSlug, loadAttempt])
+  }, [canManageStaticPages, session?.user?.id, singleTypeSlug, tenantSlug, activeLocale, loadAttempt])
 
   const handleFieldChange = (fieldSlug: string, value: unknown) => {
     setFormData(prev => ({
@@ -162,13 +193,27 @@ export default function CMSSingleTypeDetailPage() {
     if (!singleType) return
     setSaving(true)
     try {
-      const res = await saveSingleTypeDataAction(tenantSlug, singleType.id, formData, publish, "studio")
+      const res = await saveSingleTypeDataAction(tenantSlug, singleType.id, formData, publish, "studio", activeLocale)
       if (res.singleType) {
         const { data, publishedAt, hasPendingDraft } = res.singleType
-        setSingleType({ ...singleType, data, publishedAt, hasPendingDraft })
+        setSingleType((prev) => {
+          if (!prev) return prev
+          const prevStatuses = prev.localeStatuses || []
+          const nextStatus: LocaleStatusItem = {
+            locale: activeLocale,
+            publishedAt,
+            hasPendingDraft,
+            hasData: Object.keys(data || {}).length > 0,
+          }
+          const exists = prevStatuses.some((s) => s.locale === activeLocale)
+          const localeStatuses = exists
+            ? prevStatuses.map((s) => (s.locale === activeLocale ? nextStatus : s))
+            : [...prevStatuses, nextStatus]
+          return { ...prev, data, publishedAt, hasPendingDraft, localeStatuses }
+        })
         setFormData(data)
         toast({ 
-          title: publish ? "Halaman Diterbitkan" : "Draft Disimpan", 
+          title: publish ? `Halaman (${activeLocale.toUpperCase()}) Diterbitkan` : `Draft (${activeLocale.toUpperCase()}) Disimpan`, 
           description: publish ? "Perubahan halaman kini live di API publik" : "Draft perubahan konten berhasil disimpan" 
         })
       } else {
@@ -187,10 +232,16 @@ export default function CMSSingleTypeDetailPage() {
     if (!singleType) return
     setSaving(true)
     try {
-      const res = await unpublishSingleTypeAction(tenantSlug, singleType.id)
+      const res = await unpublishSingleTypeAction(tenantSlug, singleType.id, activeLocale)
       if (res.success) {
-        setSingleType((prev) => (prev ? { ...prev, publishedAt: null, hasPendingDraft: true } : prev))
-        toast({ title: "Halaman Ditarik", description: "Halaman tidak lagi tampil di API publik." })
+        setSingleType((prev) => {
+          if (!prev) return prev
+          const localeStatuses = (prev.localeStatuses || []).map((s) =>
+            s.locale === activeLocale ? { ...s, publishedAt: null, hasPendingDraft: true } : s,
+          )
+          return { ...prev, publishedAt: null, hasPendingDraft: true, localeStatuses }
+        })
+        toast({ title: "Halaman Ditarik", description: `Versi ${activeLocale.toUpperCase()} tidak lagi tampil di API publik.` })
       } else {
         toast({ variant: "destructive", title: "Gagal Menarik Publikasi", description: res.error })
       }
@@ -206,7 +257,7 @@ export default function CMSSingleTypeDetailPage() {
     if (!singleType) return
     setSaving(true)
     try {
-      const res = await discardSingleTypeDraftAction(tenantSlug, singleType.id)
+      const res = await discardSingleTypeDraftAction(tenantSlug, singleType.id, activeLocale)
       if (res.success && res.data) {
         setSingleType((prev) =>
           prev
@@ -223,6 +274,42 @@ export default function CMSSingleTypeDetailPage() {
       toast({ variant: "destructive", title: "Koneksi Error", description: "Gagal menghubungi server" })
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleGenerateLocaleFromDefault = async () => {
+    if (!singleType || activeLocale === "id" || generatingLocale) return
+    setGeneratingLocale(true)
+    try {
+      const targetMeta = getLocaleMeta(activeLocale, singleType.workspaceLocales)
+      const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/ai/translate-single-type`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          singleTypeSlug: singleType.slug,
+          sourceLocale: "id",
+          targetLocale: activeLocale,
+          targetLanguageName: targetMeta.label,
+          model: DEFAULT_AI_MODEL,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok || !data?.data) {
+        throw new Error(data?.error || "Gagal men-generate terjemahan locale via AI.")
+      }
+      setFormData(data.data)
+      toast({
+        title: `Locale ${targetMeta.label} (${activeLocale.toUpperCase()}) Dibuat`,
+        description: `${data.translatedCount ?? 0} field teks diterjemahkan dari Indonesia oleh AI. Tinjau hasilnya lalu klik Simpan Draft atau Terbitkan Sekarang.`,
+      })
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "Gagal Generate Locale",
+        description: err instanceof Error ? err.message : "Terjadi kesalahan saat memanggil AI.",
+      })
+    } finally {
+      setGeneratingLocale(false)
     }
   }
 
@@ -483,15 +570,6 @@ export default function CMSSingleTypeDetailPage() {
               <Eye className="h-3.5 w-3.5" /> Pratinjau
             </Link>
           </Button>
-          {canEdit && !saving && <AISmartFill
-            form={aiForm}
-            tenantSlug={tenantSlug}
-            contentTypeName={singleType.name}
-            schema={singleType.fields}
-            currentValues={formData}
-            onApply={(suggestions) => setFormData((current) =>
-              applyAiSuggestions(singleType.fields, current, suggestions, aiForm))}
-          />}
           {singleType.publishedAt && singleType.hasPendingDraft && canEdit && (
             <Button
               variant="ghost"
@@ -533,6 +611,93 @@ export default function CMSSingleTypeDetailPage() {
           </Button>
         </div>
       </div>
+
+      {/* Multi-Locale Switcher & AI Locale Generator Bar */}
+      {(() => {
+        const existingCodes = new Set<string>(["id", "en", activeLocale])
+        for (const l of singleType.workspaceLocales || []) existingCodes.add(l.code)
+        for (const s of singleType.localeStatuses || []) existingCodes.add(s.locale)
+        const tabLocales = Array.from(existingCodes)
+        const activeMeta = getLocaleMeta(activeLocale, singleType.workspaceLocales)
+        const customLabels = Object.fromEntries((singleType.workspaceLocales || []).map((l) => [l.code, l.name]))
+
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/80 bg-card px-4 py-2.5 shadow-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-muted-foreground mr-1">
+                <Globe className="h-3.5 w-3.5 text-primary" /> Bahasa:
+              </span>
+              {tabLocales.map((code) => {
+                const meta = getLocaleMeta(code, singleType.workspaceLocales)
+                const st = singleType.localeStatuses?.find((s) => s.locale === code)
+                const isSelected = code === activeLocale
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    disabled={saving || generatingLocale}
+                    onClick={() => setActiveLocale(code)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer border",
+                      isSelected
+                        ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                        : "bg-muted/30 text-muted-foreground border-border/60 hover:text-foreground hover:bg-muted/60",
+                    )}
+                  >
+                    <span>{meta.flag}</span>
+                    <span>{meta.label}</span>
+                    <span className="text-[10px] opacity-75 uppercase">({code})</span>
+                    {code === "id" && (
+                      <span className={cn("text-[9px] px-1.5 py-0.2 rounded-full font-bold", isSelected ? "bg-primary-foreground/20" : "bg-primary/10 text-primary")}>
+                        Default
+                      </span>
+                    )}
+                    <span
+                      title={st?.publishedAt ? "Terbit" : st?.hasData ? "Draft" : "Belum dibuat"}
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full shrink-0",
+                        st?.publishedAt
+                          ? isSelected ? "bg-emerald-300" : "bg-emerald-500"
+                          : st?.hasData
+                            ? isSelected ? "bg-amber-300" : "bg-amber-500"
+                            : isSelected ? "bg-primary-foreground/40" : "bg-muted-foreground/40",
+                      )}
+                    />
+                  </button>
+                )
+              })}
+
+              <LocalePicker
+                value=""
+                onValueChange={(code) => setActiveLocale(code)}
+                excludeCodes={existingCodes}
+                customLabels={customLabels}
+                disabled={saving || generatingLocale}
+                placeholder={`+ Bahasa Lain (${WORLD_LOCALES.length})`}
+                triggerClassName="h-8 w-auto gap-1 rounded-xl border-dashed border-border/80 bg-transparent px-2.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+              />
+            </div>
+
+            {activeLocale !== "id" && canEdit && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={saving || generatingLocale}
+                onClick={handleGenerateLocaleFromDefault}
+                className="h-8 rounded-xl text-xs font-bold gap-1.5 border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
+              >
+                {generatingLocale ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Languages className="h-3.5 w-3.5" />
+                )}
+                {generatingLocale ? `Menerjemahkan ke ${activeMeta.label}...` : `Generate dari Indonesia → ${activeMeta.label} (AI)`}
+              </Button>
+            )}
+          </div>
+        )
+      })()}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
@@ -583,22 +748,80 @@ export default function CMSSingleTypeDetailPage() {
                     onApplySuggestions={(suggestions) =>
                       setFormData((current) => applyAiSuggestions(singleType.fields, current, suggestions, aiForm))
                     }
-                    onFillPlaceholders={() => {
-                      const result = buildPlaceholderValues(visibleFields, formData, singleType.name)
-                      if (result.filled.length === 0) {
+                    fillingPlaceholders={fillingPlaceholders}
+                    onFillPlaceholders={async (selectedModel) => {
+                      if (fillingPlaceholders) return
+                      const aiEmptyFields = smartFillFields(visibleFields, aiForm)
+                        .filter((f) => isAiFieldEmpty(formData[f.slug], f))
+                        .slice(0, 64)
+
+                      setFillingPlaceholders(true)
+                      try {
+                        let nextData: Record<string, unknown> = { ...formData }
+                        let aiFilledCount = 0
+
+                        if (aiEmptyFields.length > 0) {
+                          const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/ai/smart-fill`, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              form: aiForm,
+                              fieldSlugs: aiEmptyFields.map((f) => f.slug),
+                              prompt: `Lengkapi seluruh field yang masih kosong pada halaman "${singleType.name}" (slug: ${singleType.slug}) dengan konten placeholder yang realistis, rapi, dan sesuai konteks formulir dalam Bahasa Indonesia.`,
+                              context: aiFormContext(singleType.fields, formData, aiForm),
+                              model: selectedModel,
+                            }),
+                          })
+                          const data = await res.json()
+                          if (!res.ok) {
+                            throw new Error(data?.error || "Gagal mengisi placeholder via AI")
+                          }
+                          if (data?.content && typeof data.content === "object") {
+                            const normalized: Record<string, AiFieldValue> = {}
+                            for (const f of aiEmptyFields) {
+                              const val = normalizeAiFieldValue(f, data.content[f.slug])
+                              if (val !== null) {
+                                normalized[f.slug] = val
+                                aiFilledCount++
+                              }
+                            }
+                            if (aiFilledCount > 0) {
+                              nextData = applyAiSuggestions(singleType.fields, nextData, normalized, aiForm)
+                            }
+                          }
+                        }
+
+                        // Lengkapi sisa field non-teks (number, date, select, boolean, dll.) yang masih kosong
+                        const fallbackResult = buildPlaceholderValues(visibleFields, nextData, singleType.name)
+                        if (fallbackResult.filled.length > 0) {
+                          nextData = { ...nextData, ...fallbackResult.values }
+                        }
+
+                        const totalFilled = aiFilledCount + fallbackResult.filled.length
+                        if (totalFilled === 0) {
+                          toast({
+                            title: "Tidak ada yang diisi",
+                            description: "Semua field yang terlihat sudah berisi, atau butuh pilihan manual (relasi, media, komponen).",
+                          })
+                          return
+                        }
+
+                        setFormData(nextData)
                         toast({
-                          title: "Tidak ada yang diisi",
-                          description: "Semua field yang terlihat sudah berisi, atau butuh pilihan manual (relasi, media, komponen).",
+                          title: `${totalFilled} field kosong berhasil diisi`,
+                          description: aiFilledCount > 0
+                            ? `${aiFilledCount} field diisi via AI (${selectedModel})${fallbackResult.filled.length > 0 ? ` + ${fallbackResult.filled.length} field nilai awal` : ""}. Jangan lupa simpan perubahan.`
+                            : "Nilai placeholder berhasil diterapkan. Jangan lupa simpan perubahan.",
                         })
-                        return
+                      } catch (err) {
+                        toast({
+                          variant: "destructive",
+                          title: "Gagal Mengisi Placeholder via AI",
+                          description: err instanceof Error ? err.message : "Terjadi kesalahan saat memanggil AI.",
+                        })
+                      } finally {
+                        setFillingPlaceholders(false)
                       }
-                      setFormData((current) => ({ ...current, ...result.values }))
-                      toast({
-                        title: `${result.filled.length} field diisi placeholder`,
-                        description: result.skipped.length
-                          ? `Dilewati, isi manual: ${result.skipped.join(", ")}. Jangan lupa simpan.`
-                          : "Jangan lupa simpan perubahan.",
-                      })
                     }}
                   />
                 </CardContent>

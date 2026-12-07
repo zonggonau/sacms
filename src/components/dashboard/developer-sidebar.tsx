@@ -116,7 +116,7 @@ export function DeveloperSidebar({ tenantId }: DeveloperSidebarProps) {
         <p className="px-1 text-[10px] font-black tracking-widest text-muted-foreground/60 uppercase">
           Quick Navigation
         </p>
-        <Link href={`/dashboard/${tenantId}/cms`}>
+        <Link href={`/dashboard/${tenantId}/cms`} target="_blank" rel="noopener noreferrer">
           <div className="flex items-center gap-2.5 rounded-xl p-2.5 text-xs font-bold transition-all bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 border border-emerald-500/30 group shadow-xs">
             <Sparkles className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 group-hover:rotate-12 transition-transform" />
             <div className="min-w-0 flex-1">

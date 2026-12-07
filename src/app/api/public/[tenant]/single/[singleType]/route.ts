@@ -242,15 +242,32 @@ export async function GET(
       return logResponse(NextResponse.json({ error: `Single type '${singleTypeSlug}' not found` }, { status: 404 }))
     }
 
-    // Check if single type is assigned to tenant
-    const assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
+    const requestedLocaleRaw = (request.nextUrl.searchParams.get("locale") || "id").trim().toLowerCase()
+    const requestedLocale = /^[a-z0-9_-]{2,20}$/.test(requestedLocaleRaw) ? requestedLocaleRaw : "id"
+    const allowFallback = request.nextUrl.searchParams.get("fallback") !== "false"
+
+    // Check if single type is assigned to tenant for requested locale (with fallback to "id")
+    let assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
       where: {
-        tenantId_singleTypeId: {
+        tenantId_singleTypeId_locale: {
           tenantId: auth.tenantId,
           singleTypeId: singleType.id,
+          locale: requestedLocale,
         },
       },
     })
+
+    if ((!assignment || !assignment.enabled || (!readDraft && !assignment.publishedAt)) && requestedLocale !== "id" && allowFallback) {
+      assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
+        where: {
+          tenantId_singleTypeId_locale: {
+            tenantId: auth.tenantId,
+            singleTypeId: singleType.id,
+            locale: "id",
+          },
+        },
+      })
+    }
 
     if (!assignment || !assignment.enabled) {
       return logResponse(NextResponse.json(
@@ -267,7 +284,7 @@ export async function GET(
     }
 
     const cacheKey = !readDraft && assignment.publishedAt
-      ? `single:${auth.tenantId}:${singleTypeSlug}:published:${assignment.publishedAt.getTime()}`
+      ? `single:${auth.tenantId}:${singleTypeSlug}:${assignment.locale}:published:${assignment.publishedAt.getTime()}`
       : null
     const responseHeaders = {
       "X-RateLimit-Limit": String(rateLimitResult.limit),
@@ -407,12 +424,16 @@ export async function PUT(
       return logResponse(NextResponse.json({ error: `Single type '${singleTypeSlug}' not found` }, { status: 404 }))
     }
 
+    const putLocaleRaw = (request.nextUrl.searchParams.get("locale") || "id").trim().toLowerCase()
+    const putLocale = /^[a-z0-9_-]{2,20}$/.test(putLocaleRaw) ? putLocaleRaw : "id"
+
     // Check assignment
     const assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
       where: {
-        tenantId_singleTypeId: {
+        tenantId_singleTypeId_locale: {
           tenantId: auth.tenantId,
           singleTypeId: singleType.id,
+          locale: putLocale,
         },
       },
     })

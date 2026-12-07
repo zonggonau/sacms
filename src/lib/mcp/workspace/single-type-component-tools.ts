@@ -215,15 +215,17 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
         const content = singleTypeContentWrite(data, true)
         const assignment = await tenantDb.tenantSingleTypeAssignment.upsert({
           where: {
-            tenantId_singleTypeId: {
+            tenantId_singleTypeId_locale: {
               tenantId: auth.tenantId,
               singleTypeId: st.id,
+              locale: "id",
             }
           },
           update: content,
           create: {
             tenantId: auth.tenantId,
             singleTypeId: st.id,
+            locale: "id",
             ...content,
           }
         })

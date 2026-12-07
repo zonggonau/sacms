@@ -81,7 +81,7 @@ export async function restoreSiteSettingsBrandName(
 ): Promise<void> {
   const singleType = await tenantDb.singleType.findFirst({ where: { tenantId, slug: SITE_SETTINGS_SLUG }, select: { id: true } })
   if (!singleType) return
-  const where = { tenantId_singleTypeId: { tenantId, singleTypeId: singleType.id } }
+  const where = { tenantId_singleTypeId_locale: { tenantId, singleTypeId: singleType.id, locale: "id" } }
   const assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({ where })
   const data = (assignment?.data ?? {}) as Record<string, unknown>
   if (data["brand-name"]) return
@@ -128,11 +128,12 @@ export async function ensureSiteSettings(tenantId: string, tenantName: string): 
   }
 
   await tenantDb.tenantSingleTypeAssignment.upsert({
-    where: { tenantId_singleTypeId: { tenantId, singleTypeId: singleType.id } },
+    where: { tenantId_singleTypeId_locale: { tenantId, singleTypeId: singleType.id, locale: "id" } },
     update: {},
     create: {
       tenantId,
       singleTypeId: singleType.id,
+      locale: "id",
       enabled: true,
       publishedAt: new Date(),
       data: { ...DEFAULT_SITE_SETTINGS_DATA, "brand-name": tenantName } as any,

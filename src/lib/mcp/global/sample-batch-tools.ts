@@ -86,7 +86,7 @@ export function registerDemoSampleBatchTools(server: McpServer) {
             const st = await db.singleType.findFirst({ where: { tenantId: demo.id, slug, draftTemplateId: null }, select: { id: true } })
             if (!st) return null
             const a = await db.tenantSingleTypeAssignment.findUnique({
-              where: { tenantId_singleTypeId: { tenantId: demo.id, singleTypeId: st.id } },
+              where: { tenantId_singleTypeId_locale: { tenantId: demo.id, singleTypeId: st.id, locale: "id" } },
               select: { data: true },
             })
             return a ? { published: a.data != null } : null

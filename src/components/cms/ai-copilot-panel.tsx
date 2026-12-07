@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/select"
 import { toast } from "@/hooks/use-toast"
 import { AISmartFill } from "@/components/content/ai-smart-fill"
+import { AiModelSelect, DEFAULT_AI_MODEL } from "@/components/content/ai-model-select"
 import {
   aiFormContext,
   applyAiFieldValue,
@@ -47,8 +48,9 @@ interface AiCopilotPanelProps {
   onApplySuggestions: (suggestions: Record<string, AiFieldValue>) => void
   onGenerateSeo?: () => Promise<void>
   generatingSeo?: boolean
-  /** Shows "Isi Semua Placeholder" when provided. The caller decides what gets filled. */
-  onFillPlaceholders?: () => void
+  /** Shows "Isi Semua Placeholder (AI)" when provided. Receives the currently selected AI model. */
+  onFillPlaceholders?: (model: string) => void | Promise<void>
+  fillingPlaceholders?: boolean
 }
 
 const TONE_LABELS: Record<BrandVoiceConfig["tone"], string> = {
@@ -78,8 +80,10 @@ export function AiCopilotPanel({
   onGenerateSeo,
   generatingSeo = false,
   onFillPlaceholders,
+  fillingPlaceholders = false,
 }: AiCopilotPanelProps) {
   const [brandVoice, setBrandVoice] = useState<BrandVoiceConfig | null>(null)
+  const [model, setModel] = useState(DEFAULT_AI_MODEL)
   const [canEditVoice, setCanEditVoice] = useState(false)
   const [voiceOpen, setVoiceOpen] = useState(false)
   const [savingVoice, setSavingVoice] = useState(false)
@@ -184,6 +188,7 @@ export function AiCopilotPanel({
             content: raw,
             targetLanguage: lang,
             context: aiContext,
+            model,
           }),
         })
         const data = await res.json()
@@ -228,12 +233,14 @@ export function AiCopilotPanel({
         </p>
         {!disabled && (
           <div className="flex flex-col gap-2">
+            <AiModelSelect id="copilot-ai-model" value={model} onValueChange={setModel} compact />
             <AISmartFill
               form={form}
               tenantSlug={tenantSlug}
               contentTypeName={contentTypeName}
               schema={fields}
               currentValues={formData}
+              defaultModel={model}
               onApply={onApplySuggestions}
             />
             {onGenerateSeo && (
@@ -254,11 +261,16 @@ export function AiCopilotPanel({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={onFillPlaceholders}
+                disabled={fillingPlaceholders}
+                onClick={() => onFillPlaceholders(model)}
                 className="w-full h-8 rounded-xl text-xs font-bold gap-1.5"
               >
-                <Wand2 className="h-3.5 w-3.5 text-primary" />
-                Isi Semua Placeholder
+                {fillingPlaceholders ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                ) : (
+                  <Wand2 className="h-3.5 w-3.5 text-primary" />
+                )}
+                {fillingPlaceholders ? "Mengisi Placeholder via AI..." : "Isi Semua Placeholder (AI)"}
               </Button>
             )}
           </div>

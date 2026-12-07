@@ -497,7 +497,7 @@ export async function getEntryAction(tenantSlug: string, contentTypeSlug: string
 /**
  * Create a new entry
  */
-export async function createEntryAction(tenantSlug: string, contentTypeSlug: string, payload: { data: any; status: string; scheduledAt?: Date | null }) {
+export async function createEntryAction(tenantSlug: string, contentTypeSlug: string, payload: { data: any; status: string; locale?: string; scheduledAt?: Date | null }) {
   try {
     const resolved = await resolveWriteContext(tenantSlug)
     if (!resolved.ok) return actionError(resolved.error)
@@ -512,6 +512,7 @@ export async function createEntryAction(tenantSlug: string, contentTypeSlug: str
       contentTypeSlug,
       data: payload.data,
       status: payload.status,
+      locale: payload.locale,
       scheduledAt: payload.scheduledAt ?? null,
     })
     if (!result.ok) return serviceFailure(result)
@@ -551,7 +552,12 @@ export async function duplicateEntryAction(tenantSlug: string, contentTypeSlug: 
               { tenantId: null, tenants: { some: { tenantId: resolved.ctx.tenantId, enabled: true } } },
             ],
       },
-      select: { id: true },
+      select: {
+        id: true,
+        schemaFields: {
+          select: { slug: true, type: true, unique: true },
+        },
+      },
     })
     if (!contentType) return actionError("Koleksi konten tidak ditemukan")
 
@@ -570,10 +576,44 @@ export async function duplicateEntryAction(tenantSlug: string, contentTypeSlug: 
       try { sourceData = JSON.parse(sourceData) } catch { sourceData = {} }
     }
 
+    const clonedData: Record<string, unknown> =
+      sourceData && typeof sourceData === "object" && !Array.isArray(sourceData)
+        ? { ...sourceData }
+        : {}
+
+    // Avoid unique-constraint collisions (e.g. slug, uid, unique code/email/text)
+    // when cloning an existing entry into a new DRAFT.
+    const copySuffix = Math.random().toString(36).slice(2, 6)
+    for (const field of contentType.schemaFields) {
+      const currentVal = clonedData[field.slug]
+      if (currentVal === undefined || currentVal === null || currentVal === "") continue
+
+      const isSlugLike = field.type === "slug" || field.type === "uid"
+      if (!field.unique && !isSlugLike) continue
+
+      if (isSlugLike && typeof currentVal === "string") {
+        clonedData[field.slug] = `${currentVal.replace(/-copy-[a-z0-9]{4}$/i, "")}-copy-${copySuffix}`
+      } else if (field.type === "email" && typeof currentVal === "string") {
+        const atIndex = currentVal.indexOf("@")
+        if (atIndex > 0) {
+          clonedData[field.slug] = `${currentVal.slice(0, atIndex)}+copy-${copySuffix}${currentVal.slice(atIndex)}`
+        } else {
+          delete clonedData[field.slug]
+        }
+      } else if (typeof currentVal === "string") {
+        clonedData[field.slug] = `${currentVal} (Copy ${copySuffix})`
+      } else {
+        // Non-string unique fields (number/integer/etc.) are cleared on the new DRAFT
+        // so the editor can assign a fresh unique value without blocking duplication.
+        delete clonedData[field.slug]
+      }
+    }
+
     const result = await createContentEntry(resolved.ctx, resolved.actor, {
       contentTypeSlug,
-      data: sourceData,
+      data: clonedData,
       status: "DRAFT",
+      locale: source.locale || "id",
       scheduledAt: null,
     })
     if (!result.ok) return serviceFailure(result)
@@ -592,6 +632,7 @@ export async function duplicateEntryAction(tenantSlug: string, contentTypeSlug: 
 export async function updateEntryAction(tenantSlug: string, contentTypeSlug: string, entryId: string, payload: {
   data: any
   status?: string
+  locale?: string
   scheduledAt?: Date | null
   expectedUpdatedAt?: Date | string | null
 }) {
@@ -612,6 +653,7 @@ export async function updateEntryAction(tenantSlug: string, contentTypeSlug: str
       entryId,
       data: payload.data,
       status: payload.status,
+      locale: payload.locale,
       scheduledAt: payload.scheduledAt ?? null,
       expectedUpdatedAt: payload.expectedUpdatedAt ?? null,
     })

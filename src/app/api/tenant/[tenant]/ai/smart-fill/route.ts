@@ -6,11 +6,14 @@ import { aiFormContextSchema, aiFormTargetSchema, filterAiContext, isAiQuotaErro
 import { formatBrandVoicePrompt, getTenantBrandVoice } from "@/lib/content/brand-voice"
 import { rateLimit } from "@/lib/rate-limit"
 
+const DEFAULT_SMART_FILL_MODEL = "google/gemini-2.5-flash"
+
 const smartFillSchema = z.object({
   form: aiFormTargetSchema,
   fieldSlugs: z.array(z.string().min(1).max(128)).min(1).max(64),
   prompt: z.string().trim().max(4000).default(""),
   context: aiFormContextSchema.default({}),
+  model: z.string().trim().min(1).max(120).optional(),
 })
 
 const factsRule = "Use only facts explicitly supplied in the brief or the existing content. Never invent prices, dates, places, provenance, names or certification. Omit a field if there is insufficient information."
@@ -23,7 +26,7 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
 
   const parsed = await readJson(request, smartFillSchema)
   if (!parsed.ok) return parsed.response
-  const { form, fieldSlugs, prompt } = parsed.data
+  const { form, fieldSlugs, prompt, model: requestedModel } = parsed.data
   const definition = await loadAiFormSchema(form, access)
   if (!definition) return apiError("not_found", { message: "Formulir tidak tersedia untuk Smart Fill." })
 
@@ -43,7 +46,18 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
   const brandVoiceRule = formatBrandVoicePrompt(brandVoice)
 
   try {
-    const { safeGenerateContent } = await import("@/lib/ai")
+    const { safeGenerateContent, fetchGatewayLanguageModels } = await import("@/lib/ai")
+    let selectedModel = DEFAULT_SMART_FILL_MODEL
+    if (requestedModel && requestedModel !== DEFAULT_SMART_FILL_MODEL) {
+      const catalog = await fetchGatewayLanguageModels().catch(() => [])
+      const allowed = catalog.length === 0
+        ? requestedModel === DEFAULT_SMART_FILL_MODEL || requestedModel === "openai/gpt-4o" || requestedModel === "openai/gpt-4o-mini"
+        : catalog.some((m) => m.value === requestedModel)
+      if (!allowed) {
+        return apiError("validation", { message: "Model AI tidak dikenal. Pilih salah satu dari daftar model yang tersedia." })
+      }
+      selectedModel = requestedModel
+    }
     const fieldsGuide = fields.map((field) => ({
       slug: field.slug,
       label: field.name,
@@ -65,6 +79,7 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
         creditsCost: SMART_FILL_CREDIT_COST,
         refundOnFailure: true,
         action: "smart_fill",
+        overrideModel: selectedModel,
         responseFormat: "json_object",
         maxTokens: 2500,
       },

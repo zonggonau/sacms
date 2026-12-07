@@ -24,9 +24,9 @@ export const POST = withAdminAuth(async (request, context, { session }) => {
   if (!st) return apiError("not_found", { message: "Single type not found" })
 
   const assignment = await db.tenantSingleTypeAssignment.upsert({
-    where: { tenantId_singleTypeId: { tenantId, singleTypeId } },
+    where: { tenantId_singleTypeId_locale: { tenantId, singleTypeId, locale: "id" } },
     update: { enabled: parsed.data.enabled },
-    create: { tenantId, singleTypeId, enabled: parsed.data.enabled },
+    create: { tenantId, singleTypeId, locale: "id", enabled: parsed.data.enabled },
   })
 
   await Promise.all([

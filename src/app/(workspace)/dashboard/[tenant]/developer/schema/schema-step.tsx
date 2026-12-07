@@ -23,7 +23,7 @@ import {
 import { useToast } from "@/hooks/use-toast"
 import { FIELD_TYPES } from "@/lib/field-types"
 import { describeReviewField, type KnownSlugs, type ReviewFieldOptions } from "@/lib/schema-field-describe"
-import { SCHEMA_MODEL_OPTIONS } from "@/lib/ai/schema-models"
+import { SCHEMA_MODEL_OPTIONS, DEFAULT_SCHEMA_MODEL } from "@/lib/ai/schema-models"
 import type { ExtractedPlaceholder } from "@/lib/docx-template-parser"
 
 // Mirrors the flat creditsCost generateSystemSchema reserves per call
@@ -337,7 +337,7 @@ export function SchemaStep({ tenantSlug, hasSchema, existingSchemaSummary, onSch
 
   const [step, setStep] = useState<"compose" | "review">("compose")
   const [prompt, setPrompt] = useState("")
-  const [model, setModel] = useState<string>(SCHEMA_MODEL_OPTIONS[0].value)
+  const [model, setModel] = useState<string>(DEFAULT_SCHEMA_MODEL)
   const [isPlanning, setIsPlanning] = useState(false)
   const [plan, setPlan] = useState<SchemaPlan | null>(null)
   const [isImporting, setIsImporting] = useState(false)
@@ -467,6 +467,14 @@ export function SchemaStep({ tenantSlug, hasSchema, existingSchemaSummary, onSch
           fullPrompt += `\n\n---\nStruktur Spreadsheet Terlampir:\n${list}`
         }
       }
+      if (fullPrompt.length > 30_000) {
+        toast({
+          variant: "destructive",
+          title: "Prompt Terlalu Panjang",
+          description: `Gabungan prompt dan dokumen referensi melebihi batas 30.000 karakter (${fullPrompt.length.toLocaleString("id-ID")} karakter). Ringkas prompt atau lampiran Anda.`,
+        })
+        return
+      }
       const res = await fetch(`/api/tenant/${tenantSlug}/ai-builder/plan-schema`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -570,7 +578,7 @@ export function SchemaStep({ tenantSlug, hasSchema, existingSchemaSummary, onSch
 
           <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
             {allModels.map(({ model, typeLabel }) => (
-              <SchemaModelCard key={model.slug || model.name} model={model} typeLabel={typeLabel} known={known} />
+              <SchemaModelCard key={`${typeLabel}:${model.slug || model.name}`} model={model} typeLabel={typeLabel} known={known} />
             ))}
           </div>
 
@@ -582,7 +590,7 @@ export function SchemaStep({ tenantSlug, hasSchema, existingSchemaSummary, onSch
             )}
             <Button
               onClick={handleConfirmSchema}
-              disabled={isImporting || allModels.length === 0}
+              disabled={isImporting || allModels.length === 0 || warningCount > 0}
               className="h-10 px-6 rounded-full font-bold text-xs gap-1.5 w-full sm:w-auto"
             >
               {isImporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
@@ -729,7 +737,7 @@ export function SchemaStep({ tenantSlug, hasSchema, existingSchemaSummary, onSch
         <div className="flex flex-col items-center gap-2">
           <Button
             onClick={handlePlanSchema}
-            disabled={isPlanning || !prompt.trim() || insufficientCredits}
+            disabled={isPlanning || isParsingFile || !prompt.trim() || insufficientCredits}
             className="h-10 px-6 rounded-full font-bold text-xs gap-1.5 w-full sm:w-auto bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shadow-xs"
           >
             {isPlanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}

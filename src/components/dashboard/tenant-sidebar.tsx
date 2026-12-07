@@ -235,7 +235,7 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
     {
       label: s.groupContent,
       items: [
-        { title: s.cmsStudio, href: "/cms-redirect", icon: Sparkles, badge: "STUDIO" },
+        { title: s.cmsStudio, href: "/cms-redirect", icon: Sparkles, badge: "STUDIO", target: "_blank" },
         ...(isEditor || userRole === "author" ? [{ title: s.mediaLibrary, href: "/media", icon: ImageIcon }] : []),
       ],
     },
@@ -456,6 +456,7 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
                       href={item.href ? href(item.href) : "#"}
                       onClick={() => setMobileOpen(false)}
                       target={item.target}
+                      rel={item.target === "_blank" ? "noopener noreferrer" : undefined}
                     >
                       <div
                         className={cn(

@@ -320,15 +320,17 @@ export async function provisionTenant(tenantId: string, aiPrompt?: string, websi
 
           await tx.tenantSingleTypeAssignment.upsert({
             where: {
-              tenantId_singleTypeId: {
+              tenantId_singleTypeId_locale: {
                 tenantId,
-                singleTypeId: singleType.id
+                singleTypeId: singleType.id,
+                locale: "id",
               }
             },
             update: { enabled: true },
             create: {
               tenantId,
               singleTypeId: singleType.id,
+              locale: "id",
               enabled: true,
               data: JSON.stringify(initialData),
               publishedAt: new Date()

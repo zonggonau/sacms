@@ -494,6 +494,7 @@ model TenantSingleTypeAssignment {
   id           String     @id @default(cuid())
   tenantId     String?
   singleTypeId String
+  locale       String     @default("id")
   enabled      Boolean    @default(true)
   publishedAt  DateTime?
   createdAt    DateTime   @default(now())
@@ -504,7 +505,8 @@ model TenantSingleTypeAssignment {
   singleType   SingleType @relation(fields: [singleTypeId], references: [id], onDelete: Cascade)
   tenant       Tenant?    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-  @@unique([tenantId, singleTypeId])
+  @@unique([tenantId, singleTypeId, locale])
+  @@index([tenantId, singleTypeId])
   @@map("tenant_single_type_assignments")
 }
 
