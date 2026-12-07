@@ -11,12 +11,23 @@ import {
   ExternalLink,
   Loader2,
   Layers,
+  LayoutGrid,
+  Table2,
+  Pencil,
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { useToast } from "@/hooks/use-toast"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getWebsitePreviewUrl, gradientFor } from "@/lib/website-preview"
@@ -48,7 +59,11 @@ export default function AdminDeveloperTemplatesPage() {
   const [togglingId, setTogglingId] = useState<string | null>(null)
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({})
   const [savingPriceId, setSavingPriceId] = useState<string | null>(null)
+  const [editingNameId, setEditingNameId] = useState<string | null>(null)
+  const [nameDraft, setNameDraft] = useState("")
+  const [savingNameId, setSavingNameId] = useState<string | null>(null)
   const [templateToDelete, setTemplateToDelete] = useState<WebsiteTemplateItem | null>(null)
+  const [viewMode, setViewMode] = useState<"table" | "grid">("table")
 
   const isAdmin = session?.user?.role === "super_admin"
 
@@ -111,6 +126,50 @@ export default function AdminDeveloperTemplatesPage() {
       toast({ title: price ? `Harga disimpan: Rp ${price.toLocaleString("id-ID")}` : "Template gratis (harga dikosongkan)" })
     } finally {
       setSavingPriceId(null)
+    }
+  }
+
+  const startEditingName = (t: WebsiteTemplateItem) => {
+    if (savingNameId === t.id) return
+    setEditingNameId(t.id)
+    setNameDraft(t.name)
+  }
+
+  const handleSaveName = async (t: WebsiteTemplateItem) => {
+    if (editingNameId !== t.id) return
+    const trimmed = nameDraft.trim()
+    if (!trimmed) {
+      toast({ variant: "destructive", title: "Nama tidak valid", description: "Nama template tidak boleh kosong." })
+      setEditingNameId(null)
+      return
+    }
+    if (trimmed.length > 150) {
+      toast({ variant: "destructive", title: "Nama terlalu panjang", description: "Nama template maksimal 150 karakter." })
+      return
+    }
+    if (trimmed === t.name) {
+      setEditingNameId(null)
+      return
+    }
+    setSavingNameId(t.id)
+    try {
+      const res = await fetch(`/api/admin/website-templates/${t.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed }),
+      })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        toast({ variant: "destructive", title: "Gagal", description: err.error?.message || err.error || "Gagal menyimpan nama template" })
+        return
+      }
+      setTemplates((prev) => prev.map((x) => (x.id === t.id ? { ...x, name: trimmed } : x)))
+      setEditingNameId(null)
+      toast({ title: "Nama template diperbarui" })
+    } catch {
+      toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Terjadi kesalahan jaringan" })
+    } finally {
+      setSavingNameId(null)
     }
   }
 
@@ -194,14 +253,38 @@ export default function AdminDeveloperTemplatesPage() {
             </Button>
           </div>
 
-          <div className="relative max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-            <Input
-              placeholder="Cari nama template atau schema..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9 h-9 rounded-xl text-xs bg-muted/20 border-border/80"
-            />
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+              <Input
+                placeholder="Cari nama template atau schema..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="pl-9 h-9 rounded-xl text-xs bg-muted/20 border-border/80"
+              />
+            </div>
+            <div className="inline-flex items-center rounded-xl border border-border/80 bg-muted/30 p-0.5 self-start sm:self-auto">
+              <Button
+                type="button"
+                variant={viewMode === "table" ? "secondary" : "ghost"}
+                size="sm"
+                onClick={() => setViewMode("table")}
+                className="h-8 rounded-lg px-3 text-xs font-semibold gap-1.5"
+              >
+                <Table2 className="h-3.5 w-3.5" />
+                Tabel
+              </Button>
+              <Button
+                type="button"
+                variant={viewMode === "grid" ? "secondary" : "ghost"}
+                size="sm"
+                onClick={() => setViewMode("grid")}
+                className="h-8 rounded-lg px-3 text-xs font-semibold gap-1.5"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                Kartu
+              </Button>
+            </div>
           </div>
 
           {filtered.length === 0 ? (
@@ -211,10 +294,149 @@ export default function AdminDeveloperTemplatesPage() {
                 {templates.length === 0 ? "Belum ada Website Template — buat lewat MCP Server Developer" : "Tidak ada template yang cocok"}
               </p>
             </Card>
+          ) : viewMode === "table" ? (
+            <Card className="rounded-2xl border border-border/80 shadow-xs overflow-hidden py-0 gap-0">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/30 hover:bg-muted/30">
+                    <TableHead className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground min-w-[240px]">Template</TableHead>
+                    <TableHead className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground min-w-[150px]">Schema</TableHead>
+                    <TableHead className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Status</TableHead>
+                    <TableHead className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Pemakaian</TableHead>
+                    <TableHead className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground min-w-[150px]">Harga (Rp)</TableHead>
+                    <TableHead className="text-right text-[11px] font-bold uppercase tracking-wider text-muted-foreground w-[100px]">Aksi</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((t) => (
+                    <TableRow key={t.id}>
+                      <TableCell className="max-w-[300px]">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="relative h-10 w-16 shrink-0 overflow-hidden rounded-lg border border-border/60">
+                            <div className={`absolute inset-0 bg-gradient-to-br ${gradientFor(t.id)} bg-muted/30`} />
+                            <div className="absolute inset-0 flex items-center justify-center">
+                              <span className="text-base" aria-hidden>{t.icon}</span>
+                            </div>
+                            {t.demoUrl && (
+                              <img
+                                src={getWebsitePreviewUrl(t.demoUrl)}
+                                alt={`Pratinjau ${t.name}`}
+                                loading="lazy"
+                                className="absolute inset-0 h-full w-full object-cover object-top bg-white"
+                                onError={(e) => { e.currentTarget.style.display = "none" }}
+                              />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-sm shrink-0">{t.icon}</span>
+                              {editingNameId === t.id ? (
+                                <Input
+                                  autoFocus
+                                  maxLength={150}
+                                  disabled={savingNameId === t.id}
+                                  value={nameDraft}
+                                  onChange={(e) => setNameDraft(e.target.value)}
+                                  onBlur={() => handleSaveName(t)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") e.currentTarget.blur()
+                                    if (e.key === "Escape") setEditingNameId(null)
+                                  }}
+                                  className="h-7 px-2 text-xs font-bold rounded-lg"
+                                />
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => startEditingName(t)}
+                                  title={`${t.name} (klik untuk edit)`}
+                                  className="group/name flex items-center gap-1 min-w-0 text-left cursor-text rounded px-1 -mx-1 hover:bg-muted/60 transition-colors"
+                                >
+                                  <span className="text-xs font-bold text-foreground truncate group-hover/name:text-primary transition-colors">
+                                    {t.name}
+                                  </span>
+                                  <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover/name:opacity-100 shrink-0 transition-opacity" />
+                                </button>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-muted-foreground truncate mt-0.5" title={t.description || undefined}>
+                              {t.description || "Tidak ada deskripsi."}
+                            </p>
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell className="max-w-[180px]">
+                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground min-w-0">
+                          <Layers className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate" title={t.schemaTemplate?.name}>
+                            {t.schemaTemplate?.icon} {t.schemaTemplate?.name}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <Switch
+                            checked={t.published}
+                            disabled={togglingId === t.id}
+                            onCheckedChange={() => handleTogglePublish(t)}
+                          />
+                          <span className="text-[11px] font-bold text-muted-foreground whitespace-nowrap">
+                            {t.published ? "Published" : "Draft"}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          <Badge variant="outline" className="text-[10px] font-bold rounded-full">{t.deployedCount} dipakai</Badge>
+                          <Badge variant="outline" className="text-[10px] font-bold rounded-full">{t.soldCount} terjual</Badge>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Input
+                          id={`table-price-${t.id}`}
+                          inputMode="numeric"
+                          placeholder="Gratis"
+                          disabled={savingPriceId === t.id}
+                          value={priceDrafts[t.id] ?? (t.price ? t.price.toLocaleString("id-ID") : "")}
+                          onChange={(e) => setPriceDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))}
+                          onBlur={() => handleSavePrice(t)}
+                          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }}
+                          className="h-8 w-32 rounded-lg text-xs"
+                        />
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          {t.demoUrl && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              asChild
+                              className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary"
+                            >
+                              <a href={t.demoUrl} target="_blank" rel="noreferrer" title="Lihat Demo">
+                                <ExternalLink className="h-4 w-4" />
+                              </a>
+                            </Button>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => setTemplateToDelete(t)}
+                            title={`Hapus ${t.name}`}
+                            className="h-8 w-8 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Card>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {filtered.map((t) => (
-                <Card key={t.id} className="rounded-2xl border border-border/80 shadow-xs overflow-hidden">
+                <Card key={t.id} className="min-w-0 py-0 gap-0 rounded-2xl border border-border/80 shadow-xs overflow-hidden">
                   {/* A real <iframe> here would render blank — every
                       deployed template's own frame-ancestors/X-Frame-Options
                       header blocks third-party framing, even though the
@@ -237,16 +459,43 @@ export default function AdminDeveloperTemplatesPage() {
                       />
                     )}
                   </div>
-                  <CardHeader className="p-4 pb-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
+                  <CardHeader className="min-w-0 p-4 pb-2">
+                    <div className="flex items-start justify-between gap-2 min-w-0 w-full">
+                      <div className="flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
                         <span className="text-xl shrink-0">{t.icon}</span>
-                        <CardTitle className="text-sm font-bold truncate">{t.name}</CardTitle>
+                        {editingNameId === t.id ? (
+                          <Input
+                            autoFocus
+                            maxLength={150}
+                            disabled={savingNameId === t.id}
+                            value={nameDraft}
+                            onChange={(e) => setNameDraft(e.target.value)}
+                            onBlur={() => handleSaveName(t)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") e.currentTarget.blur()
+                              if (e.key === "Escape") setEditingNameId(null)
+                            }}
+                            className="h-7 px-2 text-sm font-bold rounded-lg"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => startEditingName(t)}
+                            title={`${t.name} (klik untuk edit)`}
+                            className="group/name flex items-center gap-1.5 flex-1 min-w-0 text-left cursor-text rounded px-1 -mx-1 hover:bg-muted/60 transition-colors"
+                          >
+                            <CardTitle className="text-sm font-bold truncate group-hover/name:text-primary transition-colors">
+                              {t.name}
+                            </CardTitle>
+                            <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover/name:opacity-100 shrink-0 transition-opacity" />
+                          </button>
+                        )}
                       </div>
                       <Button
                         variant="ghost"
                         size="icon"
                         onClick={() => setTemplateToDelete(t)}
+                        title={`Hapus ${t.name}`}
                         className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg shrink-0"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
