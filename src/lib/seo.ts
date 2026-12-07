@@ -30,7 +30,8 @@ export const SEO_CONFIG = {
     "Strapi Alternative",
     "Custom Domain CMS",
     "Automated Billing CMS",
-    "Unlimited Media Storage",
+    "Multi-Locale Headless CMS",
+    "S3 R2 MinIO Object Storage",
     "SaaS Headless CMS",
     "Startup Digital Papua",
     "CMS Buatan Papua Tengah",
@@ -87,14 +88,15 @@ export function generatePlatformJsonLd() {
           "description": "Free Starter Tier & Dedicated Enterprise Plan"
         },
         "featureList": [
-          "Hybrid Multi-Tenancy & Dedicated Database per Workspace",
-          "AI Schema Generator for Content Types & Relations",
-          "Dynamic GraphQL Schema & REST API",
-          "Model Context Protocol (MCP) Bridge for AI Coding Assistants",
-          "Custom Domain DNS Auto-Verification",
-          "Automated QRIS & Virtual Account Billing via Midtrans",
-          "7-Stage Content Workflow with Granular RBAC Permissions",
-          "Unlimited Object Storage with 0 Egress Fee"
+          "Hybrid Multi-Tenancy & Dedicated PostgreSQL 17 Appliance (BYODB/BYOS)",
+          "Dual Model Context Protocol (MCP v5.4 — 172 Tools, OAuth 2.1 PKCE, Live Sandbox Preview)",
+          "119-Language Multi-Locale + Bahasa Daerah & AI Locale Generator",
+          "AI Authoring Suite (AI Smart Fill, AI Schema Generator, Brand Voice, Media Analyze)",
+          "Dynamic GraphQL Schema & Strapi-Style REST API with Upstash Redis Cache",
+          "Custom Domain DNS Auto-Verification & Edge Routing",
+          "Automated QRIS & Virtual Account Billing via Midtrans Snap",
+          "7-Stage Content Workflow with Granular RBAC Permissions & Audit Log",
+          "Flexible Object Storage (Cloudflare R2 / AWS S3 / MinIO BYOS)"
         ],
         "author": {
           "@id": `${baseUrl}/#organization`

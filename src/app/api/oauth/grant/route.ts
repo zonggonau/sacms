@@ -17,6 +17,23 @@ function withParams(redirectUri: string, params: Record<string, string>) {
 }
 
 export async function POST(req: Request) {
+  const contentType = req.headers.get("content-type")?.toLowerCase() || ""
+  if (!contentType.includes("application/json")) {
+    return NextResponse.json({ error: "Content-Type must be application/json." }, { status: 415 })
+  }
+  const reqOrigin = req.headers.get("origin")
+  if (reqOrigin) {
+    const allowedOrigins = new Set<string>([publicOrigin()])
+    try {
+      allowedOrigins.add(new URL(req.url).origin)
+    } catch {
+      // ignore
+    }
+    if (!allowedOrigins.has(reqOrigin)) {
+      return NextResponse.json({ error: "Cross-origin consent submission is not allowed." }, { status: 403 })
+    }
+  }
+
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Sign in first." }, { status: 401 })

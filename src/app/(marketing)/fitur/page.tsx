@@ -51,6 +51,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function FiturPage() {
   const data = await getLandingData()
   const {
+    fiturHeader,
     features = [],
     sectors = [],
     workflow = [],
@@ -67,15 +68,15 @@ export default async function FiturPage() {
           <div className="container px-4 sm:px-6 max-w-4xl mx-auto relative z-10 space-y-4">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-primary/30 bg-primary/10 text-primary text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
               <Sparkles className="h-3.5 w-3.5 text-primary" />
-              <span>SaCMS Fitur</span>
+              <span>{fiturHeader?.badge || "Kapabilitas Lengkap SaCMS"}</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-foreground leading-[1.15]">
-              Kelola konten dan kembangkan website bersama tim
+              {fiturHeader?.title || "Satu Platform untuk Developer, AI Agent, dan Tim Konten"}
             </h1>
 
             <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl mx-auto leading-relaxed">
-              Dari workflow multi-reviewer dan kontrol akses granular per tim, hingga integrasi AI assistant dan custom domain untuk brand Anda sendiri — semua dalam satu platform.
+              {fiturHeader?.description || "Dari Hybrid Multi-Tenant PostgreSQL 17, Dual MCP Server + Live Sandbox, 119 Bahasa + AI Locale Generator, AI Smart Fill, hingga 7-Stage Approval Workflow, Edge Custom Domain, dan Billing Midtrans otomatis."}
             </p>
 
             <div className="pt-3 flex flex-wrap items-center justify-center gap-3">

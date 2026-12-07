@@ -44,8 +44,9 @@ export function getClientIp(request: { headers: { get(name: string): string | nu
       .map((s) => s.trim())
       .filter(Boolean)
     if (chain.length > 0) {
-      // (N+1)-th from the end; clamp so a short chain yields the left-most entry.
-      const idx = Math.max(0, chain.length - 1 - TRUSTED_HOPS)
+      // With N trusted proxies each appending the peer IP on the right, the real
+      // client IP sits N entries from the end (index = chain.length - max(1, N)).
+      const idx = Math.max(0, chain.length - Math.max(1, TRUSTED_HOPS))
       const candidate = chain[idx]
       if (isPlausibleIp(candidate)) xffIp = candidate
     }

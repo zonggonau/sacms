@@ -19,7 +19,7 @@ async function requireSuperAdmin() {
 }
 
 function revalidateMarketingPages() {
-  for (const path of ["/", "/fitur", "/harga", "/tentang", "/blog"]) {
+  for (const path of ["/", "/fitur", "/harga", "/tentang", "/templates", "/blog"]) {
     revalidatePath(path)
   }
 }
@@ -60,6 +60,13 @@ const recordArrayItemSchema = z
   )
 
 const SECTION_SCHEMAS: Record<string, z.ZodTypeAny> = {
+  hero: recordArrayItemSchema,
+  templates_intro: recordArrayItemSchema,
+  ai_agent_frontend: recordArrayItemSchema,
+  tech_intro: recordArrayItemSchema,
+  fitur_header: recordArrayItemSchema,
+  harga_header: recordArrayItemSchema,
+  tentang_header: recordArrayItemSchema,
   features: z.array(recordArrayItemSchema).max(100),
   workflows: z.array(recordArrayItemSchema).max(50),
   faqs: z.array(recordArrayItemSchema).max(100),
@@ -75,6 +82,9 @@ const SECTION_SCHEMAS: Record<string, z.ZodTypeAny> = {
 
 const VALID_SECTIONS = Object.keys(SECTION_SCHEMAS)
 
+const EMPTY_HERO = { badge_text: "", headline: "", subheadline: "", cta_primary: "", cta_secondary: "" }
+const EMPTY_INTRO = { badge: "", title: "", description: "" }
+const EMPTY_TECH_INTRO = { badge: "", title: "", description: "", cta_label: "" }
 const EMPTY_LOCAL_PRIDE = { badge: "", title: "", description: "" }
 const EMPTY_CTA_BANNER = { title: "", description: "", button_primary_text: "", button_secondary_text: "" }
 const EMPTY_ABOUT = { title: "", description: "", mission: "", founded: "", image: "" }
@@ -116,6 +126,13 @@ export async function getCmsLandingDataAction() {
 
     return {
       data: {
+        hero: lp.hero ?? EMPTY_HERO,
+        templates_intro: lp.templates_intro ?? EMPTY_INTRO,
+        ai_agent_frontend: lp.ai_agent_frontend ?? EMPTY_INTRO,
+        tech_intro: lp.tech_intro ?? EMPTY_TECH_INTRO,
+        fitur_header: lp.fitur_header ?? EMPTY_INTRO,
+        harga_header: lp.harga_header ?? EMPTY_INTRO,
+        tentang_header: lp.tentang_header ?? EMPTY_INTRO,
         features: lp.features ?? [],
         workflows: lp.workflows ?? [],
         faqs: lp.faqs ?? [],

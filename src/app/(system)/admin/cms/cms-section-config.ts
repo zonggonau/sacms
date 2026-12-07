@@ -1,4 +1,8 @@
 import {
+  Sparkles,
+  LayoutTemplate,
+  Bot,
+  Cpu,
   LayoutGrid,
   Workflow,
   HelpCircle,
@@ -10,6 +14,8 @@ import {
   Info,
   Phone,
   PanelBottom,
+  CreditCard,
+  Layers,
   type LucideIcon,
 } from "lucide-react"
 
@@ -42,6 +48,93 @@ export interface CmsSectionConfig {
  * shape in src/lib/default-landing-page.ts.
  */
 export const CMS_SECTIONS: CmsSectionConfig[] = [
+  {
+    key: "hero",
+    label: "Hero (Beranda)",
+    icon: Sparkles,
+    kind: "object",
+    description: "Headline utama, subheadline, badge, dan tombol CTA di bagian atas halaman Beranda (/).",
+    fields: [
+      { key: "badge_text", label: "Teks Badge", type: "text" },
+      { key: "headline", label: "Headline Utama", type: "text", hint: "Pisahkan kalimat dengan titik (.) untuk animasi typewriter." },
+      { key: "subheadline", label: "Subheadline", type: "textarea" },
+      { key: "cta_primary", label: "Tombol CTA Utama", type: "text" },
+      { key: "cta_secondary", label: "Tombol CTA Sekunder", type: "text" },
+    ],
+  },
+  {
+    key: "templates_intro",
+    label: "Galeri Template (Intro)",
+    icon: LayoutTemplate,
+    kind: "object",
+    description: "Judul dan deskripsi section Galeri Template di Beranda (/) serta header halaman /templates.",
+    fields: [
+      { key: "badge", label: "Teks Badge", type: "text" },
+      { key: "title", label: "Judul", type: "text" },
+      { key: "description", label: "Deskripsi", type: "textarea" },
+    ],
+  },
+  {
+    key: "ai_agent_frontend",
+    label: "AI IDE & MCP (Beranda)",
+    icon: Bot,
+    kind: "object",
+    description: "Section integrasi Dual MCP, OAuth 2.1, Live Sandbox & AI IDE di Beranda (/).",
+    fields: [
+      { key: "badge", label: "Teks Badge", type: "text" },
+      { key: "title", label: "Judul", type: "text" },
+      { key: "description", label: "Deskripsi", type: "textarea" },
+    ],
+  },
+  {
+    key: "tech_intro",
+    label: "Teknologi Inti (Beranda)",
+    icon: Cpu,
+    kind: "object",
+    description: "Pengantar section Teknologi Inti di Beranda (/) di atas 3 kartu Fitur Utama.",
+    fields: [
+      { key: "badge", label: "Teks Badge", type: "text" },
+      { key: "title", label: "Judul", type: "text" },
+      { key: "description", label: "Deskripsi", type: "textarea" },
+      { key: "cta_label", label: "Teks Tombol CTA", type: "text" },
+    ],
+  },
+  {
+    key: "fitur_header",
+    label: "Header Halaman Fitur",
+    icon: Layers,
+    kind: "object",
+    description: "Badge, judul, dan deskripsi bagian hero halaman /fitur.",
+    fields: [
+      { key: "badge", label: "Teks Badge", type: "text" },
+      { key: "title", label: "Judul", type: "text" },
+      { key: "description", label: "Deskripsi", type: "textarea" },
+    ],
+  },
+  {
+    key: "harga_header",
+    label: "Header Halaman Harga",
+    icon: CreditCard,
+    kind: "object",
+    description: "Badge, judul, dan deskripsi bagian hero halaman /harga.",
+    fields: [
+      { key: "badge", label: "Teks Badge", type: "text" },
+      { key: "title", label: "Judul", type: "text" },
+      { key: "description", label: "Deskripsi", type: "textarea" },
+    ],
+  },
+  {
+    key: "tentang_header",
+    label: "Header Halaman Tentang",
+    icon: Info,
+    kind: "object",
+    description: "Badge, judul, dan deskripsi bagian hero halaman /tentang.",
+    fields: [
+      { key: "badge", label: "Teks Badge", type: "text" },
+      { key: "title", label: "Judul", type: "text" },
+      { key: "description", label: "Deskripsi", type: "textarea" },
+    ],
+  },
   {
     key: "features",
     label: "Fitur",

@@ -1,6 +1,21 @@
 import { cache } from "react"
 import { DEFAULT_LANDING_PAGE_DATA } from "@/lib/default-landing-page"
+import { DEFAULT_CMS_LANDING_JSON } from "@/app/(system)/admin/cms/default-cms-landing"
 import { db } from "@/lib/database"
+
+function mergeCmsObject<T extends Record<string, any>>(
+  raw: unknown,
+  fallback: T,
+): T {
+  const obj = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const merged: Record<string, unknown> = { ...fallback }
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined && v !== null && (typeof v !== "string" || v.trim() !== "")) {
+      merged[k] = v
+    }
+  }
+  return merged as T
+}
 
 async function getLandingPricing() {
   const defaults = DEFAULT_LANDING_PAGE_DATA
@@ -45,6 +60,7 @@ async function getLandingPricing() {
       fair_use_bandwidth_gb: p.fairUseBandwidthGb,
       description: p.description || "",
       features: Array.isArray(p.features) ? p.features : [],
+      is_popular: p.slug === "pro",
     }))
     const pricingWorkspacesList = rawPricingWorkspaces.length > 0
       ? rawPricingWorkspaces
@@ -152,24 +168,32 @@ export const getLandingData = cache(async function getLandingData() {
       return acc
     }, {} as Record<string, any>)
 
-    // Mapping format baru: "sacms-landing-page" berisi object komplit
+    // Mapping format baru: "sacms-landing-page" berisi object komplit dari /admin/cms
     const lp = singleTypesData?.["sacms-landing-page"] || {};
 
     const def = DEFAULT_LANDING_PAGE_DATA
+    const cmsDef = DEFAULT_CMS_LANDING_JSON
 
     return {
-      features: (lp.features && lp.features.length > 0) ? lp.features : (def["sacms-features"] || []),
+      hero: mergeCmsObject(lp.hero, cmsDef.hero),
+      templatesIntro: mergeCmsObject(lp.templates_intro, cmsDef.templates_intro),
+      aiAgentFrontend: mergeCmsObject(lp.ai_agent_frontend, cmsDef.ai_agent_frontend),
+      techIntro: mergeCmsObject(lp.tech_intro, cmsDef.tech_intro),
+      fiturHeader: mergeCmsObject(lp.fitur_header, cmsDef.fitur_header),
+      hargaHeader: mergeCmsObject(lp.harga_header, cmsDef.harga_header),
+      tentangHeader: mergeCmsObject(lp.tentang_header, cmsDef.tentang_header),
+      features: (lp.features && lp.features.length > 0) ? lp.features : [...cmsDef.features],
       ...await pricing,
-      workflow: (lp.workflows && lp.workflows.length > 0) ? lp.workflows : (def["sacms-workflow"] || []),
-      faq: (lp.faqs && lp.faqs.length > 0) ? lp.faqs : (def["sacms-faq"] || []),
-      whatsapp: lp.whatsapp || def["sacms-whatsapp"] || null,
-      about: lp.about || def["sacms-about"] || null,
-      owners: (lp.owners && lp.owners.length > 0) ? lp.owners : (def["sacms-owners"] || []),
+      workflow: (lp.workflows && lp.workflows.length > 0) ? lp.workflows : [...cmsDef.workflows],
+      faq: (lp.faqs && lp.faqs.length > 0) ? lp.faqs : [...cmsDef.faqs],
+      whatsapp: mergeCmsObject(lp.whatsapp, cmsDef.whatsapp),
+      about: mergeCmsObject(lp.about, cmsDef.about),
+      owners: (lp.owners && lp.owners.length > 0) ? lp.owners : [...cmsDef.owners],
       blogs: (collectionsData?.["posts"] && collectionsData["posts"].length > 0) 
         ? collectionsData["posts"] 
         : (lp.blogs && lp.blogs.length > 0 ? lp.blogs : def["sacms-blogs"] || []),
-      testimonials: (lp.testimonials && lp.testimonials.length > 0) ? lp.testimonials : (def["sacms-testimonials"] || []),
-      sectors: (lp.sectors && lp.sectors.length > 0) ? lp.sectors : (def["sacms-sectors"] || []),
+      testimonials: (lp.testimonials && lp.testimonials.length > 0) ? lp.testimonials : [...cmsDef.testimonials],
+      sectors: (lp.sectors && lp.sectors.length > 0) ? lp.sectors : [...cmsDef.sectors],
       websiteTemplates: websiteTemplateRows.map(t => ({
         id: t.id,
         name: t.name,
@@ -178,14 +202,9 @@ export const getLandingData = cache(async function getLandingData() {
         description: t.description || "",
         demoUrl: t.demoUrl || null,
       })),
-      localPride: lp.local_pride || def["sacms-local-pride"] || null,
-      cta: {
-        title: lp.cta_banner?.title || def["sacms-cta"]?.title || "",
-        description: lp.cta_banner?.description || def["sacms-cta"]?.description || "",
-        button_primary_text: lp.cta_banner?.button_primary_text || def["sacms-cta"]?.button_primary_text || "",
-        button_secondary_text: lp.cta_banner?.button_secondary_text || def["sacms-cta"]?.button_secondary_text || "",
-      },
-      footer: lp.footer || def["sacms-footer"] || null,
+      localPride: mergeCmsObject(lp.local_pride, cmsDef.local_pride),
+      cta: mergeCmsObject(lp.cta_banner, cmsDef.cta_banner),
+      footer: mergeCmsObject(lp.footer, cmsDef.footer),
       papuaHero: null,
       papuaVisionMission: null,
       papuaChallenges: [],
@@ -225,20 +244,28 @@ export const getPublishedWebsiteTemplates = cache(async function getPublishedWeb
 
 function getDefaultData() {
   const landing = DEFAULT_LANDING_PAGE_DATA;
+  const cmsDef = DEFAULT_CMS_LANDING_JSON;
   return {
-    features: landing["sacms-features"],
-    workflow: landing["sacms-workflow"],
-    faq: landing["sacms-faq"],
-    whatsapp: landing["sacms-whatsapp"],
-    about: landing["sacms-about"],
-    owners: landing["sacms-owners"],
+    hero: cmsDef.hero,
+    templatesIntro: cmsDef.templates_intro,
+    aiAgentFrontend: cmsDef.ai_agent_frontend,
+    techIntro: cmsDef.tech_intro,
+    fiturHeader: cmsDef.fitur_header,
+    hargaHeader: cmsDef.harga_header,
+    tentangHeader: cmsDef.tentang_header,
+    features: [...cmsDef.features],
+    workflow: [...cmsDef.workflows],
+    faq: [...cmsDef.faqs],
+    whatsapp: cmsDef.whatsapp,
+    about: cmsDef.about,
+    owners: [...cmsDef.owners],
     blogs: landing["sacms-blogs"] || [],
-    testimonials: landing["sacms-testimonials"],
-    sectors: landing["sacms-sectors"],
+    testimonials: [...cmsDef.testimonials],
+    sectors: [...cmsDef.sectors],
     websiteTemplates: [],
-    localPride: landing["sacms-local-pride"],
-    cta: landing["sacms-cta"],
-    footer: landing["sacms-footer"],
+    localPride: cmsDef.local_pride,
+    cta: cmsDef.cta_banner,
+    footer: cmsDef.footer,
     papuaHero: null,
     papuaVisionMission: null,
     papuaChallenges: [],

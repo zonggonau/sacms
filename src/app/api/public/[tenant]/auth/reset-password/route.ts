@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import crypto from "crypto"
 import { getTenantDb } from "@/lib/database"
-import { hashMemberPassword, signMemberAccessToken, generateRefreshTokenString, REFRESH_TOKEN_TTL_DAYS } from "@/lib/member-auth"
+import { hashMemberPassword, hashMemberRefreshToken, signMemberAccessToken, generateRefreshTokenString, REFRESH_TOKEN_TTL_DAYS } from "@/lib/member-auth"
 import { guardMemberAuth } from "@/lib/member-auth-guard"
 import { authCorsPreflight } from "@/lib/member-auth-cors"
 
@@ -16,8 +16,8 @@ export async function OPTIONS(
 
 const Schema = z.object({
   code: z.string().min(1),
-  password: z.string().min(8),
-  passwordConfirmation: z.string().min(8),
+  password: z.string().min(8).max(128),
+  passwordConfirmation: z.string().min(8).max(128),
 }).refine(d => d.password === d.passwordConfirmation, { message: "Passwords do not match", path: ["passwordConfirmation"] })
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ tenant: string }> }) {
@@ -53,19 +53,25 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       where: { tenantId: tenant.id, passwordResetToken: codeHash, passwordResetExpires: { gte: new Date() } },
     })
     if (!member) return NextResponse.json({ error: "Invalid or expired reset code" }, { status: 400, headers: CORS_HEADERS })
-    if (member.status === "suspended") {
-      return NextResponse.json({ error: "Account is suspended" }, { status: 403, headers: CORS_HEADERS })
+    if (member.status !== "active") {
+      return NextResponse.json({ error: `Account is ${member.status}` }, { status: 403, headers: CORS_HEADERS })
     }
 
     const passwordHash = await hashMemberPassword(password)
-    await tenantDb.member.update({ where: { id: member.id }, data: { passwordHash, passwordResetToken: null, passwordResetExpires: null } })
+    const consumed = await tenantDb.member.updateMany({
+      where: { id: member.id, passwordResetToken: codeHash },
+      data: { passwordHash, passwordResetToken: null, passwordResetExpires: null },
+    })
+    if (consumed.count !== 1) {
+      return NextResponse.json({ error: "Invalid or expired reset code" }, { status: 400, headers: CORS_HEADERS })
+    }
 
     // Revoke all existing sessions
     await tenantDb.memberSession.deleteMany({ where: { memberId: member.id } })
 
     const refreshToken = generateRefreshTokenString()
     const sessionExpires = new Date(); sessionExpires.setDate(sessionExpires.getDate() + REFRESH_TOKEN_TTL_DAYS)
-    await tenantDb.memberSession.create({ data: { memberId: member.id, tenantId: tenant.id, refreshToken, userAgent: request.headers.get("user-agent"), ipAddress: ip, expiresAt: sessionExpires } })
+    await tenantDb.memberSession.create({ data: { memberId: member.id, tenantId: tenant.id, refreshToken: hashMemberRefreshToken(refreshToken), userAgent: request.headers.get("user-agent"), ipAddress: ip, expiresAt: sessionExpires } })
 
     const { token: jwt } = signMemberAccessToken({ sub: member.id, email: member.email, tenantId: tenant.id, tenantSlug: tenant.slug, role: member.role })
 

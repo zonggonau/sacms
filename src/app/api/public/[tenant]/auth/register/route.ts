@@ -3,6 +3,7 @@ import { z } from "zod"
 import { db, getTenantDb } from "@/lib/database"
 import { 
   hashMemberPassword, 
+  hashMemberRefreshToken,
   signMemberAccessToken, 
   generateRefreshTokenString, 
   REFRESH_TOKEN_TTL_DAYS 
@@ -23,7 +24,7 @@ export async function OPTIONS(
 
 const RegisterSchema = z.object({
   email: z.string().email("Format email tidak valid").toLowerCase().trim(),
-  password: z.string().min(6, "Password minimal 6 karakter"),
+  password: z.string().min(8, "Password minimal 8 karakter").max(128, "Password maksimal 128 karakter"),
   name: z.string().optional(),
   avatar: z.string().url().optional(),
   metadata: z.record(z.string(), z.any()).optional(),
@@ -157,7 +158,7 @@ export async function POST(
       data: {
         memberId: member.id,
         tenantId: tenant.id,
-        refreshToken,
+        refreshToken: hashMemberRefreshToken(refreshToken),
         userAgent,
         ipAddress,
         expiresAt,

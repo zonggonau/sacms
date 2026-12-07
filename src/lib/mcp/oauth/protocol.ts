@@ -19,7 +19,7 @@ export const AUTH_CODE_TTL_SECONDS = 10 * 60
 
 /** Public origin of this deployment, without a trailing slash. */
 export function publicOrigin(requestOrigin?: string): string {
-  const configured = process.env.NEXTAUTH_URL?.trim()
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim() || process.env.NEXTAUTH_URL?.trim()
   const origin = configured && /^https?:\/\//.test(configured) ? configured : requestOrigin || "http://localhost:3000"
   return origin.replace(/\/+$/, "")
 }

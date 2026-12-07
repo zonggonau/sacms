@@ -2,13 +2,13 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { Sparkles, LayoutTemplate } from "lucide-react"
 import { db } from "@/lib/database"
+import { getLandingData } from "@/lib/public-api"
 import { getSiteUrl, SEO_CONFIG } from "@/lib/seo"
 import { TemplatesInfinite } from "./templates-infinite"
 
 const PAGE_SIZE = 21 // 3 columns x 7 rows
 
 export const dynamic = "force-dynamic" // Query DB at request time, skip prerendering
-export const revalidate = 60
 
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = getSiteUrl()
@@ -38,12 +38,16 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function TemplatesPage() {
-  const rows = await db.websiteTemplate.findMany({
-    where: { published: true },
-    select: { id: true, name: true, slug: true, icon: true, description: true, demoUrl: true },
-    orderBy: { createdAt: "desc" },
-    take: PAGE_SIZE + 1,
-  })
+  const [rows, landingData] = await Promise.all([
+    db.websiteTemplate.findMany({
+      where: { published: true },
+      select: { id: true, name: true, slug: true, icon: true, description: true, demoUrl: true },
+      orderBy: { createdAt: "desc" },
+      take: PAGE_SIZE + 1,
+    }),
+    getLandingData(),
+  ])
+  const intro = landingData.templatesIntro
   const hasMore = rows.length > PAGE_SIZE
   const templates = rows.slice(0, PAGE_SIZE).map((t) => ({
     id: t.id,
@@ -62,13 +66,13 @@ export default async function TemplatesPage() {
         <div className="container px-4 sm:px-6 max-w-4xl mx-auto relative z-10 space-y-4">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-primary/30 bg-primary/10 text-primary text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>Galeri Template</span>
+            <span>{intro?.badge || "Galeri Website Template"}</span>
           </div>
           <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-foreground leading-[1.15]">
-            Semua Website Template SaCMS
+            {intro?.title || "Mulai dari Template Siap Pakai, Bukan dari Nol"}
           </h1>
           <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl mx-auto leading-relaxed">
-            Pilih template, lihat demonya langsung, lalu terapkan ke workspace Anda dalam sekali klik — tidak perlu mulai dari nol.
+            {intro?.description || "Pilih template, lihat demonya langsung, lalu terapkan ke workspace Anda dalam sekali klik — tidak perlu mulai dari nol."}
           </p>
         </div>
       </section>

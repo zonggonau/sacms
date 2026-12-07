@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import { getTenantDb } from "@/lib/database"
 import { 
+  DUMMY_MEMBER_BCRYPT_HASH,
   verifyMemberPassword, 
   signMemberAccessToken, 
   generateRefreshTokenString, 
+  hashMemberRefreshToken,
   REFRESH_TOKEN_TTL_DAYS 
 } from "@/lib/member-auth"
 import { guardMemberAuth } from "@/lib/member-auth-guard"
@@ -76,6 +78,16 @@ export async function POST(
     })
 
     if (!member) {
+      await verifyMemberPassword(password, DUMMY_MEMBER_BCRYPT_HASH)
+      return NextResponse.json(
+        { error: "Email atau password salah" },
+        { status: 401, headers: CORS_HEADERS }
+      )
+    }
+
+    // Verify password BEFORE disclosing account status
+    const isPasswordValid = await verifyMemberPassword(password, member.passwordHash)
+    if (!isPasswordValid) {
       return NextResponse.json(
         { error: "Email atau password salah" },
         { status: 401, headers: CORS_HEADERS }
@@ -86,15 +98,6 @@ export async function POST(
       return NextResponse.json(
         { error: `Akun Anda sedang ${member.status}. Hubungi administrator.` },
         { status: 403, headers: CORS_HEADERS }
-      )
-    }
-
-    // Verify password
-    const isPasswordValid = await verifyMemberPassword(password, member.passwordHash)
-    if (!isPasswordValid) {
-      return NextResponse.json(
-        { error: "Email atau password salah" },
-        { status: 401, headers: CORS_HEADERS }
       )
     }
 
@@ -115,7 +118,7 @@ export async function POST(
       data: {
         memberId: member.id,
         tenantId: tenant.id,
-        refreshToken,
+        refreshToken: hashMemberRefreshToken(refreshToken),
         userAgent,
         ipAddress: clientIp,
         expiresAt,

@@ -14,7 +14,7 @@ export async function OPTIONS(
   return authCorsPreflight(request, tenant)
 }
 
-const Schema = z.object({ email: z.string().email() })
+const Schema = z.object({ email: z.string().trim().toLowerCase().email() })
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ tenant: string }> }) {
   let CORS_HEADERS: Record<string, string> = {}

@@ -49,7 +49,7 @@ function isSkippablePath(pathname: string): boolean {
 // doesn't exist).
 const INTERNAL_API_NAMESPACES = new Set([
   "admin", "ai", "auth", "billing", "categories", "cron", "debug", "docs",
-  "domain", "enterprise", "geoip", "health", "mcp", "media", "public",
+  "domain", "enterprise", "geoip", "health", "mcp", "media", "oauth", "public",
   "statuses", "support", "tenant", "tenants", "test", "user",
 ])
 function isInternalApiPath(pathname: string): boolean {
@@ -1030,12 +1030,24 @@ function applySecurityHeaders(response: NextResponse, pathname?: string) {
   // (`/dashboard/.../cms/preview/...`) — only allow cross-origin embedding for
   // public frontend sandboxes.
   const isAuthenticatedCmsPreview = Boolean(pathname && pathname.startsWith("/dashboard/") && pathname.includes("/cms/preview"))
+  const isStrictNoFrame = Boolean(
+    pathname && (
+      pathname.startsWith("/oauth/authorize") ||
+      pathname.startsWith("/auth/") ||
+      pathname === "/login" ||
+      pathname === "/register" ||
+      pathname === "/forgot-password" ||
+      pathname === "/reset-password"
+    ),
+  )
   const isPreview = Boolean(
-    pathname && !isAuthenticatedCmsPreview && (pathname.includes("/preview") || pathname.includes("/frontend")),
+    pathname && !isAuthenticatedCmsPreview && !isStrictNoFrame && (pathname.includes("/preview") || pathname.includes("/frontend")),
   )
 
   if (isPreview) {
     response.headers.delete("X-Frame-Options")
+  } else if (isStrictNoFrame) {
+    response.headers.set("X-Frame-Options", "DENY")
   } else {
     response.headers.set("X-Frame-Options", "SAMEORIGIN")
   }
@@ -1061,11 +1073,11 @@ function applySecurityHeaders(response: NextResponse, pathname?: string) {
       "media-src 'self' https:",
       "connect-src 'self' https: wss:",
       "frame-src 'self' data: blob: https:",
-      isAuthenticatedCmsPreview
-        ? "frame-ancestors 'self'"
+      isStrictNoFrame
+        ? "frame-ancestors 'none'"
         : isPreview
           ? "frame-ancestors *"
-          : "frame-ancestors 'self' https:",
+          : "frame-ancestors 'self'",
       "object-src 'none'",
       "base-uri 'self'",
     ].join("; ")
@@ -1129,6 +1141,11 @@ async function applyWorkspaceApiPolicy(
   canonicalPath: string,
   ip: string,
 ) {
+  // Member auth endpoints enforce their own per-tenant `allowedAuthOrigins`
+  // CORS and rate limits — never override them with wildcard/platform CORS
+  // (whether reached via /api/public, /api/v1, or cms./admin. subdomains).
+  if (isMemberAuthRoute(canonicalPath)) return null
+
   let policy: Awaited<ReturnType<typeof resolveWorkspaceApiPolicy>>
   try {
     policy = await resolveWorkspaceApiPolicy(canonicalPath)

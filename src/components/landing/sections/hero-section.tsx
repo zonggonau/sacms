@@ -59,18 +59,19 @@ function useTypewriter(phrases: string[]) {
 }
 
 const QUERY_TEXT = `query {
-  posts(limit: 3) {
+  articles(locale: "en", limit: 3) {
     title
+    locale
     status
   }
 }`
 
 const RESPONSE_TEXT = `{
   "data": {
-    "posts": [
-      { "title": "Peluncuran SaCMS v2", "status": "published" },
-      { "title": "Panduan MCP untuk AI IDE", "status": "published" },
-      { "title": "Dedicated Database Appliance", "status": "draft" }
+    "articles": [
+      { "title": "Dual MCP v5.4 + Live Sandbox", "locale": "en", "status": "PUBLISHED" },
+      { "title": "119 Locales & AI Smart Fill", "locale": "en", "status": "PUBLISHED" },
+      { "title": "Dedicated PG17 & BYODB/BYOS", "locale": "en", "status": "PUBLISHED" }
     ]
   }
 }`

@@ -1,10 +1,12 @@
-﻿import { NextRequest, NextResponse } from "next/server"
+import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import { getTenantDb } from "@/lib/database"
 import {
+  DUMMY_MEMBER_BCRYPT_HASH,
   verifyMemberPassword,
   signMemberAccessToken,
   generateRefreshTokenString,
+  hashMemberRefreshToken,
   REFRESH_TOKEN_TTL_DAYS,
 } from "@/lib/member-auth"
 import { guardMemberAuth } from "@/lib/member-auth-guard"
@@ -65,16 +67,17 @@ export async function POST(
 
     const member = await tenantDb.member.findFirst({ where: { tenantId: tenant.id, email } })
     if (!member) {
+      await verifyMemberPassword(password, DUMMY_MEMBER_BCRYPT_HASH)
       return NextResponse.json({ error: "Invalid identifier or password" }, { status: 400, headers: CORS_HEADERS })
-    }
-
-    if (member.status !== "active") {
-      return NextResponse.json({ error: `Account is ${member.status}. Contact administrator.` }, { status: 403, headers: CORS_HEADERS })
     }
 
     const valid = await verifyMemberPassword(password, member.passwordHash)
     if (!valid) {
       return NextResponse.json({ error: "Invalid identifier or password" }, { status: 400, headers: CORS_HEADERS })
+    }
+
+    if (member.status !== "active") {
+      return NextResponse.json({ error: `Account is ${member.status}. Contact administrator.` }, { status: 403, headers: CORS_HEADERS })
     }
 
     await tenantDb.member.update({ where: { id: member.id }, data: { lastLoginAt: new Date() } })
@@ -84,7 +87,7 @@ export async function POST(
     sessionExpires.setDate(sessionExpires.getDate() + REFRESH_TOKEN_TTL_DAYS)
 
     await tenantDb.memberSession.create({
-      data: { memberId: member.id, tenantId: tenant.id, refreshToken, userAgent: request.headers.get("user-agent"), ipAddress: ip, expiresAt: sessionExpires },
+      data: { memberId: member.id, tenantId: tenant.id, refreshToken: hashMemberRefreshToken(refreshToken), userAgent: request.headers.get("user-agent"), ipAddress: ip, expiresAt: sessionExpires },
     })
 
     const { token: jwt } = signMemberAccessToken({ sub: member.id, email: member.email, tenantId: tenant.id, tenantSlug: tenant.slug, role: member.role })

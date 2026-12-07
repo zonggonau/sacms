@@ -34,6 +34,9 @@ export function FooterSection({ footer }: { footer: FooterData | null }) {
                 <Link href="/fitur" className="block text-muted-foreground hover:text-primary transition-colors font-medium">
                   Fitur
                 </Link>
+                <Link href="/templates" className="block text-muted-foreground hover:text-primary transition-colors font-medium">
+                  Galeri Template
+                </Link>
                 <Link href="/harga" className="block text-muted-foreground hover:text-primary transition-colors font-medium">
                   Harga
                 </Link>

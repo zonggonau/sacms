@@ -49,6 +49,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function HargaPage() {
   const data = await getLandingData()
   const {
+    hargaHeader,
     pricingWorkspaces = [],
     pricingAccounts = [],
     addons = [],
@@ -66,15 +67,15 @@ export default async function HargaPage() {
           <div className="container px-4 sm:px-6 max-w-4xl mx-auto relative z-10 space-y-4">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
               <CreditCard className="h-3.5 w-3.5" />
-              <span>Transparan & Fleksibel</span>
+              <span>{hargaHeader?.badge || "Transparan & Fleksibel"}</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-foreground leading-[1.15]">
-              Pilih paket SaCMS sesuai kebutuhan proyek Anda
+              {hargaHeader?.title || "Pilih Paket SaCMS Sesuai Skala Proyek Anda"}
             </h1>
 
             <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl mx-auto leading-relaxed">
-              Mulai gratis untuk eksperimen dan eksplorasi, lalu upgrade ke dedicated database dan kuota AI tak terbatas saat traffic Anda berkembang.
+              {hargaHeader?.description || "Mulai gratis untuk eksplorasi, lalu tingkatkan kapasitas penyimpanan, API calls, locale, AI Credits top-up fleksibel, hingga Dedicated Database & BYODB/BYOS saat bisnis berkembang."}
             </p>
 
             <div className="pt-3 flex flex-wrap items-center justify-center gap-3">

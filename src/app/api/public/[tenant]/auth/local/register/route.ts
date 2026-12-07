@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import crypto from "crypto"
 import { z } from "zod"
 import { db, getTenantDb } from "@/lib/database"
-import { hashMemberPassword, signMemberAccessToken, generateRefreshTokenString, REFRESH_TOKEN_TTL_DAYS } from "@/lib/member-auth"
+import { hashMemberPassword, hashMemberRefreshToken, signMemberAccessToken, generateRefreshTokenString, REFRESH_TOKEN_TTL_DAYS } from "@/lib/member-auth"
 import { ensureSystemRoles } from "@/lib/permissions-engine"
 import { guardMemberAuth } from "@/lib/member-auth-guard"
 import { authCorsPreflight } from "@/lib/member-auth-cors"
@@ -19,7 +19,7 @@ export async function OPTIONS(
 const RegisterSchema = z.object({
   username: z.string().min(2).max(60).trim().optional(),
   email: z.string().email().toLowerCase().trim(),
-  password: z.string().min(8, "Password minimal 8 karakter"),
+  password: z.string().min(8, "Password minimal 8 karakter").max(128, "Password maksimal 128 karakter"),
 })
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ tenant: string }> }) {
@@ -114,7 +114,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const refreshToken = generateRefreshTokenString()
     const sessionExpires = new Date()
     sessionExpires.setDate(sessionExpires.getDate() + REFRESH_TOKEN_TTL_DAYS)
-    await tenantDb.memberSession.create({ data: { memberId: member.id, tenantId: tenant.id, refreshToken, userAgent: request.headers.get("user-agent"), ipAddress: ip, expiresAt: sessionExpires } })
+    await tenantDb.memberSession.create({ data: { memberId: member.id, tenantId: tenant.id, refreshToken: hashMemberRefreshToken(refreshToken), userAgent: request.headers.get("user-agent"), ipAddress: ip, expiresAt: sessionExpires } })
 
     const { token: jwt } = signMemberAccessToken({ sub: member.id, email: member.email, tenantId: tenant.id, tenantSlug: tenant.slug, role: member.role })
 

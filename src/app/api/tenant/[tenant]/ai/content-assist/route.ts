@@ -84,10 +84,13 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
   const brandVoiceRule = formatBrandVoicePrompt(brandVoice)
 
   try {
-    const { safeGenerateContent, fetchGatewayLanguageModels } = await import("@/lib/ai")
+    const aiMod = await import("@/lib/ai")
+    const { safeGenerateContent } = aiMod
     let selectedModel = DEFAULT_CONTENT_ASSIST_MODEL
     if (requestedModel && requestedModel !== DEFAULT_CONTENT_ASSIST_MODEL) {
-      const catalog = await fetchGatewayLanguageModels().catch(() => [])
+      const catalog = typeof aiMod.fetchGatewayLanguageModels === "function"
+        ? await aiMod.fetchGatewayLanguageModels().catch(() => [])
+        : []
       const allowed = catalog.length === 0
         ? requestedModel === DEFAULT_CONTENT_ASSIST_MODEL || requestedModel === "openai/gpt-4o" || requestedModel === "openai/gpt-4o-mini"
         : catalog.some((m) => m.value === requestedModel)

@@ -45,11 +45,9 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 /**
- * The hero/AI-agent-intro/tech-intro/CTA-banner copy is intentionally
- * static (hardcoded in each section's own fallback) rather than driven by
- * /admin/cms. Website Templates, Testimonials, Pricing, FAQ, and the Local
- * Pride strip below are real data (never fabricated), same arrays /fitur,
- * /harga, and /tentang already read from the same getLandingData() call.
+ * Seluruh konten halaman publik (Hero, Galeri Template intro, AI IDE & MCP,
+ * Teknologi Inti, Local Pride, Testimoni, Pricing, FAQ, CTA Banner) dikelola
+ * terpusat dari `/admin/cms` melalui `getLandingData()` dengan fallback aman.
  */
 export default async function HomePage() {
   const data = await getLandingData()
@@ -71,15 +69,15 @@ export default async function HomePage() {
       )}
 
       <main className="flex-1">
-        <HeroSection data={null} />
-        <TemplatesSection templates={data.websiteTemplates} />
-        <AiAgentFrontendSection data={null} />
-        <TechIntroSection intro={null} features={[]} />
+        <HeroSection data={data.hero} />
+        <TemplatesSection templates={data.websiteTemplates} intro={data.templatesIntro} />
+        <AiAgentFrontendSection data={data.aiAgentFrontend} />
+        <TechIntroSection intro={data.techIntro} features={data.features} />
         <LocalPrideStrip data={data.localPride} />
         <TestimonialsSection testimonials={data.testimonials} />
         <PricingTeaserSection plans={data.pricingWorkspaces} />
-        <FaqSection faq={(data.faq || []).slice(0, 4)} />
-        <CtaBanner cta={null} />
+        <FaqSection faq={(data.faq || []).slice(0, 6)} />
+        <CtaBanner cta={data.cta} />
       </main>
     </>
   )

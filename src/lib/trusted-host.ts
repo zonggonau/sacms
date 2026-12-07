@@ -28,9 +28,20 @@ function fallbackOrigin(): string {
     : "http://localhost:3000"
 }
 
+function safeProto(raw: string | null, host: string): "http" | "https" {
+  const candidate = raw?.split(",")[0].trim().toLowerCase()
+  if (candidate === "http" || candidate === "https") return candidate
+  return host.includes("localhost") || host.startsWith("127.") ? "http" : "https"
+}
+
 export function isPlatformHost(host: string): boolean {
   const h = host.toLowerCase().split(":")[0]
-  if (h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1") return true
+  if (process.env.NODE_ENV !== "production" && (h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1")) {
+    return true
+  }
+  if (h.endsWith(`.preview.${ROOT_DOMAIN}`) || h.endsWith(`.sites.${ROOT_DOMAIN}`)) {
+    return false
+  }
   return h === ROOT_DOMAIN || h.endsWith(`.${ROOT_DOMAIN}`)
 }
 
@@ -56,9 +67,7 @@ export async function resolveTrustedOrigin(req: {
   const host = rawHost.split(",")[0].trim()
   if (!host) return fallbackOrigin()
 
-  const proto =
-    req.headers.get("x-forwarded-proto")?.split(",")[0].trim() ||
-    (host.includes("localhost") || host.startsWith("127.") ? "http" : "https")
+  const proto = safeProto(req.headers.get("x-forwarded-proto"), host)
 
   if (isPlatformHost(host) || (await isRegisteredCustomDomain(host))) {
     return `${proto}://${host}`
@@ -74,8 +83,6 @@ export function resolveTrustedOriginSync(req: {
     req.headers.get("x-forwarded-host") || req.headers.get("host") || ""
   const host = rawHost.split(",")[0].trim()
   if (!host) return fallbackOrigin()
-  const proto =
-    req.headers.get("x-forwarded-proto")?.split(",")[0].trim() ||
-    (host.includes("localhost") || host.startsWith("127.") ? "http" : "https")
+  const proto = safeProto(req.headers.get("x-forwarded-proto"), host)
   return isPlatformHost(host) ? `${proto}://${host}` : fallbackOrigin()
 }

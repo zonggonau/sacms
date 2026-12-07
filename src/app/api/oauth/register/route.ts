@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { rateLimit } from "@/lib/rate-limit"
+import { getClientIp } from "@/lib/client-ip"
 import { registerClient } from "@/lib/mcp/oauth/service"
 import { oauthError } from "@/lib/mcp/oauth/protocol"
 
@@ -8,7 +9,7 @@ import { oauthError } from "@/lib/mcp/oauth/protocol"
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" }
 
 export async function POST(req: Request) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "unknown"
+  const ip = getClientIp(req)
   // Registration creates a row for every call, so it is throttled per client IP.
   const limit = await rateLimit(`oauth_register:${ip}`, { limit: 20, windowSeconds: 60 * 60 })
   if (!limit.success) {

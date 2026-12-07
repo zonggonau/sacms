@@ -49,7 +49,7 @@ export function AiAgentFrontendSection({ data = null }: { data?: SectionIntroDat
           {data?.title || "Kembangkan Frontend dengan AI Agent & IDE Favorit Anda"}
         </h2>
         <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl mx-auto leading-relaxed">
-          {data?.description || "Tidak perlu drag-and-drop builder. Tulis kode Next.js/React langsung di AI IDE atau agent pilihan Anda, lalu deploy ke SaCMS Cloud Hosting dalam satu perintah lewat MCP."}
+          {data?.description || "Hubungkan Antigravity, Cursor, VS Code Copilot, Claude, atau ChatGPT ke 110+ Workspace MCP Tools via OAuth 2.1 PKCE. Bangun frontend Next.js di Live Sandbox Preview, jalankan audit kualitas otomatis, lalu rilis ke production."}
         </p>
       </div>
 

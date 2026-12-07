@@ -160,7 +160,7 @@ export default function AdminCmsPage() {
     URL.revokeObjectURL(url)
     toast({
       title: "Export Full JSON Berhasil",
-      description: `Seluruh ${CMS_SECTIONS.length} komponen (fitur, cara kerja, FAQ, tim, testimoni, sektor, local pride, CTA, tentang kami, WhatsApp, footer) lengkap diekspor ke cms-landing-page.json.`,
+      description: `Seluruh ${CMS_SECTIONS.length} section CMS publik lengkap diekspor ke cms-landing-page.json.`,
     })
   }
 

@@ -6,6 +6,15 @@ const SALT_ROUNDS = 12
 const ACCESS_TOKEN_TTL_SECONDS = 60 * 15 // 15 minutes
 const REFRESH_TOKEN_TTL_DAYS = 7 // 7 days
 
+// Pre-computed bcrypt hash used for dummy timing-safe password comparison
+// when a member email is not found, preventing email timing enumeration.
+export const DUMMY_MEMBER_BCRYPT_HASH = "$2a$10$CwTycUXWue0Thq9StjUM0uJ8r5g3H8e9E5x5kX2mS7zL1qW8vP3yK"
+
+/** SHA-256 hash prefix for member refresh tokens stored in MemberSession. */
+export function hashMemberRefreshToken(rawToken: string): string {
+  return `sha256:${crypto.createHash("sha256").update(rawToken).digest("hex")}`
+}
+
 /**
  * Resolve the JWT signing secret. Hard-throws if NEXTAUTH_SECRET is not set
  * to prevent signing tokens with a publicly-known fallback string.
@@ -168,10 +177,23 @@ export async function getMemberFromRequest(
     return null
   }
 
+  // Resolve canonical tenant id and verify token belongs to this exact tenant
+  const { db } = await import("@/lib/database")
+  const tenant = await db.tenant.findFirst({
+    where: {
+      OR: [{ id: tenantIdOrSlug }, { slug: tenantIdOrSlug }],
+      status: { notIn: ["deleting", "deleted"] },
+    },
+    select: { id: true },
+  })
+  if (!tenant || payload.tenantId !== tenant.id) {
+    return null
+  }
+
   // Load tenant DB
-  const tenantDb = (await getTenantDb(tenantIdOrSlug)) as any
-  const member = await tenantDb.member.findUnique({
-    where: { id: payload.sub },
+  const tenantDb = (await getTenantDb(tenant.id)) as any
+  const member = await tenantDb.member.findFirst({
+    where: { id: payload.sub, tenantId: tenant.id },
     select: {
       id: true,
       email: true,

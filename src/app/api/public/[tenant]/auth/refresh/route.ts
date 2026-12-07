@@ -4,6 +4,7 @@ import { getTenantDb } from "@/lib/database"
 import {
   signMemberAccessToken,
   generateRefreshTokenString,
+  hashMemberRefreshToken,
   REFRESH_TOKEN_TTL_DAYS,
 } from "@/lib/member-auth"
 import { getClientIp } from "@/lib/client-ip"
@@ -60,10 +61,11 @@ export async function POST(
 
     const { refreshToken } = parsed.data
     const tenantDb = (await getTenantDb(tenant.slug)) as any
+    const hashedToken = hashMemberRefreshToken(refreshToken)
 
-    // Find active session
-    const session = await tenantDb.memberSession.findUnique({
-      where: { refreshToken },
+    // Find active session (supports SHA-256 hashed tokens and legacy plaintext tokens)
+    const session = await tenantDb.memberSession.findFirst({
+      where: { OR: [{ refreshToken: hashedToken }, { refreshToken }] },
       include: {
         member: {
           select: {
@@ -103,14 +105,23 @@ export async function POST(
       return NextResponse.json({ error: "Member account is inactive or suspended." }, { status: 403, headers: CORS_HEADERS })
     }
 
-    // ── Token Rotation ───────────────────────────────────────────────────────
-    // 1. Invalidate old refresh token
-    await tenantDb.memberSession.update({
-      where: { id: session.id },
-      data: { revokedAt: new Date() }
+    // ── Atomic Token Rotation (prevents TOCTOU concurrent refresh replay) ────
+    const revoked = await tenantDb.memberSession.updateMany({
+      where: { id: session.id, revokedAt: null },
+      data: { revokedAt: new Date() },
     })
+    if (revoked.count !== 1) {
+      await tenantDb.memberSession.updateMany({
+        where: { memberId: session.memberId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      })
+      return NextResponse.json(
+        { error: "Compromised refresh token detected. All sessions revoked for safety." },
+        { status: 401, headers: CORS_HEADERS }
+      )
+    }
 
-    // 2. Issue new fresh refresh token
+    // 2. Issue new fresh refresh token (stored as SHA-256 hash)
     const newRefreshToken = generateRefreshTokenString()
     const newExpiresAt = new Date()
     newExpiresAt.setDate(newExpiresAt.getDate() + REFRESH_TOKEN_TTL_DAYS)
@@ -122,7 +133,7 @@ export async function POST(
       data: {
         memberId: session.member.id,
         tenantId: session.tenantId,
-        refreshToken: newRefreshToken,
+        refreshToken: hashMemberRefreshToken(newRefreshToken),
         userAgent,
         ipAddress: clientIp,
         expiresAt: newExpiresAt,

@@ -27,7 +27,8 @@ export function RegisterForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const plan = searchParams.get("plan") || "free"
-  const redirectTo = searchParams.get("redirect_to") || ""
+  const rawRedirectTo = searchParams.get("redirect_to") || ""
+  const redirectTo = /^\/(?!\/|\\)/.test(rawRedirectTo) ? rawRedirectTo : ""
   
   const { toast } = useToast()
   const [loading, setLoading] = useState(false)

@@ -143,8 +143,9 @@ export const authOptions: NextAuthOptions = {
           return null
         }
 
+        const normalizedEmail = credentials.email.toLowerCase().trim()
         const user = await db.user.findUnique({
-          where: { email: credentials.email },
+          where: { email: normalizedEmail },
           include: {
             tenants: {
               include: {
@@ -341,7 +342,7 @@ export const authOptions: NextAuthOptions = {
 
       if (user) {
         token.id = user.id
-        token.role = user.role || "user"
+        token.role = user.role === "admin" || user.role === "karyawan" ? "user" : (user.role || "user")
         token.plan = user.plan || "free"
         token.tenants = user.tenants || []
         token.picture = user.image
@@ -359,7 +360,7 @@ export const authOptions: NextAuthOptions = {
           const { getGlobalWorkspaceId } = await import("@/lib/settings")
           const globalTenantId = await getGlobalWorkspaceId()
           
-          token.role = dbUser.role
+          token.role = dbUser.role === "admin" || dbUser.role === "karyawan" ? "user" : dbUser.role
           token.plan = dbUser.plan
           token.picture = dbUser.image
           token.tenants = dbUser.tenants

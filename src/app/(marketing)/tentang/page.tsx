@@ -50,6 +50,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function TentangPage() {
   const data = await getLandingData()
   const {
+    tentangHeader,
     about = null,
     owners = [],
     testimonials = [],
@@ -66,15 +67,15 @@ export default async function TentangPage() {
           <div className="container px-4 sm:px-6 max-w-4xl mx-auto relative z-10 space-y-4">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-primary/30 bg-primary/10 text-primary text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
               <Users2 className="h-3.5 w-3.5" />
-              <span>Tentang Kami</span>
+              <span>{tentangHeader?.badge || "Tentang SaCMS"}</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-foreground leading-[1.15]">
-              Startup SaaS dari Tanah Papua
+              {tentangHeader?.title || "Platform Headless CMS & AI Cloud dari Tanah Papua"}
             </h1>
 
             <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl mx-auto leading-relaxed">
-              SaCMS dibangun untuk menjembatani kesenjangan antara fleksibilitas developer dan kemudahan tim marketing, dengan fondasi arsitektur cloud enterprise yang tangguh.
+              {tentangHeader?.description || "Dibangun di Nabire, Papua Tengah untuk menjembatani kecepatan developer & AI IDE dengan kemudahan tim editorial melalui arsitektur multi-tenant berstandar global."}
             </p>
 
             <div className="pt-3 flex flex-wrap items-center justify-center gap-3">

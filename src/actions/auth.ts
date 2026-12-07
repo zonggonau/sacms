@@ -6,6 +6,7 @@ import { sendVerificationEmail, sendPasswordResetEmail } from "@/lib/mail"
 import crypto from "crypto"
 import { headers } from "next/headers"
 import { checkActionRateLimit } from "@/lib/rate-limit"
+import { revokeUserSessions } from "@/lib/auth-revocation"
 
 type ForgotPasswordResult = { success?: true; message?: string; error?: string }
 
@@ -27,6 +28,9 @@ export async function registerUser(formData: any) {
 
     if (!email || !password || !name) {
       return { error: "Semua kolom wajib diisi" }
+    }
+    if (password.length > 128) {
+      return { error: "Kata sandi maksimal 128 karakter" }
     }
 
     const getPasswordStrength = (p: string) => {
@@ -103,14 +107,21 @@ export async function registerUser(formData: any) {
           }
         } catch (mailErr) {
           console.error("Failed to resend verification email:", mailErr)
-          await db.user.update({
-            where: { id: existingUser.id },
-            data: { emailVerified: new Date() }
-          })
+          if (process.env.NODE_ENV !== "production") {
+            await db.user.update({
+              where: { id: existingUser.id },
+              data: { emailVerified: new Date() },
+            })
+            return {
+              success: true,
+              autoVerified: true,
+              message: "Akun Anda telah diaktifkan secara otomatis (mode development). Silakan masuk.",
+            }
+          }
           return {
             success: true,
-            autoVerified: true,
-            message: "Akun Anda telah diaktifkan secara otomatis. Silakan masuk."
+            emailDeliveryWarning: true,
+            message: "Akun sudah terdaftar namun email verifikasi gagal dikirim. Silakan coba kirim ulang verifikasi beberapa saat lagi atau hubungi admin.",
           }
         }
       }
@@ -209,8 +220,11 @@ export async function registerUser(formData: any) {
   }
 }
 
-export async function resendVerificationAction(email: string) {
+export async function resendVerificationAction(email: string): Promise<{ success?: boolean; message?: string; error?: string }> {
   try {
+    const rlError = await checkActionRateLimit("resend_verification", await headers(), 5, 300)
+    if (rlError) return { error: rlError }
+
     if (!email) {
       return { error: "Email wajib diisi" }
     }
@@ -220,17 +234,13 @@ export async function resendVerificationAction(email: string) {
       where: { email: cleanEmail },
     })
 
-    if (!user) {
-      return { 
-        success: true, 
-        message: "Jika email terdaftar dan belum diverifikasi, tautan aktivasi baru telah dikirimkan." 
-      }
+    const genericSuccess = {
+      success: true,
+      message: "Jika email terdaftar dan belum diverifikasi, tautan aktivasi baru telah dikirimkan. Silakan periksa kotak masuk atau spam.",
     }
 
-    if (user.emailVerified) {
-      return { 
-        error: "Akun ini sudah aktif dan terverifikasi. Silakan langsung masuk." 
-      }
+    if (!user || user.emailVerified) {
+      return genericSuccess
     }
 
     // Generate Verification Token (24 hours validity)
@@ -374,6 +384,12 @@ export async function resetPassword(formData: any) {
       return true
     })
     if (!changed) return { error: "Tautan tidak valid atau sudah kadaluarsa" }
+
+    // Immediately invalidate all existing JWT/DB sessions after password reset
+    await Promise.all([
+      revokeUserSessions(user.id),
+      db.session?.deleteMany ? db.session.deleteMany({ where: { userId: user.id } }).catch(() => {}) : Promise.resolve(),
+    ])
 
     return { 
       success: true, 

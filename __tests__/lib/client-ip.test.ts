@@ -24,17 +24,16 @@ describe("client-ip", () => {
     expect(getClientIp(req({ "x-real-ip": "203.0.113.5", "x-forwarded-for": "1.1.1.1, 2.2.2.2" }))).toBe("203.0.113.5")
   })
 
-  it("with 1 trusted hop, returns the entry before the last (the real client)", async () => {
+  it("with 1 trusted hop, returns the right-most proxy-appended IP (the real client)", async () => {
     const { getClientIp } = await loadWithHops("1")
-    // client -> caddy: XFF becomes "client, caddy-observed-client"? Actually Caddy appends its
-    // own upstream. Chain "spoofed, realClient" -> real client is second-from-last minus hops.
-    expect(getClientIp(req({ "x-forwarded-for": "9.9.9.9, 203.0.113.7" }))).toBe("9.9.9.9")
+    // Attacker sends XFF "9.9.9.9"; Caddy appends the real client IP "203.0.113.7".
+    expect(getClientIp(req({ "x-forwarded-for": "9.9.9.9, 203.0.113.7" }))).toBe("203.0.113.7")
   })
 
   it("ignores an attacker-supplied left-most entry when a proxy appended the real IP", async () => {
     const { getClientIp } = await loadWithHops("1")
     // Attacker sends XFF: "1.2.3.4"; Caddy appends real "203.0.113.9" -> "1.2.3.4, 203.0.113.9"
-    expect(getClientIp(req({ "x-forwarded-for": "1.2.3.4, 203.0.113.9" }))).toBe("1.2.3.4")
+    expect(getClientIp(req({ "x-forwarded-for": "1.2.3.4, 203.0.113.9" }))).toBe("203.0.113.9")
   })
 
   it("with 0 trusted hops, trusts the right-most entry", async () => {
@@ -42,9 +41,9 @@ describe("client-ip", () => {
     expect(getClientIp(req({ "x-forwarded-for": "1.2.3.4, 203.0.113.9" }))).toBe("203.0.113.9")
   })
 
-  it("with 2 trusted hops on a 3-entry chain, returns the first", async () => {
+  it("with 2 trusted hops on a 3-entry chain (spoofed, realClient, edgeProxy), returns the realClient", async () => {
     const { getClientIp } = await loadWithHops("2")
-    expect(getClientIp(req({ "x-forwarded-for": "203.0.113.1, 10.0.0.1, 10.0.0.2" }))).toBe("203.0.113.1")
+    expect(getClientIp(req({ "x-forwarded-for": "198.51.100.9, 203.0.113.1, 10.0.0.1" }))).toBe("203.0.113.1")
   })
 
   it("clamps to the left-most entry when the chain is shorter than the hop count", async () => {
