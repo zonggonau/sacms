@@ -18,6 +18,8 @@ import {
   Monitor,
   Download,
   Upload,
+  FileJson,
+  Sparkles,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -31,6 +33,7 @@ import {
 } from "@/actions/cms-frontend"
 import { CMS_SECTIONS } from "./cms-section-config"
 import { CmsFieldInput } from "./cms-field-input"
+import { DEFAULT_CMS_LANDING_JSON, buildCompleteLandingJson } from "./default-cms-landing"
 
 type SectionData = Record<string, any>
 
@@ -147,10 +150,7 @@ export default function AdminCmsPage() {
   }
 
   const handleExport = () => {
-    const payload: SectionData = {}
-    for (const s of CMS_SECTIONS) {
-      payload[s.key] = data[s.key] ?? (s.kind === "array" ? [] : {})
-    }
+    const payload = buildCompleteLandingJson(CMS_SECTIONS, data)
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" })
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
@@ -158,6 +158,37 @@ export default function AdminCmsPage() {
     a.download = "cms-landing-page.json"
     a.click()
     URL.revokeObjectURL(url)
+    toast({
+      title: "Export Berhasil",
+      description: `Seluruh ${CMS_SECTIONS.length} section & field lengkap diekspor ke cms-landing-page.json.`,
+    })
+  }
+
+  const handleDownloadDefault = () => {
+    const payload = buildCompleteLandingJson(CMS_SECTIONS, DEFAULT_CMS_LANDING_JSON, {
+      fillEmptyFromDefault: true,
+    })
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = "sacms-landing-page-default.json"
+    a.click()
+    URL.revokeObjectURL(url)
+    toast({
+      title: "Template Default Diunduh",
+      description: `File sacms-landing-page-default.json berisi format & data default lengkap untuk ${CMS_SECTIONS.length} component.`,
+    })
+  }
+
+  const handleFillEmptyFromDefault = () => {
+    const filled = buildCompleteLandingJson(CMS_SECTIONS, data, { fillEmptyFromDefault: true })
+    setData(filled)
+    setHasUnsavedChanges(true)
+    toast({
+      title: "Data Default Dimuat",
+      description: "Section & field yang masih kosong telah diisi dari data default. Klik Simpan Semua untuk menerapkannya ke website.",
+    })
   }
 
   const handleImportFile = async (file: File) => {
@@ -299,6 +330,12 @@ export default function AdminCmsPage() {
             className="h-8 rounded-lg text-[11px] font-bold border-border/80"
           >
             <Upload className="h-3.5 w-3.5 mr-1.5" /> Import JSON
+          </Button>
+          <Button variant="outline" size="sm" onClick={handleFillEmptyFromDefault} className="h-8 rounded-lg text-[11px] font-bold border-border/80">
+            <Sparkles className="h-3.5 w-3.5 mr-1.5" /> Isi Default
+          </Button>
+          <Button variant="outline" size="sm" onClick={handleDownloadDefault} className="h-8 rounded-lg text-[11px] font-bold border-border/80">
+            <FileJson className="h-3.5 w-3.5 mr-1.5" /> Default JSON
           </Button>
           <Button variant="outline" size="sm" onClick={handleExport} className="h-8 rounded-lg text-[11px] font-bold border-border/80">
             <Download className="h-3.5 w-3.5 mr-1.5" /> Export JSON
