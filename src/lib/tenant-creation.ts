@@ -5,6 +5,7 @@ import { logAudit, AuditAction } from "@/lib/audit-log"
 import { revalidatePath } from "next/cache"
 import { z } from "zod"
 import { withWorkspaceCreation } from "@/lib/workspace-creation-limit"
+import { INSTANCE_LICENSE_ID, isEnterpriseTenant } from "@/lib/license"
 
 export const createTenantSchema = z.object({
   name: z.string().min(2).max(100),
@@ -14,6 +15,114 @@ export const createTenantSchema = z.object({
   websiteType: z.string().optional(),
   addons: z.array(z.string()).optional(),
 })
+
+const PRIVILEGED_PLAN_SLUGS = new Set(["enterprise", "dedicated", "custom", "unlimited"])
+const STANDARD_PAID_FALLBACK_SLUGS = new Set(["starter", "standar", "pro", "business"])
+
+export function isPrivilegedWorkspacePlan(slug: string): boolean {
+  const normalized = slug.trim().toLowerCase()
+  return (
+    PRIVILEGED_PLAN_SLUGS.has(normalized) ||
+    normalized.includes("enterprise") ||
+    normalized.includes("dedicated")
+  )
+}
+
+export async function hasAccountEnterpriseLicense(userId: string): Promise<boolean> {
+  try {
+    if (await isEnterpriseTenant(INSTANCE_LICENSE_ID)) return true
+    if (await isEnterpriseTenant(userId)) return true
+  } catch {
+    // License lookup unavailable (e.g. mocked DB in unit tests)
+  }
+  return false
+}
+
+export type ResolvedWorkspacePlan =
+  | { ok: true; plan: string; isLicenseCovered: boolean }
+  | { ok: false; error: string }
+
+/**
+ * Resolves and validates the workspace plan for self-service creation.
+ * - Super admins may assign any requested plan.
+ * - Accounts covered by an active Enterprise License automatically receive `"enterprise"`.
+ * - Regular accounts may pick `"free"` (subject to `validateWorkspacePlanBinding`) or any
+ *   active non-privileged paid plan from `WorkspacePlan` (starts as a 7-day trial, and
+ *   automatically locks via SubscriptionGate + suspend-tenants cron unless paid via Midtrans).
+ * - Client-injected privileged slugs (`enterprise`, `dedicated`, `custom`, `unlimited`)
+ *   and inactive/unknown slugs are rejected.
+ */
+export async function resolveWorkspaceCreationPlan(
+  userId: string,
+  requestedPlan: string | undefined,
+  options?: { allowPrivilegedPlan?: boolean },
+): Promise<ResolvedWorkspacePlan> {
+  const normalized = (requestedPlan ?? "").trim().toLowerCase()
+
+  if (options?.allowPrivilegedPlan) {
+    return {
+      ok: true,
+      plan: normalized || "free",
+      isLicenseCovered: normalized === "enterprise",
+    }
+  }
+
+  const enterpriseLicensed = await hasAccountEnterpriseLicense(userId)
+  if (enterpriseLicensed) {
+    return { ok: true, plan: "enterprise", isLicenseCovered: true }
+  }
+
+  if (!normalized || normalized === "free") {
+    return { ok: true, plan: "free", isLicenseCovered: false }
+  }
+
+  if (isPrivilegedWorkspacePlan(normalized)) {
+    return {
+      ok: false,
+      error: "Paket Enterprise/Dedicated hanya tersedia melalui aktivasi Lisensi Enterprise atau oleh Super Admin.",
+    }
+  }
+
+  const workspacePlanModel = (db as unknown as {
+    workspacePlan?: {
+      findUnique?: (args: { where: { slug: string }; select: { slug: boolean; isActive: boolean } }) => Promise<{ slug: string; isActive: boolean } | null>
+      count?: (args: { where: { isActive: boolean } }) => Promise<number>
+    }
+  }).workspacePlan
+
+  if (workspacePlanModel?.findUnique) {
+    const dbPlan = await workspacePlanModel
+      .findUnique({ where: { slug: normalized }, select: { slug: true, isActive: true } })
+      .catch(() => null)
+
+    if (dbPlan) {
+      if (!dbPlan.isActive) {
+        return { ok: false, error: "Paket workspace yang dipilih sedang tidak aktif." }
+      }
+      if (isPrivilegedWorkspacePlan(dbPlan.slug)) {
+        return {
+          ok: false,
+          error: "Paket Enterprise/Dedicated hanya tersedia melalui aktivasi Lisensi Enterprise atau oleh Super Admin.",
+        }
+      }
+      return { ok: true, plan: dbPlan.slug.toLowerCase(), isLicenseCovered: false }
+    }
+
+    const activeCatalogCount = workspacePlanModel.count
+      ? await workspacePlanModel.count({ where: { isActive: true } }).catch(() => 0)
+      : 0
+
+    if (activeCatalogCount > 0) {
+      return { ok: false, error: "Paket workspace tidak valid atau tidak tersedia." }
+    }
+  }
+
+  if (STANDARD_PAID_FALLBACK_SLUGS.has(normalized)) {
+    return { ok: true, plan: normalized, isLicenseCovered: false }
+  }
+
+  return { ok: false, error: "Paket workspace tidak valid atau tidak tersedia." }
+}
 
 async function generateUniqueSlug(): Promise<string> {
   const slug = randomBytes(8).toString("hex") // 16 characters
@@ -26,8 +135,9 @@ async function generateUniqueSlug(): Promise<string> {
 
 /**
  * Core tenant-creation logic (server-only module — NOT a `"use server"` Server Action).
- * Self-service workspaces always start on the `"free"` plan; paid plans and addons
- * are only granted via verified payment fulfillment or explicit super-admin overrides.
+ * Self-service paid workspaces start with a 7-day `"trialing"` subscription (locked by
+ * SubscriptionGate + suspend-tenants cron unless paid via Midtrans); client-supplied
+ * addons are never granted for free at creation and must be purchased via verified checkout.
  */
 export async function createTenantForUser(
   userId: string,
@@ -35,10 +145,11 @@ export async function createTenantForUser(
   options?: { allowPrivilegedPlan?: boolean },
 ): Promise<{ error: string } | { success: true; tenantId: string }> {
   const { name, description, plan: requestedPlan, aiPrompt, websiteType } = data
-  const plan =
-    options?.allowPrivilegedPlan && requestedPlan
-      ? requestedPlan.trim().toLowerCase()
-      : "free"
+  const resolved = await resolveWorkspaceCreationPlan(userId, requestedPlan, options)
+  if (!resolved.ok) return { error: resolved.error }
+
+  const { plan, isLicenseCovered } = resolved
+  const isActiveImmediately = plan === "free" || isLicenseCovered
 
   const slug = await generateUniqueSlug()
 
@@ -69,9 +180,9 @@ export async function createTenantForUser(
         userId,
         tenantId: newTenant.id,
         plan,
-        status: plan === "free" ? "active" : "trialing",
+        status: isActiveImmediately ? "active" : "trialing",
         currentPeriodStart: new Date(),
-        currentPeriodEnd: plan === "free" ? null : trialEndDate,
+        currentPeriodEnd: isActiveImmediately ? null : trialEndDate,
       },
     })
 

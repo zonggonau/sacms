@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { db } from "@/lib/database"
 import { getServerSession } from "next-auth"
+import { isEnterpriseTenant } from "@/lib/license"
 import { createTenantAction } from "@/actions/tenant"
 
 // Mock Database
@@ -10,6 +11,7 @@ vi.mock("@/lib/database", () => {
     tenantMember: { create: vi.fn(), count: vi.fn() },
     subscription: { create: vi.fn() },
     user: { findUnique: vi.fn(), updateMany: vi.fn() },
+    workspacePlan: { findUnique: vi.fn(), count: vi.fn() },
     $queryRaw: vi.fn(),
     $transaction: vi.fn((cb) => cb(mockDb)),
   }
@@ -27,10 +29,16 @@ vi.mock("next-auth", () => ({
   getServerSession: vi.fn(),
 }))
 
+// Mock License
+vi.mock("@/lib/license", () => ({
+  INSTANCE_LICENSE_ID: "__INSTANCE__",
+  isEnterpriseTenant: vi.fn().mockResolvedValue(false),
+}))
+
 // Mock Plan Enforcement
 vi.mock("@/lib/plan-enforcement", () => ({
-  enforceUserPlanLimit: vi.fn().mockResolvedValue({ allowed: true, planSlug: "pro", max: 2, current: 0 }),
-  validateWorkspacePlanBinding: vi.fn().mockReturnValue({ allowed: true }),
+  enforceUserPlanLimit: vi.fn().mockResolvedValue({ allowed: true, planSlug: "pro", max: 5, current: 1 }),
+  validateWorkspacePlanBinding: vi.fn().mockResolvedValue({ allowed: true, message: "OK" }),
 }))
 
 vi.mock("@/lib/settings", () => ({
@@ -39,7 +47,7 @@ vi.mock("@/lib/settings", () => ({
 
 // Mock Tenant Plan
 vi.mock("@/lib/tenant-plan", () => ({
-  getUserPlanConfig: vi.fn().mockResolvedValue({ plan_slug: "pro", max_workspaces: 10 }),
+  getUserPlanConfig: vi.fn().mockResolvedValue({ plan_slug: "pro", max_workspaces: 5 }),
 }))
 
 // Mock Tenant Provisioning & Audit
@@ -51,46 +59,120 @@ vi.mock("@/lib/audit-log", () => ({
   AuditAction: { TENANT_CREATED: "TENANT_CREATED" },
 }))
 
-describe("Tenant Creation Action with Addons", () => {
+describe("Tenant Creation Action (Opsi A — 7-day trial for paid workspace plans)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(getServerSession).mockResolvedValue({
-      user: { id: "user-123", email: "user@example.com", role: "admin" }
+      user: { id: "user-123", email: "user@example.com", role: "user" }
     } as any)
+    vi.mocked(isEnterpriseTenant).mockResolvedValue(false)
     vi.mocked(db.$queryRaw).mockResolvedValue([{ id: "user-123" }])
     vi.mocked(db.tenant.findUnique).mockResolvedValue(null)
-    vi.mocked(db.tenantMember.count).mockResolvedValue(0)
+    vi.mocked(db.tenantMember.count).mockResolvedValue(1)
+    vi.mocked(db.workspacePlan.findUnique).mockResolvedValue(null)
+    vi.mocked(db.workspacePlan.count).mockResolvedValue(0)
   })
 
-  it("forces non-super_admin workspaces onto the free plan and ignores client-injected addons", async () => {
-    vi.mocked(db.user.updateMany).mockResolvedValue({ count: 1 })
-    vi.mocked(db.tenant.findUnique).mockResolvedValue(null)
+  it("allows paid-account users to create a paid workspace plan on a 7-day trial and ignores client-injected addons", async () => {
+    vi.mocked(db.workspacePlan.findUnique).mockResolvedValue({ slug: "pro", isActive: true } as any)
     vi.mocked(db.tenant.create).mockResolvedValue({
-      id: "tenant-new-123",
+      id: "tenant-pro-123",
       name: "My Pro Workspace",
       slug: "my-pro-workspace",
-      plan: "free",
+      plan: "pro",
       status: "provisioning",
     } as any)
 
     const result = await createTenantAction({
       name: "My Pro Workspace",
-      description: "A test workspace attempting to inject paid plan & addons",
-      plan: "enterprise",
-      addons: ["ai_writer", "adv_audit"]
+      description: "Paid workspace on pro account",
+      plan: "pro",
+      addons: ["ai_writer", "adv_audit"],
     })
 
-    expect((result as { success: boolean }).success).toBe(true)
-    expect((result as { tenantId: string }).tenantId).toBe("tenant-new-123")
-
-    // Must create ONLY the free base subscription — never perpetual free addons or enterprise bypass
+    expect(result).toEqual({ success: true, tenantId: "tenant-pro-123" })
+    expect(db.tenant.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ plan: "pro" }),
+    }))
+    // Must create ONLY the base 7-day trialing subscription — never free client-injected addons
     expect(db.subscription.create).toHaveBeenCalledTimes(1)
     expect(db.subscription.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
-        tenantId: "tenant-new-123",
-        plan: "free",
+        tenantId: "tenant-pro-123",
+        plan: "pro",
+        status: "trialing",
+        currentPeriodEnd: expect.any(Date),
+      }),
+    }))
+    // Must NOT try to claim freeWorkspaceUsed for a paid workspace plan
+    expect(db.user.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("rejects client-injected enterprise/dedicated plans for non-super_admin users without an Enterprise License", async () => {
+    const result = await createTenantAction({
+      name: "Sneaky Enterprise Workspace",
+      plan: "enterprise",
+      addons: ["ai_writer"],
+    })
+
+    expect(result).toEqual({ error: expect.stringContaining("Lisensi Enterprise") })
+    expect(db.tenant.create).not.toHaveBeenCalled()
+    expect(db.subscription.create).not.toHaveBeenCalled()
+  })
+
+  it("grants an active enterprise workspace automatically when the user holds an Enterprise License", async () => {
+    vi.mocked(isEnterpriseTenant).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    vi.mocked(db.tenant.create).mockResolvedValue({
+      id: "tenant-ent-1",
+      name: "Licensed Workspace",
+      slug: "licensed-workspace",
+      plan: "enterprise",
+      status: "provisioning",
+    } as any)
+
+    const result = await createTenantAction({
+      name: "Licensed Workspace",
+      plan: "enterprise",
+    })
+
+    expect(result).toEqual({ success: true, tenantId: "tenant-ent-1" })
+    expect(db.subscription.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        plan: "enterprise",
         status: "active",
-      })
+        currentPeriodEnd: null,
+      }),
+    }))
+  })
+
+  it("rejects inactive or unknown workspace plan slugs", async () => {
+    vi.mocked(db.workspacePlan.findUnique).mockResolvedValueOnce({ slug: "legacy-pro", isActive: false } as any)
+    const inactiveRes = await createTenantAction({ name: "Workspace A", plan: "legacy-pro" })
+    expect(inactiveRes).toEqual({ error: expect.stringContaining("tidak aktif") })
+
+    vi.mocked(db.workspacePlan.findUnique).mockResolvedValueOnce(null)
+    vi.mocked(db.workspacePlan.count).mockResolvedValueOnce(4)
+    const unknownRes = await createTenantAction({ name: "Workspace B", plan: "made-up-plan" })
+    expect(unknownRes).toEqual({ error: expect.stringContaining("tidak valid") })
+    expect(db.tenant.create).not.toHaveBeenCalled()
+  })
+
+  it("allows super_admin to assign privileged plans directly", async () => {
+    vi.mocked(getServerSession).mockResolvedValue({
+      user: { id: "admin-1", email: "admin@sacms.cloud", role: "super_admin" }
+    } as any)
+    vi.mocked(db.tenant.create).mockResolvedValue({
+      id: "tenant-admin-ent",
+      name: "Admin Ent",
+      slug: "admin-ent",
+      plan: "enterprise",
+      status: "provisioning",
+    } as any)
+
+    const result = await createTenantAction({ name: "Admin Ent", plan: "enterprise" })
+    expect(result).toEqual({ success: true, tenantId: "tenant-admin-ent" })
+    expect(db.subscription.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ plan: "enterprise", status: "active", currentPeriodEnd: null }),
     }))
   })
 
@@ -107,11 +189,11 @@ describe("Tenant Creation Action with Addons", () => {
   })
 
   it("rechecks the account cap in the transaction before creating the workspace", async () => {
-    vi.mocked(db.tenantMember.count).mockResolvedValue(2)
+    vi.mocked(db.tenantMember.count).mockResolvedValue(5)
 
     const result = await createTenantAction({ name: "One more workspace", plan: "pro" })
 
-    expect(result).toEqual({ error: expect.stringContaining("(2/2)") })
+    expect(result).toEqual({ error: expect.stringContaining("(5/5)") })
     expect(db.tenant.create).not.toHaveBeenCalled()
   })
 })

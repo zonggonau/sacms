@@ -220,7 +220,13 @@ export function WorkspaceCreationDialog({
       })
 
       if ("success" in res && res.success) {
-        toast({ title: "Workspace Berhasil Dibuat!", description: "Mengalihkan ke dashboard workspace baru Anda..." })
+        const isPaidTrial = !isEnterpriseLicensed && selectedPlanSlug !== "free"
+        toast({
+          title: "Workspace Berhasil Dibuat!",
+          description: isPaidTrial
+            ? `Masa uji coba 7 hari paket ${selectedPlanObj?.name || selectedPlanSlug} aktif. Mengalihkan ke dashboard workspace...`
+            : "Mengalihkan ke dashboard workspace baru Anda...",
+        })
         onOpenChange(false)
         router.push(`/dashboard/${res.tenantId}`)
       } else {
@@ -447,7 +453,7 @@ export function WorkspaceCreationDialog({
                   <SectionHeader
                     step={3}
                     title="Add-on & Fitur Ekstra (Opsional)"
-                    description="Tambahkan fitur atau kuota sesuai kebutuhan workspace."
+                    description="Estimasi add-on tambahan. Aktivasi & pembayaran add-on dilakukan di menu Langganan setelah workspace dibuat."
                   />
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -502,7 +508,11 @@ export function WorkspaceCreationDialog({
               </div>
               <div className="min-w-0">
                 <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">
-                  {isEnterpriseLicensed ? "Status Billing" : "Estimasi sebelum pajak"}
+                  {isEnterpriseLicensed
+                    ? "Status Billing"
+                    : selectedPlanSlug && selectedPlanSlug !== "free"
+                      ? "Uji Coba 7 Hari • Estimasi Setelah Trial"
+                      : "Estimasi sebelum pajak"}
                 </p>
                 <div className="flex flex-wrap items-baseline gap-2">
                   <h3 className="text-lg font-black text-foreground truncate">
