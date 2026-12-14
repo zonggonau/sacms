@@ -10,9 +10,18 @@ import { assertSchemaEditable } from "@/lib/schema-lock"
 import { resetSchemaToStarter } from "@/lib/schema-reset"
 import { workspaceLockKey } from "@/lib/infrastructure/starter-template"
 import { isDemoWorkspace, listWorkspacePreviews } from "@/lib/infrastructure/workspace-previews"
+import {
+  startDashboardPreview,
+  extendDashboardPreview,
+  stopDashboardPreview,
+  getDashboardPreviewLogs,
+} from "@/lib/infrastructure/mcp-preview"
+import { rateLimit } from "@/lib/rate-limit"
 import { assertPublicUrl, safeFetch, SsrfError } from "@/lib/safe-url"
 import { ROOT_DOMAIN } from "@/lib/portal-urls"
 import { isGlobalWorkspace } from "@/lib/global-workspace"
+
+export const maxDuration = 120
 
 function isTrustedDeploymentUrl(rawUrl: string): URL | null {
   try {
@@ -265,6 +274,86 @@ export const POST = withStaffAuth(
         return NextResponse.json({ success: true, deploymentId, state, url, logs })
       } catch (err: any) {
         return NextResponse.json({ success: false, error: err?.message || "Gagal mengambil status/log deployment." }, { status: 500 })
+      }
+    }
+
+    // ── ACTION: LIVE SANDBOX PREVIEW LIFECYCLE (Start / Extend / Stop / Logs) ──
+    if (
+      action === "preview-start" ||
+      action === "preview-extend" ||
+      action === "preview-stop" ||
+      action === "preview-logs"
+    ) {
+      const websiteTemplateId =
+        typeof body.websiteTemplateId === "string" && body.websiteTemplateId.trim()
+          ? body.websiteTemplateId.trim()
+          : null
+
+      try {
+        if (action === "preview-start") {
+          const rl = await rateLimit(`preview-start:${tenantId}`, {
+            limit: 6,
+            windowSeconds: 15 * 60,
+          })
+          if (!rl.success) {
+            return NextResponse.json(
+              { success: false, error: "Terlalu banyak permintaan memulai preview. Coba lagi dalam beberapa menit." },
+              { status: 429 },
+            )
+          }
+          const previewSession = await startDashboardPreview(tenantId, tenantSlug, websiteTemplateId)
+          const previewSummary = await listWorkspacePreviews(tenantId, tenantSlug)
+          return NextResponse.json({
+            success: true,
+            session: previewSession,
+            ...previewSummary,
+          })
+        }
+
+        if (action === "preview-extend") {
+          const previewSession = await extendDashboardPreview(tenantId, tenantSlug, websiteTemplateId)
+          const previewSummary = await listWorkspacePreviews(tenantId, tenantSlug)
+          return NextResponse.json({
+            success: true,
+            session: previewSession,
+            ...previewSummary,
+          })
+        }
+
+        if (action === "preview-stop") {
+          const discardChanges = body.discardChanges === true
+          const previewSession = await stopDashboardPreview(tenantId, tenantSlug, {
+            websiteTemplateId,
+            discardChanges,
+          })
+          const previewSummary = await listWorkspacePreviews(tenantId, tenantSlug)
+          const blockedByUnsavedChanges =
+            previewSession.status === "ready" && previewSession.hasUnsavedChanges && !discardChanges
+          return NextResponse.json({
+            success: true,
+            blockedByUnsavedChanges,
+            session: previewSession,
+            ...previewSummary,
+          })
+        }
+
+        // action === "preview-logs"
+        const logs = await getDashboardPreviewLogs(tenantId, tenantSlug, websiteTemplateId)
+        return NextResponse.json({
+          success: true,
+          ...logs,
+        })
+      } catch (err: any) {
+        const message = err?.message || "Gagal memproses aksi Live Preview."
+        const status =
+          /tidak terdaftar|not found/i.test(message)
+            ? 404
+            : /CONFLICT|busy/i.test(message)
+              ? 409
+              : /not ready|Import existing site source/i.test(message)
+                ? 400
+                : 500
+        return NextResponse.json({ success: false, error: message }, { status })
       }
     }
 

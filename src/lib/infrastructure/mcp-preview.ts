@@ -6,7 +6,7 @@ import { z } from "zod"
 import { db } from "@/lib/database"
 import { findSchemaDemoWorkspace } from "./demo-tenant"
 import { previewCredential, previewRelay, verifyPublicPreview } from "./preview-access"
-import { resolveApiOrigin } from "./frontend-env"
+import * as frontendEnv from "./frontend-env"
 import { classifyStarterFileZone, starterChangeBreach, starterLockBreach, templateLockKey, workspaceLockKey } from "./starter-template"
 import { buildModernWorkspaceBootstrap } from "./workspace-bootstrap"
 import { createTargetProject, getVercelTeamId, getVercelToken } from "@/lib/vercel-client"
@@ -28,6 +28,24 @@ export function describeSession(scope: string, target: string, session: McpPrevi
     accessUrl: status === "ready" ? `https://${session!.id}.preview.sacms.cloud/?preview_access=${previewCredential(session!.id, "browser")}` : null,
     revision: session?.revision ?? 0, hasUnsavedChanges: session?.dirty ?? false, expiresAt: session?.expiresAt.toISOString() ?? null,
     sourceVersion: session?.sourceVersion ?? null }
+}
+
+async function buildPreviewDevEnv(tenantId: string, tenantSlug: string, demoKey: string): Promise<Record<string, string>> {
+  let customVars: Record<string, string> = {}
+  try {
+    const loader = frontendEnv.getTenantCustomEnvVars
+    if (typeof loader === "function") {
+      customVars = await loader(tenantId).catch(() => ({}))
+    }
+  } catch {
+    // Partial test mock or DB without Setting table
+  }
+  return {
+    ...customVars,
+    NEXT_PUBLIC_SACMS_TENANT: tenantSlug,
+    NEXT_PUBLIC_SACMS_API_URL: frontendEnv.resolveApiOrigin(),
+    SACMS_API_KEY: demoKey,
+  }
 }
 
 async function sessionSandbox(session: McpPreviewSession) {
@@ -53,6 +71,210 @@ function buffers(files: WebsiteTemplateFile[]) {
   return files.map(f => ({ path: f.path, content: Buffer.from(f.content, f.encoding ?? "utf-8") }))
 }
 
+type PreviewTarget = {
+  scope: "workspace" | "global"
+  id: string
+  slug: string
+  files: unknown
+  version: string
+  sourceVersion: Date
+  schemaTemplateId: string
+  schemaTemplate: { id: string; demoTenantId: string | null } | null
+  projectId: string | null
+}
+
+async function resolveWorkspaceTarget(tenantId: string, tenantSlug: string, siteId?: string): Promise<PreviewTarget> {
+  const site = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { vercelProjectId: true, vercelDeploymentUrl: true } })
+  if (siteId && site.vercelProjectId !== siteId) throw Error("Site not found in workspace")
+  const { getLatestDeploymentSource } = await import("./mcp-deployment-source")
+  const snapshot = await getLatestDeploymentSource(tenantId)
+  const files = snapshot
+    ? snapshot.files.map(f => ({ path: f.name, content: f.content, encoding: f.encoding }))
+    : buildModernWorkspaceBootstrap(tenantSlug)
+  if (!snapshot && site.vercelDeploymentUrl) throw Error("Import existing site source with get_deployment_source before editing")
+  return {
+    scope: "workspace",
+    id: tenantId,
+    slug: tenantSlug,
+    files,
+    version: snapshot?.id ?? "initial",
+    sourceVersion: new Date(0),
+    schemaTemplateId: "",
+    schemaTemplate: null,
+    projectId: site.vercelProjectId,
+  }
+}
+
+async function resolveGlobalTemplateTarget(templateIdOrSlug: string): Promise<PreviewTarget> {
+  const t = await db.websiteTemplate.findFirstOrThrow({
+    where: { deletedAt: null, OR: [{ id: templateIdOrSlug }, { slug: templateIdOrSlug }] },
+    include: { schemaTemplate: { select: { id: true, demoTenantId: true } } },
+  })
+  return {
+    scope: "global",
+    id: t.id,
+    slug: t.slug,
+    files: t.files,
+    version: t.sourceVersion.toISOString(),
+    sourceVersion: t.sourceVersion,
+    schemaTemplateId: t.schemaTemplateId,
+    schemaTemplate: t.schemaTemplate,
+    projectId: t.demoVercelProjectId,
+  }
+}
+
+const lookupSession = (scope: "workspace" | "global", targetId: string) =>
+  db.mcpPreviewSession.findUnique({ where: { scope_targetId: { scope, targetId } } })
+
+async function startPreviewCore(t: PreviewTarget) {
+  const existing = await lookupSession(t.scope, t.id)
+  if (existing && active(existing)) return describeSession(t.scope, t.slug, existing)
+  const demo = t.schemaTemplate ? await findSchemaDemoWorkspace(db, t.schemaTemplate) : { id: t.id, slug: t.slug }
+  if (!demo) throw Error("Template has no verified demo workspace")
+  const resumable = existing && !active(existing) && existing.dirty && existing.status === "ready" ? existing : null
+  const files = parseFiles(resumable ? resumable.files : t.files)
+  const initial = buffers(files)
+  const id = randomBytes(8).toString("hex")
+  const s = await db.$transaction(async tx => {
+    if (existing) await tx.mcpPreviewSession.deleteMany({ where: { id: existing.id } })
+    return tx.mcpPreviewSession.create({ data: { id, scope: t.scope, targetId: t.id, target: t.slug, status: "starting",
+      files, sourceVersion: resumable?.sourceVersion ?? t.version, revision: resumable?.revision ?? 0, dirty: !!resumable,
+      expiresAt: new Date(Date.now() + lifetime) } })
+  }).catch(async error => {
+    const winner = await lookupSession(t.scope, t.id)
+    if (winner && active(winner)) return winner
+    throw error
+  })
+  if (s.id !== id) return describeSession(t.scope, t.slug, s)
+  let box: Sandbox | undefined
+  try {
+    const [token, teamId] = await Promise.all([getVercelToken(), getVercelTeamId()])
+    if (!token || !teamId) throw Error("Token Vercel dan Team ID harus dikonfigurasi untuk membuat Sandbox.")
+    let projectId = t.projectId
+    if (!projectId) {
+      const name = ((t.scope === "workspace" ? "sacms-" : "sacms-demo-") + t.slug).toLowerCase().replace(/[^a-z0-9-]/g, "-")
+      const created = await createTargetProject(name, teamId, token)
+      // Another request (e.g. the first hosting build) can bind the target
+      // while Vercel provisions its project. Keep the authoritative binding.
+      if (t.scope === "workspace") {
+        await db.tenant.updateMany({ where: { id: t.id, vercelProjectId: null }, data: { vercelProjectId: created } })
+        projectId = (await db.tenant.findUniqueOrThrow({ where: { id: t.id }, select: { vercelProjectId: true } })).vercelProjectId
+      } else {
+        await db.websiteTemplate.updateMany({ where: { id: t.id, deletedAt: null, demoVercelProjectId: null }, data: { demoVercelProjectId: created } })
+        projectId = (await db.websiteTemplate.findFirstOrThrow({ where: { id: t.id, deletedAt: null }, select: { demoVercelProjectId: true } })).demoVercelProjectId
+      }
+      if (!projectId) throw Error("Gagal menyimpan proyek Vercel untuk target preview.")
+    }
+    const config = { token, teamId, projectId }
+    box = await Sandbox.create({ ...config, runtime: "node24", ports: [3001], timeout: lifetime, persistent: false }).catch((error: unknown) => {
+      if ((error as { response?: { status?: number } } | null)?.response?.status === 404) {
+        throw new Error(`Vercel mengembalikan 404 saat membuat Sandbox untuk project ${config.projectId} di team ${config.teamId}. Periksa proyek yang terhubung dengan target ini dan akses token team.`)
+      }
+      throw error
+    })
+    await db.mcpPreviewSession.update({ where: { id }, data: { vercelProjectId: projectId, vercelTeamId: teamId, sandbox: box.name, upstream: box.domain(3001) } })
+    await box.runCommand({ cmd: "node", args: ["-e", previewRelay], detached: true, env: { PREVIEW_UPSTREAM_KEY: previewCredential(id, "upstream") } })
+    await box.writeFiles(initial)
+    const install = await box.runCommand({ cmd: "sh", args: ["-c", `npm install --no-audit --no-fund > ${INSTALL_LOG} 2>&1`] })
+    if (install.exitCode !== 0) throw Error("Preview dependency install failed:\n" + (await tailLog(box, INSTALL_LOG, 4_000)).log)
+    const demoKey = "sacms_live_" + randomBytes(24).toString("hex")
+    await db.apiToken.create({ data: { name: "Template preview " + id, tenantId: demo.id,
+      type: "preview", permissions: ["read"], token: createHash("sha256").update(demoKey).digest("hex"), expiresAt: s.expiresAt } })
+    const devEnv = await buildPreviewDevEnv(demo.id, demo.slug, demoKey)
+    await box.runCommand({ cmd: "sh", args: ["-c", `npm run dev -- --hostname 127.0.0.1 --port 3000 > ${DEV_LOG} 2>&1`], detached: true, env: devEnv })
+    const probe = await box.runCommand("node", ["-e", "async function ready(){for(let i=0;i<60;i++){try{if((await fetch('http://localhost:3000')).ok)return}catch{}await new Promise(r=>setTimeout(r,1000))}process.exit(1)}ready()"])
+    if (probe.exitCode !== 0) throw Error("Preview server did not become ready:\n" + (await tailLog(box, DEV_LOG, 4_000)).log)
+    await verifyPublicPreview(id)
+    return describeSession(t.scope, t.slug, await db.mcpPreviewSession.update({ where: { id }, data: { status: "ready" } }))
+  } catch (error) {
+    await Promise.resolve(box?.stop()).catch(() => {})
+    await db.mcpPreviewSession.updateMany({ where: { id }, data: { status: "failed" } })
+    throw error
+  }
+}
+
+async function extendPreviewCore(t: PreviewTarget) {
+  const s = await lookupSession(t.scope, t.id)
+  if (!s || !active(s) || s.status !== "ready" || !s.sandbox) throw Error("Preview is not ready")
+  const expiresAt = new Date(Date.now() + lifetime)
+  const extendBy = expiresAt.getTime() - s.expiresAt.getTime()
+  if (extendBy <= 0) return describeSession(t.scope, s.target, s)
+  const box = await sessionSandbox(s)
+  await box.extendTimeout(extendBy)
+  await db.apiToken.updateMany({ where: { name: "Template preview " + s.id }, data: { expiresAt } })
+  return describeSession(t.scope, s.target, await db.mcpPreviewSession.update({ where: { id: s.id }, data: { expiresAt } }))
+}
+
+async function stopPreviewCore(t: PreviewTarget, discardChanges = false) {
+  const s = await lookupSession(t.scope, t.id)
+  if (!s || !active(s) || (s.dirty && !discardChanges)) return describeSession(t.scope, t.slug, s)
+  if (s.status !== "ready") throw Error("Preview is busy")
+  const box = s.vercelProjectId && s.vercelTeamId ? await sessionSandbox(s) : null
+  const locked = await db.mcpPreviewSession.updateMany({ where: { id: s.id, revision: s.revision, status: "ready" }, data: { status: "stopping" } })
+  if (!locked.count) throw Error("CONFLICT: preview changed")
+  try { await box?.stop() } catch (error) {
+    await db.mcpPreviewSession.updateMany({ where: { id: s.id, status: "stopping" }, data: { status: "ready" } })
+    throw error
+  }
+  return describeSession(t.scope, t.slug, await db.mcpPreviewSession.update({ where: { id: s.id }, data: { status: "stopped", dirty: false, files: [] } }))
+}
+
+async function getPreviewLogsCore(t: PreviewTarget) {
+  const s = await lookupSession(t.scope, t.id)
+  if (!s || !active(s) || s.status !== "ready" || !s.sandbox) throw Error("Preview is not ready")
+  const box = await sessionSandbox(s)
+  const [dev, install] = await Promise.all([tailLog(box, DEV_LOG), tailLog(box, INSTALL_LOG, 2_000)])
+  return { revision: s.revision, devServer: dev.log, devServerTruncated: dev.truncated, install: install.log }
+}
+
+/**
+ * Resolves a preview target for a dashboard action on `/dashboard/[tenant]/infrastructure`.
+ * - Without `websiteTemplateId`: targets the workspace's own site preview (`scope: "workspace"`).
+ * - With `websiteTemplateId`: verifies the template belongs to this workspace's demo schema
+ *   before targeting its catalog preview (`scope: "global"`).
+ */
+async function resolveDashboardPreviewTarget(
+  tenantId: string,
+  tenantSlug: string,
+  websiteTemplateId?: string | null,
+): Promise<PreviewTarget> {
+  if (websiteTemplateId) {
+    const ownedTemplate = await db.websiteTemplate.findFirst({
+      where: { id: websiteTemplateId, deletedAt: null, schemaTemplate: { demoTenantId: tenantId } },
+      select: { id: true },
+    })
+    if (!ownedTemplate) {
+      throw Error("Template website ini tidak terdaftar pada workspace demo Anda.")
+    }
+    return resolveGlobalTemplateTarget(ownedTemplate.id)
+  }
+  return resolveWorkspaceTarget(tenantId, tenantSlug)
+}
+
+export async function startDashboardPreview(tenantId: string, tenantSlug: string, websiteTemplateId?: string | null) {
+  const target = await resolveDashboardPreviewTarget(tenantId, tenantSlug, websiteTemplateId)
+  return startPreviewCore(target)
+}
+
+export async function extendDashboardPreview(tenantId: string, tenantSlug: string, websiteTemplateId?: string | null) {
+  const target = await resolveDashboardPreviewTarget(tenantId, tenantSlug, websiteTemplateId)
+  return extendPreviewCore(target)
+}
+
+export async function stopDashboardPreview(
+  tenantId: string,
+  tenantSlug: string,
+  options?: { websiteTemplateId?: string | null; discardChanges?: boolean },
+) {
+  const target = await resolveDashboardPreviewTarget(tenantId, tenantSlug, options?.websiteTemplateId)
+  return stopPreviewCore(target, Boolean(options?.discardChanges))
+}
+
+export async function getDashboardPreviewLogs(tenantId: string, tenantSlug: string, websiteTemplateId?: string | null) {
+  const target = await resolveDashboardPreviewTarget(tenantId, tenantSlug, websiteTemplateId)
+  return getPreviewLogsCore(target)
+}
+
 type Actor = { tokenId: string; tokenName: string }
 export function registerGlobalPreviews(server: McpServer, actor: () => Actor | undefined) {
   registerPreviews(server, actor)
@@ -67,28 +289,17 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
   const scope = workspace ? "workspace" : "global"
   const selector = { siteId: z.string().optional(), templateId: z.string().optional() }
   const describe = (target: string, s: McpPreviewSession | null) => describeSession(scope, target, s)
-  const template = async (input: { templateId?: string; siteId?: string }, write = false) => {
+  const template = async (input: { templateId?: string; siteId?: string }, write = false): Promise<PreviewTarget> => {
     if (workspace) {
       if (input.templateId) throw Error("Use siteId for a workspace preview")
       const auth = workspace()
       if (!auth || !(write ? auth.canWrite : auth.canRead)) throw Error("Insufficient workspace permission")
-      const site = await db.tenant.findUniqueOrThrow({ where: { id: auth.tenantId }, select: { vercelProjectId: true, vercelDeploymentUrl: true } })
-      if (input.siteId && site.vercelProjectId !== input.siteId) throw Error("Site not found in workspace")
-      const { getLatestDeploymentSource } = await import("./mcp-deployment-source")
-      const snapshot = await getLatestDeploymentSource(auth.tenantId)
-      const files = snapshot
-        ? snapshot.files.map(f => ({ path: f.name, content: f.content, encoding: f.encoding }))
-        : buildModernWorkspaceBootstrap(auth.tenantSlug)
-      if (!snapshot && site.vercelDeploymentUrl) throw Error("Import existing site source with get_deployment_source before editing")
-      return { id: auth.tenantId, slug: auth.tenantSlug, files, version: snapshot?.id ?? "initial",
-        sourceVersion: new Date(0), schemaTemplateId: "", schemaTemplate: null, projectId: site.vercelProjectId }
+      return resolveWorkspaceTarget(auth.tenantId, auth.tenantSlug, input.siteId)
     }
     if (input.siteId || !actor?.() || !input.templateId) throw Error("Template and authorization required")
-    const t = await db.websiteTemplate.findFirstOrThrow({ where: { deletedAt: null, OR: [{ id: input.templateId }, { slug: input.templateId }] },
-      include: { schemaTemplate: { select: { id: true, demoTenantId: true } } } })
-    return { ...t, version: t.sourceVersion.toISOString(), projectId: t.demoVercelProjectId }
+    return resolveGlobalTemplateTarget(input.templateId)
   }
-  const lookup = (targetId: string) => db.mcpPreviewSession.findUnique({ where: { scope_targetId: { scope, targetId } } })
+  const lookup = (targetId: string) => lookupSession(scope, targetId)
   // Edits to a starter file are refused (see starter-template.ts): the starter stays the base, only additions land.
   const guardStarter = async (targetId: string, files: { path: string; content: string }[]) => {
     const breach = await starterLockBreach(workspace ? workspaceLockKey(targetId) : templateLockKey(targetId), files)
@@ -109,70 +320,7 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
   }
   async function startPreview(input: { templateId?: string; siteId?: string }) {
     const t = await template(input, true)
-    const existing = await lookup(t.id)
-    if (existing && active(existing)) return result(describe(t.slug, existing))
-    const demo = t.schemaTemplate ? await findSchemaDemoWorkspace(db, t.schemaTemplate) : { id: t.id, slug: t.slug }
-    if (!demo) throw Error("Template has no verified demo workspace")
-    const resumable = existing && !active(existing) && existing.dirty && existing.status === "ready" ? existing : null
-    const files = parseFiles(resumable ? resumable.files : t.files)
-    const initial = buffers(files)
-    const id = randomBytes(8).toString("hex")
-    const s = await db.$transaction(async tx => {
-      if (existing) await tx.mcpPreviewSession.deleteMany({ where: { id: existing.id } })
-      return tx.mcpPreviewSession.create({ data: { id, scope, targetId: t.id, target: t.slug, status: "starting",
-        files, sourceVersion: resumable?.sourceVersion ?? t.version, revision: resumable?.revision ?? 0, dirty: !!resumable,
-        expiresAt: new Date(Date.now() + lifetime) } })
-    }).catch(async error => {
-      const winner = await lookup(t.id)
-      if (winner && active(winner)) return winner
-      throw error
-    })
-    if (s.id !== id) return result(describe(t.slug, s))
-    let box: Sandbox | undefined
-    try {
-      const [token, teamId] = await Promise.all([getVercelToken(), getVercelTeamId()])
-      if (!token || !teamId) throw Error("Token Vercel dan Team ID harus dikonfigurasi untuk membuat Sandbox.")
-      let projectId = t.projectId
-      if (!projectId) {
-        const name = ((workspace ? "sacms-" : "sacms-demo-") + t.slug).toLowerCase().replace(/[^a-z0-9-]/g, "-")
-        const created = await createTargetProject(name, teamId, token)
-        // Another request (e.g. the first hosting build) can bind the target
-        // while Vercel provisions its project. Keep the authoritative binding.
-        if (workspace) {
-          await db.tenant.updateMany({ where: { id: t.id, vercelProjectId: null }, data: { vercelProjectId: created } })
-          projectId = (await db.tenant.findUniqueOrThrow({ where: { id: t.id }, select: { vercelProjectId: true } })).vercelProjectId
-        } else {
-          await db.websiteTemplate.updateMany({ where: { id: t.id, deletedAt: null, demoVercelProjectId: null }, data: { demoVercelProjectId: created } })
-          projectId = (await db.websiteTemplate.findFirstOrThrow({ where: { id: t.id, deletedAt: null }, select: { demoVercelProjectId: true } })).demoVercelProjectId
-        }
-        if (!projectId) throw Error("Gagal menyimpan proyek Vercel untuk target preview.")
-      }
-      const config = { token, teamId, projectId }
-      box = await Sandbox.create({ ...config, runtime: "node24", ports: [3001], timeout: lifetime, persistent: false }).catch((error: unknown) => {
-        if ((error as { response?: { status?: number } } | null)?.response?.status === 404) {
-          throw new Error(`Vercel mengembalikan 404 saat membuat Sandbox untuk project ${config.projectId} di team ${config.teamId}. Periksa proyek yang terhubung dengan target ini dan akses token team.`)
-        }
-        throw error
-      })
-      await db.mcpPreviewSession.update({ where: { id }, data: { vercelProjectId: projectId, vercelTeamId: teamId, sandbox: box.name, upstream: box.domain(3001) } })
-      await box.runCommand({ cmd: "node", args: ["-e", previewRelay], detached: true, env: { PREVIEW_UPSTREAM_KEY: previewCredential(id, "upstream") } })
-      await box.writeFiles(initial)
-      const install = await box.runCommand({ cmd: "sh", args: ["-c", `npm install --no-audit --no-fund > ${INSTALL_LOG} 2>&1`] })
-      if (install.exitCode !== 0) throw Error("Preview dependency install failed:\n" + (await tailLog(box, INSTALL_LOG, 4_000)).log)
-      const demoKey = "sacms_live_" + randomBytes(24).toString("hex")
-      await db.apiToken.create({ data: { name: "Template preview " + id, tenantId: demo.id,
-        type: "preview", permissions: ["read"], token: createHash("sha256").update(demoKey).digest("hex"), expiresAt: s.expiresAt } })
-      await box.runCommand({ cmd: "sh", args: ["-c", `npm run dev -- --hostname 127.0.0.1 --port 3000 > ${DEV_LOG} 2>&1`], detached: true,
-        env: { NEXT_PUBLIC_SACMS_TENANT: demo.slug, NEXT_PUBLIC_SACMS_API_URL: resolveApiOrigin(), SACMS_API_KEY: demoKey } })
-      const probe = await box.runCommand("node", ["-e", "async function ready(){for(let i=0;i<60;i++){try{if((await fetch('http://localhost:3000')).ok)return}catch{}await new Promise(r=>setTimeout(r,1000))}process.exit(1)}ready()"])
-      if (probe.exitCode !== 0) throw Error("Preview server did not become ready:\n" + (await tailLog(box, DEV_LOG, 4_000)).log)
-      await verifyPublicPreview(id)
-      return result(describe(t.slug, await db.mcpPreviewSession.update({ where: { id }, data: { status: "ready" } })))
-    } catch (error) {
-      await box?.stop().catch(() => {})
-      await db.mcpPreviewSession.updateMany({ where: { id }, data: { status: "failed" } })
-      throw error
-    }
+    return result(await startPreviewCore(t))
   }
 
   const startDescription = "Start or reuse a code preview with published CMS content."
@@ -292,11 +440,12 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
             },
           })
           await box.runCommand({ cmd: "sh", args: ["-c", "pkill -f 'next dev' || true; sleep 1"] }).catch(() => {})
+          const restartEnv = await buildPreviewDevEnv(demoId, demoSlug, demoKey)
           await box.runCommand({
             cmd: "sh",
             args: ["-c", `npm run dev -- --hostname 127.0.0.1 --port 3000 >> ${DEV_LOG} 2>&1`],
             detached: true,
-            env: { NEXT_PUBLIC_SACMS_TENANT: demoSlug, NEXT_PUBLIC_SACMS_API_URL: resolveApiOrigin(), SACMS_API_KEY: demoKey },
+            env: restartEnv,
           })
           const probe = await box.runCommand("node", ["-e", "async function ready(){for(let i=0;i<45;i++){try{if((await fetch('http://localhost:3000')).ok)return}catch{}await new Promise(r=>setTimeout(r,1000))}process.exit(1)}ready()"])
           if (probe.exitCode !== 0) {
@@ -417,10 +566,8 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     return result(saved)
   })
   server.registerTool("get_preview_logs", { annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, description: "Read the end of the preview's dev-server output (compile and runtime errors) and of its dependency install. Check this whenever a page renders an error or blank after apply_preview_changes.", inputSchema: selector }, async input => {
-    const { s } = await current(input)
-    const box = await sessionSandbox(s)
-    const [dev, install] = await Promise.all([tailLog(box, DEV_LOG), tailLog(box, INSTALL_LOG, 2_000)])
-    return result({ revision: s.revision, devServer: dev.log, devServerTruncated: dev.truncated, install: install.log })
+    const t = await template(input)
+    return result(await getPreviewLogsCore(t))
   })
   server.registerTool(
     "verify_preview_build",
@@ -462,27 +609,11 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     },
   )
   server.registerTool("extend_preview", { annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, description: "Keep an active preview running for another 30 minutes from now. Call it before expiresAt during a long edit session; an expired session with unsaved edits can still be saved, and start_preview resumes it.", inputSchema: selector }, async input => {
-    const { s } = await current(input, true)
-    const expiresAt = new Date(Date.now() + lifetime)
-    const extendBy = expiresAt.getTime() - s.expiresAt.getTime()
-    if (extendBy <= 0) return result(describe(s.target, s))
-    const box = await sessionSandbox(s)
-    await box.extendTimeout(extendBy)
-    await db.apiToken.updateMany({ where: { name: "Template preview " + s.id }, data: { expiresAt } })
-    return result(describe(s.target, await db.mcpPreviewSession.update({ where: { id: s.id }, data: { expiresAt } })))
+    const t = await template(input, true)
+    return result(await extendPreviewCore(t))
   })
   server.registerTool("stop_preview", { annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }, description: "Stop a preview. Unsaved edits require discardChanges.", inputSchema: { ...selector, discardChanges: z.boolean().optional() } }, async ({ discardChanges, ...input }) => {
     const t = await template(input, true)
-    const s = await lookup(t.id)
-    if (!s || !active(s) || s.dirty && !discardChanges) return result(describe(t.slug, s))
-    if (s.status !== "ready") throw Error("Preview is busy")
-    const box = s.vercelProjectId && s.vercelTeamId ? await sessionSandbox(s) : null
-    const locked = await db.mcpPreviewSession.updateMany({ where: { id: s.id, revision: s.revision, status: "ready" }, data: { status: "stopping" } })
-    if (!locked.count) throw Error("CONFLICT: preview changed")
-    try { await box?.stop() } catch (error) {
-      await db.mcpPreviewSession.updateMany({ where: { id: s.id, status: "stopping" }, data: { status: "ready" } })
-      throw error
-    }
-    return result(describe(t.slug, await db.mcpPreviewSession.update({ where: { id: s.id }, data: { status: "stopped", dirty: false, files: [] } })))
+    return result(await stopPreviewCore(t, Boolean(discardChanges)))
   })
 }

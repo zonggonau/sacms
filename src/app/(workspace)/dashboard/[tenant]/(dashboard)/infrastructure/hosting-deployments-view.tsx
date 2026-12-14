@@ -233,7 +233,7 @@ export function HostingDeploymentsView({
 
   useEffect(() => {
     if (authStatus === "unauthenticated") {
-      router.push("/login")
+      router.push("/auth/login")
     }
   }, [authStatus, router])
 
@@ -346,6 +346,16 @@ export function HostingDeploymentsView({
       fetchDeploymentData()
     }
   }, [tenantSlug, session, fetchDeploymentData])
+
+  // Auto-poll whenever a Sandbox preview session is currently booting ("starting")
+  const hasStartingPreview = previews.some((p) => p.session.status === "starting")
+  useEffect(() => {
+    if (!hasStartingPreview || !tenantSlug) return
+    const timer = setInterval(() => {
+      fetchDeploymentData()
+    }, 4000)
+    return () => clearInterval(timer)
+  }, [hasStartingPreview, tenantSlug, fetchDeploymentData])
 
   // Initial ping once deployment data is loaded
   useEffect(() => {
@@ -864,7 +874,13 @@ export function HostingDeploymentsView({
                 </div>
               )}
 
-              <PreviewSessionsCard previews={previews} />
+              <PreviewSessionsCard
+                tenantSlug={tenantSlug}
+                previews={previews}
+                sourceRevision={sourceRevision}
+                isDemoWorkspace={isDemoWorkspace}
+                onPreviewsUpdated={setPreviews}
+              />
 
               {/* MAIN PRODUCTION DEPLOYMENT CARD */}
               {vercelDeployment ? (

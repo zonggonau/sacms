@@ -269,7 +269,11 @@ export default function TenantDashboardClient({
               </p>
             </div>
           </div>
-          <PreviewSessionsCard previews={previews} />
+          <PreviewSessionsCard
+            tenantSlug={tenantId}
+            previews={previews}
+            isDemoWorkspace={isDemoWorkspace}
+          />
         </Card>
       )}
 

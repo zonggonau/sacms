@@ -67,7 +67,7 @@ export function DatabaseStorageView({
 
   useEffect(() => {
     if (authStatus === "unauthenticated") {
-      router.push("/login")
+      router.push("/auth/login")
     }
   }, [authStatus, router])
 
