@@ -104,10 +104,10 @@ export async function resolvePublicApiActor(
       if (payload.tenantId !== tenant.id) {
         return { ok: false, status: 403, error: "Token does not match tenant" }
       }
-      // Confirm the member still exists and is active (JWT may outlive a suspend).
+      // Confirm the member still exists in this exact tenant and is active (JWT may outlive a suspend).
       const tenantDb = (await getTenantDb(tenant.slug)) as any
-      const member = await tenantDb.member.findUnique({
-        where: { id: payload.sub },
+      const member = await tenantDb.member.findFirst({
+        where: { id: payload.sub, tenantId: tenant.id },
         select: { id: true, role: true, status: true },
       })
       if (!member || member.status !== "active") {

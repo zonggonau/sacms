@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Strapi-parity Permissions Engine
  *
  * Resolves whether a given role (e.g. "public", "authenticated", "vip-member")
@@ -23,7 +23,7 @@ export const SYSTEM_ROLES = {
 } as const
 
 /** Default permissions for the two built-in system roles */
-const DEFAULT_PUBLIC_PERMISSIONS: Record<ContentAction, boolean> = {
+export const DEFAULT_PUBLIC_PERMISSIONS: Record<ContentAction, boolean> = {
   find: true,
   findOne: true,
   create: false,
@@ -31,12 +31,18 @@ const DEFAULT_PUBLIC_PERMISSIONS: Record<ContentAction, boolean> = {
   delete: false,
 }
 
-const DEFAULT_AUTHENTICATED_PERMISSIONS: Record<ContentAction, boolean> = {
+export const DEFAULT_AUTHENTICATED_PERMISSIONS: Record<ContentAction, boolean> = {
   find: true,
   findOne: true,
   create: true,
   update: false,
   delete: false,
+}
+
+export function getSystemDefaultPermissions(roleSlug: string): Record<ContentAction, boolean> | null {
+  if (roleSlug === SYSTEM_ROLES.PUBLIC) return { ...DEFAULT_PUBLIC_PERMISSIONS }
+  if (roleSlug === SYSTEM_ROLES.AUTHENTICATED) return { ...DEFAULT_AUTHENTICATED_PERMISSIONS }
+  return null
 }
 
 type PermissionMap = {
@@ -122,9 +128,12 @@ async function loadPermissions(
       : { "*": { ...DEFAULT_AUTHENTICATED_PERMISSIONS } }
   }
 
-  // Role exists but has no explicit permissions yet -> use the sensible default.
+  // Role exists but has no explicit permissions yet:
+  // - System roles ("public" / "authenticated") fall back to their built-in defaults.
+  // - Custom roles fail CLOSED (deny-all) so a freshly-created role never silently
+  //   grants write/create access to every content type before permissions are saved.
   if (role.permissions.length === 0) {
-    return role.isSystem ? systemDefault(roleSlug) : { "*": { ...DEFAULT_AUTHENTICATED_PERMISSIONS } }
+    return role.isSystem ? systemDefault(roleSlug) : {}
   }
 
   const map: PermissionMap = {}

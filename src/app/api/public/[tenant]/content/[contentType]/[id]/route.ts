@@ -25,9 +25,11 @@ import {
 import { rewritePublicMediaUrls } from "@/lib/public-media-url"
 
 /**
- * A member role may opt into owner-scoping via `conditions.owner === true` on the
- * granted permission. When it does, translate the member actor into one the
- * service treats as ownership-required.
+ * Resolve ownership requirement for member `update` / `delete` actions.
+ *
+ * Fail-safe default (anti-IDOR): end-user members may ONLY modify or delete
+ * entries they themselves created (`ownershipRequired: true`) unless the
+ * matched permission explicitly sets `conditions.owner === false`.
  */
 async function buildContentActor(
   actor: PublicApiActor,
@@ -40,17 +42,37 @@ async function buildContentActor(
   // MemberRole/MemberRolePermission live in the tenant's own database for
   // dedicated-DB tenants — resolve the same client Member lookups use.
   const tenantDb = await getTenantDb(actor.tenantId)
-  const perm = await tenantDb.memberRolePermission.findFirst({
-    where: {
-      memberRole: { tenantId: actor.tenantId, slug: actor.roleSlug },
-      OR: [{ contentTypeSlug }, { contentTypeSlug: "*" }],
-      action,
-      granted: true,
-    },
-    orderBy: { contentTypeSlug: "desc" }, // specific ("posts") before wildcard ("*")
-  })
+  const perms =
+    typeof tenantDb.memberRolePermission.findMany === "function"
+      ? await tenantDb.memberRolePermission.findMany({
+          where: {
+            memberRole: { tenantId: actor.tenantId, slug: actor.roleSlug },
+            OR: [{ contentTypeSlug }, { contentTypeSlug: "*" }],
+            action,
+            granted: true,
+          },
+          select: { contentTypeSlug: true, conditions: true },
+        })
+      : [
+          await tenantDb.memberRolePermission.findFirst({
+            where: {
+              memberRole: { tenantId: actor.tenantId, slug: actor.roleSlug },
+              OR: [{ contentTypeSlug }, { contentTypeSlug: "*" }],
+              action,
+              granted: true,
+            },
+            orderBy: { contentTypeSlug: "desc" },
+          }),
+        ].filter(Boolean)
+
+  // Specific contentTypeSlug rule always wins over wildcard "*"
+  const perm =
+    perms.find((p) => p?.contentTypeSlug === contentTypeSlug) ??
+    perms.find((p) => p?.contentTypeSlug === "*") ??
+    perms[0] ??
+    null
   const conditions = (perm?.conditions ?? null) as { owner?: boolean } | null
-  return { kind: "member", memberId: actor.memberId, ownershipRequired: !!conditions?.owner }
+  return { kind: "member", memberId: actor.memberId, ownershipRequired: conditions?.owner !== false }
 }
 
 async function writeHandler(

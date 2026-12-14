@@ -4,6 +4,7 @@ import { db } from "@/lib/database"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { invalidatePermissionCache } from "@/lib/permissions-engine"
 import { GET, PUT } from "@/app/api/tenant/[tenant]/member-roles/[roleId]/permissions/route"
+import { POST as createRole } from "@/app/api/tenant/[tenant]/member-roles/route"
 
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }))
 vi.mock("@/lib/auth", () => ({ authOptions: {} }))
@@ -60,5 +61,73 @@ describe("Workspace end-user role permissions", () => {
     }))
     expect((await PUT(request({ permissions }), context)).status).toBe(500)
     expect(invalidatePermissionCache).not.toHaveBeenCalled()
+  })
+
+  it("persists wildcard grants together with explicit granted:false overrides and owner conditions", async () => {
+    const deleteMany = vi.fn().mockResolvedValue({ count: 0 })
+    const createMany = vi.fn().mockResolvedValue({ count: 3 })
+    vi.mocked(db.$transaction).mockImplementationOnce(async (callback: any) =>
+      callback({
+        $queryRaw: vi.fn().mockResolvedValue([{ slug: "vip" }]),
+        memberRolePermission: { deleteMany, createMany },
+      }),
+    )
+
+    const mixed = [
+      { contentTypeSlug: "*", action: "find", granted: true },
+      { contentTypeSlug: "orders", action: "find", granted: false },
+      { contentTypeSlug: "posts", action: "update", granted: true, conditions: { owner: true } },
+    ]
+    const res = await PUT(request({ permissions: mixed }), context)
+    expect(res.status).toBe(200)
+    expect(createMany).toHaveBeenCalledWith({
+      data: expect.arrayContaining([
+        expect.objectContaining({ contentTypeSlug: "*", action: "find", granted: true }),
+        expect.objectContaining({ contentTypeSlug: "orders", action: "find", granted: false }),
+        expect.objectContaining({ contentTypeSlug: "posts", action: "update", granted: true, conditions: { owner: true } }),
+      ]),
+    })
+  })
+
+  it("POST /member-roles seeds explicit deny-all permissions for new custom roles and maps P2002 to 409", async () => {
+    vi.mocked(db.memberRole.findFirst).mockResolvedValue(null)
+    ;(db.memberRole as unknown as { count: ReturnType<typeof vi.fn> }).count = vi.fn().mockResolvedValue(2)
+    const create = vi.fn().mockResolvedValue({ id: "role-new", name: "VIP", slug: "vip" })
+    const createMany = vi.fn().mockResolvedValue({ count: 5 })
+    vi.mocked(db.$transaction).mockImplementationOnce(async (callback: any) =>
+      callback({
+        memberRole: { create },
+        memberRolePermission: { createMany },
+      }),
+    )
+
+    const res = await createRole(
+      new Request("https://test.local/api/tenant/workspace/member-roles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "VIP", slug: "vip" }),
+      }) as never,
+      { params: Promise.resolve({ tenant: "workspace" }) } as never,
+    )
+    expect(res.status).toBe(201)
+    expect(createMany).toHaveBeenCalledWith({
+      data: expect.arrayContaining([
+        { memberRoleId: "role-new", contentTypeSlug: "*", action: "find", granted: false },
+        { memberRoleId: "role-new", contentTypeSlug: "*", action: "create", granted: false },
+        { memberRoleId: "role-new", contentTypeSlug: "*", action: "delete", granted: false },
+      ]),
+    })
+
+    // Duplicate race P2002 → 409
+    vi.mocked(db.$transaction).mockRejectedValueOnce(Object.assign(new Error("Unique failed"), { code: "P2002" }))
+    const conflictRes = await createRole(
+      new Request("https://test.local/api/tenant/workspace/member-roles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "VIP", slug: "vip" }),
+      }) as never,
+      { params: Promise.resolve({ tenant: "workspace" }) } as never,
+    )
+    expect(conflictRes.status).toBe(409)
   })
 })

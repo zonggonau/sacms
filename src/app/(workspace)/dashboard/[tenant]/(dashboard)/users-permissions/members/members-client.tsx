@@ -111,6 +111,7 @@ interface Props {
   roles: Role[]
   total: number
   initialStats: MemberStats
+  initialRoleFilter?: string
   policy: MemberAuthPolicy
 }
 
@@ -751,6 +752,7 @@ export function MembersClient({
   roles,
   total,
   initialStats,
+  initialRoleFilter = "all",
   policy,
 }: Props) {
   const [members, setMembers] = useState<Member[]>(initialMembers)
@@ -758,7 +760,7 @@ export function MembersClient({
   const [search, setSearch] = useState("")
   const [debouncedSearch, setDebouncedSearch] = useState("")
   const [statusFilter, setStatusFilter] = useState("all")
-  const [roleFilter, setRoleFilter] = useState("all")
+  const [roleFilter, setRoleFilter] = useState(initialRoleFilter)
   const [editingMember, setEditingMember] = useState<Member | null>(null)
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
   const [page, setPage] = useState(1)

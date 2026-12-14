@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server"
 import { z } from "zod"
-import { getTenantDbById, Prisma } from "@/lib/database"
+import { getTenantDbById, type Prisma } from "@/lib/database"
 import { invalidatePermissionCache } from "@/lib/permissions-engine"
+import { invalidatePattern } from "@/lib/cache"
 import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
 import { logAudit } from "@/lib/audit-log"
 
@@ -70,14 +71,13 @@ export const PUT = withStaffAuth(
               contentTypeSlug,
               action,
               granted,
-              conditions: (conditions ?? Prisma.DbNull) as Prisma.InputJsonValue | typeof Prisma.DbNull,
+              ...(conditions !== undefined ? { conditions: conditions as Prisma.InputJsonValue } : {}),
             }))
           : ALL_ACTIONS.map((action) => ({
               memberRoleId: roleId,
               contentTypeSlug: "*",
               action,
               granted: false,
-              conditions: Prisma.DbNull,
             }))
 
       await tx.memberRolePermission.createMany({ data: rowsToInsert })
@@ -86,6 +86,9 @@ export const PUT = withStaffAuth(
     if (!role) return apiError("not_found", { message: "Role not found" })
 
     await invalidatePermissionCache(access.tenantId, role.slug)
+    if (access.tenant?.slug) {
+      void invalidatePattern(`public_api:${access.tenant.slug}:*`).catch(() => {})
+    }
     logAudit({
       tenantId: access.tenantId,
       userId: session.user.id,

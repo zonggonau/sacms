@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { canPerform, resolveRoleFromJwt, SYSTEM_ROLES } from "@/lib/permissions-engine"
+import { canPerform, getSystemDefaultPermissions, resolveRoleFromJwt, SYSTEM_ROLES } from "@/lib/permissions-engine"
 import { db } from "@/lib/database"
 
 vi.mock("@/lib/redis", () => ({ getRedis: () => null }))
@@ -80,6 +80,39 @@ describe("permissions-engine", () => {
         permissions: [{ contentTypeSlug: "posts", action: "find", granted: true }],
       } as any)
       expect(await canPerform("t1", "vip-member", "posts", "delete")).toBe(false)
+    })
+  })
+
+  describe("canPerform — custom role with zero persisted rows fails closed", () => {
+    it("denies all actions (including find & create) when a custom role has no explicit permission rows yet", async () => {
+      findFirst.mockResolvedValue({
+        id: "r-empty",
+        slug: "viewer-only",
+        isSystem: false,
+        permissions: [],
+      } as any)
+      expect(await canPerform("t1", "viewer-only", "posts", "find")).toBe(false)
+      expect(await canPerform("t1", "viewer-only", "posts", "create")).toBe(false)
+      expect(await canPerform("t1", "viewer-only", "posts", "update")).toBe(false)
+      expect(await canPerform("t1", "viewer-only", "posts", "delete")).toBe(false)
+    })
+
+    it("exports accurate system default permissions for UI hydration", () => {
+      expect(getSystemDefaultPermissions("public")).toEqual({
+        find: true,
+        findOne: true,
+        create: false,
+        update: false,
+        delete: false,
+      })
+      expect(getSystemDefaultPermissions("authenticated")).toEqual({
+        find: true,
+        findOne: true,
+        create: true,
+        update: false,
+        delete: false,
+      })
+      expect(getSystemDefaultPermissions("vip-member")).toBeNull()
     })
   })
 

@@ -14,10 +14,16 @@ export const metadata: Metadata = { title: "Pengguna Aplikasi" }
 
 export default async function MembersPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ tenant: string }>
+  searchParams: Promise<{ role?: string }>
 }) {
-  const { tenant: tenantSlug } = await params
+  const [{ tenant: tenantSlug }, { role: roleParam }] = await Promise.all([params, searchParams])
+  const initialRoleFilter =
+    typeof roleParam === "string" && /^[a-z0-9-]{1,60}$/.test(roleParam.trim()) && roleParam.trim() !== "public"
+      ? roleParam.trim()
+      : "all"
   const session = await getServerSession(authOptions)
   if (!session?.user) redirect("/auth/login")
 
@@ -27,9 +33,14 @@ export default async function MembersPage({
   const tenantDb = await getTenantDbById(access.tenantId)
   await ensureSystemRoles(access.tenantId, tenantDb)
 
+  const listWhere = {
+    tenantId: access.tenantId,
+    ...(initialRoleFilter !== "all" ? { role: initialRoleFilter } : {}),
+  }
+
   const [members, roles, total, statusGroups, tenant] = await Promise.all([
     tenantDb.member.findMany({
-      where: { tenantId: access.tenantId },
+      where: listWhere,
       select: {
         id: true,
         email: true,
@@ -50,7 +61,7 @@ export default async function MembersPage({
       select: { id: true, name: true, slug: true, isSystem: true },
       orderBy: [{ isSystem: "desc" }, { createdAt: "asc" }],
     }),
-    tenantDb.member.count({ where: { tenantId: access.tenantId } }),
+    tenantDb.member.count({ where: listWhere }),
     tenantDb.member.groupBy({
       by: ["status"],
       where: { tenantId: access.tenantId },
@@ -70,12 +81,13 @@ export default async function MembersPage({
   ])
 
   const stats = {
-    total,
+    total: 0,
     active: 0,
     pending_verification: 0,
     suspended: 0,
   }
   for (const row of statusGroups) {
+    stats.total += row._count
     if (row.status === "active") stats.active = row._count
     else if (row.status === "pending_verification") stats.pending_verification = row._count
     else if (row.status === "suspended") stats.suspended = row._count
@@ -105,6 +117,7 @@ export default async function MembersPage({
         roles={roles}
         total={total}
         initialStats={stats}
+        initialRoleFilter={initialRoleFilter}
         policy={{
           allowMemberRegistration: tenant?.allowMemberRegistration ?? true,
           requireMemberEmailVerification: tenant?.requireMemberEmailVerification ?? false,

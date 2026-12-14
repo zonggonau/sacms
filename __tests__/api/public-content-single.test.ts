@@ -2,8 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 import { db } from "@/lib/database"
 import { rateLimit } from "@/lib/rate-limit"
 import { getCache, setCache } from "@/lib/cache"
-import { GET } from "../../src/app/api/public/[tenant]/content/[contentType]/[id]/route"
+import { GET, DELETE } from "../../src/app/api/public/[tenant]/content/[contentType]/[id]/route"
 import { NextRequest } from "next/server"
+import { signMemberAccessToken } from "@/lib/member-auth"
 
 vi.mock("@/lib/monitoring", () => ({
   logApiRequest: vi.fn().mockResolvedValue(undefined),
@@ -15,9 +16,10 @@ vi.mock("@/lib/database", () => {
     apiKey: { findUnique: vi.fn(), update: vi.fn() },
     apiToken: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     contentType: { findFirst: vi.fn() },
-    contentEntry: { findFirst: vi.fn(), findMany: vi.fn() },
+    contentEntry: { findFirst: vi.fn(), findMany: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    member: { findFirst: vi.fn(), findUnique: vi.fn() },
     memberRole: { findFirst: vi.fn(), findMany: vi.fn() },
-    memberRolePermission: { findFirst: vi.fn() },
+    memberRolePermission: { findFirst: vi.fn(), findMany: vi.fn() },
   }
   return {
     db: mockDb,
@@ -151,5 +153,52 @@ describe("Public Single Entry REST API Endpoint", () => {
     expect(body.data.title).toBe("Single Entry Title")
     expect(body.meta.contentType.slug).toBe("articles")
     expect(setCache).toHaveBeenCalled()
+  })
+
+  it("enforces owner-only by default (anti-IDOR) when a member deletes another member's entry and conditions is null", async () => {
+    vi.stubEnv("NEXTAUTH_SECRET", "test-idor-secret")
+    const { token } = signMemberAccessToken({
+      sub: "member-attacker",
+      email: "attacker@example.com",
+      tenantId: "tenant-1",
+      tenantSlug: "tenant-1",
+      role: "authenticated",
+    })
+    vi.mocked((db as any).member.findFirst).mockResolvedValue({
+      id: "member-attacker",
+      role: "authenticated",
+      status: "active",
+    })
+    vi.mocked(db.memberRole.findFirst).mockResolvedValue({
+      id: "role-auth",
+      slug: "authenticated",
+      isSystem: true,
+      permissions: [{ contentTypeSlug: "articles", action: "delete", granted: true }],
+    } as any)
+    vi.mocked((db as any).memberRolePermission.findMany).mockResolvedValue([
+      { contentTypeSlug: "articles", conditions: null },
+    ])
+    // Target entry exists and belongs to a DIFFERENT member ("member-victim")
+    vi.mocked(db.contentEntry.findFirst)
+      .mockResolvedValueOnce({ id: "entry-victim" } as any)
+      .mockResolvedValueOnce({
+        id: "entry-victim",
+        tenantId: "tenant-1",
+        createdBy: "member-victim",
+        status: "DRAFT",
+        deletedAt: null,
+        contentType: { slug: "articles", name: "Articles" },
+      } as any)
+
+    const req = new NextRequest("http://localhost:3000/api/public/tenant-1/content/articles/entry-victim", {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${token}` },
+    })
+    const res = await DELETE(req, {
+      params: Promise.resolve({ tenant: "tenant-1", contentType: "articles", id: "entry-victim" }),
+    })
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body.error).toMatch(/entries you created/i)
   })
 })

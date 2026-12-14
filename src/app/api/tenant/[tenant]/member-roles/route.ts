@@ -6,6 +6,7 @@ import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
 import { logAudit } from "@/lib/audit-log"
 
 const MAX_ROLES_PER_TENANT = 50
+const ALL_ACTIONS = ["find", "findOne", "create", "update", "delete"] as const
 
 const CreateRoleSchema = z.object({
   name: z.string().min(1).max(60).trim(),
@@ -56,7 +57,37 @@ export const POST = withStaffAuth(
       return apiError("validation", { message: `Maximum ${MAX_ROLES_PER_TENANT} roles per workspace reached` })
     }
 
-    const role = await tenantDb.memberRole.create({ data: { tenantId: access.tenantId, name, slug, description } })
+    let role
+    try {
+      const createWithDenyDefaults = async (tx: typeof tenantDb) => {
+        const created = await tx.memberRole.create({
+          data: { tenantId: access.tenantId, name, slug, description },
+        })
+        // Persist explicit deny-all rows on "*" so custom roles are fail-closed
+        // immediately upon creation (never falling back to permissive defaults).
+        if (typeof tx.memberRolePermission?.createMany === "function") {
+          await tx.memberRolePermission.createMany({
+            data: ALL_ACTIONS.map((action) => ({
+              memberRoleId: created.id,
+              contentTypeSlug: "*",
+              action,
+              granted: false,
+            })),
+          })
+        }
+        return created
+      }
+      role =
+        typeof tenantDb.$transaction === "function"
+          ? await tenantDb.$transaction((tx) => createWithDenyDefaults(tx as unknown as typeof tenantDb))
+          : await createWithDenyDefaults(tenantDb)
+    } catch (err: unknown) {
+      if ((err as { code?: string })?.code === "P2002") {
+        return apiError("conflict", { message: "Peran dengan slug ini sudah ada" })
+      }
+      throw err
+    }
+
     logAudit({
       tenantId: access.tenantId,
       userId: session.user.id,
