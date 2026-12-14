@@ -13,6 +13,7 @@ import { resolveWorkspaceApiPolicy } from "@/lib/workspace-api-policy"
 const APP_HOST = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000")
   .replace(/^https?:\/\//, "")
   .split(":")[0] // strip port
+  .toLowerCase()
 
 /**
  * Security proxy: adds security headers, CORS, API versioning,
@@ -59,6 +60,64 @@ function isInternalApiPath(pathname: string): boolean {
 
 let inMemoryFirstUserDone = false
 
+const LEGACY_AUTH_PAGES: Record<string, string> = {
+  "/auth/login": "/login",
+  "/auth/register": "/register",
+  "/auth/forgot-password": "/forgot-password",
+  "/auth/reset-password": "/reset-password",
+}
+
+function redirectLegacyAuthPath(request: NextRequest, pathname: string): NextResponse | null {
+  for (const [oldPath, newPath] of Object.entries(LEGACY_AUTH_PAGES)) {
+    if (pathname === oldPath || pathname.startsWith(`${oldPath}/`)) {
+      const redirectUrl = request.nextUrl.clone()
+      redirectUrl.pathname = newPath + pathname.slice(oldPath.length)
+      const response = NextResponse.redirect(redirectUrl, 308)
+      applySecurityHeaders(response, newPath)
+      return response
+    }
+  }
+  return null
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+}
+
+function renderMaintenanceHtml(message: string): string {
+  const safeMessage = escapeHtml(message)
+  return `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pemeliharaan Terjadwal — SaCMS</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,sans-serif;background:#09090b;color:#fafafa;padding:24px}main{max-width:460px;text-align:center;border:1px solid #27272a;border-radius:16px;padding:32px;background:#18181b}h1{margin:0 0 12px;font-size:20px}p{margin:0;color:#a1a1aa;line-height:1.6;font-size:14px}</style></head><body><main><h1>Sedang Dalam Pemeliharaan</h1><p>${safeMessage}</p></main></body></html>`
+}
+
+async function enforcePublicApiIpRateLimit(ip: string, request: NextRequest): Promise<NextResponse | null> {
+  if (request.method === "OPTIONS") return null
+  const rl = await rateLimit(`ip:${ip}`, RATE_LIMITS.publicApi)
+  if (!rl.success) {
+    return new NextResponse(
+      JSON.stringify({
+        error: "Too Many Requests",
+        message: "Rate limit exceeded. Please try again later.",
+        resetAt: new Date(rl.resetAt).toISOString(),
+      }),
+      {
+        status: 429,
+        headers: {
+          "Content-Type": "application/json",
+          "X-RateLimit-Limit": rl.limit.toString(),
+          "X-RateLimit-Remaining": rl.remaining.toString(),
+          "X-RateLimit-Reset": rl.resetAt.toString(),
+        },
+      }
+    )
+  }
+  return null
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
 
@@ -73,12 +132,26 @@ export async function proxy(request: NextRequest) {
       session.expiresAt.getTime() <= Date.now() || !session.upstream) return new NextResponse(null, { status: 410 })
     if (pathname === previewProbePath && request.method === "HEAD" &&
       matchesPreviewCredential(request.headers.get("x-sacms-preview-probe") ?? undefined, previewCredential(match[1], "probe"))) {
-      const upstream = await fetch(new URL("/", session.upstream), {
+      let probeUrl: URL
+      try {
+        probeUrl = new URL("/", session.upstream)
+      } catch {
+        return new NextResponse(null, { status: 502 })
+      }
+      const upstream = await fetch(probeUrl, {
         method: "HEAD", redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(6000),
         headers: { "x-sacms-preview": previewCredential(match[1], "upstream") },
       }).catch(() => null)
       if (!upstream?.ok) return new NextResponse(null, { status: 502 })
       return new NextResponse(null, { status: 204, headers: { "cache-control": "no-store", "x-sacms-preview-proof": previewCredential(match[1], "proof") } })
+    }
+    const previewIp = getClientIp(request)
+    const previewRl = await rateLimit(`preview:${previewIp}`, RATE_LIMITS.api)
+    if (!previewRl.success) {
+      return new NextResponse("Too Many Requests", {
+        status: 429,
+        headers: { "cache-control": "no-store", "retry-after": "60" },
+      })
     }
     if (session.status === "starting") return new NextResponse(null, { status: 503 })
     if (!["GET", "HEAD"].includes(request.method)) return new NextResponse(null, { status: 405 })
@@ -92,6 +165,8 @@ export async function proxy(request: NextRequest) {
       const redirect = NextResponse.redirect(clean)
       redirect.headers.set("cache-control", "no-store")
       redirect.headers.set("referrer-policy", "no-referrer")
+      redirect.headers.set("x-content-type-options", "nosniff")
+      redirect.headers.set("strict-transport-security", "max-age=63072000; includeSubDomains; preload")
       // Lax, not Strict: the accessUrl is usually opened from an AI chat on another
       // site, and browsers withhold Strict cookies on the redirect that follows a
       // cross-site navigation. No expires: the session row decides validity, so
@@ -100,20 +175,42 @@ export async function proxy(request: NextRequest) {
       return redirect
     }
     if (!matchesPreviewCredential(request.cookies.get("__Host-sacms-preview")?.value, expected)) return new NextResponse(null, { status: 403 })
-    const upstream = new URL(session.upstream)
-    upstream.pathname = pathname
-    upstream.search = request.nextUrl.search
-    const response = await fetch(upstream, { method: request.method, redirect: "manual", cache: "no-store",
-      headers: { accept: request.headers.get("accept") || "*/*", "x-sacms-preview": previewCredential(match[1], "upstream") } })
-    const headers = new Headers({ "cache-control": "private, no-store", "referrer-policy": "no-referrer" })
+    let upstream: URL
+    try {
+      upstream = new URL(session.upstream)
+      upstream.pathname = pathname
+      upstream.search = request.nextUrl.search
+    } catch {
+      return new NextResponse("Invalid preview upstream", { status: 502, headers: { "cache-control": "no-store" } })
+    }
+    const response = await fetch(upstream, {
+      method: request.method,
+      redirect: "manual",
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+      headers: { accept: request.headers.get("accept") || "*/*", "x-sacms-preview": previewCredential(match[1], "upstream") },
+    }).catch(() => null)
+    if (!response) {
+      return new NextResponse("Preview upstream unavailable", { status: 502, headers: { "cache-control": "no-store" } })
+    }
+    const headers = new Headers({
+      "cache-control": "private, no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
+    })
     for (const key of ["content-type", "content-language"]) {
       const value = response.headers.get(key)
       if (value) headers.set(key, value)
     }
     const location = response.headers.get("location")
     if (location) {
-      const next = new URL(location, upstream)
-      if (next.origin === upstream.origin) headers.set("location", `https://${previewHost}` + next.pathname + next.search + next.hash)
+      try {
+        const next = new URL(location, upstream)
+        if (next.origin === upstream.origin) headers.set("location", `https://${previewHost}` + next.pathname + next.search + next.hash)
+      } catch {
+        // Ignore malformed upstream Location header rather than throwing 500
+      }
     }
     return new NextResponse(response.body, { status: response.status, headers })
   }
@@ -138,10 +235,10 @@ export async function proxy(request: NextRequest) {
   // logic lives here). Fails OPEN on any Redis error: a transient infra
   // hiccup on our side should never turn into an outage for a paying
   // customer — see the plan's "Keputusan fail-open" note.
-  const lockoutRedis = getRedis()
-  if (lockoutRedis) {
+  const redis = getRedis()
+  if (redis) {
     try {
-      const lockout = await lockoutRedis.get<any>("system:license-lockout")
+      const lockout = await redis.get<any>("system:license-lockout")
       if (
         lockout?.locked &&
         !pathname.startsWith("/api/health") &&
@@ -166,7 +263,6 @@ export async function proxy(request: NextRequest) {
   }
 
   // ==================== PLATFORM SETTINGS & MAINTENANCE CHECK ====================
-  const redis = getRedis()
   if (redis) {
     try {
       const platformSettings = await redis.get<any>("system:platform-settings")
@@ -183,16 +279,46 @@ export async function proxy(request: NextRequest) {
         }
 
         // 2. Maintenance Mode check (only affects non-superadmin and non-whitelisted IPs)
-        if (platformSettings.maintenanceMode === "true" && !pathname.startsWith("/admin") && !pathname.startsWith("/api/auth")) {
+        // Always exempt /admin, /api/auth, /api/health, and /login so super admins can sign back
+        // in to turn off maintenance mode and container healthchecks stay green.
+        const isMaintenanceExempt =
+          pathname.startsWith("/admin") ||
+          pathname.startsWith("/api/auth") ||
+          pathname.startsWith("/api/health") ||
+          pathname === "/login" ||
+          pathname === "/auth/login"
+
+        if (platformSettings.maintenanceMode === "true" && !isMaintenanceExempt) {
           const whitelist = (platformSettings.maintenanceIpWhitelist || "127.0.0.1").split(",").map((s: string) => s.trim())
           if (!whitelist.includes(ip) && ip !== "::1") {
+            const message = platformSettings.maintenanceMessage || "Platform SaCMS sedang dalam pemeliharaan terjadwal."
+            const wantsHtml = !pathname.startsWith("/api/") && (request.headers.get("accept") || "").includes("text/html")
+            if (wantsHtml) {
+              const htmlResponse = new NextResponse(renderMaintenanceHtml(message), {
+                status: 503,
+                headers: {
+                  "Content-Type": "text/html; charset=utf-8",
+                  "Retry-After": "300",
+                  "Cache-Control": "no-store",
+                },
+              })
+              applySecurityHeaders(htmlResponse, pathname)
+              return htmlResponse
+            }
             return new NextResponse(
               JSON.stringify({
                 error: "Service Unavailable",
                 maintenance: true,
-                message: platformSettings.maintenanceMessage || "Platform SaCMS sedang dalam pemeliharaan terjadwal.",
+                message,
               }),
-              { status: 503, headers: { "Content-Type": "application/json" } }
+              {
+                status: 503,
+                headers: {
+                  "Content-Type": "application/json",
+                  "Retry-After": "300",
+                  "Cache-Control": "no-store",
+                },
+              }
             )
           }
         }
@@ -249,28 +375,15 @@ export async function proxy(request: NextRequest) {
 
 
   // ==================== RATE LIMITING ====================
-  // Apply rate limiting to all API routes with appropriate configs
+  // Apply rate limiting to all API routes with appropriate configs.
+  // Track whether the global public API IP limit already ran so rewritten
+  // public API aliases (api.*, /api/v1/*, {tenant}.*, custom domains) enforce
+  // the exact same IP budget without double-counting canonical /api/public/* hits.
+  let publicApiIpRateLimited = false
   if (pathname.startsWith("/api/public/")) {
-    const rl = await rateLimit(`ip:${ip}`, RATE_LIMITS.publicApi)
-
-    if (!rl.success) {
-      return new NextResponse(
-        JSON.stringify({
-          error: "Too Many Requests",
-          message: "Rate limit exceeded. Please try again later.",
-          resetAt: new Date(rl.resetAt).toISOString(),
-        }),
-        {
-          status: 429,
-          headers: {
-            "Content-Type": "application/json",
-            "X-RateLimit-Limit": rl.limit.toString(),
-            "X-RateLimit-Remaining": rl.remaining.toString(),
-            "X-RateLimit-Reset": rl.resetAt.toString(),
-          },
-        }
-      )
-    }
+    publicApiIpRateLimited = true
+    const limited = await enforcePublicApiIpRateLimit(ip, request)
+    if (limited) return limited
   }
 
   // B6 Fix: Rate limit auth endpoints (Brute-force protection for login attempts)
@@ -329,7 +442,7 @@ export async function proxy(request: NextRequest) {
 
 
   // ==================== PLATFORM SUBDOMAIN & CUSTOM DOMAIN ROUTING ====================
-  const ROOT_DOMAIN = (process.env.NEXT_PUBLIC_ROOT_DOMAIN || "sacms.cloud").toLowerCase()
+  const rootDomain = (process.env.NEXT_PUBLIC_ROOT_DOMAIN || ROOT_DOMAIN).toLowerCase()
   const cleanHost = (host.split(":")[0] || "").toLowerCase()
 
   const hasAuthCookie = Boolean(
@@ -340,20 +453,20 @@ export async function proxy(request: NextRequest) {
   let platformSubdomain: "api" | "cms" | "admin" | "developer" | null = null
   let dynamicSubdomain: string | null = null
 
-  if (cleanHost === `api.${ROOT_DOMAIN}` || cleanHost === "api.localhost") {
+  if (cleanHost === `api.${rootDomain}` || cleanHost === "api.localhost") {
     platformSubdomain = "api"
-  } else if (cleanHost === `cms.${ROOT_DOMAIN}` || cleanHost === "cms.localhost") {
+  } else if (cleanHost === `cms.${rootDomain}` || cleanHost === "cms.localhost") {
     platformSubdomain = "cms"
-  } else if (cleanHost === `admin.${ROOT_DOMAIN}` || cleanHost === "admin.localhost") {
+  } else if (cleanHost === `admin.${rootDomain}` || cleanHost === "admin.localhost") {
     platformSubdomain = "admin"
-  } else if (cleanHost === `developer.${ROOT_DOMAIN}` || cleanHost === "developer.localhost") {
+  } else if (cleanHost === `developer.${rootDomain}` || cleanHost === "developer.localhost") {
     // Alternate alias for the main SaCMS entry (landing, auth, pricing, dashboard).
-    // The apex ROOT_DOMAIN itself already serves the same app normally (it falls
+    // The apex rootDomain itself already serves the same app normally (it falls
     // through to the default catch-all below), so this just keeps the alias working
     // instead of being read as a workspace named "developer".
     platformSubdomain = "developer"
-  } else if (cleanHost.endsWith(`.${ROOT_DOMAIN}`) && cleanHost !== `www.${ROOT_DOMAIN}` && cleanHost !== ROOT_DOMAIN) {
-    dynamicSubdomain = cleanHost.replace(`.${ROOT_DOMAIN}`, "")
+  } else if (cleanHost.endsWith(`.${rootDomain}`) && cleanHost !== `www.${rootDomain}` && cleanHost !== rootDomain) {
+    dynamicSubdomain = cleanHost.replace(`.${rootDomain}`, "")
   } else if (cleanHost.endsWith(".localhost") && cleanHost !== "localhost") {
     dynamicSubdomain = cleanHost.replace(".localhost", "")
   }
@@ -414,30 +527,40 @@ export async function proxy(request: NextRequest) {
     if (vMatch) {
       const ver = vMatch[1]
       const tenant = vMatch[2]
-      const rest = vMatch[3]
+      const rest = vMatch[3].replace(/^single-types(\/|$)/, "single$1")
+      if (!publicApiIpRateLimited) {
+        const limited = await enforcePublicApiIpRateLimit(ip, request)
+        if (limited) return limited
+      }
       const rewriteUrl = request.nextUrl.clone()
       rewriteUrl.pathname = `/api/public/${tenant}/${rest}`
       const response = NextResponse.rewrite(rewriteUrl)
       applySecurityHeaders(response, pathname)
-      const blocked = await applyWorkspaceApiPolicy(response, request, rewriteUrl.pathname, ip)
-      if (blocked) return blocked
       response.headers.set("X-API-Version", ver)
       response.headers.set("X-Subdomain-Portal", "api")
-      if (request.method === "OPTIONS") {
-        return new NextResponse(null, { status: 204, headers: response.headers })
+      if (!isMemberAuthRoute(rewriteUrl.pathname)) {
+        const blocked = await applyWorkspaceApiPolicy(response, request, rewriteUrl.pathname, ip)
+        if (blocked) return blocked
+        if (request.method === "OPTIONS") {
+          return new NextResponse(null, { status: 204, headers: response.headers })
+        }
       }
       return response
     }
 
     // Direct Tenant REST API (e.g. api.sacms.cloud/delvia/content/posts -> /api/public/delvia/content/posts)
-    const tenantContentMatch = pathname.match(/^\/([^/]+)\/(content|single-types|graphql|brand)(.*)$/)
+    const tenantContentMatch = pathname.match(/^\/([^/]+)\/(content|single-types|single|graphql|brand|openapi\.json)(\/.*)?$/)
     if (tenantContentMatch) {
       const tenant = tenantContentMatch[1]
       const action = tenantContentMatch[2]
       const rest = tenantContentMatch[3] || ""
+      if (!publicApiIpRateLimited) {
+        const limited = await enforcePublicApiIpRateLimit(ip, request)
+        if (limited) return limited
+      }
       const rewriteUrl = request.nextUrl.clone()
-      if (action === "single-types") {
-        rewriteUrl.pathname = `/api/public/${tenant}/content${rest}`
+      if (action === "single-types" || action === "single") {
+        rewriteUrl.pathname = `/api/public/${tenant}/single${rest}`
       } else {
         rewriteUrl.pathname = `/api/public/${tenant}/${action}${rest}`
       }
@@ -461,6 +584,9 @@ export async function proxy(request: NextRequest) {
 
   // 2. Dedicated CMS Subdomain (cms.sacms.cloud)
   if (platformSubdomain === "cms") {
+    const legacyAuthRedirect = redirectLegacyAuthPath(request, pathname)
+    if (legacyAuthRedirect) return legacyAuthRedirect
+
     // Static assets & Auth
     if (
       pathname.startsWith("/_next/") ||
@@ -469,7 +595,9 @@ export async function proxy(request: NextRequest) {
       pathname.startsWith("/sitemap") ||
       pathname.startsWith("/api/auth") ||
       pathname.startsWith("/login") ||
-      pathname.startsWith("/register")
+      pathname.startsWith("/register") ||
+      pathname.startsWith("/forgot-password") ||
+      pathname.startsWith("/reset-password")
     ) {
       const response = NextResponse.next()
       applySecurityHeaders(response, pathname)
@@ -481,7 +609,7 @@ export async function proxy(request: NextRequest) {
       const rewriteUrl = request.nextUrl.clone()
       rewriteUrl.pathname = hasAuthCookie ? "/dashboard" : "/login"
       const response = NextResponse.rewrite(rewriteUrl)
-      applySecurityHeaders(response, pathname)
+      applySecurityHeaders(response, rewriteUrl.pathname)
       response.headers.set("X-Subdomain-Portal", "cms")
       return response
     }
@@ -490,7 +618,7 @@ export async function proxy(request: NextRequest) {
     if (pathname === "/dashboard" || pathname.startsWith("/dashboard/") || pathname.startsWith("/api/")) {
       const response = NextResponse.next()
       applySecurityHeaders(response, pathname)
-      if (pathname.startsWith("/api/public/")) {
+      if (pathname.startsWith("/api/public/") && !isMemberAuthRoute(pathname)) {
         const blocked = await applyWorkspaceApiPolicy(response, request, pathname, ip)
         if (blocked) return blocked
         if (request.method === "OPTIONS") return new NextResponse(null, { status: 204, headers: response.headers })
@@ -520,7 +648,7 @@ export async function proxy(request: NextRequest) {
       }
 
       const response = NextResponse.rewrite(rewriteUrl)
-      applySecurityHeaders(response, pathname)
+      applySecurityHeaders(response, rewriteUrl.pathname)
       response.headers.set("X-Subdomain-Portal", "cms")
       return response
     }
@@ -528,6 +656,9 @@ export async function proxy(request: NextRequest) {
 
   // 3. Dedicated Admin Subdomain (admin.sacms.cloud)
   if (platformSubdomain === "admin") {
+    const legacyAuthRedirect = redirectLegacyAuthPath(request, pathname)
+    if (legacyAuthRedirect) return legacyAuthRedirect
+
     // Static assets & Auth
     if (
       pathname.startsWith("/_next/") ||
@@ -536,7 +667,9 @@ export async function proxy(request: NextRequest) {
       pathname.startsWith("/sitemap") ||
       pathname.startsWith("/api/auth") ||
       pathname.startsWith("/login") ||
-      pathname.startsWith("/register")
+      pathname.startsWith("/register") ||
+      pathname.startsWith("/forgot-password") ||
+      pathname.startsWith("/reset-password")
     ) {
       const response = NextResponse.next()
       applySecurityHeaders(response, pathname)
@@ -556,7 +689,7 @@ export async function proxy(request: NextRequest) {
       const rewriteUrl = request.nextUrl.clone()
       rewriteUrl.pathname = hasAuthCookie ? "/dashboard" : "/login"
       const response = NextResponse.rewrite(rewriteUrl)
-      applySecurityHeaders(response, pathname)
+      applySecurityHeaders(response, rewriteUrl.pathname)
       response.headers.set("X-Subdomain-Portal", "admin")
       return response
     }
@@ -565,7 +698,7 @@ export async function proxy(request: NextRequest) {
     if (pathname === "/dashboard" || pathname.startsWith("/dashboard/") || pathname.startsWith("/api/")) {
       const response = NextResponse.next()
       applySecurityHeaders(response, pathname)
-      if (pathname.startsWith("/api/public/")) {
+      if (pathname.startsWith("/api/public/") && !isMemberAuthRoute(pathname)) {
         const blocked = await applyWorkspaceApiPolicy(response, request, pathname, ip)
         if (blocked) return blocked
         if (request.method === "OPTIONS") return new NextResponse(null, { status: 204, headers: response.headers })
@@ -582,7 +715,7 @@ export async function proxy(request: NextRequest) {
       const rewriteUrl = request.nextUrl.clone()
       rewriteUrl.pathname = `/dashboard/${tenant}${rest}`
       const response = NextResponse.rewrite(rewriteUrl)
-      applySecurityHeaders(response, pathname)
+      applySecurityHeaders(response, rewriteUrl.pathname)
       response.headers.set("X-Subdomain-Portal", "admin")
       return response
     }
@@ -590,6 +723,9 @@ export async function proxy(request: NextRequest) {
 
   // 4. Dynamic Owner / Workspace Subdomain Routing (*.sacms.cloud)
   if (dynamicSubdomain) {
+    const legacyAuthRedirect = redirectLegacyAuthPath(request, pathname)
+    if (legacyAuthRedirect) return legacyAuthRedirect
+
     // Static assets & NextAuth internals — plain passthrough.
     if (
       pathname.startsWith("/_next/") ||
@@ -603,10 +739,11 @@ export async function proxy(request: NextRequest) {
       return response
     }
 
-    // A. Owner Account Subdomain (e.g. u8f9c1d2e3b4a5f6.sacms.cloud) — an
-    // account-level portal, not a tenant, so it's excluded from the
-    // tenant-branded auth-pages rewrite just below.
-    const isOwnerFormat = dynamicSubdomain.startsWith("u") && dynamicSubdomain.length >= 8
+    // A. Owner Account Subdomain (e.g. u8f9c1d2e3b4a5f6.sacms.cloud) — generated
+    // as "u" + 14+ lowercase hex chars (see src/actions/auth.ts). Require hex so
+    // real tenant slugs starting with "u" (e.g. universitas-papua, umkm-kopi)
+    // route as workspaces instead of 404ing on /owner/*.
+    const isOwnerFormat = /^u[0-9a-f]{12,}$/.test(dynamicSubdomain)
 
     // Auth pages: inject ?ws=<tenant> so the white-label branding (logo/
     // favicon/name — see /api/public/[tenant]/brand, read by
@@ -635,7 +772,7 @@ export async function proxy(request: NextRequest) {
         rewriteUrl.pathname = `/owner/${dynamicSubdomain}${pathname === "/" ? "" : pathname}`
       }
       const response = NextResponse.rewrite(rewriteUrl)
-      applySecurityHeaders(response, pathname)
+      applySecurityHeaders(response, rewriteUrl.pathname)
       response.headers.set("X-Subdomain-Portal", "owner")
       response.headers.set("X-Owner-Slug", dynamicSubdomain)
       return response
@@ -657,7 +794,8 @@ export async function proxy(request: NextRequest) {
     } else if (pathname.startsWith("/api/") && isInternalApiPath(pathname)) {
       rewriteUrl.pathname = pathname
     } else if (pathname.startsWith("/api/")) {
-      rewriteUrl.pathname = `/api/public/${dynamicSubdomain}${pathname.replace(/^\/api/, "")}`
+      const rest = pathname.replace(/^\/api/, "").replace(/^\/single-types(\/|$)/, "/single$1")
+      rewriteUrl.pathname = `/api/public/${dynamicSubdomain}${rest}`
     } else if (pathname === "/graphql") {
       rewriteUrl.pathname = `/api/public/${dynamicSubdomain}/graphql`
     } else if (pathname.startsWith("/cms")) {
@@ -674,7 +812,7 @@ export async function proxy(request: NextRequest) {
         const target = request.nextUrl.clone()
         target.pathname = `/dashboard/${dynamicSubdomain}/cms`
         const response = NextResponse.redirect(target)
-        applySecurityHeaders(response, pathname)
+        applySecurityHeaders(response, target.pathname)
         response.headers.set("X-Subdomain-Portal", "workspace")
         response.headers.set("X-Tenant-Slug", dynamicSubdomain)
         return response
@@ -685,53 +823,23 @@ export async function proxy(request: NextRequest) {
       rewriteUrl.pathname = `/dashboard/${dynamicSubdomain}/cms${pathname}`
     }
 
+    if (rewriteUrl.pathname.startsWith("/api/public/") && !publicApiIpRateLimited) {
+      const limited = await enforcePublicApiIpRateLimit(ip, request)
+      if (limited) return limited
+    }
+
     const response = NextResponse.rewrite(rewriteUrl)
-    applySecurityHeaders(response, pathname)
-    const blocked = await applyWorkspaceApiPolicy(response, request, rewriteUrl.pathname, ip)
-    if (blocked) return blocked
+    applySecurityHeaders(response, rewriteUrl.pathname)
     response.headers.set("X-Subdomain-Portal", "workspace")
     response.headers.set("X-Tenant-Slug", dynamicSubdomain)
-    if (request.method === "OPTIONS") {
-      return new NextResponse(null, { status: 204, headers: response.headers })
+    if (rewriteUrl.pathname.startsWith("/api/public/") && !isMemberAuthRoute(rewriteUrl.pathname)) {
+      const blocked = await applyWorkspaceApiPolicy(response, request, rewriteUrl.pathname, ip)
+      if (blocked) return blocked
+      if (request.method === "OPTIONS") {
+        return new NextResponse(null, { status: 204, headers: response.headers })
+      }
     }
     return response
-  }
-
-  // ==================== LEGACY URL REDIRECTS ====================
-  // The /developer + /cms + /auth route split was live only briefly before
-  // being reverted back to /dashboard — this catches anyone who bookmarked
-  // a link during that window and sends them to the current path instead
-  // of a 404.
-  const LEGACY_AUTH_PAGES: Record<string, string> = {
-    "/auth/login": "/login",
-    "/auth/register": "/register",
-    "/auth/forgot-password": "/forgot-password",
-    "/auth/reset-password": "/reset-password",
-  }
-  for (const [oldPath, newPath] of Object.entries(LEGACY_AUTH_PAGES)) {
-    if (pathname === oldPath || pathname.startsWith(`${oldPath}/`)) {
-      const redirectUrl = request.nextUrl.clone()
-      redirectUrl.pathname = newPath + pathname.slice(oldPath.length)
-      return NextResponse.redirect(redirectUrl, 308)
-    }
-  }
-
-  const legacyDeveloperMatch = pathname.match(/^\/developer\/([^/]+)((?:\/.*)?)$/)
-  if (legacyDeveloperMatch) {
-    const [, legacyTenant, legacyRest = ""] = legacyDeveloperMatch
-    const redirectUrl = request.nextUrl.clone()
-    redirectUrl.pathname = legacyRest.startsWith("/tools")
-      ? `/dashboard/${legacyTenant}/developer${legacyRest.replace(/^\/tools/, "")}`
-      : `/dashboard/${legacyTenant}${legacyRest}`
-    return NextResponse.redirect(redirectUrl, 308)
-  }
-
-  const legacyCmsMatch = pathname.match(/^\/cms\/([^/]+)((?:\/.*)?)$/)
-  if (legacyCmsMatch) {
-    const [, legacyTenant, legacyRest = ""] = legacyCmsMatch
-    const redirectUrl = request.nextUrl.clone()
-    redirectUrl.pathname = `/dashboard/${legacyTenant}/cms${legacyRest}`
-    return NextResponse.redirect(redirectUrl, 308)
   }
 
   // ==================== CUSTOM DOMAIN ROUTING ====================
@@ -740,8 +848,7 @@ export async function proxy(request: NextRequest) {
   let domainTarget: string = "cms"
   let version = "v1"
 
-  if (host && host !== APP_HOST && platformSubdomain !== "developer" && !host.includes("localhost")) {
-    const redis = getRedis()
+  if (cleanHost && cleanHost !== APP_HOST && platformSubdomain !== "developer" && !cleanHost.includes("localhost")) {
     if (redis) {
       // The Upstash REST client auto-deserializes a JSON-parseable stored
       // value, so this can come back as the already-parsed
@@ -753,7 +860,7 @@ export async function proxy(request: NextRequest) {
       // which later stringified as literally "[object Object]" in every
       // path/URL it was interpolated into (confirmed live via a redirect
       // whose address bar showed /dashboard/[object%20Object]/cms).
-      const rawValue = await redis.get<unknown>(`domain:${host}`)
+      const rawValue = await redis.get<unknown>(`domain:${cleanHost}`)
       if (rawValue && typeof rawValue === "object") {
         const parsed = rawValue as { slug?: string; id?: string; target?: string }
         tenantSlug = parsed.slug || null
@@ -792,7 +899,7 @@ export async function proxy(request: NextRequest) {
           tenantId = resolvedTenant.id
           if (redis) {
             redis
-              .set(`domain:${host}`, JSON.stringify({ slug: tenantSlug, id: tenantId, target: domainTarget }))
+              .set(`domain:${cleanHost}`, JSON.stringify({ slug: tenantSlug, id: tenantId, target: domainTarget }))
               .catch(() => {})
           }
         }
@@ -807,16 +914,40 @@ export async function proxy(request: NextRequest) {
       // Falls through to the normal cms/workspace routing below if the
       // tenant hasn't deployed a frontend yet, so an apex domain registered
       // before any deploy doesn't dead-end.
-      if (parseDomainInfo(host).isApex) {
-        const tenantRecord = await db.tenant.findFirst({
-          where: { OR: [{ id: tenantSlug }, { slug: tenantSlug }] },
-          select: { vercelDeploymentUrl: true },
-        }).catch(() => null)
+      if (parseDomainInfo(cleanHost).isApex) {
+        const frontendCacheKey = `domain-frontend:${tenantId || tenantSlug}`
+        let vercelDeploymentUrl: string | null | undefined = undefined
 
-        if (tenantRecord?.vercelDeploymentUrl) {
-          const frontendOrigin = tenantRecord.vercelDeploymentUrl.startsWith("http")
-            ? tenantRecord.vercelDeploymentUrl
-            : `https://${tenantRecord.vercelDeploymentUrl}`
+        if (redis) {
+          try {
+            const cached = await redis.get<string>(frontendCacheKey)
+            if (typeof cached === "string") {
+              vercelDeploymentUrl = cached === "__none__" ? null : cached
+            }
+          } catch {
+            // Redis failover — fall through to DB lookup
+          }
+        }
+
+        if (vercelDeploymentUrl === undefined) {
+          try {
+            const tenantRecord = await db.tenant.findFirst({
+              where: { OR: [{ id: tenantSlug }, { slug: tenantSlug }] },
+              select: { vercelDeploymentUrl: true },
+            })
+            vercelDeploymentUrl = tenantRecord?.vercelDeploymentUrl || null
+            if (redis) {
+              redis.set(frontendCacheKey, vercelDeploymentUrl || "__none__", { ex: 60 }).catch(() => {})
+            }
+          } catch {
+            vercelDeploymentUrl = null
+          }
+        }
+
+        if (vercelDeploymentUrl) {
+          const frontendOrigin = vercelDeploymentUrl.startsWith("http")
+            ? vercelDeploymentUrl
+            : `https://${vercelDeploymentUrl}`
           try {
             const proxyUrl = new URL(frontendOrigin)
             const proxyHost = proxyUrl.hostname.toLowerCase()
@@ -824,13 +955,13 @@ export async function proxy(request: NextRequest) {
               proxyUrl.protocol === "https:" &&
               (proxyHost.endsWith(".vercel.app") ||
                 proxyHost.endsWith(".sacms.app") ||
-                proxyHost.endsWith(`.sites.${ROOT_DOMAIN.toLowerCase()}`))
+                proxyHost.endsWith(`.sites.${rootDomain}`))
             if (isTrustedVercelHost) {
               proxyUrl.pathname = pathname
               proxyUrl.search = request.nextUrl.search
               const response = NextResponse.rewrite(proxyUrl)
-              applySecurityHeaders(response)
-              response.headers.set("X-Tenant-Domain", host)
+              applySecurityHeaders(response, pathname)
+              response.headers.set("X-Tenant-Domain", cleanHost)
               response.headers.set("X-Domain-Target", "frontend")
               return response
             }
@@ -840,6 +971,10 @@ export async function proxy(request: NextRequest) {
         }
       }
 
+      // ---- Legacy auth URLs on custom portal domains (only after apex frontend proxy) ----
+      const customLegacyAuthRedirect = redirectLegacyAuthPath(request, pathname)
+      if (customLegacyAuthRedirect) return customLegacyAuthRedirect
+
       // ---- API passthrough: rewrite unrecognized /api/* shortcuts
       // (content/single/brand/users/... — what a tenant's OWN public
       // frontend might call via a relative path) to the public content
@@ -847,22 +982,29 @@ export async function proxy(request: NextRequest) {
       // /api/tenant, /api/admin, etc. — see isInternalApiPath), which must
       // behave exactly like the main platform domain. ----
       if ((pathname.startsWith("/api/") && !isInternalApiPath(pathname)) || pathname.startsWith("/graphql")) {
-        let restPath = pathname
-        const vMatch = pathname.match(/^\/(v[12])\/(.+)$/)
+        let restPath = pathname.replace(/^\/api/, "")
+        const vMatch = restPath.match(/^\/(v[12])\/(.+)$/)
         if (vMatch) {
           version = vMatch[1]
           restPath = `/${vMatch[2]}`
         }
+        restPath = restPath.replace(/^\/single-types(\/|$)/, "/single$1")
+        if (!publicApiIpRateLimited) {
+          const limited = await enforcePublicApiIpRateLimit(ip, request)
+          if (limited) return limited
+        }
         const rewriteUrl = request.nextUrl.clone()
-        rewriteUrl.pathname = `/api/public/${tenantSlug}${restPath.replace(/^\/api/, "")}`
+        rewriteUrl.pathname = `/api/public/${tenantSlug}${restPath}`
         const response = NextResponse.rewrite(rewriteUrl)
-        applySecurityHeaders(response)
-        const blocked = await applyWorkspaceApiPolicy(response, request, rewriteUrl.pathname, ip)
-        if (blocked) return blocked
+        applySecurityHeaders(response, pathname)
         response.headers.set("X-API-Version", version)
-        response.headers.set("X-Tenant-Domain", host)
-        if (request.method === "OPTIONS") {
-          return new NextResponse(null, { status: 204, headers: response.headers })
+        response.headers.set("X-Tenant-Domain", cleanHost)
+        if (!isMemberAuthRoute(rewriteUrl.pathname)) {
+          const blocked = await applyWorkspaceApiPolicy(response, request, rewriteUrl.pathname, ip)
+          if (blocked) return blocked
+          if (request.method === "OPTIONS") {
+            return new NextResponse(null, { status: 204, headers: response.headers })
+          }
         }
         return response
       }
@@ -877,8 +1019,15 @@ export async function proxy(request: NextRequest) {
         (pathname.startsWith("/api/") && isInternalApiPath(pathname))
       ) {
         const response = NextResponse.next()
-        applySecurityHeaders(response)
-        response.headers.set("X-Tenant-Domain", host)
+        applySecurityHeaders(response, pathname)
+        response.headers.set("X-Tenant-Domain", cleanHost)
+        if (pathname.startsWith("/api/public/") && !isMemberAuthRoute(pathname)) {
+          const blocked = await applyWorkspaceApiPolicy(response, request, pathname, ip)
+          if (blocked) return blocked
+          if (request.method === "OPTIONS") {
+            return new NextResponse(null, { status: 204, headers: response.headers })
+          }
+        }
         return response
       }
 
@@ -897,10 +1046,21 @@ export async function proxy(request: NextRequest) {
             rewriteUrl.pathname = `/dashboard/${tenantSlug}/cms`
             break
         }
+        if (domainTarget === "api" && !publicApiIpRateLimited) {
+          const limited = await enforcePublicApiIpRateLimit(ip, request)
+          if (limited) return limited
+        }
         const response = NextResponse.rewrite(rewriteUrl)
-        applySecurityHeaders(response)
-        response.headers.set("X-Tenant-Domain", host)
+        applySecurityHeaders(response, rewriteUrl.pathname)
+        response.headers.set("X-Tenant-Domain", cleanHost)
         response.headers.set("X-Domain-Target", domainTarget)
+        if (domainTarget === "api") {
+          const blocked = await applyWorkspaceApiPolicy(response, request, rewriteUrl.pathname, ip)
+          if (blocked) return blocked
+          if (request.method === "OPTIONS") {
+            return new NextResponse(null, { status: 204, headers: response.headers })
+          }
+        }
         return response
       }
 
@@ -916,8 +1076,8 @@ export async function proxy(request: NextRequest) {
           authRewriteUrl.searchParams.set("ws", tenantSlug)
         }
         const response = NextResponse.rewrite(authRewriteUrl)
-        applySecurityHeaders(response)
-        response.headers.set("X-Tenant-Domain", host)
+        applySecurityHeaders(response, pathname)
+        response.headers.set("X-Tenant-Domain", cleanHost)
         response.headers.set("X-Domain-Target", domainTarget)
         return response
       }
@@ -959,50 +1119,75 @@ export async function proxy(request: NextRequest) {
               break
           }
           const response = NextResponse.redirect(target)
-          applySecurityHeaders(response)
-          response.headers.set("X-Tenant-Domain", host)
+          applySecurityHeaders(response, target.pathname)
+          response.headers.set("X-Tenant-Domain", cleanHost)
           return response
         }
         rewriteUrl.pathname = pathname
       } else {
         const response = NextResponse.next()
-        applySecurityHeaders(response)
-        response.headers.set("X-Tenant-Domain", host)
+        applySecurityHeaders(response, pathname)
+        response.headers.set("X-Tenant-Domain", cleanHost)
         response.headers.set("X-Domain-Target", domainTarget)
         return response
       }
 
       const response = NextResponse.rewrite(rewriteUrl)
-      applySecurityHeaders(response)
-      const blocked = await applyWorkspaceApiPolicy(response, request, rewriteUrl.pathname, ip)
-      if (blocked) return blocked
+      applySecurityHeaders(response, rewriteUrl.pathname)
       response.headers.set("X-API-Version", version)
-      response.headers.set("X-Tenant-Domain", host)
+      response.headers.set("X-Tenant-Domain", cleanHost)
       response.headers.set("X-Domain-Target", domainTarget)
-
-      if (request.method === "OPTIONS") {
-        return new NextResponse(null, { status: 204, headers: response.headers })
-      }
       return response
     }
+  }
+
+  // ==================== LEGACY URL REDIRECTS (MAIN PLATFORM / DEVELOPER ALIAS) ====================
+  // The /developer + /cms + /auth route split was live only briefly before
+  // being reverted back to /dashboard — this catches anyone who bookmarked
+  // a link during that window and sends them to the current path instead
+  // of a 404.
+  const mainLegacyAuthRedirect = redirectLegacyAuthPath(request, pathname)
+  if (mainLegacyAuthRedirect) return mainLegacyAuthRedirect
+
+  const legacyDeveloperMatch = pathname.match(/^\/developer\/([^/]+)((?:\/.*)?)$/)
+  if (legacyDeveloperMatch) {
+    const [, legacyTenant, legacyRest = ""] = legacyDeveloperMatch
+    const redirectUrl = request.nextUrl.clone()
+    redirectUrl.pathname = legacyRest.startsWith("/tools")
+      ? `/dashboard/${legacyTenant}/developer${legacyRest.replace(/^\/tools/, "")}`
+      : `/dashboard/${legacyTenant}${legacyRest}`
+    return NextResponse.redirect(redirectUrl, 308)
+  }
+
+  const legacyCmsMatch = pathname.match(/^\/cms\/([^/]+)((?:\/.*)?)$/)
+  if (legacyCmsMatch) {
+    const [, legacyTenant, legacyRest = ""] = legacyCmsMatch
+    const redirectUrl = request.nextUrl.clone()
+    redirectUrl.pathname = `/dashboard/${legacyTenant}/cms${legacyRest}`
+    return NextResponse.redirect(redirectUrl, 308)
   }
 
   // ==================== API VERSIONING (APP_HOST) ====================
   const versionMatch = pathname.match(/^\/api\/(v[12])\/(.+)$/)
   if (versionMatch) {
     version = versionMatch[1]
-    const rest = versionMatch[2]
+    const rest = versionMatch[2].replace(/^([^/]+)\/single-types(\/|$)/, "$1/single$2")
+    if (!publicApiIpRateLimited) {
+      const limited = await enforcePublicApiIpRateLimit(ip, request)
+      if (limited) return limited
+    }
     const rewriteUrl = request.nextUrl.clone()
     rewriteUrl.pathname = `/api/public/${rest}`
 
     const response = NextResponse.rewrite(rewriteUrl)
     applySecurityHeaders(response, pathname)
-    const blocked = await applyWorkspaceApiPolicy(response, request, rewriteUrl.pathname, ip)
-    if (blocked) return blocked
     response.headers.set("X-API-Version", version)
-
-    if (request.method === "OPTIONS") {
-      return new NextResponse(null, { status: 204, headers: response.headers })
+    if (!isMemberAuthRoute(rewriteUrl.pathname)) {
+      const blocked = await applyWorkspaceApiPolicy(response, request, rewriteUrl.pathname, ip)
+      if (blocked) return blocked
+      if (request.method === "OPTIONS") {
+        return new NextResponse(null, { status: 204, headers: response.headers })
+      }
     }
     return response
   }
@@ -1026,10 +1211,21 @@ export async function proxy(request: NextRequest) {
 function applySecurityHeaders(response: NextResponse, pathname?: string) {
   response.headers.set("X-Content-Type-Options", "nosniff")
 
-  // Never weaken clickjacking protection for authenticated CMS Studio previews
-  // (`/dashboard/.../cms/preview/...`) — only allow cross-origin embedding for
-  // public frontend sandboxes.
-  const isAuthenticatedCmsPreview = Boolean(pathname && pathname.startsWith("/dashboard/") && pathname.includes("/cms/preview"))
+  // Never weaken clickjacking protection for authenticated portal routes
+  // (`/dashboard/*`, `/admin/*`, `/owner/*`) or API routes — even if a tenant
+  // creates a content type named `preview` or `frontend`. Only allow cross-origin
+  // embedding for public frontend sandboxes.
+  const isAuthenticatedPortalRoute = Boolean(
+    pathname && (
+      pathname === "/dashboard" ||
+      pathname.startsWith("/dashboard/") ||
+      pathname === "/admin" ||
+      pathname.startsWith("/admin/") ||
+      pathname === "/owner" ||
+      pathname.startsWith("/owner/") ||
+      pathname.startsWith("/api/")
+    ),
+  )
   const isStrictNoFrame = Boolean(
     pathname && (
       pathname.startsWith("/oauth/authorize") ||
@@ -1041,7 +1237,7 @@ function applySecurityHeaders(response: NextResponse, pathname?: string) {
     ),
   )
   const isPreview = Boolean(
-    pathname && !isAuthenticatedCmsPreview && !isStrictNoFrame && (pathname.includes("/preview") || pathname.includes("/frontend")),
+    pathname && !isAuthenticatedPortalRoute && !isStrictNoFrame && (pathname.includes("/preview") || pathname.includes("/frontend")),
   )
 
   if (isPreview) {
@@ -1204,7 +1400,9 @@ async function applyWorkspaceApiPolicy(
 export const config = {
   matcher: [
     { source: "/:path*", has: [{ type: "host", value: ".*\\.preview\\.sacms\\.cloud" }] },
-    // Match all API routes and pages; skip Next internals and common static assets
+    // Always run proxy on API routes — even if a path segment ends in a static extension (.js, .png, etc.)
+    "/api/:path*",
+    // Match all pages; skip Next internals and common static assets
     // (a defence-in-depth match for isSkippablePath()).
     "/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|.*\\.(?:ico|png|jpg|jpeg|gif|svg|webp|avif|woff2?|ttf|otf|eot|css|js|map|webmanifest)$).*)",
   ],
