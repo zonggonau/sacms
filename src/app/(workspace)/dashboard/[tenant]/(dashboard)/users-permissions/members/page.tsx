@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ensureSystemRoles } from "@/lib/permissions-engine"
 import { Metadata } from "next"
 
-export const metadata: Metadata = { title: "Application Users" }
+export const metadata: Metadata = { title: "Pengguna Aplikasi" }
 
 export default async function MembersPage({
   params,
@@ -27,34 +27,90 @@ export default async function MembersPage({
   const tenantDb = await getTenantDbById(access.tenantId)
   await ensureSystemRoles(access.tenantId, tenantDb)
 
-  const [members, roles, total, tenant] = await Promise.all([
+  const [members, roles, total, statusGroups, tenant] = await Promise.all([
     tenantDb.member.findMany({
       where: { tenantId: access.tenantId },
-      select: { id: true, email: true, name: true, avatar: true, role: true, status: true, createdAt: true, lastLoginAt: true, emailVerified: true },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        avatar: true,
+        role: true,
+        status: true,
+        metadata: true,
+        createdAt: true,
+        lastLoginAt: true,
+        emailVerified: true,
+      },
       orderBy: { createdAt: "desc" },
       take: 25,
     }),
     tenantDb.memberRole.findMany({
       where: { tenantId: access.tenantId },
+      select: { id: true, name: true, slug: true, isSystem: true },
       orderBy: [{ isSystem: "desc" }, { createdAt: "asc" }],
     }),
     tenantDb.member.count({ where: { tenantId: access.tenantId } }),
+    tenantDb.member.groupBy({
+      by: ["status"],
+      where: { tenantId: access.tenantId },
+      _count: true,
+    }),
     db.tenant.findUnique({
       where: { id: access.tenantId },
-      select: { allowMemberRegistration: true, requireMemberEmailVerification: true },
+      select: {
+        slug: true,
+        allowMemberRegistration: true,
+        requireMemberEmailVerification: true,
+        memberEmailConfirmationRedirect: true,
+        memberPasswordResetRedirect: true,
+        allowedAuthOrigins: true,
+      },
     }),
   ])
+
+  const stats = {
+    total,
+    active: 0,
+    pending_verification: 0,
+    suspended: 0,
+  }
+  for (const row of statusGroups) {
+    if (row.status === "active") stats.active = row._count
+    else if (row.status === "pending_verification") stats.pending_verification = row._count
+    else if (row.status === "suspended") stats.suspended = row._count
+  }
+
+  const serializedMembers = members.map((m) => ({
+    id: m.id,
+    email: m.email,
+    name: m.name,
+    avatar: m.avatar,
+    role: m.role,
+    status: m.status,
+    metadata: (m.metadata && typeof m.metadata === "object" && !Array.isArray(m.metadata)
+      ? (m.metadata as Record<string, unknown>)
+      : {}),
+    createdAt: m.createdAt.toISOString(),
+    lastLoginAt: m.lastLoginAt ? m.lastLoginAt.toISOString() : null,
+    emailVerified: m.emailVerified ? m.emailVerified.toISOString() : null,
+  }))
 
   return (
     <Suspense fallback={<Skeleton className="h-96 w-full" />}>
       <MembersClient
         tenantSlug={tenantSlug}
-        initialMembers={members as any}
-        roles={roles as any}
+        canonicalSlug={tenant?.slug ?? access.tenant.slug}
+        initialMembers={serializedMembers}
+        roles={roles}
         total={total}
+        initialStats={stats}
         policy={{
           allowMemberRegistration: tenant?.allowMemberRegistration ?? true,
           requireMemberEmailVerification: tenant?.requireMemberEmailVerification ?? false,
+          memberEmailConfirmationRedirect: tenant?.memberEmailConfirmationRedirect ?? "",
+          memberPasswordResetRedirect: tenant?.memberPasswordResetRedirect ?? "",
+          allowedAuthOrigins: tenant?.allowedAuthOrigins ?? [],
         }}
       />
     </Suspense>

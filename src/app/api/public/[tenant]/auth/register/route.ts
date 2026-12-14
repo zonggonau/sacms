@@ -22,12 +22,27 @@ export async function OPTIONS(
   return authCorsPreflight(request, tenant)
 }
 
+const safeAvatarUrl = z
+  .string()
+  .url()
+  .refine((u) => {
+    try {
+      const protocol = new URL(u).protocol
+      return protocol === "https:" || protocol === "http:"
+    } catch {
+      return false
+    }
+  }, "Avatar URL harus menggunakan protokol http atau https")
+
 const RegisterSchema = z.object({
   email: z.string().email("Format email tidak valid").toLowerCase().trim(),
   password: z.string().min(8, "Password minimal 8 karakter").max(128, "Password maksimal 128 karakter"),
-  name: z.string().optional(),
-  avatar: z.string().url().optional(),
-  metadata: z.record(z.string(), z.any()).optional(),
+  name: z.string().max(120).optional(),
+  avatar: safeAvatarUrl.optional(),
+  metadata: z
+    .record(z.string(), z.any())
+    .refine((val) => JSON.stringify(val).length <= 16384, "Metadata payload terlalu besar (maks. 16KB)")
+    .optional(),
 })
 
 export async function POST(

@@ -4,6 +4,7 @@ import { getTenantDb } from "@/lib/database"
 import { hashMemberPassword, verifyMemberPassword } from "@/lib/member-auth"
 import { authCorsPreflight } from "@/lib/member-auth-cors"
 import { resolveMemberRequest } from "@/lib/member-request"
+import { rateLimit } from "@/lib/rate-limit"
 
 export async function OPTIONS(
   request: NextRequest,
@@ -13,10 +14,25 @@ export async function OPTIONS(
   return authCorsPreflight(request, tenant)
 }
 
+const safeHttpUrl = z
+  .string()
+  .url()
+  .refine((u) => {
+    try {
+      const protocol = new URL(u).protocol
+      return protocol === "https:" || protocol === "http:"
+    } catch {
+      return false
+    }
+  }, "Avatar URL must use http or https")
+
 const UpdateProfileSchema = z.object({
   name: z.string().max(120).optional(),
-  avatar: z.string().url().optional(),
-  metadata: z.record(z.string(), z.any()).optional(),
+  avatar: safeHttpUrl.optional(),
+  metadata: z
+    .record(z.string(), z.any())
+    .refine((val) => JSON.stringify(val).length <= 16384, "Metadata payload too large (max 16KB)")
+    .optional(),
   currentPassword: z.string().optional(),
   newPassword: z.string().min(8, "Password baru minimal 8 karakter").max(128).optional(),
 })
@@ -31,8 +47,8 @@ export async function GET(
     if (!auth.ok) return auth.response
 
     const tenantDb = (await getTenantDb(auth.tenant.slug)) as any
-    const member = await tenantDb.member.findUnique({
-      where: { id: auth.payload.sub },
+    const member = await tenantDb.member.findFirst({
+      where: { id: auth.payload.sub, tenantId: auth.tenant.id },
       select: {
         id: true, email: true, name: true, avatar: true, role: true, status: true,
         metadata: true, createdAt: true, updatedAt: true, lastLoginAt: true,
@@ -68,7 +84,7 @@ export async function PATCH(
     }
 
     const tenantDb = (await getTenantDb(auth.tenant.slug)) as any
-    const member = await tenantDb.member.findUnique({ where: { id: auth.payload.sub } })
+    const member = await tenantDb.member.findFirst({ where: { id: auth.payload.sub, tenantId: auth.tenant.id } })
     if (!member || member.status !== "active") {
       return NextResponse.json({ error: "Member not found or inactive" }, { status: 404, headers: auth.cors })
     }
@@ -77,13 +93,30 @@ export async function PATCH(
     if (parsed.data.name !== undefined) updateData.name = parsed.data.name
     if (parsed.data.avatar !== undefined) updateData.avatar = parsed.data.avatar
     if (parsed.data.metadata !== undefined) {
-      updateData.metadata = {
+      const merged = {
         ...((member.metadata as Record<string, any>) || {}),
         ...parsed.data.metadata,
       }
+      if (JSON.stringify(merged).length > 16384) {
+        return NextResponse.json(
+          { error: "Total metadata melebihi batas maksimum 16KB" },
+          { status: 400, headers: auth.cors },
+        )
+      }
+      updateData.metadata = merged
     }
 
     if (parsed.data.newPassword) {
+      const rl = await rateLimit(`member-change-pw:${auth.tenant.id}:${auth.payload.sub}`, {
+        limit: 10,
+        windowSeconds: 300,
+      })
+      if (!rl.success) {
+        return NextResponse.json(
+          { error: "Terlalu banyak percobaan penggantian password. Coba lagi nanti." },
+          { status: 429, headers: auth.cors },
+        )
+      }
       if (!parsed.data.currentPassword) {
         return NextResponse.json(
           { error: "Password saat ini wajib diisi untuk mengganti password" },
@@ -96,11 +129,11 @@ export async function PATCH(
       }
       updateData.passwordHash = await hashMemberPassword(parsed.data.newPassword)
       // A password change invalidates other sessions.
-      await tenantDb.memberSession.deleteMany({ where: { memberId: member.id } })
+      await tenantDb.memberSession.deleteMany({ where: { memberId: member.id, tenantId: auth.tenant.id } })
     }
 
     const updated = await tenantDb.member.update({
-      where: { id: member.id },
+      where: { id: member.id, tenantId: auth.tenant.id },
       data: updateData,
       select: {
         id: true, email: true, name: true, avatar: true, role: true,

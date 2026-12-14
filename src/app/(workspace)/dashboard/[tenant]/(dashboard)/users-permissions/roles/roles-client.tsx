@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Shield, Plus, Users, Lock, Save, Trash2 } from "lucide-react"
+import { Shield, Plus, Users, Lock, Save, Trash2, Pencil } from "lucide-react"
 import { PageContainer } from "@/components/ui/page-container"
 import { PageHeader } from "@/components/ui/page-header"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -157,6 +157,87 @@ function CreateRoleDialog({ tenantSlug, onCreated }: { tenantSlug: string; onCre
             </Button>
             <Button type="submit" disabled={loading}>
               {loading ? "Membuat…" : "Buat Peran"}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function EditRoleDialog({
+  tenantSlug,
+  role,
+  onSaved,
+}: {
+  tenantSlug: string
+  role: Role
+  onSaved: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [name, setName] = useState(role.name)
+  const [description, setDescription] = useState(role.description ?? "")
+
+  useEffect(() => {
+    if (!open) return
+    setName(role.name)
+    setDescription(role.description ?? "")
+  }, [open, role.name, role.description])
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setLoading(true)
+    try {
+      const res = await fetch(`/api/tenant/${tenantSlug}/member-roles/${role.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.trim(), description: description.trim() }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error ?? "Gagal memperbarui peran.")
+      toast.success(`Peran "${name.trim()}" diperbarui`)
+      setOpen(false)
+      onSaved()
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Gagal memperbarui peran.")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="outline" size="sm" className="gap-1.5">
+          <Pencil className="h-3.5 w-3.5" /> Ubah
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Ubah Peran Anggota</DialogTitle>
+          <DialogDescription>Slug peran ({role.slug}) bersifat tetap agar izin tidak terputus.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4 mt-2">
+          <div className="space-y-1">
+            <Label htmlFor="edit-role-name">Nama *</Label>
+            <Input id="edit-role-name" required value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="edit-role-desc">Deskripsi</Label>
+            <Input
+              id="edit-role-desc"
+              placeholder="Opsional"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+              Batal
+            </Button>
+            <Button type="submit" disabled={loading}>
+              {loading ? "Menyimpan…" : "Simpan"}
             </Button>
           </div>
         </form>
@@ -413,14 +494,17 @@ export function RolesClient({ tenantSlug, roles, contentTypes }: Props) {
                 )}
               </div>
               {!selected.isSystem && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-destructive gap-1"
-                  onClick={() => setPendingDelete(selected)}
-                >
-                  <Trash2 className="h-4 w-4" /> Hapus
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  <EditRoleDialog tenantSlug={tenantSlug} role={selected} onSaved={refresh} />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive gap-1"
+                    onClick={() => setPendingDelete(selected)}
+                  >
+                    <Trash2 className="h-4 w-4" /> Hapus
+                  </Button>
+                </div>
               )}
             </div>
 

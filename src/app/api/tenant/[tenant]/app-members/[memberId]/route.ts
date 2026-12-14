@@ -10,15 +10,31 @@ const MEMBER_FIELDS = {
   metadata: true, createdAt: true, updatedAt: true, lastLoginAt: true, emailVerified: true,
 } as const
 
+const SESSION_FIELDS = {
+  id: true,
+  userAgent: true,
+  ipAddress: true,
+  createdAt: true,
+  expiresAt: true,
+  revokedAt: true,
+} as const
+
 const UpdateSchema = z.object({
-  name: z.string().min(1).max(120).optional(),
+  name: z
+    .string()
+    .trim()
+    .max(120)
+    .nullable()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v && v.length > 0 ? v : null)),
   role: z.string().regex(/^[a-z0-9-]{1,60}$/, "role must be a lowercase slug").optional(),
   status: z.enum(["active", "suspended", "pending_verification"]).optional(),
+  emailVerified: z.boolean().optional(),
   metadata: z
     .record(z.string(), z.unknown())
     .refine((val) => JSON.stringify(val).length <= 16384, "Metadata payload too large")
     .optional(),
-  password: z.string().min(8).max(128).optional(),
+  password: z.string().min(8, "Kata sandi minimal 8 karakter").max(128).optional(),
 })
 
 export const GET = withStaffAuth(async (_request, context, { access }) => {
@@ -29,7 +45,20 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
     select: MEMBER_FIELDS,
   })
   if (!member) return apiError("not_found", { message: "Member not found" })
-  return NextResponse.json({ member }, { headers: { "Cache-Control": "private, no-store" } })
+
+  const sessions =
+    typeof tenantDb.memberSession?.findMany === "function"
+      ? await tenantDb.memberSession
+          .findMany({
+            where: { memberId, tenantId: access.tenantId },
+            select: SESSION_FIELDS,
+            orderBy: { createdAt: "desc" },
+            take: 30,
+          })
+          .catch(() => [])
+      : []
+
+  return NextResponse.json({ member, sessions }, { headers: { "Cache-Control": "private, no-store" } })
 }, { minRole: "admin" })
 
 export const PATCH = withStaffAuth(
@@ -42,7 +71,7 @@ export const PATCH = withStaffAuth(
     const body = await readJson(request, UpdateSchema)
     if (!body.ok) return body.response
 
-    const { password, ...rest } = body.data
+    const { password, emailVerified, ...rest } = body.data
     if (rest.role === "public") {
       return apiError("validation", { message: 'The "public" role is reserved for unauthenticated requests' })
     }
@@ -54,14 +83,45 @@ export const PATCH = withStaffAuth(
       })
       if (!known) return apiError("validation", { message: `Unknown member role: ${rest.role}` })
     }
+
     const data: Record<string, unknown> = { ...rest }
     if (password) data.passwordHash = await hashMemberPassword(password)
+
+    // Keep emailVerified & pending verification token consistent with admin actions
+    if (emailVerified === true) {
+      data.emailVerified = member.emailVerified ?? new Date()
+      data.passwordResetToken = null
+      data.passwordResetExpires = null
+      if (rest.status === undefined && member.status === "pending_verification") {
+        data.status = "active"
+      }
+    } else if (emailVerified === false) {
+      data.emailVerified = null
+    } else if (rest.status === "active" && member.status === "pending_verification") {
+      // Activating a pending_verification user manually confirms their email too
+      data.emailVerified = member.emailVerified ?? new Date()
+      data.passwordResetToken = null
+      data.passwordResetExpires = null
+    }
 
     const updated = await tenantDb.member.update({
       where: { id: memberId, tenantId: access.tenantId },
       data,
       select: MEMBER_FIELDS,
     })
+
+    // Security: immediately revoke all active refresh sessions when an admin
+    // resets a member's password or suspends their account.
+    let revokedSessions = 0
+    const mustRevokeSessions = Boolean(password) || rest.status === "suspended"
+    if (mustRevokeSessions && typeof tenantDb.memberSession?.updateMany === "function") {
+      const revoked = await tenantDb.memberSession.updateMany({
+        where: { memberId, tenantId: access.tenantId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      })
+      revokedSessions = revoked?.count ?? 0
+    }
+
     logAudit({
       tenantId: access.tenantId,
       userId: session.user.id,
@@ -70,11 +130,16 @@ export const PATCH = withStaffAuth(
       entityId: memberId,
       data: {
         role: rest.role ?? member.role,
-        status: rest.status ?? member.status,
+        status: (data.status as string | undefined) ?? member.status,
         passwordReset: Boolean(password),
+        emailVerified: updated.emailVerified !== null,
+        revokedSessions,
       },
     })
-    return NextResponse.json({ member: updated }, { headers: { "Cache-Control": "private, no-store" } })
+    return NextResponse.json(
+      { member: updated, revokedSessions },
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
   },
   { minRole: "admin" },
 )
