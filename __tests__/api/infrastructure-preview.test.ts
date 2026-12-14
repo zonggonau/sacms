@@ -57,7 +57,16 @@ vi.mock("@/lib/infrastructure/demo-tenant", () => ({
 }))
 vi.mock("@/lib/rate-limit", () => ({ rateLimit: rateLimitMock }))
 vi.mock("@/lib/api/route-helpers", () => ({
-  withStaffAuth: (handler: Function) => (req: Request, ctx: unknown) =>
+  withStaffAuth: (
+    handler: (
+      req: Request,
+      ctx: unknown,
+      auth: {
+        access: { tenant: { id: string; slug: string; plan: string } }
+        session: { user: { id: string; role: string } }
+      },
+    ) => Promise<Response>,
+  ) => (req: Request, ctx: unknown) =>
     handler(req, ctx, {
       access: { tenant: { id: "tenant-free", slug: "acme-free", plan: "free" } },
       session: { user: { id: "user-1", role: "user" } },
