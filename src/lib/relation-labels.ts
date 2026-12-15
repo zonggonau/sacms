@@ -235,13 +235,13 @@ export async function batchFetchRelationLabels(
         },
         select: {
           id: true,
-          fields: { where: { type: "password" }, select: { slug: true } },
+          schemaFields: { where: { type: "password" }, select: { slug: true } },
         },
       })
       allowedContentTypeIds = targetCts.map((ct: any) => ct.id)
       for (const ct of targetCts) {
-        if (Array.isArray(ct.fields) && ct.fields.length > 0) {
-          passwordSlugsByCt.set(ct.id, new Set(ct.fields.map((f: any) => f.slug)))
+        if (Array.isArray(ct.schemaFields) && ct.schemaFields.length > 0) {
+          passwordSlugsByCt.set(ct.id, new Set(ct.schemaFields.map((f: any) => f.slug)))
         }
       }
     }
@@ -292,7 +292,7 @@ export async function batchFetchRelationLabels(
         },
         include: {
           tenants: { where: { tenantId } },
-          fields: { where: { type: "password" }, select: { slug: true } },
+          schemaFields: { where: { type: "password" }, select: { slug: true } },
         },
       })
       for (const st of singleTypes) {
@@ -301,7 +301,7 @@ export async function batchFetchRelationLabels(
         if (typeof parsedData === "string") {
           try { parsedData = JSON.parse(parsedData) } catch { parsedData = { name: st.name } }
         }
-        const pwSet = Array.isArray(st.fields) ? new Set<string>(st.fields.map((f: any) => f.slug)) : undefined
+        const pwSet = Array.isArray(st.schemaFields) ? new Set<string>(st.schemaFields.map((f: any) => f.slug)) : undefined
         const safeData = stripSensitiveFields(parsedData, pwSet)
         const label = extractEntryLabel(safeData, st.name)
         const subtitle = extractEntrySubtitle(safeData, label)

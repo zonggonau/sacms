@@ -204,7 +204,7 @@ describe("Batch 5 — Remaining P1 Security, Integrity & Infra Hardening", () =>
     expect(label).toBe("Artikel Utama")
 
     const ctFindMany = vi.fn().mockResolvedValueOnce([
-      { id: "ct-authors", fields: [{ slug: "secret_pin" }] },
+      { id: "ct-authors", schemaFields: [{ slug: "secret_pin" }] },
     ])
     const entryFindMany = vi.fn().mockResolvedValueOnce([
       { id: "author-1", contentTypeId: "ct-authors", data: { name: "Budi", secret_pin: "$2b$12$hash" } },
@@ -218,6 +218,14 @@ describe("Batch 5 — Remaining P1 Security, Integrity & Infra Hardening", () =>
       "t1",
       [{ data: { author: "author-1" } }],
       [{ slug: "author", type: "relation", relationSlug: "authors" }],
+    )
+    expect(ctFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          id: true,
+          schemaFields: { where: { type: "password" }, select: { slug: true } },
+        }),
+      }),
     )
     expect(entryFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
