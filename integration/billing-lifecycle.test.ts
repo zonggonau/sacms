@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { expect, it, vi } from "vitest"
 import { db } from "@/lib/database"
-import { advanceBillingPeriod } from "@/lib/billing/plan-price"
 import { generateMonthlyInvoices } from "@/lib/billing/generate-invoices"
 import { removeWorkspace } from "@/lib/workspace-deletion"
 
@@ -44,11 +43,14 @@ it("renews annual terms once and retains invoices and payments when their worksp
   try {
     await Promise.all([generateMonthlyInvoices(), generateMonthlyInvoices()])
     const renewed = await db.subscription.findUniqueOrThrow({ where: { id: subscription.id }, include: { invoices: true } })
+    const expectedVatInclusiveAmount = 120_000 + Math.round(120_000 * 0.11) // 133_200 (PPN 11%)
     expect(renewed).toMatchObject({
+      status: "past_due",
       billingInterval: "year",
       recurringAmount: 120_000,
-      currentPeriodEnd: advanceBillingPeriod(periodEnd, "year"),
-      invoices: [{ amount: 120_000, status: "pending" }],
+      // Period end must NOT advance until the pending renewal invoice is actually paid.
+      currentPeriodEnd: periodEnd,
+      invoices: [{ amount: expectedVatInclusiveAmount, status: "pending" }],
     })
 
     await removeWorkspace(workspace)
@@ -59,7 +61,7 @@ it("renews annual terms once and retains invoices and payments when their worksp
     })
     expect(archived).toMatchObject({
       status: "archived", tenantId: null, userId: null, tenantNameSnapshot: workspace.name,
-      invoices: [{ id: renewed.invoices[0].id, amount: 120_000 }],
+      invoices: [{ id: renewed.invoices[0].id, amount: expectedVatInclusiveAmount }],
       paymentTransactions: [{ id: payment.id, amount: 111_000 }],
     })
   } finally {

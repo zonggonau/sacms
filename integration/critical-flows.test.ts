@@ -9,7 +9,8 @@ import { publishScheduledContent } from "@/lib/content/scheduled-publishing"
 
 vi.mock("@/lib/webhooks", () => ({
   triggerWebhooks: vi.fn(async () => undefined),
-  WebhookEvents: { CONTENT_PUBLISHED: "content.published" },
+  executeSyncHooks: vi.fn(async () => ({ allowed: true })),
+  WebhookEvents: { CONTENT_PUBLISHED: "content.published", BEFORE_PUBLISH: "before_publish" },
 }))
 vi.mock("@/lib/audit-log", () => ({
   logAudit: vi.fn(),
@@ -79,7 +80,9 @@ describe("critical SaCMS workflows against PostgreSQL", () => {
 
     await db.$executeRaw`ALTER TABLE "invoices" ADD CONSTRAINT ci_invoice_failure CHECK ("amount" <> 17001)`
     try {
-      await expect(applyPaymentOutcome(payment.orderId, "success")).rejects.toThrow()
+      await expect(
+        applyPaymentOutcome(payment.orderId, "success", { grossAmount: 17001, currency: "IDR" }),
+      ).rejects.toThrow()
       expect(await db.paymentTransaction.findUnique({ where: { id: payment.id } }))
         .toMatchObject({ status: "success", fulfillmentStatus: "pending" })
       expect(await db.tenant.findUnique({ where: { id: tenant.id } })).toMatchObject({ apiCallsExtra: 0 })
@@ -106,8 +109,9 @@ describe("critical SaCMS workflows against PostgreSQL", () => {
     expect(invoices[0]).toMatchObject({ status: "pending", amount: expect.any(Number) })
     expect(invoices[0].amount).toBeGreaterThan(0)
     const renewed = await db.subscription.findUniqueOrThrow({ where: { id: subscription.id } })
-    expect(renewed.currentPeriodStart).toEqual(periodEnd)
-    expect(renewed.currentPeriodEnd!.getTime()).toBeGreaterThan(periodEnd.getTime())
+    // Unpaid renewal transitions active -> past_due without advancing period dates until settled.
+    expect(renewed.status).toBe("past_due")
+    expect(renewed.currentPeriodEnd).toEqual(periodEnd)
   })
 
   it("applies a website template in a provisioned workspace and resumes after a source-save transaction fails", async () => {
