@@ -113,27 +113,42 @@ export async function validateDynamicContent(
         }
 
         if (!field.relationSlug) break
-        const targetContentType = await client.contentType.findFirst({
+        // Deterministic lookup: prefer tenant-owned model first, otherwise require an assigned/enabled global model.
+        let targetContentType = await client.contentType.findFirst({
           where: {
             slug: field.relationSlug,
+            tenantId,
             draftTemplateId: null,
-            OR: [{ tenantId }, { tenantId: null }],
           },
-          select: { id: true },
+          select: { id: true, tenantId: true },
         })
+        if (!targetContentType) {
+          targetContentType = await client.contentType.findFirst({
+            where: {
+              slug: field.relationSlug,
+              tenantId: null,
+              draftTemplateId: null,
+              tenants: { some: { tenantId, enabled: true } },
+            },
+            select: { id: true, tenantId: true },
+          })
+        }
         if (!targetContentType) {
           errors[field.slug] = `${field.name} points at an unknown content type`
           break
         }
+        const uniqueTargetIds = Array.from(new Set(targetIds as string[]))
         const foundCount = await client.contentEntry.count({
           where: {
-            id: { in: targetIds as string[] },
+            id: { in: uniqueTargetIds },
             contentTypeId: targetContentType.id,
             deletedAt: null,
-            OR: [{ tenantId }, { tenantId: null }],
+            ...(targetContentType.tenantId === null
+              ? { OR: [{ tenantId }, { tenantId: null }] }
+              : { tenantId }),
           },
         })
-        if (foundCount !== targetIds.length) {
+        if (foundCount !== uniqueTargetIds.length) {
           errors[field.slug] = `${field.name} references one or more entries that don't exist`
         }
         break

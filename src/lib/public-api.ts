@@ -115,7 +115,7 @@ export const getLandingData = cache(async function getLandingData() {
     // unlike before when only the schema was null and the data assignment
     // was scoped to that tenant's id.
     const singleTypes = await db.singleType.findMany({
-      where: { tenantId: null },
+      where: { tenantId: null, draftTemplateId: null },
       include: {
         tenants: {
           where: { tenantId: null }
@@ -133,7 +133,7 @@ export const getLandingData = cache(async function getLandingData() {
     }, {} as Record<string, any>)
 
     const contentTypes = await db.contentType.findMany({
-      where: { tenantId: null }
+      where: { tenantId: null, draftTemplateId: null }
     })
 
     // Landing page teaser: exactly 9 (3x3 on the 3-column grid
@@ -141,7 +141,7 @@ export const getLandingData = cache(async function getLandingData() {
     // getPublishedWebsiteTemplates below), linked from a "Lihat Semua
     // Template" CTA under this teaser.
     const websiteTemplateRows = await db.websiteTemplate.findMany({
-      where: { published: true },
+      where: { published: true, deletedAt: null },
       select: { id: true, name: true, slug: true, icon: true, description: true, demoUrl: true },
       orderBy: { createdAt: "desc" },
       take: 9,
@@ -153,7 +153,9 @@ export const getLandingData = cache(async function getLandingData() {
     // fully visible and even statically pre-rendered on the live site the
     // moment it was created, with no way to actually keep it unpublished.
     const contentEntries = await db.contentEntry.findMany({
-      where: { tenantId: null, deletedAt: null, status: "PUBLISHED" }
+      where: { tenantId: null, deletedAt: null, status: "PUBLISHED" },
+      orderBy: { publishedAt: "desc" },
+      take: 200,
     })
 
     const collectionsData = contentTypes.reduce((acc, ct) => {
@@ -228,7 +230,7 @@ export const getLandingData = cache(async function getLandingData() {
  */
 export const getPublishedWebsiteTemplates = cache(async function getPublishedWebsiteTemplates() {
   const rows = await db.websiteTemplate.findMany({
-    where: { published: true },
+    where: { published: true, deletedAt: null },
     select: { id: true, name: true, slug: true, icon: true, description: true, demoUrl: true },
     orderBy: { createdAt: "desc" },
   })

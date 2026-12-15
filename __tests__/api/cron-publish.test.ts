@@ -8,8 +8,10 @@ import { GET } from "../../src/app/api/cron/publish/route"
 // Mock webhooks
 vi.mock("@/lib/webhooks", () => ({
   triggerWebhooks: vi.fn(),
+  executeSyncHooks: vi.fn().mockResolvedValue({ allowed: true }),
   WebhookEvents: {
     CONTENT_PUBLISHED: "content.published",
+    BEFORE_PUBLISH: "content.beforePublish",
   },
 }))
 
@@ -87,6 +89,7 @@ describe("Scheduled Publishing Cron API", () => {
     ]
 
     ;(db.tenant.findMany as any).mockResolvedValue([{ id: "tenant-1", slug: "tenant-1", databaseUrl: "" }])
+    ;(db.contentEntry.findMany as any).mockResolvedValue([])
     const dedicated = {
       contentEntry: { findMany: vi.fn().mockResolvedValue(mockScheduledEntries), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       contentVersion: { findFirst: vi.fn().mockResolvedValue({ version: 2 }), create: vi.fn() },

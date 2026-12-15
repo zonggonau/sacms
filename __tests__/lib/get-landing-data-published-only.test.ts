@@ -36,9 +36,11 @@ describe("getLandingData — only published content is ever returned", () => {
   it("queries ContentEntry with status: PUBLISHED, not just tenantId/deletedAt", async () => {
     await getLandingData()
 
-    expect(db.contentEntry.findMany).toHaveBeenCalledWith({
-      where: { tenantId: null, deletedAt: null, status: "PUBLISHED" },
-    })
+    expect(db.contentEntry.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { tenantId: null, deletedAt: null, status: "PUBLISHED" },
+      }),
+    )
   })
 
   it("only surfaces entries the (now status-filtered) query actually returned — a still-Draft entry never reaches `blogs`", async () => {

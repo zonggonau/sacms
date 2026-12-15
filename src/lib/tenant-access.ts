@@ -35,9 +35,10 @@ export function isWorkspaceActiveForActor(
  * Returns null if the user has no access to the tenant.
  */
 export async function getTenantAccess(
-  session: Session,
+  session: Session | null | undefined,
   tenantIdOrSlug: string
 ): Promise<TenantAccess | null> {
+  if (!session?.user?.id) return null
   // Platform staff (super_admin, developer) can access any non-deleted tenant
   if (isPlatformStaff(session.user.role)) {
     const tenant = await db.tenant.findFirst({

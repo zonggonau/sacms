@@ -223,7 +223,7 @@ async function fireWebhook(
       "X-Webhook-ID": webhook.id,
     }
 
-    // Add signature if secret is configured
+    // Add legacy signature + timestamp-bound V2 signature (prevents replay attacks)
     const payloadString = JSON.stringify(payload)
     const plainSecret = decryptValueIfNeeded(webhook.secret)
     if (plainSecret) {
@@ -231,6 +231,10 @@ async function fireWebhook(
         .update(payloadString)
         .digest("hex")
       headers["X-Webhook-Signature"] = `sha256=${signature}`
+      const v2Sig = createHmac("sha256", plainSecret)
+        .update(`${payload.timestamp}.${payloadString}`)
+        .digest("hex")
+      headers["X-Webhook-Signature-V2"] = `t=${payload.timestamp},v1=${v2Sig}`
     }
 
     // Send webhook
@@ -381,6 +385,10 @@ export async function executeSyncHooks(
           .update(payloadString)
           .digest("hex")
         headers["X-Webhook-Signature"] = `sha256=${signature}`
+        const v2Sig = createHmac("sha256", plainSecret)
+          .update(`${payload.timestamp}.${payloadString}`)
+          .digest("hex")
+        headers["X-Webhook-Signature-V2"] = `t=${payload.timestamp},v1=${v2Sig}`
       }
 
       const response = await safeFetch(webhook.url, {
@@ -537,14 +545,15 @@ export async function processWebhookRetries(): Promise<{
   let succeeded = 0
   let failed = 0
   let exhausted = 0
+  const DLQ_CONCURRENCY = 5
 
-  for (const entry of entries) {
+  const processEntry = async (entry: (typeof entries)[number]) => {
     // Atomically claim entry so concurrent cron workers cannot double-deliver it
     const claimed = await db.webhookDeadLetter.updateMany({
       where: { id: entry.id, status: { in: ["pending", "retrying"] } },
       data: { status: "processing", updatedAt: now },
     })
-    if (claimed.count === 0) continue
+    if (claimed.count === 0) return
 
     if (!entry.webhook.enabled) {
       // Webhook disabled, mark as exhausted
@@ -553,7 +562,7 @@ export async function processWebhookRetries(): Promise<{
         data: { status: "exhausted", updatedAt: now },
       })
       exhausted++
-      continue
+      return
     }
 
     // Attempt delivery
@@ -563,13 +572,14 @@ export async function processWebhookRetries(): Promise<{
     let responseBody: string | null = null
     let errorMessage: string | null = null
     const payloadString = typeof entry.payload === "string" ? entry.payload : JSON.stringify(entry.payload)
+    const timestamp = new Date().toISOString()
 
     try {
       const headers: Record<string, string> = {
         ...sanitizeCustomWebhookHeaders(entry.webhook.headers),
         "Content-Type": "application/json",
         "X-Webhook-Event": entry.event,
-        "X-Webhook-Timestamp": new Date().toISOString(),
+        "X-Webhook-Timestamp": timestamp,
         "X-Webhook-ID": entry.webhookId,
         "X-Webhook-Retry-Attempt": String(entry.attempts),
       }
@@ -580,6 +590,10 @@ export async function processWebhookRetries(): Promise<{
           .update(payloadString)
           .digest("hex")
         headers["X-Webhook-Signature"] = `sha256=${signature}`
+        const v2Sig = createHmac("sha256", plainSecret)
+          .update(`${timestamp}.${payloadString}`)
+          .digest("hex")
+        headers["X-Webhook-Signature-V2"] = `t=${timestamp},v1=${v2Sig}`
       }
 
       const response = await safeFetch(entry.webhook.url, {
@@ -657,6 +671,10 @@ export async function processWebhookRetries(): Promise<{
     }
   }
 
+  for (let i = 0; i < entries.length; i += DLQ_CONCURRENCY) {
+    await Promise.allSettled(entries.slice(i, i + DLQ_CONCURRENCY).map((entry) => processEntry(entry)))
+  }
+
   return { processed: entries.length, succeeded, failed, exhausted }
 }
 
@@ -681,12 +699,13 @@ export async function replayDeadLetter(deadLetterId: string): Promise<boolean> {
   const startTime = Date.now()
   const payloadString = typeof entry.payload === "string" ? entry.payload : JSON.stringify(entry.payload)
 
+  const timestamp = new Date().toISOString()
   try {
     const headers: Record<string, string> = {
       ...sanitizeCustomWebhookHeaders(entry.webhook.headers),
       "Content-Type": "application/json",
       "X-Webhook-Event": entry.event,
-      "X-Webhook-Timestamp": new Date().toISOString(),
+      "X-Webhook-Timestamp": timestamp,
       "X-Webhook-ID": entry.webhookId,
       "X-Webhook-Replay": "true",
     }
@@ -697,6 +716,10 @@ export async function replayDeadLetter(deadLetterId: string): Promise<boolean> {
         .update(payloadString)
         .digest("hex")
       headers["X-Webhook-Signature"] = `sha256=${signature}`
+      const v2Sig = createHmac("sha256", plainSecret)
+        .update(`${timestamp}.${payloadString}`)
+        .digest("hex")
+      headers["X-Webhook-Signature-V2"] = `t=${timestamp},v1=${v2Sig}`
     }
 
     const response = await safeFetch(entry.webhook.url, {

@@ -20,9 +20,13 @@ export async function hashPassword(password: string): Promise<string> {
 export async function verifyPassword(password: string, hashedPassword: string): Promise<boolean> {
   // Support legacy simpleHash passwords for migration
   if (!hashedPassword.startsWith("$2")) {
+    if (!/^-?[0-9a-f]{1,8}$/i.test(hashedPassword)) {
+      return false
+    }
     const legacyHash = legacySimpleHash(password)
-    // B7 Fix: Only compare via legacy hash — never compare raw plaintext passwords
-    return hashedPassword === legacyHash
+    const a = Buffer.from(hashedPassword, "utf8")
+    const b = Buffer.from(legacyHash, "utf8")
+    return a.length === b.length && crypto.timingSafeEqual(a, b)
   }
   return bcrypt.compare(password, hashedPassword)
 }
@@ -50,12 +54,15 @@ function legacySimpleHash(password: string): string {
   return hash.toString(16)
 }
 
-const NEXTAUTH_URL = process.env.NEXTAUTH_URL || "http://localhost:3000"
-const isLocalEnv = 
-  process.env.NODE_ENV === "development" ||
-  NEXTAUTH_URL.includes("localhost") || 
-  NEXTAUTH_URL.includes("127.0.0.1") ||
-  NEXTAUTH_URL.startsWith("http://")
+const RAW_NEXTAUTH_URL = process.env.NEXTAUTH_URL || ""
+const isProdEnv = process.env.NODE_ENV === "production"
+const isLocalEnv = isProdEnv
+  ? Boolean(RAW_NEXTAUTH_URL && (RAW_NEXTAUTH_URL.includes("localhost") || RAW_NEXTAUTH_URL.includes("127.0.0.1")))
+  : process.env.NODE_ENV === "development" ||
+    !RAW_NEXTAUTH_URL ||
+    RAW_NEXTAUTH_URL.includes("localhost") ||
+    RAW_NEXTAUTH_URL.includes("127.0.0.1") ||
+    RAW_NEXTAUTH_URL.startsWith("http://")
 
 const ROOT_DOMAIN = (process.env.NEXT_PUBLIC_ROOT_DOMAIN || (isLocalEnv ? "localhost" : "sacms.cloud")).toLowerCase()
 const isLocalhost = isLocalEnv || ROOT_DOMAIN.includes("localhost") || ROOT_DOMAIN.includes("127.0.0.1")
@@ -63,7 +70,7 @@ const isLocalhost = isLocalEnv || ROOT_DOMAIN.includes("localhost") || ROOT_DOMA
 // For localhost (*.localhost:3000), use undefined so host cookies work on HTTP. For production, use '.sacms.cloud'
 const COOKIE_DOMAIN = process.env.NEXTAUTH_COOKIE_DOMAIN || (!isLocalhost ? `.${ROOT_DOMAIN}` : undefined)
 
-const useSecure = !isLocalhost && Boolean(NEXTAUTH_URL.startsWith("https://") || process.env.NODE_ENV === "production")
+const useSecure = !isLocalhost && Boolean(RAW_NEXTAUTH_URL.startsWith("https://") || isProdEnv)
 const cookiePrefix = useSecure ? "__Secure-" : ""
 
 export const authOptions: NextAuthOptions = {
@@ -293,7 +300,12 @@ export const authOptions: NextAuthOptions = {
     // OAuth accounts are created by the adapter on first sign-in, so the
     // platform registrationMode has to be enforced here for new emails.
     async signIn({ user, account }) {
-      if (!account || account.type === "credentials" || !user.email) return true
+      if (!account || account.type === "credentials") return true
+      if (!user.email) {
+        // Do not let email-less OAuth profiles bypass closed/invite_only registration policies
+        const { registrationBlockReason } = await import("@/lib/registration-policy")
+        return (await registrationBlockReason("")) ? "/login?error=RegistrationClosed" : true
+      }
       const existing = await db.user.findFirst({
         where: { email: { equals: user.email, mode: "insensitive" } },
         select: { id: true },

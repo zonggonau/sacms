@@ -161,6 +161,7 @@ export async function createTenantForUser(
         description,
         plan,
         status: "provisioning",
+        ownerId: userId,
       },
     })
 

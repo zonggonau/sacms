@@ -4,8 +4,32 @@ const REVOKED_KEY_PREFIX = "auth:revoked_before:"
 // Slightly longer than NextAuth JWT maxAge (24h) so every pre-existing token expires before this key does.
 const REVOCATION_TTL_SECONDS = 25 * 60 * 60
 
-// In-memory fallback for environments/tests without Redis configured.
+// Bounded in-memory mirror/fallback so revocations survive transient Redis outages
+// without leaking unbounded heap memory.
+const MAX_MEMORY_REVOCATIONS = 50_000
 const memoryRevocations = new Map<string, { revokedBeforeMs: number; expiresAt: number }>()
+
+function setMemoryRevocation(userId: string, revokedBeforeMs: number): void {
+  const now = Date.now()
+  if (memoryRevocations.size >= MAX_MEMORY_REVOCATIONS && !memoryRevocations.has(userId)) {
+    for (const [k, v] of memoryRevocations) {
+      if (v.expiresAt <= now) memoryRevocations.delete(k)
+    }
+    while (memoryRevocations.size >= MAX_MEMORY_REVOCATIONS) {
+      const oldest = memoryRevocations.keys().next().value
+      if (oldest === undefined) break
+      memoryRevocations.delete(oldest)
+    }
+  }
+  const existing = memoryRevocations.get(userId)
+  const effectiveMs = existing && existing.expiresAt > now
+    ? Math.max(existing.revokedBeforeMs, revokedBeforeMs)
+    : revokedBeforeMs
+  memoryRevocations.set(userId, {
+    revokedBeforeMs: effectiveMs,
+    expiresAt: now + REVOCATION_TTL_SECONDS * 1000,
+  })
+}
 
 /**
  * Marks all JWT sessions issued before `now` for `userId` as revoked.
@@ -16,10 +40,7 @@ const memoryRevocations = new Map<string, { revokedBeforeMs: number; expiresAt: 
 export async function revokeUserSessions(userId: string, nowMs: number = Date.now()): Promise<void> {
   if (!userId) return
   const key = `${REVOKED_KEY_PREFIX}${userId}`
-  memoryRevocations.set(userId, {
-    revokedBeforeMs: nowMs,
-    expiresAt: Date.now() + REVOCATION_TTL_SECONDS * 1000,
-  })
+  setMemoryRevocation(userId, nowMs)
   try {
     const redis = getRedis()
     if (redis) {
@@ -42,7 +63,9 @@ export async function getSessionRevokedBeforeMs(userId: string): Promise<number 
           const raw = await redis.get<string | number>(`${REVOKED_KEY_PREFIX}${userId}`)
           const parsed = raw !== null && raw !== undefined ? Number(raw) : NaN
           if (Number.isFinite(parsed)) {
-            return Math.max(mem.revokedBeforeMs, parsed)
+            const latest = Math.max(mem.revokedBeforeMs, parsed)
+            setMemoryRevocation(userId, latest)
+            return latest
           }
         }
       } catch {
@@ -59,7 +82,12 @@ export async function getSessionRevokedBeforeMs(userId: string): Promise<number 
     const raw = await redis.get<string | number>(`${REVOKED_KEY_PREFIX}${userId}`)
     if (raw === null || raw === undefined) return null
     const parsed = Number(raw)
-    return Number.isFinite(parsed) ? parsed : null
+    if (Number.isFinite(parsed)) {
+      // Mirror observed Redis revocations locally so a later Redis hiccup stays fail-closed
+      setMemoryRevocation(userId, parsed)
+      return parsed
+    }
+    return null
   } catch {
     return null
   }

@@ -1122,7 +1122,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
 
-        const operation = await getOperation(operationId)
+        const operation = await getOperation(operationId, null, auth.tokenId)
         if (!operation) {
           return {
             content: [{ type: "text" as const, text: `❌ Operation '${operationId}' tidak ditemukan.` }],

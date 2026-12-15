@@ -13,18 +13,28 @@ export async function wipeTenantSchema(
   tenantDb: Awaited<ReturnType<typeof getTenantDb>>,
   tenantId: string,
 ) {
-  // Member grants for these Content Types go too, so a future type with the same slug starts clean.
-  const types = await tenantDb.contentType.findMany({ where: { tenantId }, select: { slug: true } })
-  await removeMemberGrantsForContentTypes(tenantDb, tenantId, types.map((t) => t.slug))
+  const runWipe = async (tx: any) => {
+    // Member grants for these Content Types go too, so a future type with the same slug starts clean.
+    const types = await tx.contentType.findMany({ where: { tenantId }, select: { slug: true } })
+    await removeMemberGrantsForContentTypes(tx, tenantId, types.map((t: { slug: string }) => t.slug))
 
-  const [contentTypes, singleTypes, components] = await Promise.all([
-    tenantDb.contentType.deleteMany({ where: { tenantId } }),
-    tenantDb.singleType.deleteMany({ where: { tenantId } }),
-    tenantDb.component.deleteMany({ where: { tenantId } }),
-  ])
-  return {
-    contentTypes: contentTypes.count,
-    singleTypes: singleTypes.count,
-    components: components.count,
+    const contentTypes = await tx.contentType.deleteMany({ where: { tenantId } })
+    const singleTypes = await tx.singleType.deleteMany({ where: { tenantId } })
+    const components = await tx.component.deleteMany({ where: { tenantId } })
+    if (tx.contentTypeGroup?.deleteMany) {
+      await tx.contentTypeGroup.deleteMany({ where: { tenantId } })
+    }
+    return {
+      contentTypes: contentTypes.count,
+      singleTypes: singleTypes.count,
+      components: components.count,
+    }
   }
+
+  // Execute atomically inside a transaction when given a full PrismaClient;
+  // callers already inside a TransactionClient execute directly on `tx`.
+  if (typeof (tenantDb as { $transaction?: unknown }).$transaction === "function") {
+    return (tenantDb as { $transaction: <T>(fn: (tx: unknown) => Promise<T>) => Promise<T> }).$transaction(runWipe)
+  }
+  return runWipe(tenantDb)
 }

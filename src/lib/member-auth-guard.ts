@@ -53,6 +53,9 @@ export type GuardResult =
 // Shared cross-endpoint budget: 20 credential attempts per 5 min per (tenant, ip).
 const SHARED_LIMIT = 20
 const SHARED_WINDOW_SECONDS = 300
+// Pre-DB IP flood guard so probing random nonexistent tenant slugs cannot DoS Postgres.
+const IP_FLOOD_LIMIT = 60
+const IP_FLOOD_WINDOW_SECONDS = 300
 
 export async function guardMemberAuth(
   request: Request,
@@ -60,6 +63,22 @@ export async function guardMemberAuth(
   opts: GuardOptions,
 ): Promise<GuardResult> {
   const ip = getClientIp(request)
+
+  // 0. IP-level pre-lookup rate limit BEFORE hitting db.tenant.findFirst
+  const ipFlood = await rateLimit(`member-auth:ip:${ip}`, {
+    limit: IP_FLOOD_LIMIT,
+    windowSeconds: IP_FLOOD_WINDOW_SECONDS,
+  })
+  if (!ipFlood.success) {
+    const fallbackCors = authCorsHeaders(request, null)
+    return {
+      ok: false,
+      status: 429,
+      error: "Too many authentication attempts. Please try again later.",
+      retryAfterSeconds: Math.ceil((ipFlood.resetAt - Date.now()) / 1000),
+      cors: fallbackCors,
+    }
+  }
 
   const tenant = await db.tenant.findFirst({
     where: { OR: [{ slug: tenantParam }, { id: tenantParam }] },
@@ -76,7 +95,9 @@ export async function guardMemberAuth(
     tenant ? { slug: tenant.slug, customDomain: tenant.customDomain, allowedAuthOrigins: tenant.allowedAuthOrigins } : null,
   )
 
-  const tenantKeyPart = tenant?.id ?? `unknown:${tenantParam}`
+  // Collapse all unknown slugs into one bounded bucket per IP so random-slug scans
+  // cannot create unbounded rate-limit keys or bypass the shared budget.
+  const tenantKeyPart = tenant?.id ?? "unknown"
 
   // 1. Shared cross-endpoint bucket.
   const shared = await rateLimit(`member-auth:${tenantKeyPart}:${ip}`, {

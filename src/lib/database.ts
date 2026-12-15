@@ -136,16 +136,22 @@ function isConnectionError(error: any): boolean {
   )
 }
 
-/** Add/override `connection_limit` and `connect_timeout` on a Postgres URL without clobbering other params. */
+/** Clamp/override `connection_limit` and `connect_timeout` on a Postgres URL so BYODB URLs cannot exhaust server connections. */
 function withConnectionLimit(dbUrl: string, limit: number): string {
+  const maxConnectTimeout = 10
   try {
     const u = new URL(dbUrl)
-    if (!u.searchParams.has('connection_limit')) {
-      u.searchParams.set('connection_limit', String(limit))
-    }
-    if (!u.searchParams.has('connect_timeout')) {
-      u.searchParams.set('connect_timeout', '3')
-    }
+    const rawLimit = Number(u.searchParams.get('connection_limit'))
+    const effectiveLimit =
+      Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), limit) : limit
+    u.searchParams.set('connection_limit', String(effectiveLimit))
+
+    const rawTimeout = Number(u.searchParams.get('connect_timeout'))
+    const effectiveTimeout =
+      Number.isFinite(rawTimeout) && rawTimeout > 0
+        ? Math.min(Math.floor(rawTimeout), maxConnectTimeout)
+        : 3
+    u.searchParams.set('connect_timeout', String(effectiveTimeout))
     return u.toString()
   } catch {
     // Not a parseable URL (shouldn't happen) — fall back to naive append.
@@ -188,6 +194,12 @@ function acquireTenantClient(rawDbUrl: string, slug: string, forceFresh: boolean
     if (existing) {
       existing.lastAccess = Date.now()
       return existing.client
+    }
+  } else {
+    const stale = tenantClients.get(dbUrl)
+    if (stale) {
+      stale.client.$disconnect().catch(() => {})
+      tenantClients.delete(dbUrl)
     }
   }
 
@@ -282,7 +294,23 @@ interface OwnerMasterInfraCacheEntry extends OwnerMasterInfra {
  * its own dedicated DB — i.e. almost every tenant on the platform.
  */
 const MASTER_INFRA_CACHE_MS = 60_000
+const MAX_MASTER_INFRA_CACHE_ENTRIES = 2_000
 const ownerMasterInfraCache = new Map<string, OwnerMasterInfraCacheEntry>()
+
+function setOwnerMasterInfraCache(tenantId: string, entry: OwnerMasterInfraCacheEntry): void {
+  if (ownerMasterInfraCache.size >= MAX_MASTER_INFRA_CACHE_ENTRIES && !ownerMasterInfraCache.has(tenantId)) {
+    const now = Date.now()
+    for (const [k, v] of ownerMasterInfraCache) {
+      if (v.expiresAt <= now) ownerMasterInfraCache.delete(k)
+    }
+    while (ownerMasterInfraCache.size >= MAX_MASTER_INFRA_CACHE_ENTRIES) {
+      const oldest = ownerMasterInfraCache.keys().next().value
+      if (oldest === undefined) break
+      ownerMasterInfraCache.delete(oldest)
+    }
+  }
+  ownerMasterInfraCache.set(tenantId, entry)
+}
 
 /**
  * BYODB/BYOS (the owner's own Postgres/MinIO/VPS, set via /dashboard/infrastructure
@@ -368,7 +396,7 @@ export async function getOwnerMasterInfra(tenantId: string): Promise<OwnerMaster
     }
   }
 
-  ownerMasterInfraCache.set(tenantId, { ...result, expiresAt: Date.now() + MASTER_INFRA_CACHE_MS })
+  setOwnerMasterInfraCache(tenantId, { ...result, expiresAt: Date.now() + MASTER_INFRA_CACHE_MS })
   return result
 }
 

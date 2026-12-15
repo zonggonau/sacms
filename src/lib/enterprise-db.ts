@@ -10,6 +10,14 @@ const execFileAsync = promisify(execFile)
  * Only lowercase alphanumeric and underscore allowed. Max 63 chars (PostgreSQL limit).
  */
 const DB_NAME_REGEX = /^[a-z0-9_]{1,63}$/
+const MANAGED_DB_PREFIX_REGEX = /^sacms_(?:tenant|acct)_[a-z0-9_]{1,50}$/
+const PRISMA_PUSH_TIMEOUT_MS = 120_000
+
+function buildSiblingDbUrl(masterUrl: string, dbName: string): string {
+  const parsed = new URL(masterUrl)
+  parsed.pathname = `/${dbName}`
+  return parsed.toString()
+}
 
 function sanitizeDbName(slug: string, prefix: string = "tenant"): string {
   const dbName = `sacms_${prefix}_${slug.replace(/[^a-z0-9]/gi, "_").toLowerCase()}`
@@ -34,12 +42,11 @@ export async function provisionEnterpriseDb(nameSeed: string, prefix: string = "
   // 1. Prepare Database Name and URL (validated)
   const dbName = sanitizeDbName(nameSeed, prefix)
   
-  // Get base connection string from environment (without the database name)
-  // Format: postgresql://user:pass@localhost:5432/main_db
-  const baseUrl = process.env.DATABASE_URL?.split("/").slice(0, -1).join("/")
-  if (!baseUrl) throw new Error("DATABASE_URL not found in environment")
-  
-  const newDbUrl = `${baseUrl}/${dbName}`
+  // Preserve query params (e.g. ?sslmode=require) from master DATABASE_URL
+  const masterUrl = process.env.DATABASE_URL
+  if (!masterUrl) throw new Error("DATABASE_URL not found in environment")
+
+  const newDbUrl = buildSiblingDbUrl(masterUrl, dbName)
 
   try {
     console.log(`[Enterprise] Creating database: ${dbName}...`)
@@ -58,7 +65,8 @@ export async function provisionEnterpriseDb(nameSeed: string, prefix: string = "
     const envWithNewDb = { ...process.env, DATABASE_URL: newDbUrl, DIRECT_URL: newDbUrl }
     
     const { stdout, stderr } = await execAsync("bunx prisma db push --accept-data-loss --skip-generate", {
-      env: envWithNewDb
+      env: envWithNewDb,
+      timeout: PRISMA_PUSH_TIMEOUT_MS,
     })
     
     if (stderr && !stderr.includes("Your database is now in sync")) {
@@ -81,14 +89,20 @@ export async function provisionEnterpriseDb(nameSeed: string, prefix: string = "
  */
 export async function dropEnterpriseDb(databaseUrl: string) {
   try {
-    // Extract database name from URL
-    const rawName = databaseUrl.split("/").pop()?.split("?")[0]
-    if (!rawName) throw new Error("Could not extract database name from URL")
+    const parsedTarget = new URL(databaseUrl)
+    const dbName = parsedTarget.pathname.replace(/^\/+/, "")
+    if (!dbName || !DB_NAME_REGEX.test(dbName) || !MANAGED_DB_PREFIX_REGEX.test(dbName)) {
+      throw new Error(`Refusing to drop non-managed database "${dbName}".`)
+    }
 
-    // Validate the extracted name to prevent injection
-    const dbName = rawName
-    if (!DB_NAME_REGEX.test(dbName)) {
-      throw new Error(`Invalid database name extracted from URL: "${dbName}". Refusing to execute DDL.`)
+    if (process.env.DATABASE_URL) {
+      const parsedMaster = new URL(process.env.DATABASE_URL)
+      const masterDbName = parsedMaster.pathname.replace(/^\/+/, "")
+      const sameHost = parsedTarget.hostname.toLowerCase() === parsedMaster.hostname.toLowerCase()
+      const samePort = (parsedTarget.port || "5432") === (parsedMaster.port || "5432")
+      if (!sameHost || !samePort || dbName === masterDbName) {
+        throw new Error(`Refusing to drop database "${dbName}": target does not match a managed DB on master server.`)
+      }
     }
 
     console.log(`[Enterprise] Dropping database: ${dbName}...`)
@@ -130,24 +144,28 @@ export async function initializeExternalDatabase(
     DIRECT_URL: databaseUrl,
   }
 
-  // 1. Push Prisma schema idempotently to target database
+  // 1. Push Prisma schema idempotently to target database (with timeout)
   await execFileAsync(
     "bun",
     ["x", "prisma", "db", "push", "--skip-generate", "--accept-data-loss"],
-    { env: envWithTargetDb }
+    { env: envWithTargetDb, timeout: PRISMA_PUSH_TIMEOUT_MS }
   )
 
   // 2. Sync owner User + owned Tenants + TenantMembers into the dedicated DB
-  const separator = databaseUrl.includes("?") ? "&" : "?"
+  const parsedTarget = new URL(databaseUrl)
+  parsedTarget.searchParams.set("connection_limit", "1")
+  parsedTarget.searchParams.set("connect_timeout", "10")
   const targetClient = new PrismaClient({
-    datasources: { db: { url: `${databaseUrl}${separator}connection_limit=1&connect_timeout=10` } },
+    datasources: { db: { url: parsedTarget.toString() } },
   })
 
   let syncedWorkspaces = 0
   try {
+    // Never copy the master password hash into an external BYODB database;
+    // authentication always executes exclusively against SaCMS Master DB.
     const owner = await db.user.findUnique({
       where: { id: ownerId },
-      select: { id: true, email: true, name: true, password: true, role: true, image: true, plan: true },
+      select: { id: true, email: true, name: true, role: true, image: true, plan: true },
     })
 
     if (owner) {
@@ -156,7 +174,7 @@ export async function initializeExternalDatabase(
         update: {
           email: owner.email,
           name: owner.name,
-          password: owner.password,
+          password: null,
           role: owner.role,
           image: owner.image,
           plan: owner.plan,
@@ -165,7 +183,7 @@ export async function initializeExternalDatabase(
           id: owner.id,
           email: owner.email,
           name: owner.name,
-          password: owner.password,
+          password: null,
           role: owner.role,
           image: owner.image,
           plan: owner.plan,

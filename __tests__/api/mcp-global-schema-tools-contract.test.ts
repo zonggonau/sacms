@@ -525,7 +525,7 @@ describe("SaCMS Global Schema Template MCP route — source contract", () => {
   })
 
   it('registers a read-only get_global_operation_status tool, and no longer the removed get_operation_status alias', () => {
-    expect(routeSource).toMatch(/registerOperationStatus = [\s\S]*readOnlyHint: true[\s\S]*getOperation\(operationId\)/)
+    expect(routeSource).toMatch(/registerOperationStatus = [\s\S]*readOnlyHint: true[\s\S]*getOperation\(operationId,\s*null,\s*auth\.tokenId\)/)
     expect(routeSource).toMatch(/registerOperationStatus\("get_global_operation_status"/)
     expect(routeSource).not.toMatch(/registerOperationStatus\("get_operation_status"/)
   })

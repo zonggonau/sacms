@@ -40,18 +40,20 @@ function generateSampleFieldValue(field: SampleField, index: number): unknown | 
 
   const label = field.name || field.slug
   const slugLower = field.slug.toLowerCase()
-  if (["title", "judul", "nama", "name"].some((kw) => slugLower.includes(kw))) {
-    return `Contoh ${label} ${index + 1}`
-  }
 
   switch (field.type) {
     case "select": {
       const choices = (field.options as any)?.choices
-      return Array.isArray(choices) && choices.length > 0 ? choices[0].value : undefined
+      if (!Array.isArray(choices) || choices.length === 0) return undefined
+      const first = choices[0]
+      return typeof first === "string" ? first : first?.value
     }
     case "multiselect": {
       const choices = (field.options as any)?.choices
-      return Array.isArray(choices) && choices.length > 0 ? [choices[0].value] : []
+      if (!Array.isArray(choices) || choices.length === 0) return []
+      const first = choices[0]
+      const val = typeof first === "string" ? first : first?.value
+      return val !== undefined ? [val] : []
     }
     case "tags":
       return ["contoh", "demo", "sacms"]
@@ -63,7 +65,9 @@ function generateSampleFieldValue(field: SampleField, index: number): unknown | 
         og_image: "",
         no_index: false,
       }
+    case "richText":
     case "rich-text":
+      return `<p>Ini adalah konten contoh untuk ${label}, digunakan sebagai data demo pada pratinjau Website Template.</p>`
     case "markdown":
     case "textarea":
     case "wysiwyg":
@@ -275,10 +279,19 @@ export async function ensureDemoTenantForSchemaTemplate(schemaTemplate: {
 
   await seedSampleContent(tenantDb, tenant.id, tenant.slug, schema)
 
-  await db.schemaTemplate.update({
-    where: { id: schemaTemplate.id },
+  const linked = await db.schemaTemplate.updateMany({
+    where: { id: schemaTemplate.id, demoTenantId: null },
     data: { demoTenantId: tenant.id },
   })
+  if (linked.count === 0) {
+    // Another concurrent caller already provisioned and linked the demo workspace — clean up the orphan.
+    await db.tenant.deleteMany({
+      where: { id: tenant.id, slug: { startsWith: "demo-" }, ownerId: null, databaseUrl: null },
+    }).catch(() => {})
+    const winner = await db.schemaTemplate.findUnique({ where: { id: schemaTemplate.id }, select: { id: true, demoTenantId: true } })
+    const existing = winner ? await findSchemaDemoWorkspace(db, winner) : null
+    if (existing) return existing
+  }
 
   return tenant
 }
@@ -499,9 +512,18 @@ export async function seedSampleContent(tenantDb: Awaited<ReturnType<typeof getT
 
   for (const singleType of singleTypes) {
     const fields = singleType.schemaFields.map((f) => ({ slug: f.slug, name: f.name, type: f.type, required: f.required, options: f.options as any }))
+    const allowedSlugs = new Set(fields.map((f) => f.slug))
     const singleDummyRows = findDummyData(schemaBlob.singleTypes as any, singleType.slug)
+    const rawSingleDummy = singleDummyRows?.[0]
+    const sanitizedSingleDummy = rawSingleDummy
+      ? Object.fromEntries(
+          Object.entries(rawSingleDummy).filter(
+            ([k]) => k !== "__proto__" && k !== "constructor" && k !== "prototype" && (allowedSlugs.size === 0 || allowedSlugs.has(k)),
+          ),
+        )
+      : undefined
     const key = { tenantId, singleTypeId: singleType.id, locale: "id" }
-    const built = buildEntryData(fields, 0, singleDummyRows?.[0])
+    const built = buildEntryData(fields, 0, sanitizedSingleDummy)
     if (built.autoFilled.length) {
       warnings.push({ model: singleType.slug, message: `dummyData[0] omits required field(s) ${built.autoFilled.join(", ")} — filled with a generic placeholder.` })
     }

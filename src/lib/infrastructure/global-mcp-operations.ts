@@ -57,18 +57,25 @@ export async function startBackgroundOperation(kind: OperationKind, tokenId: str
   return operation
 }
 
-export async function getOperation(id: string, tenantId: string | null = null) {
+export async function getOperation(id: string, tenantId: string | null = null, tokenId?: string | null) {
   const operation = await db.globalMcpOperation.findUnique({ where: { id } })
   if (!operation || (operation.tenantId ?? null) !== tenantId) return null
+  // Isolate Global MCP operations per tokenId when caller provides one
+  if (tokenId && operation.tokenId && operation.tokenId !== tokenId) return null
   if (operation.status === "running" && Date.now() - operation.startedAt.getTime() > STALE_AFTER_MS) {
-    return db.globalMcpOperation.update({
-      where: { id },
-      data: {
-        status: "failed",
-        error: "Interrupted: the server restarted before this operation finished. Check the template's current state (get_website_template / get_website_template_demo_status) before retrying.",
-        finishedAt: new Date(),
-      },
-    })
+    try {
+      // Conditional CAS on status: "running" so a concurrent completion to "succeeded" is never overwritten
+      return await db.globalMcpOperation.update({
+        where: { id, status: "running" },
+        data: {
+          status: "failed",
+          error: "Interrupted: the server restarted before this operation finished. Check the template's current state (get_website_template / get_website_template_demo_status) before retrying.",
+          finishedAt: new Date(),
+        },
+      })
+    } catch {
+      return db.globalMcpOperation.findUnique({ where: { id } })
+    }
   }
   return operation
 }

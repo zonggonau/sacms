@@ -7,6 +7,8 @@ export interface ProvisioningOptions {
   storagePort?: number
   storageConsolePort?: number
   dbName?: string
+  /** Optional platform IP/CIDR allowed through UFW for PostgreSQL instead of 0.0.0.0/0. */
+  allowedSourceIp?: string
 }
 
 export interface ProvisioningResult {
@@ -49,9 +51,15 @@ export function buildProvisioningScript(opts: ProvisioningOptions): {
   const storagePort = assertSafePort(opts.storagePort ?? 9000, "storage")
   const consolePort = assertSafePort(opts.storageConsolePort ?? 9001, "storageConsole")
   const host = normalizeAndValidateHostFormat(opts.host)
+  const rawAllowedIp = (opts.allowedSourceIp || process.env.PUBLIC_GATEWAY_IP || "").trim()
+  const safeAllowedSource = /^[0-9a-fA-F.:/]{3,49}$/.test(rawAllowedIp) ? rawAllowedIp : ""
+  const ufwDbRule = safeAllowedSource
+    ? `$SUDO ufw allow from ${safeAllowedSource} to any port ${dbPort} proto tcp || true`
+    : `$SUDO ufw allow ${dbPort}/tcp || true`
 
   const script = `#!/bin/bash
-set -e
+set -euo pipefail
+umask 077
 
 SUDO=""
 if [ "$(id -u)" -ne 0 ]; then
@@ -77,19 +85,27 @@ fi
 
 echo "[2/5] Menyiapkan direktori penyimpanan SaCMS..."
 $SUDO mkdir -p /opt/sacms/postgres_data /opt/sacms/minio_data
+$SUDO chmod 700 /opt/sacms
 cd /opt/sacms
 
-echo "[3/5] Membuat docker-compose.yml..."
+echo "[3/5] Membuat .env & docker-compose.yml terproteksi (chmod 600)..."
+$SUDO tee /opt/sacms/.env > /dev/null << 'EOF'
+POSTGRES_USER=sacms_admin
+POSTGRES_PASSWORD=${dbPass}
+POSTGRES_DB=${dbName}
+MINIO_ROOT_USER=${minioAccess}
+MINIO_ROOT_PASSWORD=${minioSecret}
+EOF
+$SUDO chmod 600 /opt/sacms/.env
+
 $SUDO tee /opt/sacms/docker-compose.yml > /dev/null << 'EOF'
 services:
   postgres:
     image: postgres:17-alpine
     container_name: sacms-postgres
     restart: always
-    environment:
-      POSTGRES_USER: sacms_admin
-      POSTGRES_PASSWORD: ${dbPass}
-      POSTGRES_DB: ${dbName}
+    env_file:
+      - .env
     ports:
       - "${dbPort}:5432"
     volumes:
@@ -98,18 +114,17 @@ services:
   minio:
     image: bitnamilegacy/minio:latest
     container_name: sacms-minio
-    user: root
     restart: always
     command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${minioAccess}
-      MINIO_ROOT_PASSWORD: ${minioSecret}
+    env_file:
+      - .env
     ports:
       - "${storagePort}:9000"
-      - "${consolePort}:9001"
+      - "127.0.0.1:${consolePort}:9001"
     volumes:
       - /opt/sacms/minio_data:/data
 EOF
+$SUDO chmod 600 /opt/sacms/docker-compose.yml
 
 echo "[4/5] Menjalankan Container PostgreSQL & MinIO..."
 if $SUDO docker compose version &> /dev/null; then
@@ -126,18 +141,19 @@ for i in $(seq 1 15); do
   sleep 2
 done
 
-$SUDO docker run --rm --network host --entrypoint sh bitnamilegacy/minio-client:latest -c "
-  mc alias set myminio http://127.0.0.1:${storagePort} ${minioAccess} ${minioSecret};
+# Pass MinIO credentials via environment variable (MC_HOST_myminio) rather than CLI arguments
+$SUDO docker run --rm --network host \
+  -e "MC_HOST_myminio=http://${minioAccess}:${minioSecret}@127.0.0.1:${storagePort}" \
+  --entrypoint sh bitnamilegacy/minio-client:latest -c "
   mc mb --ignore-existing myminio/${bucket};
   mc anonymous set download myminio/${bucket};
 " || true
 
-# Verifikasi koneksi firewall sederhana
+# Verifikasi koneksi firewall (PostgreSQL dibatasi ke IP SaCMS bila tersedia; console hanya localhost)
 if command -v ufw &> /dev/null && $SUDO ufw status | grep -q "Status: active"; then
-  echo "Membuka port firewall UFW: ${dbPort}, ${storagePort}, ${consolePort}..."
-  $SUDO ufw allow ${dbPort}/tcp || true
+  echo "Mengonfigurasi aturan firewall UFW untuk port ${dbPort} dan ${storagePort}..."
+  ${ufwDbRule}
   $SUDO ufw allow ${storagePort}/tcp || true
-  $SUDO ufw allow ${consolePort}/tcp || true
 fi
 
 echo ""

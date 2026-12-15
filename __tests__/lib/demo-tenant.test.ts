@@ -9,12 +9,15 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 const tenantFindUnique = vi.fn()
 const tenantFindFirst = vi.fn()
 const tenantCreate = vi.fn()
+const tenantDeleteMany = vi.fn().mockResolvedValue({ count: 0 })
 const schemaTemplateUpdate = vi.fn().mockResolvedValue({})
+const schemaTemplateUpdateMany = vi.fn().mockResolvedValue({ count: 1 })
+const schemaTemplateFindUnique = vi.fn().mockResolvedValue(null)
 
 vi.mock("@/lib/database", () => ({
   db: {
-    tenant: { findUnique: tenantFindUnique, findFirst: tenantFindFirst, create: tenantCreate },
-    schemaTemplate: { update: schemaTemplateUpdate },
+    tenant: { findUnique: tenantFindUnique, findFirst: tenantFindFirst, create: tenantCreate, deleteMany: tenantDeleteMany },
+    schemaTemplate: { update: schemaTemplateUpdate, updateMany: schemaTemplateUpdateMany, findUnique: schemaTemplateFindUnique },
     get contentType() { return tenantDbMock.contentType },
     get contentEntry() { return tenantDbMock.contentEntry },
     get singleType() { return tenantDbMock.singleType },
@@ -121,8 +124,8 @@ describe("ensureDemoTenantForSchemaTemplate", () => {
       }),
     )
     expect(materializeSchemaIntoTenant).toHaveBeenCalledWith(tenantDbMock, "demo-tenant-new", schemaTemplate.schema)
-    expect(schemaTemplateUpdate).toHaveBeenCalledWith({
-      where: { id: "st_1" },
+    expect(schemaTemplateUpdateMany).toHaveBeenCalledWith({
+      where: { id: "st_1", demoTenantId: null },
       data: { demoTenantId: "demo-tenant-new" },
     })
   })

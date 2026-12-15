@@ -53,7 +53,6 @@ const READ_TOOLS = [
   "list_preview_files",
   "read_preview_file",
   "get_preview_logs",
-  "verify_preview_build",
   "audit_website_quality",
   "list_global_components",
   "get_global_component",

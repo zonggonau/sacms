@@ -2,10 +2,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 
 const m = vi.hoisted(() => ({
   approval: { findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
-  schemaTemplate: { updateMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), delete: vi.fn() },
-  websiteTemplate: { updateMany: vi.fn(), findMany: vi.fn() },
+  schemaTemplate: { updateMany: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
+  websiteTemplate: { updateMany: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
   globalComponent: { updateMany: vi.fn() },
-  tenant: { delete: vi.fn() },
+  tenant: { delete: vi.fn(), deleteMany: vi.fn() },
   transaction: vi.fn(),
   deleteVercelProject: vi.fn(),
 }))
@@ -63,7 +63,7 @@ describe("decideApproval", () => {
     const result = await decideApproval("req-1", "approve", "admin-1")
     expect(result.ok).toBe(false)
     expect(m.approval.updateMany).toHaveBeenCalledWith({
-      where: { id: "req-1", status: "pending" },
+      where: expect.objectContaining({ id: "req-1", OR: expect.arrayContaining([{ status: "pending" }]) }),
       data: expect.objectContaining({ status: "processing", decidedBy: "admin-1" }),
     })
     expect(m.websiteTemplate.updateMany).not.toHaveBeenCalled()
@@ -72,7 +72,10 @@ describe("decideApproval", () => {
   it("rejecting never touches the target", async () => {
     const result = await decideApproval("req-1", "reject", "admin-1")
     expect(result).toMatchObject({ ok: true, status: "rejected" })
-    expect(m.approval.updateMany).toHaveBeenCalledWith({ where: { id: "req-1", status: "pending" }, data: expect.objectContaining({ status: "rejected" }) })
+    expect(m.approval.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "req-1", OR: expect.arrayContaining([{ status: "pending" }]) }),
+      data: expect.objectContaining({ status: "rejected" }),
+    })
     expect(m.approval.findUniqueOrThrow).not.toHaveBeenCalled()
   })
 
@@ -80,7 +83,7 @@ describe("decideApproval", () => {
     m.approval.findUniqueOrThrow.mockResolvedValue(pending("publish_website_template", "wt-1"))
     m.websiteTemplate.updateMany.mockResolvedValue({ count: 1 })
     const result = await decideApproval("req-1", "approve", "admin-1")
-    expect(m.websiteTemplate.updateMany).toHaveBeenCalledWith({ where: { id: "wt-1" }, data: { published: true } })
+    expect(m.websiteTemplate.updateMany).toHaveBeenCalledWith({ where: { id: "wt-1", deletedAt: null }, data: { published: true } })
     expect(result).toMatchObject({ ok: true, status: "approved" })
     expect(m.approval.update).toHaveBeenCalledWith({ where: { id: "req-1" }, data: expect.objectContaining({ status: "approved" }) })
   })
@@ -102,7 +105,7 @@ describe("decideApproval", () => {
 
   it("set_default moves the platform default in one transaction", async () => {
     m.approval.findUniqueOrThrow.mockResolvedValue(pending("set_default_schema_template", "st-1"))
-    m.schemaTemplate.findUnique.mockResolvedValue({ id: "st-1" })
+    m.schemaTemplate.findFirst.mockResolvedValue({ id: "st-1" })
     m.transaction.mockResolvedValue([])
     const result = await decideApproval("req-1", "approve", "admin-1")
     expect(m.transaction).toHaveBeenCalledTimes(1)
@@ -113,7 +116,7 @@ describe("decideApproval", () => {
 
   it("cascade delete refuses the platform default schema", async () => {
     m.approval.findUniqueOrThrow.mockResolvedValue(pending("cascade_delete_schema_template", "st-1"))
-    m.schemaTemplate.findUnique.mockResolvedValue({ id: "st-1", isDefault: true, demoTenantId: null })
+    m.schemaTemplate.findFirst.mockResolvedValue({ id: "st-1", isDefault: true, demoTenantId: null })
     const result = await decideApproval("req-1", "approve", "admin-1")
     expect(result.status).toBe("failed")
     expect(m.schemaTemplate.update).not.toHaveBeenCalled()
@@ -122,18 +125,21 @@ describe("decideApproval", () => {
 
   it("cascade delete soft-deletes dependents' schemas and cleans up demo projects + demo tenant", async () => {
     m.approval.findUniqueOrThrow.mockResolvedValue(pending("cascade_delete_schema_template", "st-1"))
-    m.schemaTemplate.findUnique.mockResolvedValue({ id: "st-1", isDefault: false, demoTenantId: "demo-1" })
+    m.schemaTemplate.findFirst.mockResolvedValue({ id: "st-1", isDefault: false, demoTenantId: "demo-1" })
     m.websiteTemplate.findMany.mockResolvedValue([{ id: "wt_1", demoVercelProjectId: "prj_a" }, { id: "wt_2", demoVercelProjectId: null }])
     m.deleteVercelProject.mockResolvedValue({ ok: true })
     m.schemaTemplate.update.mockResolvedValue({})
     m.websiteTemplate.updateMany.mockResolvedValue({ count: 2 })
-    m.tenant.delete.mockResolvedValue({})
+    m.transaction.mockResolvedValue([])
+    m.tenant.deleteMany.mockResolvedValue({ count: 1 })
     const result = await decideApproval("req-1", "approve", "admin-1")
     expect(m.deleteVercelProject).toHaveBeenCalledTimes(1)
     expect(m.deleteVercelProject).toHaveBeenCalledWith("prj_a")
-    expect(m.schemaTemplate.update).toHaveBeenCalledWith({ where: { id: "st-1" }, data: { deletedAt: expect.any(Date) } })
-    expect(m.websiteTemplate.updateMany).toHaveBeenCalledWith({ where: { schemaTemplateId: "st-1" }, data: { deletedAt: expect.any(Date) } })
-    expect(m.tenant.delete).toHaveBeenCalledWith({ where: { id: "demo-1" } })
+    expect(m.schemaTemplate.update).toHaveBeenCalledWith({ where: { id: "st-1" }, data: { deletedAt: expect.any(Date), published: false } })
+    expect(m.websiteTemplate.updateMany).toHaveBeenCalledWith({ where: { schemaTemplateId: "st-1", deletedAt: null }, data: { deletedAt: expect.any(Date), published: false } })
+    expect(m.tenant.deleteMany).toHaveBeenCalledWith({
+      where: { id: "demo-1", slug: { startsWith: "demo-" }, ownerId: null, databaseUrl: null },
+    })
     expect(result.status).toBe("approved")
   })
 })

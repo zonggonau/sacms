@@ -1,3 +1,25 @@
+const SENSITIVE_KEY_RE = /(?:^|[_-])(pass(?:word)?|secret|token|hash|pin|api[_-]?key)(?:$|[_-])/i
+const SENSITIVE_VALUE_RE = /^(?:\$2[aby]\$\d{2}\$|enc:v1:)/
+
+function isSensitiveFieldOrValue(key: string, val: unknown): boolean {
+  if (SENSITIVE_KEY_RE.test(key)) return true
+  if (typeof val === "string" && SENSITIVE_VALUE_RE.test(val)) return true
+  return false
+}
+
+function stripSensitiveFields(
+  obj: unknown,
+  passwordFieldSlugs?: Set<string>,
+): Record<string, any> | undefined {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return undefined
+  const out: Record<string, any> = {}
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    if (passwordFieldSlugs?.has(k) || isSensitiveFieldOrValue(k, v)) continue
+    out[k] = v
+  }
+  return out
+}
+
 /**
  * Intelligently extracts human-readable labels and subtitles from content entry data
  */
@@ -57,11 +79,12 @@ export function extractEntryLabel(
     }
   }
 
-  // 3. Fallback to any string property in entry.data (excluding internal metadata/URLs/dates)
+  // 3. Fallback to any string property in entry.data (excluding internal metadata/URLs/dates/secrets/hashes)
   for (const k of keys) {
     const lower = k.toLowerCase()
     if (["id", "tenantid", "createdat", "updatedat", "status", "documentid"].includes(lower)) continue
     const val = d[k]
+    if (isSensitiveFieldOrValue(k, val)) continue
     if (typeof val === "string" && val.trim().length > 0 && val.length < 120 && !val.startsWith("http") && !val.startsWith("data:")) {
       return val.trim()
     }
@@ -137,8 +160,12 @@ export async function batchFetchRelationLabels(
   entries: any[],
   fields: any[]
 ): Promise<Record<string, RelationLabelItem>> {
-  const relationFieldSlugs = (fields || []).filter((f) => f.type === "relation").map((f) => f.slug)
+  const relationFields = (fields || []).filter((f) => f.type === "relation")
   const idSet = new Set<string>()
+  const relationSlugs = new Set<string>()
+  const memberIds = new Set<string>()
+  const unscopedIds = new Set<string>()
+  const idsByRelationSlug = new Map<string, Set<string>>()
 
   for (const entry of entries) {
     let d = entry.data
@@ -147,15 +174,41 @@ export async function batchFetchRelationLabels(
     }
     d = d || {}
 
-    for (const slug of relationFieldSlugs) {
-      const val = d[slug]
+    for (const field of relationFields) {
+      const val = d[field.slug]
+      const rawIds: string[] = []
       if (typeof val === "string" && val.trim().length > 5) {
-        idSet.add(val.trim())
+        rawIds.push(val.trim())
       } else if (Array.isArray(val)) {
         for (const item of val) {
           if (typeof item === "string" && item.trim().length > 5) {
-            idSet.add(item.trim())
+            rawIds.push(item.trim())
           }
+        }
+      }
+      if (rawIds.length === 0) continue
+
+      let opts = field.options
+      if (typeof opts === "string") {
+        try { opts = JSON.parse(opts) } catch { opts = {} }
+      }
+      const isMemberRel = opts?.targetModel === "member"
+      const targetSlug = typeof field.relationSlug === "string" && field.relationSlug.trim() ? field.relationSlug.trim() : null
+
+      for (const id of rawIds) {
+        idSet.add(id)
+        if (isMemberRel) {
+          memberIds.add(id)
+        } else if (targetSlug) {
+          relationSlugs.add(targetSlug)
+          let bucket = idsByRelationSlug.get(targetSlug)
+          if (!bucket) {
+            bucket = new Set<string>()
+            idsByRelationSlug.set(targetSlug, bucket)
+          }
+          bucket.add(id)
+        } else {
+          unscopedIds.add(id)
         }
       }
     }
@@ -167,35 +220,80 @@ export async function batchFetchRelationLabels(
   const labelMap: Record<string, RelationLabelItem> = {}
 
   try {
-    // 1. Fetch from contentEntry
-    const relatedEntries = await tenantDb.contentEntry.findMany({
-      where: { id: { in: ids }, tenantId, deletedAt: null },
-      select: { id: true, data: true },
-    })
-
-    for (const re of relatedEntries) {
-      let parsedData = re.data
-      if (typeof parsedData === "string") {
-        try { parsedData = JSON.parse(parsedData) } catch { parsedData = {} }
-      }
-      const label = extractEntryLabel(parsedData, re.id)
-      const subtitle = extractEntrySubtitle(parsedData, label)
-      labelMap[re.id] = { label, subtitle: subtitle || undefined, data: parsedData }
-    }
-
-    // 2. Fallback check for singleTypes scoped strictly to this tenant (or enabled globals)
-    const missingAfterEntries = ids.filter((id) => !labelMap[id])
-    if (missingAfterEntries.length > 0) {
-      const singleTypes = await tenantDb.singleType.findMany({
+    // 1. Resolve target ContentTypes scoped by declared relationSlugs so IDs cannot bleed across unrelated models
+    let allowedContentTypeIds: string[] | null = null
+    const passwordSlugsByCt = new Map<string, Set<string>>()
+    if (relationSlugs.size > 0 && tenantDb.contentType?.findMany) {
+      const targetCts = await tenantDb.contentType.findMany({
         where: {
-          id: { in: missingAfterEntries },
+          slug: { in: Array.from(relationSlugs) },
           draftTemplateId: null,
           OR: [
             { tenantId },
             { tenantId: null, tenants: { some: { tenantId, enabled: true } } },
           ],
         },
-        include: { tenants: { where: { tenantId } } },
+        select: {
+          id: true,
+          fields: { where: { type: "password" }, select: { slug: true } },
+        },
+      })
+      allowedContentTypeIds = targetCts.map((ct: any) => ct.id)
+      for (const ct of targetCts) {
+        if (Array.isArray(ct.fields) && ct.fields.length > 0) {
+          passwordSlugsByCt.set(ct.id, new Set(ct.fields.map((f: any) => f.slug)))
+        }
+      }
+    }
+
+    const entryLookupIds = Array.from(new Set([
+      ...Array.from(idsByRelationSlug.values()).flatMap((s) => Array.from(s)),
+      ...Array.from(unscopedIds),
+    ]))
+
+    if (entryLookupIds.length > 0 && (allowedContentTypeIds === null || allowedContentTypeIds.length > 0 || unscopedIds.size > 0)) {
+      const whereClause: Record<string, unknown> = {
+        id: { in: entryLookupIds },
+        tenantId,
+        deletedAt: null,
+      }
+      if (allowedContentTypeIds !== null && unscopedIds.size === 0) {
+        whereClause.contentTypeId = { in: allowedContentTypeIds }
+      }
+      const relatedEntries = await tenantDb.contentEntry.findMany({
+        where: whereClause,
+        select: { id: true, contentTypeId: true, data: true },
+      })
+
+      for (const re of relatedEntries) {
+        let parsedData = re.data
+        if (typeof parsedData === "string") {
+          try { parsedData = JSON.parse(parsedData) } catch { parsedData = {} }
+        }
+        const safeData = stripSensitiveFields(parsedData, passwordSlugsByCt.get(re.contentTypeId))
+        const label = extractEntryLabel(safeData, re.id)
+        const subtitle = extractEntrySubtitle(safeData, label)
+        labelMap[re.id] = { label, subtitle: subtitle || undefined, data: safeData }
+      }
+    }
+
+    // 2. Fallback check for singleTypes scoped strictly to this tenant (or enabled globals)
+    const missingAfterEntries = entryLookupIds.filter((id) => !labelMap[id])
+    if (missingAfterEntries.length > 0 && tenantDb.singleType?.findMany) {
+      const singleTypes = await tenantDb.singleType.findMany({
+        where: {
+          id: { in: missingAfterEntries },
+          draftTemplateId: null,
+          ...(relationSlugs.size > 0 && unscopedIds.size === 0 ? { slug: { in: Array.from(relationSlugs) } } : {}),
+          OR: [
+            { tenantId },
+            { tenantId: null, tenants: { some: { tenantId, enabled: true } } },
+          ],
+        },
+        include: {
+          tenants: { where: { tenantId } },
+          fields: { where: { type: "password" }, select: { slug: true } },
+        },
       })
       for (const st of singleTypes) {
         const tData = st.tenants?.[0]?.data
@@ -203,19 +301,21 @@ export async function batchFetchRelationLabels(
         if (typeof parsedData === "string") {
           try { parsedData = JSON.parse(parsedData) } catch { parsedData = { name: st.name } }
         }
-        const label = extractEntryLabel(parsedData, st.name)
-        const subtitle = extractEntrySubtitle(parsedData, label)
-        labelMap[st.id] = { label: label || st.name, subtitle: subtitle || undefined, data: parsedData }
+        const pwSet = Array.isArray(st.fields) ? new Set<string>(st.fields.map((f: any) => f.slug)) : undefined
+        const safeData = stripSensitiveFields(parsedData, pwSet)
+        const label = extractEntryLabel(safeData, st.name)
+        const subtitle = extractEntrySubtitle(safeData, label)
+        labelMap[st.id] = { label: label || st.name, subtitle: subtitle || undefined, data: safeData }
       }
     }
 
-    // 3. Fallback check for end-user Members (relation target "member") for
-    // any id still unresolved — same tenant-scoped, best-effort approach as
-    // the singleType pass above.
-    const missingAfterSingleTypes = ids.filter((id) => !labelMap[id])
-    if (missingAfterSingleTypes.length > 0) {
+    // 3. Member targets (explicit member relations or unresolved unscoped IDs)
+    const memberLookupIds = Array.from(
+      new Set([...Array.from(memberIds), ...ids.filter((id) => !labelMap[id] && unscopedIds.has(id))]),
+    )
+    if (memberLookupIds.length > 0 && tenantDb.member?.findMany) {
       const members = await tenantDb.member.findMany({
-        where: { id: { in: missingAfterSingleTypes }, tenantId },
+        where: { id: { in: memberLookupIds }, tenantId },
         select: { id: true, name: true, email: true, role: true },
       })
       for (const m of members) {

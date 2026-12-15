@@ -1,5 +1,12 @@
 import { db, getTenantDbById, Prisma } from "@/lib/database"
-import { triggerWebhooks, WebhookEvents } from "@/lib/webhooks"
+import { executeSyncHooks, triggerWebhooks, WebhookEvents } from "@/lib/webhooks"
+import { validateContentEntry } from "@/lib/content-validations"
+import { logAudit } from "@/lib/audit-log"
+import {
+  hashPasswordFieldsRecursive,
+  loadTenantComponentFieldMap,
+  redactPasswordFields,
+} from "./password-redaction"
 import { invalidateContentCaches } from "./entry-service"
 
 export async function publishScheduledContent({ dryRun = false } = {}) {
@@ -10,16 +17,27 @@ export async function publishScheduledContent({ dryRun = false } = {}) {
   let failed = 0
   const details: Record<string, number> = {}
 
-  for (const tenant of tenants) {
+  const scopes: Array<{ tenantId: string | null; slug: string }> = [
+    ...tenants.map((t) => ({ tenantId: t.id, slug: t.slug })),
+    // Include platform-level global scheduled entries (e.g. /blog posts with tenantId: null)
+    { tenantId: null, slug: "global" },
+  ]
+
+  for (const scope of scopes) {
     try {
-      const client = await getTenantDbById(tenant.id)
+      const client = scope.tenantId ? await getTenantDbById(scope.tenantId) : db
       const entries = await client.contentEntry.findMany({
-        where: { tenantId: tenant.id, status: "SCHEDULED", deletedAt: null, scheduledAt: { lte: now } },
+        where: { tenantId: scope.tenantId, status: "SCHEDULED", deletedAt: null, scheduledAt: { lte: now } },
         select: {
           id: true,
           updatedAt: true,
           data: true,
-          contentType: { select: { slug: true } },
+          contentType: {
+            select: {
+              slug: true,
+              schemaFields: true,
+            },
+          },
         },
       })
       scanned += entries.length
@@ -27,17 +45,71 @@ export async function publishScheduledContent({ dryRun = false } = {}) {
 
       for (const entry of entries) {
         try {
+          const fields = entry.contentType.schemaFields ?? []
+          let effectiveData =
+            entry.data && typeof entry.data === "object" && !Array.isArray(entry.data)
+              ? ({ ...(entry.data as Record<string, unknown>) })
+              : {}
+
+          // 1. Validate required/schema fields before auto-publishing
+          if (fields.length > 0) {
+            const check = await validateContentEntry(fields as any, effectiveData, { enforceRequired: true })
+            if (!check.success) {
+              failed++
+              console.warn(`[scheduled publish] Entry ${entry.id} failed schema validation:`, check.errors)
+              continue
+            }
+          }
+
+          // 2. Run BEFORE_PUBLISH sync hooks for tenant entries (with redacted passwords)
+          if (scope.tenantId && typeof executeSyncHooks === "function") {
+            const componentMap = fields.length > 0
+              ? await loadTenantComponentFieldMap(client, scope.tenantId, fields)
+              : undefined
+            const safeData = fields.length > 0
+              ? redactPasswordFields(effectiveData, fields, componentMap)
+              : effectiveData
+            const beforePublish = await executeSyncHooks(scope.tenantId, WebhookEvents.BEFORE_PUBLISH, {
+              id: entry.id,
+              data: safeData,
+              currentStatus: "SCHEDULED",
+            })
+            if (!beforePublish.allowed) {
+              failed++
+              console.warn(
+                `[scheduled publish] Entry ${entry.id} rejected by BEFORE_PUBLISH hook:`,
+                beforePublish.rejectMessage,
+              )
+              continue
+            }
+            if (beforePublish.modifiedData) {
+              const mod = beforePublish.modifiedData as Record<string, unknown>
+              const candidate =
+                mod.data && typeof mod.data === "object" && !Array.isArray(mod.data) && "id" in mod && "currentStatus" in mod
+                  ? (mod.data as Record<string, unknown>)
+                  : mod
+              effectiveData = fields.length > 0
+                ? await hashPasswordFieldsRecursive(candidate, effectiveData, fields, componentMap)
+                : candidate
+            }
+          }
+
           const applied = await client.$transaction(async (tx) => {
             const claimed = await tx.contentEntry.updateMany({
               where: {
                 id: entry.id,
-                tenantId: tenant.id,
+                tenantId: scope.tenantId,
                 updatedAt: entry.updatedAt,
                 status: "SCHEDULED",
                 deletedAt: null,
                 scheduledAt: { lte: now },
               },
-              data: { status: "PUBLISHED", scheduledAt: null, publishedAt: now },
+              data: {
+                status: "PUBLISHED",
+                scheduledAt: null,
+                publishedAt: now,
+                data: effectiveData as Prisma.InputJsonValue,
+              },
             })
             if (!claimed.count) return false
             const lastVersion = await tx.contentVersion.findFirst({
@@ -48,7 +120,7 @@ export async function publishScheduledContent({ dryRun = false } = {}) {
               data: {
                 contentEntryId: entry.id,
                 version: (lastVersion?.version ?? 0) + 1,
-                data: entry.data === null ? Prisma.JsonNull : entry.data,
+                data: effectiveData as Prisma.InputJsonValue,
                 changeType: "published",
                 changedBy: "system",
                 changeSummary: "Auto-published by scheduler",
@@ -58,12 +130,22 @@ export async function publishScheduledContent({ dryRun = false } = {}) {
             return true
           })
           if (!applied) continue
+
           const slug = entry.contentType.slug
-          details[tenant.slug] = (details[tenant.slug] ?? 0) + 1
+          details[scope.slug] = (details[scope.slug] ?? 0) + 1
           published++
-          await invalidateContentCaches(tenant.slug, slug, tenant.id)
-          await triggerWebhooks(tenant.id, WebhookEvents.CONTENT_PUBLISHED, {
-            entry: { id: entry.id, contentType: slug, status: "PUBLISHED", scheduledPublish: true },
+          await invalidateContentCaches(scope.slug, slug, scope.tenantId)
+          if (scope.tenantId) {
+            await triggerWebhooks(scope.tenantId, WebhookEvents.CONTENT_PUBLISHED, {
+              entry: { id: entry.id, contentType: slug, status: "PUBLISHED", scheduledPublish: true },
+            })
+          }
+          logAudit({
+            tenantId: scope.tenantId ?? undefined,
+            action: "content.scheduled_published",
+            entity: "ContentEntry",
+            entityId: entry.id,
+            data: { contentType: slug, scheduledPublish: true },
           })
         } catch (error) {
           failed++
@@ -72,7 +154,7 @@ export async function publishScheduledContent({ dryRun = false } = {}) {
       }
     } catch (error) {
       failed++
-      console.error(`[scheduled publish] Workspace ${tenant.slug} failed:`, error)
+      console.error(`[scheduled publish] Scope ${scope.slug} failed:`, error)
     }
   }
 

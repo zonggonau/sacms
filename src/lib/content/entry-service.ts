@@ -407,8 +407,15 @@ export async function createContentEntry(
     const beforeCreate = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_CREATE, safeBeforeCreate)
     if (!beforeCreate.allowed) return fail("rejected_by_hook", beforeCreate.rejectMessage || "Rejected by hook")
     if (beforeCreate.modifiedData) {
+      const hookCandidate = ctx.studio
+        ? filterDeclaredStudioData(beforeCreate.modifiedData as Record<string, unknown>, fields, finalData)
+        : (beforeCreate.modifiedData as Record<string, unknown>)
+      const hookCheck = await validateContentEntry(validationFields as any, hookCandidate, { enforceRequired })
+      if (!hookCheck.success) {
+        return fail("validation", "Hook modified data failed schema validation", hookCheck.errors ?? undefined)
+      }
       finalData = await hashPasswordFieldsRecursive(
-        beforeCreate.modifiedData as Record<string, unknown>,
+        { ...hookCandidate, ...(hookCheck.data ?? {}) },
         finalData,
         fields,
         componentMap,
@@ -420,8 +427,15 @@ export async function createContentEntry(
       const beforePublish = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_PUBLISH, safeBeforePublish)
       if (!beforePublish.allowed) return fail("rejected_by_hook", beforePublish.rejectMessage || "Rejected by publish hook")
       if (beforePublish.modifiedData) {
+        const hookCandidate = ctx.studio
+          ? filterDeclaredStudioData(beforePublish.modifiedData as Record<string, unknown>, fields, finalData)
+          : (beforePublish.modifiedData as Record<string, unknown>)
+        const hookCheck = await validateContentEntry(validationFields as any, hookCandidate, { enforceRequired })
+        if (!hookCheck.success) {
+          return fail("validation", "Publish hook modified data failed schema validation", hookCheck.errors ?? undefined)
+        }
         finalData = await hashPasswordFieldsRecursive(
-          beforePublish.modifiedData as Record<string, unknown>,
+          { ...hookCandidate, ...(hookCheck.data ?? {}) },
           finalData,
           fields,
           componentMap,
@@ -644,6 +658,9 @@ export async function updateContentEntry(
     }
   }
 
+  const validationFieldsForHooks = ctx.studio
+    ? fields.map((field) => ({ ...field, required: field.required && isStudioFieldEnabled(field) }))
+    : fields
   const componentMapForHooks = await loadTenantComponentFieldMap(client, tenantId, fields)
   let hookFinalData = mergedData
   if (existingEntry && tenantId) {
@@ -654,8 +671,15 @@ export async function updateContentEntry(
         return fail("rejected_by_hook", beforeUpdate.rejectMessage || "Rejected by hook")
       }
       if (beforeUpdate.modifiedData) {
+        const hookCandidate = ctx.studio
+          ? filterDeclaredStudioData(beforeUpdate.modifiedData as Record<string, unknown>, fields, hookFinalData)
+          : (beforeUpdate.modifiedData as Record<string, unknown>)
+        const hookCheck = await validateContentEntry(validationFieldsForHooks as any, hookCandidate, { enforceRequired })
+        if (!hookCheck.success) {
+          return fail("validation", "Hook modified data failed schema validation", hookCheck.errors ?? undefined)
+        }
         hookFinalData = await hashPasswordFieldsRecursive(
-          beforeUpdate.modifiedData as Record<string, unknown>,
+          { ...hookCandidate, ...(hookCheck.data ?? {}) },
           hookFinalData,
           fields,
           componentMapForHooks,
@@ -677,12 +701,19 @@ export async function updateContentEntry(
       // with the outer { id, data, currentStatus } hook wrapper!
       if (beforePublish.modifiedData) {
         const mod = beforePublish.modifiedData as Record<string, unknown>
-        const candidateData =
+        const rawCandidate =
           mod.data && typeof mod.data === "object" && !Array.isArray(mod.data) && "id" in mod && "currentStatus" in mod
             ? (mod.data as Record<string, unknown>)
             : mod
+        const hookCandidate = ctx.studio
+          ? filterDeclaredStudioData(rawCandidate, fields, currentEntryData)
+          : rawCandidate
+        const hookCheck = await validateContentEntry(validationFieldsForHooks as any, hookCandidate, { enforceRequired })
+        if (!hookCheck.success) {
+          return fail("validation", "Publish hook modified data failed schema validation", hookCheck.errors ?? undefined)
+        }
         hookFinalData = await hashPasswordFieldsRecursive(
-          candidateData,
+          { ...hookCandidate, ...(hookCheck.data ?? {}) },
           currentEntryData,
           fields,
           componentMapForHooks,

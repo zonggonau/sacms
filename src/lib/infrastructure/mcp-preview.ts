@@ -205,6 +205,11 @@ async function startPreviewCore(t: PreviewTarget) {
     return describeSession(t.scope, t.slug, await db.mcpPreviewSession.update({ where: { id }, data: { status: "ready" } }))
   } catch (error) {
     await Promise.resolve(box?.stop()).catch(() => {})
+    await Promise.resolve(
+      (db.apiToken as { deleteMany?: (args: unknown) => Promise<unknown> }).deleteMany?.({
+        where: { name: "Template preview " + id, type: "preview" },
+      }),
+    ).catch(() => {})
     await db.mcpPreviewSession.updateMany({ where: { id }, data: { status: "failed" } })
     throw error
   }
@@ -233,6 +238,12 @@ async function stopPreviewCore(t: PreviewTarget, discardChanges = false) {
     await db.mcpPreviewSession.updateMany({ where: { id: s.id, status: "stopping" }, data: { status: "ready" } })
     throw error
   }
+  // Revoke short-lived preview ApiToken immediately once the sandbox stops
+  await Promise.resolve(
+    (db.apiToken as { deleteMany?: (args: unknown) => Promise<unknown> }).deleteMany?.({
+      where: { name: "Template preview " + s.id, type: "preview" },
+    }),
+  ).catch(() => {})
   return describeSession(t.scope, t.slug, await db.mcpPreviewSession.update({ where: { id: s.id }, data: { status: "stopped", dirty: false, files: [] } }))
 }
 
@@ -446,6 +457,12 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
           const demoSlug = demo?.slug ?? t.slug
           const demoId = demo?.id ?? t.id
           const demoKey = "sacms_live_" + randomBytes(24).toString("hex")
+          // Revoke superseded preview token before minting a fresh one for the restarted dev server
+          await Promise.resolve(
+            (db.apiToken as { deleteMany?: (args: unknown) => Promise<unknown> }).deleteMany?.({
+              where: { name: "Template preview " + s.id, type: "preview" },
+            }),
+          ).catch(() => {})
           await db.apiToken.create({
             data: {
               name: "Template preview " + s.id,
@@ -456,7 +473,8 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
               expiresAt: s.expiresAt,
             },
           })
-          await box.runCommand({ cmd: "sh", args: ["-c", "pkill -f 'next dev' || true; sleep 1"] }).catch(() => {})
+          // Use bracket trick `[n]ext dev` so pkill never matches its own `sh -c` subshell
+          await box.runCommand({ cmd: "sh", args: ["-c", "pkill -f '[n]ext dev' || true; sleep 1"] }).catch(() => {})
           const restartEnv = await buildPreviewDevEnv(demoId, demoSlug, demoKey)
           await box.runCommand({
             cmd: "sh",
@@ -496,38 +514,52 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
       },
     },
     async ({ action, components, ...input }) => {
-      const { s } = await current(input, action === "shadcn_add")
+      const { t, s } = await current(input, action === "shadcn_add")
       const box = await sessionSandbox(s)
       if (action === "shadcn_add") {
         if (!components || components.length === 0) {
           throw Error("Provide `components` (e.g. ['accordion', 'dialog']) when action is 'shadcn_add'.")
         }
-        const cmd = `npx --yes shadcn@latest add --yes --overwrite ${components.join(" ")} 2>&1 | tail -n 80`
-        const res = await box.runCommand({ cmd: "sh", args: ["-c", cmd] })
-        const output = (await res.stdout()).trim()
-        if (res.exitCode !== 0) {
-          return result({ ok: false, action, exitCode: res.exitCode, output })
+        const lock = await db.mcpPreviewSession.updateMany({
+          where: { id: s.id, revision: s.revision, status: "ready" },
+          data: { status: "editing" },
+        })
+        if (!lock.count) throw Error("CONFLICT: preview revision changed")
+        try {
+          const cmd = `npx --yes shadcn@latest add --yes --overwrite ${components.join(" ")} 2>&1 | tail -n 80`
+          const res = await box.runCommand({ cmd: "sh", args: ["-c", cmd] })
+          const output = (await res.stdout()).trim()
+          if (res.exitCode !== 0) {
+            await db.mcpPreviewSession.updateMany({ where: { id: s.id }, data: { status: "ready" } }).catch(() => {})
+            return result({ ok: false, action, exitCode: res.exitCode, output })
+          }
+          // Sync generated src/components/ui/* and package.json back into session.files so save_preview_changes keeps them.
+          const syncScript = `const fs=require('fs'),path=require('path');const out=[];const add=(p)=>{if(fs.existsSync(p)&&fs.statSync(p).isFile())out.push({path:p,content:fs.readFileSync(p,'utf8'),encoding:'utf-8'})};add('package.json');add('components.json');for(const dir of ['src/components/ui','components/ui']){if(fs.existsSync(dir)){for(const f of fs.readdirSync(dir)){if(/\\.(tsx?|css)$/.test(f))add(path.posix.join(dir,f))}}}console.log(JSON.stringify(out))`
+          const syncRes = await box.runCommand("node", ["-e", syncScript])
+          let synced: WebsiteTemplateFile[] = []
+          try { synced = JSON.parse((await syncRes.stdout()).trim() || "[]") } catch {}
+          // Enforce starter-lock so shadcn_add cannot overwrite locked core bridge files
+          const breach = await starterChangeBreach(workspace ? workspaceLockKey(t.id) : templateLockKey(t.id), synced)
+          if (breach) throw Error(breach)
+          const merged = new Map(parseFiles(s.files).map((f) => [f.path, f]))
+          for (const f of synced) merged.set(f.path, f)
+          const nextFiles = parseFiles([...merged.values()])
+          const updated = await db.mcpPreviewSession.update({
+            where: { id: s.id },
+            data: { files: nextFiles, revision: { increment: 1 }, dirty: true, status: "ready" },
+          })
+          return result({
+            ok: true,
+            action,
+            components,
+            syncedFiles: synced.map((f) => f.path),
+            revision: updated.revision,
+            output,
+          })
+        } catch (error) {
+          await db.mcpPreviewSession.updateMany({ where: { id: s.id }, data: { status: "ready" } }).catch(() => {})
+          throw error
         }
-        // Sync generated src/components/ui/* and package.json back into session.files so save_preview_changes keeps them.
-        const syncScript = `const fs=require('fs'),path=require('path');const out=[];const add=(p)=>{if(fs.existsSync(p)&&fs.statSync(p).isFile())out.push({path:p,content:fs.readFileSync(p,'utf8'),encoding:'utf-8'})};add('package.json');add('components.json');for(const dir of ['src/components/ui','components/ui']){if(fs.existsSync(dir)){for(const f of fs.readdirSync(dir)){if(/\\.(tsx?|css)$/.test(f))add(path.posix.join(dir,f))}}}console.log(JSON.stringify(out))`
-        const syncRes = await box.runCommand("node", ["-e", syncScript])
-        let synced: WebsiteTemplateFile[] = []
-        try { synced = JSON.parse((await syncRes.stdout()).trim() || "[]") } catch {}
-        const merged = new Map(parseFiles(s.files).map((f) => [f.path, f]))
-        for (const f of synced) merged.set(f.path, f)
-        const nextFiles = parseFiles([...merged.values()])
-        const updated = await db.mcpPreviewSession.update({
-          where: { id: s.id },
-          data: { files: nextFiles, revision: { increment: 1 }, dirty: true },
-        })
-        return result({
-          ok: true,
-          action,
-          components,
-          syncedFiles: synced.map((f) => f.path),
-          revision: updated.revision,
-          output,
-        })
       }
       const cmdMap: Record<"typecheck" | "lint" | "test" | "build", string> = {
         typecheck: "npx --no-install tsc --noEmit 2>&1 | tail -n 60",
