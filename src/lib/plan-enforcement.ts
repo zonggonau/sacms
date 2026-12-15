@@ -264,6 +264,12 @@ async function getStorageUsedBytes(tenantId: string): Promise<number> {
   }
 }
 
+function hasValidStorageConfig(cfg: unknown): boolean {
+  if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) return false
+  const endpoint = (cfg as Record<string, unknown>).endpoint
+  return typeof endpoint === "string" && endpoint.trim().length > 0
+}
+
 /** Storage quota of one workspace: plan (or admin override) + active add-ons. */
 export async function getStorageQuota(tenantId: string): Promise<StorageQuota> {
   const now = new Date()
@@ -280,6 +286,7 @@ export async function getStorageQuota(tenantId: string): Promise<StorageQuota> {
 
   const planBytes = (override?.maxStorage ?? planConfig.max_storage) * MB
   const addonBytes = Number(addons?._sum?.bytes ?? 0)
+  const hasByosBucket = hasValidStorageConfig(tenant?.storageConfig)
 
   // Pooled account-level enterprise storage: only relevant when this
   // workspace isn't already unmetered some other way (instance-wide
@@ -288,7 +295,7 @@ export async function getStorageQuota(tenantId: string): Promise<StorageQuota> {
   // before. Checked per-call rather than cached: cheap (one TenantMember
   // lookup + one license validation, same cost as isInstanceEnterpriseLicensed
   // above), and storage usage changes too often to risk a stale cap.
-  if (!instanceLicensed && !tenant?.storageConfig) {
+  if (!instanceLicensed && !hasByosBucket) {
     const ownerId = await getTenantOwnerId(tenantId)
     if (ownerId) {
       // Owner's own master BYOS (set once at /dashboard, see
@@ -313,19 +320,14 @@ export async function getStorageQuota(tenantId: string): Promise<StorageQuota> {
 
       const ownerLicense = await getOwnerStorageLicense(ownerId)
       if (ownerLicense.licensed) {
-        // Per-workspace slice of the pool (owner-assigned, or an even share
-        // of whatever's left over — see getWorkspaceStorageAllocation),
-        // plus this workspace's own active storage add-ons. usedBytes/
-        // addonBytes are already this workspace's own numbers from above —
-        // previously this branch discarded both in favor of the account-wide
-        // pooled total, so every workspace under the same license saw an
-        // identical used/limit pair and one workspace's uploads could block
-        // every sibling workspace regardless of its own allocation.
+        // Clamp a single workspace's effective slice to the owner's active license pool
+        // so stale over-allocated rows after a license downgrade can never exceed poolLimitBytes.
         const slice = (await getWorkspaceStorageAllocation(tenantId, ownerId)) ?? { allocatedBytes: 0, isExplicit: false }
+        const effectiveSliceBytes = Math.min(slice.allocatedBytes, ownerLicense.limitBytes)
         return {
           usedBytes,
-          limitBytes: slice.allocatedBytes + addonBytes,
-          planBytes: slice.allocatedBytes,
+          limitBytes: effectiveSliceBytes + addonBytes,
+          planBytes: effectiveSliceBytes,
           addonBytes,
           planSlug: "enterprise",
         }
@@ -333,7 +335,7 @@ export async function getStorageQuota(tenantId: string): Promise<StorageQuota> {
     }
   }
 
-  const metered = !tenant?.storageConfig && !instanceLicensed
+  const metered = !hasByosBucket && !instanceLicensed
 
   return {
     usedBytes,
@@ -386,7 +388,9 @@ async function enterpriseBypass(tenantId?: string): Promise<EnforcementResult | 
           select: { plan: true },
         })
         const subPlan = (paidEnterpriseSub?.plan || "").toLowerCase()
-        if (subPlan.includes("dedicated") || subPlan.includes("enterprise")) {
+        // Only dedicated appliance subscriptions bypass WorkspacePlan quotas;
+        // regular SaaS "enterprise" plans respect their configured WorkspacePlan & CustomPlanOverride limits.
+        if (subPlan.includes("dedicated")) {
           enterprise = true
         }
       }
@@ -577,13 +581,25 @@ export async function enforceUserPlanLimit(
             : `Kuota workspace lisensi Enterprise Anda sudah penuh (${currentUsage}/${workspaceLicense.max}). Hubungi admin untuk menaikkan kuota.`,
         }
       }
-    } else if (await isEnterpriseTenant(userId)) {
-      return {
-        allowed: true,
-        current: 0,
-        max: 999999,
-        planSlug: "enterprise",
-        message: "Enterprise License — Unlimited",
+    } else if (resource === "ai_credits") {
+      const aiLicense = await getUserAiCreditLicense(userId)
+      if (aiLicense.licensed) {
+        const userRow = await db.user.findUnique({
+          where: { id: userId },
+          select: { aiCreditsUsed: true, aiCreditsExtra: true },
+        })
+        const currentUsage = userRow?.aiCreditsUsed || 0
+        const maxCredits = aiLicense.max + (userRow?.aiCreditsExtra || 0)
+        const allowed = currentUsage < maxCredits
+        return {
+          allowed,
+          current: currentUsage,
+          max: maxCredits,
+          planSlug: "enterprise",
+          message: allowed
+            ? `OK — ai_credits: ${currentUsage}/${maxCredits}`
+            : `Kuota AI credits lisensi Enterprise Anda sudah habis (${currentUsage}/${maxCredits}).`,
+        }
       }
     }
   } catch {
@@ -632,6 +648,9 @@ export async function enforceUserAiCredits(
   userId: string,
   cost: number = 1
 ): Promise<{ allowed: boolean; remaining: number; max: number; current: number; planSlug: string; message: string }> {
+  if (!Number.isFinite(cost) || cost <= 0) {
+    return { allowed: false, remaining: 0, max: 0, current: 0, planSlug: "unknown", message: "Invalid credit cost" }
+  }
   // Instance-wide license (self-hosted install, LICENSE_KEY env var) stays
   // fully unlimited — distinct from an account-level license below, which
   // is bounded by its own aiCredits grant instead.
@@ -654,7 +673,7 @@ export async function enforceUserAiCredits(
   let effectiveMax: number
   let planSlug: string
   if (accountLicense.licensed) {
-    effectiveMax = accountLicense.max
+    effectiveMax = accountLicense.max + (user?.aiCreditsExtra || 0)
     planSlug = "enterprise"
   } else {
     const planConfig = await getUserPlanConfig(userId)
@@ -702,6 +721,9 @@ export async function reserveUserAiCredits(
   userId: string,
   cost: number = 1
 ): Promise<{ allowed: boolean; remaining: number; max: number; message: string }> {
+  if (!Number.isFinite(cost) || cost <= 0) {
+    return { allowed: false, remaining: 0, max: 0, message: "Invalid credit cost" }
+  }
   // Instance-wide license stays unlimited — see enforceUserAiCredits's
   // comment above for why this is split from the account-level check below.
   try {
@@ -722,7 +744,7 @@ export async function reserveUserAiCredits(
   const accountLicense = await getUserAiCreditLicense(userId)
   let effectiveMax: number
   if (accountLicense.licensed) {
-    effectiveMax = accountLicense.max
+    effectiveMax = accountLicense.max + (user?.aiCreditsExtra || 0)
   } else {
     const planConfig = await getUserPlanConfig(userId)
     const override = await getUserOverride(userId)
@@ -748,7 +770,8 @@ export async function reserveUserAiCredits(
     }
   }
 
-  return { allowed: true, remaining: Math.max(0, maxUsageAfterReserve), max: effectiveMax, message: "Reserved" }
+  const nextUsed = (user?.aiCreditsUsed || 0) + cost
+  return { allowed: true, remaining: Math.max(0, effectiveMax - nextUsed), max: effectiveMax, message: "Reserved" }
 }
 
 /**
@@ -758,6 +781,7 @@ export async function reserveUserAiCredits(
  * success, back when enforce/deduct were separate read-then-write steps).
  */
 export async function refundUserAiCredits(userId: string, cost: number): Promise<void> {
+  if (!Number.isFinite(cost) || cost <= 0) return
   try {
     await db.user.updateMany({
       where: { id: userId, aiCreditsUsed: { gte: cost } },
@@ -778,6 +802,7 @@ export async function deductUserAiCredits(
   tenantId?: string,
   model?: string
 ): Promise<void> {
+  if (!Number.isFinite(cost) || cost <= 0) return
   try {
     await db.$transaction([
       db.user.update({

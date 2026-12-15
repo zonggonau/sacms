@@ -9,8 +9,22 @@ import type {
   VerifyWebhookResult,
   TransactionStatusResult,
 } from "./provider"
-import { isNonProduction } from "../dev-mode"
+import { isMockAllowed, isNonProduction, requireCredentialOutsideMock } from "../dev-mode"
 import { SNAP_EXPIRY } from "./../billing/payment-window"
+
+/**
+ * Midtrans sends timestamps in WIB (UTC+7) without an offset, e.g. "2026-12-15 10:30:00".
+ * Parsing with `new Date(...)` directly would treat them as UTC (or local host TZ), shifting by 7h.
+ */
+function parseMidtransTimestamp(raw: unknown): Date | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined
+  const s = raw.trim()
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)
+    ? `${s.replace(" ", "T")}+07:00`
+    : s
+  const d = new Date(normalized)
+  return Number.isFinite(d.getTime()) ? d : undefined
+}
 
 /** A network-level failure reaching Midtrans (DNS, timeout, refused) — as
  *  opposed to a 4xx/5xx the API actually returned, which signals a real
@@ -43,19 +57,19 @@ function mapMidtransStatus(
     return "success"
   }
   if (transactionStatus === "capture") {
-    // Card payments must pass fraud screening before being treated as paid.
+    // Card payments must explicitly pass fraud screening ("accept") before being treated as paid.
+    // Fail-closed on missing or unknown fraudStatus.
+    if (fraudStatus === "accept") return "success"
     if (fraudStatus === "deny") return "failed"
-    if (fraudStatus === "challenge") return "pending"
-    return "success"
+    return "pending"
   }
-  if (
-    transactionStatus === "deny" ||
-    transactionStatus === "cancel" ||
-    transactionStatus === "refund" ||
-    transactionStatus === "partial_refund" ||
-    transactionStatus === "chargeback" ||
-    transactionStatus === "partial_chargeback"
-  ) {
+  if (transactionStatus === "refund" || transactionStatus === "partial_refund") {
+    return "refunded"
+  }
+  if (transactionStatus === "chargeback" || transactionStatus === "partial_chargeback") {
+    return "chargeback"
+  }
+  if (transactionStatus === "deny" || transactionStatus === "cancel") {
     return "cancelled"
   }
   if (transactionStatus === "expire") {
@@ -85,7 +99,17 @@ export class MidtransProvider implements PaymentProvider {
 
   async createPayment(req: CreatePaymentRequest): Promise<CreatePaymentResult> {
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000"
-    const { snap } = await this.getSnapClient()
+    const { snap, config } = await this.getSnapClient()
+    const serverKey = (config.serverKey || process.env.MIDTRANS_SERVER_KEY || "").trim()
+
+    if (!serverKey) {
+      if (!isMockAllowed("midtrans", false)) {
+        requireCredentialOutsideMock("midtrans", "MIDTRANS_SERVER_KEY")
+      }
+      console.warn("[payment] MIDTRANS_SERVER_KEY not configured in dev/test — using mock checkout.")
+      const { MockPaymentProvider } = await import("./mock")
+      return new MockPaymentProvider("midtrans").createPayment(req)
+    }
 
     let transaction: any
     try {
@@ -189,9 +213,7 @@ export class MidtransProvider implements PaymentProvider {
       status: mapMidtransStatus(transaction_status, fraud_status),
       paymentType: payment_type,
       transactionId: transaction_id,
-      transactionTime: transaction_time
-        ? new Date(transaction_time)
-        : undefined,
+      transactionTime: parseMidtransTimestamp(transaction_time),
       fraudStatus: fraud_status,
       grossAmount: Number.isFinite(parsedGross) ? parsedGross : undefined,
       currency,
@@ -205,11 +227,16 @@ export class MidtransProvider implements PaymentProvider {
     try {
       const { snap } = await this.getSnapClient()
       const result = await snap.transaction.status(orderId)
+      const parsedGross = Number(result?.gross_amount)
       return {
         orderId,
         status: mapMidtransStatus(result.transaction_status, result.fraud_status),
         paymentType: result.payment_type,
         transactionId: result.transaction_id,
+        transactionTime: parseMidtransTimestamp(result.transaction_time),
+        fraudStatus: typeof result.fraud_status === "string" ? result.fraud_status : undefined,
+        grossAmount: Number.isFinite(parsedGross) ? parsedGross : undefined,
+        currency: typeof result.currency === "string" ? result.currency : undefined,
         raw: result,
       }
     } catch (err: any) {

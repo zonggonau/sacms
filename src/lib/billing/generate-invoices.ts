@@ -4,7 +4,33 @@ import { advanceBillingPeriod } from "./plan-price"
 import { loadLegacyBillingTerms, resolveSubscriptionTerms } from "./subscription-terms"
 
 export async function generateMonthlyInvoices() {
-  // Get all active subscriptions
+  const now = new Date()
+
+  // 1. Finalize subscriptions scheduled to cancel at period end once their paid term has ended.
+  await db.subscription
+    .updateMany({
+      where: {
+        status: "active",
+        cancelAtPeriodEnd: true,
+        currentPeriodEnd: { lte: now },
+      },
+      data: { status: "cancelled" },
+    })
+    .catch((err) => console.error("[billing] Failed to finalize cancelAtPeriodEnd subscriptions:", err))
+
+  // 2. Expire past_due subscriptions whose unpaid renewal is > 30 days overdue.
+  const overdueCutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+  await db.subscription
+    .updateMany({
+      where: {
+        status: "past_due",
+        currentPeriodEnd: { lte: overdueCutoff },
+      },
+      data: { status: "expired" },
+    })
+    .catch((err) => console.error("[billing] Failed to expire overdue past_due subscriptions:", err))
+
+  // 3. Get all active non-cancelling subscriptions whose period may need renewal invoicing.
   const activeSubscriptions = await db.subscription.findMany({
     where: {
       status: "active",
@@ -29,9 +55,6 @@ export async function generateMonthlyInvoices() {
     }>,
   }
 
-  // Get current date
-  const now = new Date()
-
   const [dynamicWorkspacePrices, dynamicAccountPrices, checkoutTerms] = await Promise.all([
     getDynamicWorkspacePrices({ includeInactive: true }),
     getDynamicAccountPrices({ includeInactive: true }),
@@ -40,7 +63,6 @@ export async function generateMonthlyInvoices() {
 
   for (const subscription of activeSubscriptions) {
     try {
-      // Check if subscription needs billing
       if (!subscription.currentPeriodEnd) {
         results.skipped++
         results.invoices.push({
@@ -55,7 +77,6 @@ export async function generateMonthlyInvoices() {
 
       const periodEnd = new Date(subscription.currentPeriodEnd)
 
-      // Check if billing period has ended
       if (periodEnd > now) {
         results.skipped++
         results.invoices.push({
@@ -68,59 +89,47 @@ export async function generateMonthlyInvoices() {
         continue
       }
 
-      // Keep deeply overdue periods out of the automatic renewal cycle.
       const daysOverdue = Math.floor(
-        (now.getTime() - periodEnd.getTime()) / (1000 * 60 * 60 * 24)
+        (now.getTime() - periodEnd.getTime()) / (1000 * 60 * 60 * 24),
       )
 
       if (daysOverdue > 30) {
+        await db.subscription
+          .updateMany({
+            where: { id: subscription.id, status: "active", currentPeriodEnd: periodEnd },
+            data: { status: "expired" },
+          })
+          .catch(() => {})
         results.skipped++
         results.invoices.push({
           subscriptionId: subscription.id,
           tenantId: subscription.tenantId,
           amount: 0,
           status: "skipped",
-          error: "Billing overdue by more than 30 days",
+          error: "Billing overdue by more than 30 days (marked expired)",
         })
         continue
       }
 
-      const catalog = getSubscriptionCatalogPrice(subscription.plan, !subscription.tenantId, dynamicWorkspacePrices, dynamicAccountPrices)
+      const catalog = getSubscriptionCatalogPrice(
+        subscription.plan,
+        !subscription.tenantId,
+        dynamicWorkspacePrices,
+        dynamicAccountPrices,
+      )
       const { interval, amount } = resolveSubscriptionTerms(subscription, catalog, checkoutTerms)
-      const newPeriodEnd = advanceBillingPeriod(periodEnd, interval)
 
-      // Both writes must land together — an invoice created without its
-      // subscription's period advancing (or vice versa) would make the
-      // next run either re-bill the same period under a second Invoice
-      // row, or advance the period with nothing invoiced for it.
-      const invoiced = await db.$transaction(async (tx) => {
-        const claimed = await tx.subscription.updateMany({
+      // Zero-priced subscriptions (free/comped) can safely roll their period forward with no invoice.
+      if (amount === 0) {
+        const newPeriodEnd = advanceBillingPeriod(periodEnd, interval)
+        await db.subscription.updateMany({
           where: { id: subscription.id, status: "active", cancelAtPeriodEnd: false, currentPeriodEnd: periodEnd },
           data: {
             currentPeriodStart: periodEnd,
             currentPeriodEnd: newPeriodEnd,
             billingInterval: interval,
-            ...(amount > 0 ? { recurringAmount: amount } : {}),
           },
         })
-        if (claimed.count === 0) return false
-        if (amount === 0) return true
-        await tx.invoice.create({
-          data: {
-            subscriptionId: subscription.id,
-            amount,
-            currency: "IDR",
-            status: "pending",
-            createdAt: now,
-          },
-        })
-        return true
-      })
-      if (!invoiced) {
-        results.skipped++
-        continue
-      }
-      if (amount === 0) {
         results.skipped++
         results.invoices.push({
           subscriptionId: subscription.id,
@@ -132,20 +141,46 @@ export async function generateMonthlyInvoices() {
         continue
       }
 
+      // Paid renewal: NEVER advance currentPeriodStart/End until payment actually settles!
+      // Transition status atomically active -> past_due and emit one VAT-inclusive (PPN 11%) pending invoice.
+      const vatAmount = Math.round(amount * 0.11)
+      const totalInvoiceAmount = amount + vatAmount
+
+      const invoiced = await db.$transaction(async (tx) => {
+        const claimed = await tx.subscription.updateMany({
+          where: { id: subscription.id, status: "active", cancelAtPeriodEnd: false, currentPeriodEnd: periodEnd },
+          data: {
+            status: "past_due",
+            billingInterval: interval,
+            recurringAmount: amount,
+          },
+        })
+        if (claimed.count === 0) return false
+        await tx.invoice.create({
+          data: {
+            subscriptionId: subscription.id,
+            amount: totalInvoiceAmount,
+            currency: "IDR",
+            status: "pending",
+            createdAt: now,
+          },
+        })
+        return true
+      })
+      if (!invoiced) {
+        results.skipped++
+        continue
+      }
+
       results.processed++
       results.invoices.push({
         subscriptionId: subscription.id,
         tenantId: subscription.tenantId,
-        amount,
+        amount: totalInvoiceAmount,
         status: "created",
       })
-
-      // TODO: Send invoice notification via email/webhook
     } catch (error) {
-      console.error(
-        `Error processing subscription ${subscription.id}:`,
-        error
-      )
+      console.error(`Error processing subscription ${subscription.id}:`, error)
       results.failed++
       results.invoices.push({
         subscriptionId: subscription.id,

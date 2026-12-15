@@ -3,6 +3,7 @@ import {
   checkDomainAvailability,
   getDomainPrice,
   convertUsdToIdr,
+  findMatchingTld,
   SUPPORTED_TLDS,
   DomainSearchResult,
 } from "@/lib/vercel-registrar"
@@ -32,7 +33,7 @@ export const GET = withStaffAuth(
     if (query.includes(".")) {
       exactDomainCandidate = query
       // Extract base name (e.g. "delvia" from "delvia.co.id" or "delvia.com")
-      const matchedTld = SUPPORTED_TLDS.find((t) => query.endsWith(`.${t.tld}`))
+      const matchedTld = findMatchingTld(query)
       if (matchedTld) {
         baseKeyword = query.slice(0, -(matchedTld.tld.length + 1))
       } else {
@@ -44,7 +45,7 @@ export const GET = withStaffAuth(
     const candidateDomains: Array<{ domain: string; isExact: boolean; category: any; badge?: string }> = []
 
     if (exactDomainCandidate) {
-      const matchedTld = SUPPORTED_TLDS.find((t) => exactDomainCandidate!.endsWith(`.${t.tld}`))
+      const matchedTld = findMatchingTld(exactDomainCandidate)
       candidateDomains.push({
         domain: exactDomainCandidate,
         isExact: true,
@@ -67,26 +68,31 @@ export const GET = withStaffAuth(
     }
 
     // Check availability & pricing for each candidate in parallel
-    const searchPromises = candidateDomains.map(async (item): Promise<DomainSearchResult> => {
-      const [availRes, priceRes] = await Promise.all([
-        checkDomainAvailability(item.domain),
-        getDomainPrice(item.domain),
-      ])
+    const searchPromises = candidateDomains.map(async (item): Promise<DomainSearchResult | null> => {
+      try {
+        const [availRes, priceRes] = await Promise.all([
+          checkDomainAvailability(item.domain),
+          getDomainPrice(item.domain),
+        ])
 
-      const priceIdr = convertUsdToIdr(priceRes.priceUsd)
+        const priceIdr = convertUsdToIdr(priceRes.priceUsd)
 
-      return {
-        domain: item.domain,
-        available: availRes.available,
-        priceUsd: priceRes.priceUsd,
-        priceIdr,
-        periodYears: priceRes.periodYears || 1,
-        category: item.category,
-        badge: item.badge,
+        return {
+          domain: item.domain,
+          available: availRes.available,
+          priceUsd: priceRes.priceUsd,
+          priceIdr,
+          periodYears: priceRes.periodYears || 1,
+          category: item.category,
+          badge: item.badge,
+        }
+      } catch (err) {
+        console.warn(`[domain-search] Skipping ${item.domain} due to registrar lookup error:`, err)
+        return null
       }
     })
 
-    const results = await Promise.all(searchPromises)
+    const results = (await Promise.all(searchPromises)).filter((r): r is DomainSearchResult => r !== null)
 
     return NextResponse.json({ query, baseKeyword, results })
   },

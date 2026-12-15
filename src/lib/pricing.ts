@@ -76,10 +76,11 @@ export async function getAddons(opts: ListOptions = {}): Promise<Addon[]> {
 }
 
 export async function getAddon(slugOrAlias: string): Promise<Addon | null> {
+  const bySlug = await db.addon.findUnique({ where: { slug: slugOrAlias } })
+  if (bySlug) return bySlug
   return db.addon.findFirst({
-    where: {
-      OR: [{ slug: slugOrAlias }, { checkoutAlias: slugOrAlias }],
-    },
+    where: { checkoutAlias: slugOrAlias },
+    orderBy: [{ isActive: "desc" }, { order: "asc" }],
   })
 }
 

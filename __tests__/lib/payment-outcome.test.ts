@@ -64,9 +64,9 @@ beforeEach(() => {
       },
       tenant: { update: async () => { balance += 500_000 }, findUnique: async () => ({ id: "tenant-1" }) },
       websiteTemplate: { findUnique: templateRow },
-      websiteTemplatePurchase: { findUnique: ownedPurchase, create: createPurchase },
+      websiteTemplatePurchase: { findUnique: ownedPurchase, create: createPurchase, deleteMany: vi.fn().mockResolvedValue({ count: 1 }) },
       subscription: { updateMany: updateSubscription },
-      invoice: { create: invoice },
+      invoice: { create: invoice, updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     })
     payment = draft
     creditBalance = balance
@@ -74,19 +74,21 @@ beforeEach(() => {
   })
 })
 
+const paidOpts = () => ({ grossAmount: payment.amount, currency: "IDR" })
+
 describe("payment fulfillment", () => {
   it("persists the yearly recurring charge without using the VAT-inclusive payment total", async () => {
     payment.orderId = "SUB-123"
     payment.rawResponse = { intendedPlan: "pro", intendedInterval: "year", intendedRecurringAmount: 120_000 }
-    await expect(applyPaymentOutcome(payment.orderId, "success")).resolves.toMatchObject({ applied: true })
+    await expect(applyPaymentOutcome(payment.orderId, "success", paidOpts())).resolves.toMatchObject({ applied: true })
     expect(updateSubscription).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ billingInterval: "year", recurringAmount: 120_000, plan: "pro" }),
+      data: expect.objectContaining({ billingInterval: "year", recurringAmount: 120_000, plan: "pro", cancelAtPeriodEnd: false }),
     }))
   })
 
   it("retries a confirmed payment when writing its invoice failed, then avoids duplicate credit or notification", async () => {
     invoice.mockRejectedValueOnce(new Error("invoice write failed"))
-    await expect(applyPaymentOutcome(payment.orderId, "success")).rejects.toThrow("invoice write failed")
+    await expect(applyPaymentOutcome(payment.orderId, "success", paidOpts())).rejects.toThrow("invoice write failed")
     expect(payment).toMatchObject({ status: "success", fulfillmentStatus: "pending" })
     expect(paymentStatusForCheckout(payment)).toBe("pending")
     expect(creditBalance).toBe(0)
@@ -110,7 +112,7 @@ describe("payment fulfillment", () => {
     payment.rawResponse = { tenantId: "tenant-1", domainName: "example.test" }
     purchase.mockRejectedValueOnce(new Error("Registrar response was lost"))
 
-    await applyPaymentOutcome(payment.orderId, "success")
+    await applyPaymentOutcome(payment.orderId, "success", paidOpts())
     await applyPaymentOutcome(payment.orderId, "success")
 
     expect(payment).toMatchObject({ status: "success", fulfillmentStatus: "needs_review" })
@@ -129,8 +131,8 @@ describe("payment fulfillment", () => {
 
     it("grants the workspace a permanent purchase exactly once, even when the webhook repeats", async () => {
       templateOrder()
-      await expect(applyPaymentOutcome(payment.orderId, "success")).resolves.toMatchObject({ applied: true })
-      await expect(applyPaymentOutcome(payment.orderId, "success")).resolves.toMatchObject({ alreadyProcessed: true })
+      await expect(applyPaymentOutcome(payment.orderId, "success", paidOpts())).resolves.toMatchObject({ applied: true })
+      await expect(applyPaymentOutcome(payment.orderId, "success", paidOpts())).resolves.toMatchObject({ alreadyProcessed: true })
       expect(createPurchase).toHaveBeenCalledTimes(1)
       expect(createPurchase).toHaveBeenCalledWith({ data: { tenantId: "tenant-1", websiteTemplateId: "wt-1", orderId: "TPL-123", amount: 150_000 } })
       expect(payment.fulfillmentStatus).toBe("completed")
@@ -141,7 +143,7 @@ describe("payment fulfillment", () => {
     it("holds a second paid order for a template the workspace already owns for review instead of duplicating it", async () => {
       templateOrder()
       ownedPurchase.mockResolvedValueOnce({ id: "purchase-0" })
-      await applyPaymentOutcome(payment.orderId, "success")
+      await applyPaymentOutcome(payment.orderId, "success", paidOpts())
       expect(createPurchase).not.toHaveBeenCalled()
       expect(payment.fulfillmentStatus).toBe("needs_review")
       expect(publish).not.toHaveBeenCalled()
@@ -151,7 +153,7 @@ describe("payment fulfillment", () => {
       templateOrder()
       payment.subscriptionId = null as unknown as string
       templateRow.mockResolvedValueOnce(null)
-      await applyPaymentOutcome(payment.orderId, "success")
+      await applyPaymentOutcome(payment.orderId, "success", paidOpts())
       expect(createPurchase).not.toHaveBeenCalled()
       expect(payment.fulfillmentStatus).toBe("needs_review")
     })

@@ -47,10 +47,19 @@ export interface VerifyWebhookRequest {
   body: unknown
 }
 
+export type ProviderPaymentStatus =
+  | "success"
+  | "failed"
+  | "pending"
+  | "expired"
+  | "cancelled"
+  | "refunded"
+  | "chargeback"
+
 export interface VerifyWebhookResult {
   valid: boolean
   orderId: string
-  status: "success" | "failed" | "pending" | "expired" | "cancelled"
+  status: ProviderPaymentStatus
   paymentType?: string
   transactionId?: string
   transactionTime?: Date
@@ -62,9 +71,13 @@ export interface VerifyWebhookResult {
 
 export interface TransactionStatusResult {
   orderId: string
-  status: "success" | "failed" | "pending" | "expired" | "cancelled"
+  status: ProviderPaymentStatus
   paymentType?: string
   transactionId?: string
+  transactionTime?: Date
+  fraudStatus?: string
+  grossAmount?: number
+  currency?: string
   raw: unknown
 }
 
@@ -96,7 +109,11 @@ export function registerPaymentProvider(provider: PaymentProvider): void {
 }
 
 export function getPaymentProvider(name?: string): PaymentProvider {
-  const providerName = name || process.env.PAYMENT_PROVIDER || "midtrans"
+  const requested = name || process.env.PAYMENT_PROVIDER || "midtrans"
+  const providerName =
+    !name && requested === "mock" && !providers.has("mock") && providers.has("midtrans")
+      ? "midtrans"
+      : requested
   const provider = providers.get(providerName)
   if (!provider) {
     throw new Error(

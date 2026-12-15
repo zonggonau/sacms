@@ -107,9 +107,9 @@ export async function createSnapPayment(
         'danamon_online',
       ],
       callbacks: {
-        finish: `${process.env.NEXT_PUBLIC_APP_URL}/dashboard/payment/success`,
-        error: `${process.env.NEXT_PUBLIC_APP_URL}/dashboard/payment/failed`,
-        pending: `${process.env.NEXT_PUBLIC_APP_URL}/dashboard/payment/pending`,
+        finish: `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/dashboard/payment/success`,
+        error: `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/dashboard/payment/failed`,
+        pending: `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/dashboard/payment/pending`,
       },
     })
 
@@ -311,6 +311,8 @@ export async function calculateProratedAmount(
     currentBillingInterval?: string | null
     currentRecurringAmount?: number | null
     newInterval?: BillingInterval
+    subscriptionStatus?: string | null
+    hasPaidCurrentPeriod?: boolean
   } = {},
 ): Promise<{
   fullPrice: number
@@ -341,10 +343,14 @@ export async function calculateProratedAmount(
   const newPlanPrice = options.newInterval === "year" ? newCatalog.yearly : newCatalog.monthly
   const isDowngrade = currentPlan !== newPlan && currentCatalog.monthly > newCatalog.monthly
 
-  // If no active period, pay full price
+  // Only active, paid periods earn proration credit — unpaid/past_due/free periods yield zero credit.
   const start = currentPeriodStart ? new Date(currentPeriodStart).getTime() : NaN
   const end = currentPeriodEnd ? new Date(currentPeriodEnd).getTime() : NaN
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+  const isUnpaidOrFree =
+    String(currentPlan || "").toLowerCase() === "free" ||
+    options.hasPaidCurrentPeriod === false ||
+    (options.subscriptionStatus !== undefined && options.subscriptionStatus !== null && options.subscriptionStatus !== "active")
+  if (isUnpaidOrFree || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
     return {
       fullPrice: newPlanPrice,
       proratedPrice: newPlanPrice,
@@ -358,6 +364,18 @@ export async function calculateProratedAmount(
   }
 
   const now = Date.now()
+  if (now >= end) {
+    return {
+      fullPrice: newPlanPrice,
+      proratedPrice: newPlanPrice,
+      daysRemaining: 0,
+      totalDays: Math.ceil((end - start) / (1000 * 60 * 60 * 24)),
+      percentageUsed: 1,
+      credit: 0,
+      amountDue: newPlanPrice,
+      isDowngrade,
+    }
+  }
 
   // Calculate total days in current period
   const totalDays = Math.ceil(

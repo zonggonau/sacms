@@ -90,12 +90,15 @@ export class MockPaymentProvider implements PaymentProvider {
       .update(`${orderId}${body.status_code || "200"}${body.gross_amount || ""}mock-server-key`)
       .digest("hex")
 
+    const parsedGross = body.gross_amount ? Number(body.gross_amount) : tx?.amount
     return {
       valid: body.signature_key === expectedSignature || body.signature_key === "mock",
       orderId,
       status: tx?.status || "pending",
       paymentType: tx?.paymentType || "mock",
       transactionId: tx?.transactionId,
+      grossAmount: typeof parsedGross === "number" && Number.isFinite(parsedGross) ? parsedGross : undefined,
+      currency: body.currency || "IDR",
       raw: body,
     }
   }
@@ -110,6 +113,8 @@ export class MockPaymentProvider implements PaymentProvider {
       status: tx.status,
       paymentType: tx.paymentType,
       transactionId: tx.transactionId,
+      grossAmount: tx.amount,
+      currency: "IDR",
       raw: { mock: true, ...tx },
     }
   }
@@ -124,7 +129,7 @@ export class MockPaymentProvider implements PaymentProvider {
   async refundTransaction(orderId: string): Promise<boolean> {
     const tx = mockTransactions.get(orderId)
     if (!tx || tx.status !== "success") return false
-    tx.status = "failed" // no dedicated "refunded" status on TransactionStatusResult
+    tx.status = "refunded"
     return true
   }
 }

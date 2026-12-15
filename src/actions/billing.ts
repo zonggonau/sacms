@@ -265,13 +265,31 @@ export async function checkTransactionStatusAction(orderId: string) {
     if (result.status !== transaction.status) {
       if (result.status === "success") {
         await applyPaymentOutcome(orderId, "success", {
+          rawProviderPayload: result.raw,
           paymentType: result.paymentType,
           transactionId: result.transactionId,
+          transactionTime: result.transactionTime ?? null,
+          fraudStatus: result.fraudStatus ?? null,
+          grossAmount: result.grossAmount ?? null,
+          currency: result.currency ?? null,
+        })
+      } else if (result.status === "refunded" || result.status === "chargeback") {
+        await applyPaymentOutcome(orderId, result.status, {
+          rawProviderPayload: result.raw,
+          paymentType: result.paymentType,
+          transactionId: result.transactionId,
+          transactionTime: result.transactionTime ?? null,
+          fraudStatus: result.fraudStatus ?? null,
+          grossAmount: result.grossAmount ?? null,
+          currency: result.currency ?? null,
         })
       } else if (result.status === "failed" || result.status === "expired" || result.status === "cancelled") {
         await applyPaymentOutcome(orderId, "failed", {
+          rawProviderPayload: result.raw,
           paymentType: result.paymentType,
           transactionId: result.transactionId,
+          transactionTime: result.transactionTime ?? null,
+          fraudStatus: result.fraudStatus ?? null,
         })
       } else {
         // Still pending on the provider's side — just mirror the raw status,
