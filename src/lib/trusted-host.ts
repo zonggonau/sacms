@@ -28,14 +28,39 @@ function fallbackOrigin(): string {
     : "http://localhost:3000"
 }
 
+const STRICT_HOST_WITH_OPTIONAL_PORT_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::(\d{1,5}))?$/i
+
+function parseStrictHost(raw: string): { host: string; hostname: string } | null {
+  const trimmed = raw.trim().toLowerCase()
+  if (!trimmed || trimmed.length > 260) return null
+  // Explicitly reject userinfo (@), path (/), query (?), fragment (#), backslash (\), whitespace
+  if (/[@/?#\\\s]/.test(trimmed)) return null
+  const match = STRICT_HOST_WITH_OPTIONAL_PORT_RE.exec(trimmed)
+  if (!match) return null
+  if (match[1] !== undefined) {
+    const port = Number(match[1])
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+  }
+  const hostname = trimmed.split(":")[0]
+  return { host: trimmed, hostname }
+}
+
 function safeProto(raw: string | null, host: string): "http" | "https" {
-  const candidate = raw?.split(",")[0].trim().toLowerCase()
+  const isLocal = host === "localhost" || host.startsWith("localhost:") || host.endsWith(".localhost") || host.startsWith("127.")
+  if (process.env.NODE_ENV === "production" && !isLocal) {
+    return "https"
+  }
+  const parts = raw ? raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean) : []
+  const candidate = parts.length > 0 ? parts[parts.length - 1] : undefined
   if (candidate === "http" || candidate === "https") return candidate
-  return host.includes("localhost") || host.startsWith("127.") ? "http" : "https"
+  return isLocal ? "http" : "https"
 }
 
 export function isPlatformHost(host: string): boolean {
-  const h = host.toLowerCase().split(":")[0]
+  const parsed = parseStrictHost(host)
+  if (!parsed) return false
+  const h = parsed.hostname
   if (process.env.NODE_ENV !== "production" && (h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1")) {
     return true
   }
@@ -46,13 +71,24 @@ export function isPlatformHost(host: string): boolean {
 }
 
 async function isRegisteredCustomDomain(host: string): Promise<boolean> {
+  const parsed = parseStrictHost(host)
+  if (!parsed) return false
   const redis = getRedis()
   if (!redis) return false
   try {
-    return Boolean(await redis.get<string>(`domain:${host.toLowerCase()}`))
+    return Boolean(await redis.get<string>(`domain:${parsed.hostname}`))
   } catch {
     return false
   }
+}
+
+function extractRequestHost(req: { headers: { get(name: string): string | null } }): string {
+  const forwarded = req.headers.get("x-forwarded-host")
+  if (forwarded) {
+    const parts = forwarded.split(",").map((s) => s.trim()).filter(Boolean)
+    if (parts.length > 0) return parts[parts.length - 1]
+  }
+  return (req.headers.get("host") || "").trim()
 }
 
 /**
@@ -62,15 +98,13 @@ async function isRegisteredCustomDomain(host: string): Promise<boolean> {
 export async function resolveTrustedOrigin(req: {
   headers: { get(name: string): string | null }
 }): Promise<string> {
-  const rawHost =
-    req.headers.get("x-forwarded-host") || req.headers.get("host") || ""
-  const host = rawHost.split(",")[0].trim()
-  if (!host) return fallbackOrigin()
+  const parsed = parseStrictHost(extractRequestHost(req))
+  if (!parsed) return fallbackOrigin()
 
-  const proto = safeProto(req.headers.get("x-forwarded-proto"), host)
+  const proto = safeProto(req.headers.get("x-forwarded-proto"), parsed.host)
 
-  if (isPlatformHost(host) || (await isRegisteredCustomDomain(host))) {
-    return `${proto}://${host}`
+  if (isPlatformHost(parsed.host) || (await isRegisteredCustomDomain(parsed.host))) {
+    return `${proto}://${parsed.host}`
   }
   return fallbackOrigin()
 }
@@ -79,10 +113,8 @@ export async function resolveTrustedOrigin(req: {
 export function resolveTrustedOriginSync(req: {
   headers: { get(name: string): string | null }
 }): string {
-  const rawHost =
-    req.headers.get("x-forwarded-host") || req.headers.get("host") || ""
-  const host = rawHost.split(",")[0].trim()
-  if (!host) return fallbackOrigin()
-  const proto = safeProto(req.headers.get("x-forwarded-proto"), host)
-  return isPlatformHost(host) ? `${proto}://${host}` : fallbackOrigin()
+  const parsed = parseStrictHost(extractRequestHost(req))
+  if (!parsed) return fallbackOrigin()
+  const proto = safeProto(req.headers.get("x-forwarded-proto"), parsed.host)
+  return isPlatformHost(parsed.host) ? `${proto}://${parsed.host}` : fallbackOrigin()
 }

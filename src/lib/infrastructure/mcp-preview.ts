@@ -31,17 +31,26 @@ export function describeSession(scope: string, target: string, session: McpPrevi
 }
 
 async function buildPreviewDevEnv(tenantId: string, tenantSlug: string, demoKey: string): Promise<Record<string, string>> {
-  let customVars: Record<string, string> = {}
+  // Security: only forward public client-safe (NEXT_PUBLIC_*) custom env vars into
+  // untrusted preview sandboxes. Server-side custom secrets (SMTP, payment keys,
+  // third-party API secrets) must NEVER enter the sandbox where untrusted template
+  // or MCP-edited code could log them via get_preview_logs / verify_preview_build.
+  const publicCustomVars: Record<string, string> = {}
   try {
     const loader = frontendEnv.getTenantCustomEnvVars
     if (typeof loader === "function") {
-      customVars = await loader(tenantId).catch(() => ({}))
+      const allCustomVars = await loader(tenantId).catch(() => ({}))
+      for (const [key, value] of Object.entries(allCustomVars)) {
+        if (key.startsWith("NEXT_PUBLIC_")) {
+          publicCustomVars[key] = value
+        }
+      }
     }
   } catch {
     // Partial test mock or DB without Setting table
   }
   return {
-    ...customVars,
+    ...publicCustomVars,
     NEXT_PUBLIC_SACMS_TENANT: tenantSlug,
     NEXT_PUBLIC_SACMS_API_URL: frontendEnv.resolveApiOrigin(),
     SACMS_API_KEY: demoKey,
@@ -55,10 +64,18 @@ async function sessionSandbox(session: McpPreviewSession) {
   return Sandbox.get({ name: session.sandbox, projectId: session.vercelProjectId, teamId: session.vercelTeamId, token: await getVercelToken() })
 }
 
+function redactSensitiveTokensFromLog(text: string): string {
+  return text
+    .replace(/\bsacms_(?:live_|test_)?[a-f0-9]{16,}\b/gi, "[REDACTED_SACMS_TOKEN]")
+    .replace(/\bmcp_[a-f0-9]{16,}\b/gi, "[REDACTED_MCP_TOKEN]")
+    .replace(/\bpreview_access=[a-f0-9]{32,}\b/gi, "preview_access=[REDACTED]")
+}
+
 async function tailLog(box: Sandbox, path: string, bytes = LOG_TAIL_BYTES) {
   const buffer = await box.readFileToBuffer({ path }).catch(() => null)
   if (!buffer) return { log: "", truncated: false }
-  return { log: buffer.subarray(Math.max(0, buffer.length - bytes)).toString("utf8"), truncated: buffer.length > bytes }
+  const raw = buffer.subarray(Math.max(0, buffer.length - bytes)).toString("utf8")
+  return { log: redactSensitiveTokensFromLog(raw), truncated: buffer.length > bytes }
 }
 
 function checkPaths(files: WebsiteTemplateFile[]) {

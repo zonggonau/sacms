@@ -1,7 +1,11 @@
 import type { Prisma, PrismaClient } from "@/lib/database"
 import { db } from "@/lib/database"
 import { parseSingleTypeData, readSingleTypeAssignment } from "@/lib/single-type-publication"
-import { redactPasswordFields } from "@/lib/content/password-redaction"
+import {
+  redactPasswordFields,
+  loadTenantComponentFieldMap,
+  type ComponentFieldMap,
+} from "@/lib/content/password-redaction"
 
 interface ContentResolutionOptions {
   client?: PrismaClient
@@ -20,7 +24,9 @@ export async function resolveContentData(
   schemaFields: any[],
   options: ContentResolutionOptions = {},
 ): Promise<any> {
-  return resolveFields(tenantId, data, schemaFields, options, new Set())
+  const client = options.client ?? db
+  const componentMap = await loadTenantComponentFieldMap(client, tenantId)
+  return resolveFields(tenantId, data, schemaFields, options, new Set(), componentMap)
 }
 
 async function resolveFields(
@@ -29,11 +35,12 @@ async function resolveFields(
   schemaFields: any[],
   settings: ContentResolutionOptions,
   ancestors: ReadonlySet<string>,
+  componentMap?: ComponentFieldMap,
 ): Promise<any> {
-  if (!data || !schemaFields || schemaFields.length === 0) return data
+  if (!data || typeof data !== "object" || Array.isArray(data) || !schemaFields || schemaFields.length === 0) return data
 
   const client = settings.client ?? db
-  const resolvedData = redactPasswordFields({ ...data }, schemaFields)
+  const resolvedData = redactPasswordFields({ ...data }, schemaFields, componentMap)
 
   for (const field of schemaFields) {
     if (field.type === "password") continue
@@ -55,10 +62,10 @@ async function resolveFields(
       // Resolve relation (single or multiple) scoped to the field's declared targetSlug
       if (Array.isArray(value)) {
         resolvedData[field.slug] = await Promise.all(
-          value.map((id) => resolveRelation(tenantId, id, targetModel, targetSlug, settings, ancestors))
+          value.map((id) => resolveRelation(tenantId, id, targetModel, targetSlug, settings, ancestors, componentMap))
         )
       } else if (typeof value === 'string' && value.length > 0) {
-        resolvedData[field.slug] = await resolveRelation(tenantId, value, targetModel, targetSlug, settings, ancestors)
+        resolvedData[field.slug] = await resolveRelation(tenantId, value, targetModel, targetSlug, settings, ancestors, componentMap)
       }
     } else if (field.type === "component") {
       // Resolve component fields
@@ -66,31 +73,49 @@ async function resolveFields(
       const repeatable = options?.repeatable || false
 
       if (componentSlug) {
-        const component = await client.component.findFirst({
-          where: { 
-            slug: componentSlug,
-            draftTemplateId: null,
-            OR: [
-              { tenantId: tenantId },
-              { tenantId: null }
-            ]
-          },
-          orderBy: {
-            tenantId: { sort: 'desc', nulls: 'last' }
-          },
-          include: { schemaFields: true },
-        })
+        let componentFields = componentMap?.get(componentSlug)
+        if (!componentFields && client.component?.findFirst) {
+          const component = await client.component.findFirst({
+            where: {
+              slug: componentSlug,
+              deletedAt: null,
+              draftTemplateId: null,
+              OR: [
+                { tenantId: tenantId },
+                { tenantId: null }
+              ]
+            },
+            orderBy: {
+              tenantId: { sort: 'desc', nulls: 'last' }
+            },
+            include: { schemaFields: true },
+          })
+          componentFields = component?.schemaFields
+        }
 
-        if (component) {
+        if (componentFields) {
           if (repeatable && Array.isArray(value)) {
             resolvedData[field.slug] = await Promise.all(
-              value.map((item) => resolveFields(tenantId, item, component.schemaFields, settings, ancestors))
+              value.map((item) => resolveFields(tenantId, item, componentFields!, settings, ancestors, componentMap))
             )
-          } else if (!repeatable && value && typeof value === 'object') {
-            resolvedData[field.slug] = await resolveFields(tenantId, value, component.schemaFields, settings, ancestors)
+          } else if (!repeatable && value && typeof value === 'object' && !Array.isArray(value)) {
+            resolvedData[field.slug] = await resolveFields(tenantId, value, componentFields, settings, ancestors, componentMap)
           }
         }
       }
+    } else if ((field.type === "repeater" || field.type === "dynamicZone" || field.type === "dynamic_zone") && Array.isArray(value)) {
+      const fallbackSlug = typeof options?.componentSlug === "string" ? options.componentSlug : null
+      resolvedData[field.slug] = await Promise.all(
+        value.map(async (block) => {
+          if (!block || typeof block !== "object" || Array.isArray(block)) return block
+          const b = block as Record<string, unknown>
+          const compSlug = typeof b.__component === "string" ? b.__component : fallbackSlug
+          if (!compSlug) return block
+          const compFields = componentMap?.get(compSlug)
+          if (!compFields?.length) return block
+          return resolveFields(tenantId, b, compFields, settings, ancestors, componentMap)
+        })
+      )
     }
   }
 
@@ -108,6 +133,7 @@ async function resolveRelation(
   targetSlug: string | null,
   options: ContentResolutionOptions,
   ancestors: ReadonlySet<string>,
+  componentMap?: ComponentFieldMap,
 ): Promise<any> {
   if (typeof idOrSlug !== "string") return idOrSlug
 
@@ -135,7 +161,7 @@ async function resolveRelation(
 
       if (assignment) {
         const { data } = readSingleTypeAssignment(assignment, includeDraft)
-        const resolvedData = await resolveFields(tenantId, data, singleType.schemaFields, options, nextAncestors)
+        const resolvedData = await resolveFields(tenantId, data, singleType.schemaFields, options, nextAncestors, componentMap)
         return {
           id: idOrSlug, // using slug as ID for single type references
           ...resolvedData,
@@ -181,6 +207,7 @@ async function resolveRelation(
       entry.contentType.schemaFields,
       options,
       nextAncestors,
+      componentMap,
     )
 
     return {

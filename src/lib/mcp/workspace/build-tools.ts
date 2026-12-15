@@ -4,6 +4,7 @@ import { activeSchema, schemaRequirements } from "@/lib/infrastructure/site-sche
 import { db, getTenantDb } from "@/lib/database"
 import { startOrResumeBuildRun, getBuildRun } from "@/lib/infrastructure/mcp-build-run"
 import { getLatestDeploymentSource } from "@/lib/infrastructure/mcp-deployment-source"
+import { logAudit } from "@/lib/audit-log"
 import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, trackWorkspaceOperation } from "./context"
 
 export function registerBuildTools(server: McpServer) {
@@ -39,7 +40,7 @@ export function registerBuildTools(server: McpServer) {
           }),
           z.object({
             ok: z.literal(false),
-            code: z.enum(["NOT_FOUND", "WORKSPACE_NOT_EMPTY", "PAYMENT_REQUIRED"]),
+            code: z.enum(["NOT_FOUND", "WORKSPACE_NOT_EMPTY", "PAYMENT_REQUIRED", "INVALID_TEMPLATE"]),
             message: z.string(),
           }),
         ]),
@@ -47,10 +48,11 @@ export function registerBuildTools(server: McpServer) {
       async function applyTemplate({ templateId, dryRun, background }) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
         if (!hasScope(auth, "write")) return permissionDenied("write")
 
         const websiteTemplate = await db.websiteTemplate.findFirst({
-          where: { OR: [{ id: templateId }, { slug: templateId }], published: true },
+          where: { OR: [{ id: templateId }, { slug: templateId }], published: true, deletedAt: null },
           include: { schemaTemplate: { select: { schema: true } } },
         })
         if (!websiteTemplate) {
@@ -68,19 +70,29 @@ export function registerBuildTools(server: McpServer) {
           return { content: [{ type: "text" as const, text: `❌ ${structured.message}` }], structuredContent: structured, isError: true }
         }
 
+        // Check workspace emptiness (enforcing the tool's non-destructive contract in BOTH dryRun and live execution).
+        const tenantDb = await getTenantDb(auth.tenantSlug)
+        const { getWebsiteTemplateRun } = await import("@/lib/infrastructure/website-template-run")
+        const [run, existingContentType, existingSingleType, existingComponent, existingEntries] = await Promise.all([
+          getWebsiteTemplateRun(auth.tenantId),
+          tenantDb.contentType.findFirst({ where: { tenantId: auth.tenantId, draftTemplateId: null }, select: { slug: true } }),
+          tenantDb.singleType.findFirst({ where: { tenantId: auth.tenantId, draftTemplateId: null, slug: { not: "site-settings" } }, select: { slug: true } }),
+          tenantDb.component.findFirst({ where: { tenantId: auth.tenantId, draftTemplateId: null, deletedAt: null }, select: { slug: true } }),
+          tenantDb.contentEntry.count({ where: { tenantId: auth.tenantId, deletedAt: null } }),
+        ])
+        const isResumingSameTemplate = run?.templateId === websiteTemplate.id
+        const workspaceIsEmpty = !existingContentType && !existingSingleType && !existingComponent && existingEntries === 0
+
         if (dryRun) {
-          const [current, snapshot, tenantDb] = await Promise.all([activeSchema(auth.tenantId, auth.tenantSlug), getLatestDeploymentSource(auth.tenantId), getTenantDb(auth.tenantSlug)])
-          const { getWebsiteTemplateRun } = await import("@/lib/infrastructure/website-template-run")
-          const [run, contentType, singleType, component] = await Promise.all([
-            getWebsiteTemplateRun(auth.tenantId),
-            tenantDb.contentType.findFirst({ where: { tenantId: auth.tenantId }, select: { slug: true } }),
-            tenantDb.singleType.findFirst({ where: { tenantId: auth.tenantId, slug: { not: "site-settings" } }, select: { slug: true } }),
-            tenantDb.component.findFirst({ where: { tenantId: auth.tenantId }, select: { slug: true } }),
-          ])
-          const canApply = run ? run.templateId === websiteTemplate.id && run.expiresAt <= Date.now() : true
+          const [current, snapshot] = await Promise.all([activeSchema(auth.tenantId, auth.tenantSlug), getLatestDeploymentSource(auth.tenantId)])
+          const canApply = run
+            ? isResumingSameTemplate && run.expiresAt <= Date.now()
+            : workspaceIsEmpty
           const incoming = schemaRequirements(websiteTemplate.schemaTemplate.schema)
           const exists = (m: typeof incoming[number]) => current.some(c => c.kind === m.kind && c.slug === m.slug)
-          const incomingFiles = websiteTemplate.files as { path: string; content: string; encoding?: string }[]
+          const incomingFiles = Array.isArray(websiteTemplate.files)
+            ? (websiteTemplate.files as { path: string; content: string; encoding?: string }[])
+            : []
           const incomingPaths = incomingFiles.map(f => f.path)
           const oldFiles = new Map(snapshot?.files.map(f => [f.name, f]) ?? [])
           const filesToReplace = incomingFiles.filter(file => {
@@ -90,16 +102,34 @@ export function registerBuildTools(server: McpServer) {
           const oldPaths = snapshot?.files.map(f => f.name) ?? []
           const plan = {
             templateVersion: websiteTemplate.sourceVersion.toISOString(), schemaTemplateId: websiteTemplate.schemaTemplateId,
-            canApply, resumesExistingRun: run?.templateId === websiteTemplate.id,
+            canApply, resumesExistingRun: isResumingSameTemplate, workspaceIsEmpty,
+            blockingReason: !canApply
+              ? (run ? "Another template apply run is in progress or locked." : "Workspace is not empty (contains existing Content Types, Single Types, Components, or Entries).")
+              : null,
             modelsToAdd: incoming.filter(m => !exists(m)), slugConflicts: incoming.filter(m => exists(m) && !(m.kind === "singleTypes" && m.slug === "site-settings")),
             mergedModels: incoming.filter(m => exists(m) && m.kind === "singleTypes" && m.slug === "site-settings"),
             filesToReplace, unchangedFiles: incomingPaths.filter(path => oldFiles.has(path) && !filesToReplace.includes(path)), filesToAdd: incomingPaths.filter(path => !oldPaths.includes(path)),
             filesRemovedFromNewRevision: oldPaths.filter(path => !incomingPaths.includes(path)), existingSourceVersion: snapshot?.id ?? null,
-            contentImpact: { existingEntries: await tenantDb.contentEntry.count({ where: { tenantId: auth.tenantId, deletedAt: null } }), entriesDeleted: 0 },
+            contentImpact: { existingEntries, entriesDeleted: 0 },
             policy: "Apply requires an empty workspace, except the built-in site-settings singleton; existing saved source remains in history.",
           }
           return { structuredContent: { mode: "dry_run" as const, plan }, content: [{ type: "text" as const, text: JSON.stringify(plan) }] }
         }
+
+        if (!isResumingSameTemplate && !workspaceIsEmpty) {
+          const found: string[] = []
+          if (existingContentType) found.push(`Content Type '${existingContentType.slug}'`)
+          if (existingSingleType) found.push(`Single Type '${existingSingleType.slug}'`)
+          if (existingComponent) found.push(`Component '${existingComponent.slug}'`)
+          if (existingEntries > 0) found.push(`${existingEntries} entri konten`)
+          const structured = {
+            ok: false as const,
+            code: "WORKSPACE_NOT_EMPTY" as const,
+            message: `Workspace tidak kosong (${found.join(", ")}). apply_website_template via MCP hanya diizinkan pada workspace kosong agar data tidak terhapus tidak sengaja. Gunakan dashboard jika ingin mengganti seluruh skema secara eksplisit.`,
+          }
+          return { content: [{ type: "text" as const, text: `❌ ${structured.message}` }], structuredContent: structured, isError: true }
+        }
+
         if (background) return trackWorkspaceOperation("apply_website_template", auth.tenantId, () => applyTemplate({ templateId, dryRun: false, background: false }))
         const { applyWebsiteTemplateToTenant } = await import("@/lib/infrastructure/apply-website-template")
         const result = await applyWebsiteTemplateToTenant(auth.tenantId, auth.tenantSlug, websiteTemplate as any)
@@ -108,6 +138,19 @@ export function registerBuildTools(server: McpServer) {
           const structured = { ok: false as const, code: result.code, message: result.message }
           return { content: [{ type: "text" as const, text: `❌ ${result.message}` }], structuredContent: structured, isError: true }
         }
+
+        logAudit({
+          tenantId: auth.tenantId,
+          action: "website_template.applied",
+          entity: "WebsiteTemplate",
+          entityId: websiteTemplate.id,
+          data: {
+            templateSlug: websiteTemplate.slug,
+            imported: result.imported,
+            sourceRevision: result.sourceRevision,
+            via: "mcp",
+          },
+        })
 
         const structured = {
           ok: true as const,

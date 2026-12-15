@@ -190,6 +190,48 @@ describe("refresh token rotation", () => {
     expect(db.oAuthToken.deleteMany).toHaveBeenCalledWith({ where: { id: "conn-1" } })
     expect(db.oAuthToken.updateMany).not.toHaveBeenCalled()
   })
+
+  it("detects replay of a rotated refresh token after the grace window and revokes the active connection", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date("2026-12-15T00:00:00Z"))
+      db.oAuthToken.findFirst.mockResolvedValueOnce(refreshRow())
+      db.oAuthToken.updateMany.mockResolvedValueOnce({ count: 1 })
+      db.apiToken.create.mockResolvedValueOnce({ id: "api-new-rotated" })
+
+      const first = await refreshConnection({ refreshToken: "old-refresh", clientId: "mcpc_client" })
+      expect(first.ok).toBe(true)
+
+      // Advance past the 60s grace window
+      vi.advanceTimersByTime(65_000)
+      db.oAuthToken.findFirst
+        .mockResolvedValueOnce(null) // hash lookup misses because token was rotated
+        .mockResolvedValueOnce(refreshRow({ accessTokenId: "api-new-rotated" })) // active connection lookup for revocation
+
+      const replay = await refreshConnection({ refreshToken: "old-refresh", clientId: "mcpc_client" })
+      expect(replay).toMatchObject({ ok: false, error: "invalid_grant", description: expect.stringMatching(/already used/) })
+      expect(db.oAuthToken.deleteMany).toHaveBeenCalledWith({ where: { id: "conn-1" } })
+      expect(db.apiToken.deleteMany).toHaveBeenCalledWith({ where: { id: "api-new-rotated", type: "mcp" } })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("purges grace cache on dropConnectionsForAccessToken so a deleted token cannot be replayed in the grace window", async () => {
+    db.oAuthToken.findFirst.mockResolvedValueOnce(refreshRow())
+    db.oAuthToken.updateMany.mockResolvedValueOnce({ count: 1 })
+    db.apiToken.create.mockResolvedValueOnce({ id: "api-fresh-1" })
+
+    const first = await refreshConnection({ refreshToken: "old-refresh", clientId: "mcpc_client" })
+    expect(first.ok).toBe(true)
+
+    await dropConnectionsForAccessToken("api-fresh-1")
+
+    // Presenting old-refresh immediately after token deletion must NOT hit the grace cache
+    db.oAuthToken.findFirst.mockResolvedValueOnce(null)
+    const afterDrop = await refreshConnection({ refreshToken: "old-refresh", clientId: "mcpc_client" })
+    expect(afterDrop.ok).toBe(false)
+  })
 })
 
 describe("revocation hook", () => {

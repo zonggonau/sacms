@@ -595,8 +595,15 @@ export function registerGuideTools(server: McpServer) {
           if (denied) return denied
         }
 
-        const existing = await db.schemaTemplate.findFirst({ where: { OR: [{ id }, { slug: id }] } })
+        const existing = await db.schemaTemplate.findFirst({ where: { deletedAt: null, OR: [{ id }, { slug: id }] } })
         if (!existing) return notFound("Schema Template", id)
+
+        // Turning published/isDefault OFF on an active published/default catalog item
+        // also requires publish scope so write+delete tokens cannot bypass approval gates.
+        if ((published === false && existing.published) || (isDefault === false && existing.isDefault)) {
+          const denied = requiresPublishScope(auth, "update_schema_template")
+          if (denied) return denied
+        }
 
         if (expectedVersion && existing.sourceVersion.toISOString() !== expectedVersion) {
           return {
@@ -717,12 +724,12 @@ export function registerGuideTools(server: McpServer) {
         if (!existing) return notFound("Schema Template", id)
 
         const dependents = await db.websiteTemplate.findMany({
-          where: { schemaTemplateId: existing.id },
+          where: { schemaTemplateId: existing.id, deletedAt: null },
           select: { id: true, name: true, slug: true },
         })
 
-        // Published templates or those with dependents require approval
-        const needsApproval = existing.published || dependents.length > 0
+        // Published, default, or templates with active dependents require human approval
+        const needsApproval = existing.published || existing.isDefault || dependents.length > 0
 
         if (needsApproval && !confirmCascade) {
           return {

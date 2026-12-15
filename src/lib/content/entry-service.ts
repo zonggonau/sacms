@@ -32,7 +32,7 @@ import { isWorkflowStatus, type WorkflowStatus } from "@/lib/content-workflow-ru
 import { executeSyncHooks, triggerWebhooks, WebhookEvents } from "@/lib/webhooks"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { invalidatePattern } from "@/lib/cache"
-import { hashPasswordFieldsRecursive } from "@/lib/content/password-redaction"
+import { hashPasswordFieldsRecursive, loadTenantComponentFieldMap, redactPasswordFields } from "@/lib/content/password-redaction"
 import { normalizeWorldLocale } from "@/lib/world-locales"
 
 // ── Actor ────────────────────────────────────────────────────────────────
@@ -395,20 +395,38 @@ export async function createContentEntry(
     client,
   )
 
+  const componentMap = await loadTenantComponentFieldMap(client, tenantId, fields)
   let finalData: Record<string, unknown> = await hashPasswordFieldsRecursive(
     { ...dataWithSlugs },
     null,
     fields,
+    componentMap,
   )
   if (tenantId) {
-    const beforeCreate = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_CREATE, finalData as Record<string, unknown>)
+    const safeBeforeCreate = redactPasswordFields(finalData, fields, componentMap)
+    const beforeCreate = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_CREATE, safeBeforeCreate)
     if (!beforeCreate.allowed) return fail("rejected_by_hook", beforeCreate.rejectMessage || "Rejected by hook")
-    finalData = (beforeCreate.modifiedData as Record<string, unknown>) || finalData
+    if (beforeCreate.modifiedData) {
+      finalData = await hashPasswordFieldsRecursive(
+        beforeCreate.modifiedData as Record<string, unknown>,
+        finalData,
+        fields,
+        componentMap,
+      )
+    }
 
     if (targetStatus === "PUBLISHED") {
-      const beforePublish = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_PUBLISH, finalData as Record<string, unknown>)
+      const safeBeforePublish = redactPasswordFields(finalData, fields, componentMap)
+      const beforePublish = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_PUBLISH, safeBeforePublish)
       if (!beforePublish.allowed) return fail("rejected_by_hook", beforePublish.rejectMessage || "Rejected by publish hook")
-      finalData = (beforePublish.modifiedData as Record<string, unknown>) || finalData
+      if (beforePublish.modifiedData) {
+        finalData = await hashPasswordFieldsRecursive(
+          beforePublish.modifiedData as Record<string, unknown>,
+          finalData,
+          fields,
+          componentMap,
+        )
+      }
     }
   }
 
@@ -615,12 +633,61 @@ export async function updateContentEntry(
     // rewrite when the caller intended to change data — a pure status
     // transition must not silently rewrite `data` just because
     // validation needed to run against it.
+    const componentMapForUpdate = await loadTenantComponentFieldMap(client, tenantId, fields)
     if (input.data) {
       mergedData = await hashPasswordFieldsRecursive(
         { ...withSlugs, ...(schemaValidation.data ?? {}) },
         existingData,
         fields,
+        componentMapForUpdate,
       )
+    }
+  }
+
+  const componentMapForHooks = await loadTenantComponentFieldMap(client, tenantId, fields)
+  let hookFinalData = mergedData
+  if (existingEntry && tenantId) {
+    if (hookFinalData) {
+      const safeBeforeUpdate = redactPasswordFields(hookFinalData, fields, componentMapForHooks)
+      const beforeUpdate = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_UPDATE, safeBeforeUpdate)
+      if (!beforeUpdate.allowed) {
+        return fail("rejected_by_hook", beforeUpdate.rejectMessage || "Rejected by hook")
+      }
+      if (beforeUpdate.modifiedData) {
+        hookFinalData = await hashPasswordFieldsRecursive(
+          beforeUpdate.modifiedData as Record<string, unknown>,
+          hookFinalData,
+          fields,
+          componentMapForHooks,
+        )
+      }
+    }
+    if (targetStatus === "PUBLISHED" && prevStatus !== "PUBLISHED") {
+      const currentEntryData = (hookFinalData || existingData) as Record<string, unknown>
+      const safePublishData = redactPasswordFields(currentEntryData, fields, componentMapForHooks)
+      const beforePublish = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_PUBLISH, {
+        id: existingEntry.id,
+        data: safePublishData,
+        currentStatus: prevStatus,
+      })
+      if (!beforePublish.allowed) {
+        return fail("rejected_by_hook", beforePublish.rejectMessage || "Rejected by publish hook")
+      }
+      // Only unwrap an explicit modified entry payload — never overwrite entry.data
+      // with the outer { id, data, currentStatus } hook wrapper!
+      if (beforePublish.modifiedData) {
+        const mod = beforePublish.modifiedData as Record<string, unknown>
+        const candidateData =
+          mod.data && typeof mod.data === "object" && !Array.isArray(mod.data) && "id" in mod && "currentStatus" in mod
+            ? (mod.data as Record<string, unknown>)
+            : mod
+        hookFinalData = await hashPasswordFieldsRecursive(
+          candidateData,
+          currentEntryData,
+          fields,
+          componentMapForHooks,
+        )
+      }
     }
   }
 
@@ -630,21 +697,7 @@ export async function updateContentEntry(
     let targetEntryId: string = existingEntry.id
 
     if (existingEntry) {
-      let finalData = mergedData
-      if (mergedData && tenantId) {
-        const beforeUpdate = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_UPDATE, mergedData as Record<string, unknown>)
-        if (!beforeUpdate.allowed) throw new Error(beforeUpdate.rejectMessage || "Rejected by hook")
-        finalData = (beforeUpdate.modifiedData as Record<string, unknown>) || mergedData
-      }
-      if (targetStatus === "PUBLISHED" && prevStatus !== "PUBLISHED" && tenantId) {
-        const beforePublish = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_PUBLISH, {
-          id: existingEntry.id,
-          data: (finalData || existingEntry.data) as Record<string, unknown>,
-          currentStatus: prevStatus,
-        })
-        if (!beforePublish.allowed) throw new Error(beforePublish.rejectMessage || "Rejected by publish hook")
-        finalData = (beforePublish.modifiedData as Record<string, unknown>) || finalData
-      }
+      const finalData = hookFinalData
 
       const ts = timestampsFor(targetStatus, prevStatus, effectiveScheduledAt)
       const updateData: Record<string, unknown> = { updatedBy: uid }

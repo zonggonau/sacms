@@ -3,6 +3,7 @@
 // Template holds the starter, its own files are locked (see starterLockViolations): they may not be changed or
 // removed, so the base stays the one SaCMS ships.
 import { createHash } from "node:crypto"
+import path from "node:path"
 import JSZip from "jszip"
 import { db } from "@/lib/database"
 import { safeFetch } from "@/lib/safe-url"
@@ -154,14 +155,28 @@ export async function readStarterLock(key: string): Promise<StarterLock | null> 
  * `package.json`, `next.config.*`, and custom components remain freely editable so AI agents can
  * design truly bespoke, professional websites on top of the starter.
  */
+function canonicalizeLockPath(rawPath: string): string {
+  const posix = rawPath.trim().replace(/\\/g, "/").replace(/^\/+/, "")
+  const normalized = path.posix.normalize(posix)
+  return normalized.replace(/^\.\//, "")
+}
+
 export function starterLockViolations(lock: StarterLock, files: { path: string; content: string }[]): string[] {
-  const byPath = new Map(files.map((f) => [f.path, f.content]))
+  const byPath = new Map<string, string>()
   const violations: string[] = []
-  for (const [path, hash] of Object.entries(lock.files)) {
-    if (classifyStarterFileZone(path) !== "locked") continue
-    const content = byPath.get(path)
-    if (content === undefined) violations.push(`dihapus: ${path}`)
-    else if (checksumOf(content) !== hash) violations.push(`diubah: ${path}`)
+  for (const f of files) {
+    const canonical = canonicalizeLockPath(f.path)
+    if (byPath.has(canonical) && classifyStarterFileZone(canonical) === "locked") {
+      violations.push(`duplikat alias path terkunci: ${f.path} -> ${canonical}`)
+    }
+    byPath.set(canonical, f.content)
+  }
+  for (const [lockedPath, hash] of Object.entries(lock.files)) {
+    const canonical = canonicalizeLockPath(lockedPath)
+    if (classifyStarterFileZone(canonical) !== "locked") continue
+    const content = byPath.get(canonical)
+    if (content === undefined) violations.push(`dihapus: ${lockedPath}`)
+    else if (checksumOf(content) !== hash) violations.push(`diubah: ${lockedPath}`)
   }
   return violations
 }
@@ -191,19 +206,25 @@ export async function starterChangeBreach(
 ): Promise<string | null> {
   const lock = await readStarterLock(key)
   if (!lock) return null
+  const normalizedLock = new Map<string, string>(
+    Object.entries(lock.files).map(([k, v]) => [canonicalizeLockPath(k), v]),
+  )
   const violations: string[] = []
   for (const f of changed) {
+    const canonical = canonicalizeLockPath(f.path)
+    const expectedHash = normalizedLock.get(canonical)
     if (
-      lock.files[f.path] !== undefined &&
-      classifyStarterFileZone(f.path) === "locked" &&
-      checksumOf(f.content) !== lock.files[f.path]
+      expectedHash !== undefined &&
+      classifyStarterFileZone(canonical) === "locked" &&
+      checksumOf(f.content) !== expectedHash
     ) {
-      violations.push(`diubah: ${f.path}`)
+      violations.push(`diubah: ${canonical}`)
     }
   }
   for (const p of deletedPaths) {
-    if (lock.files[p] !== undefined && classifyStarterFileZone(p) === "locked") {
-      violations.push(`dihapus: ${p}`)
+    const canonical = canonicalizeLockPath(p)
+    if (normalizedLock.has(canonical) && classifyStarterFileZone(canonical) === "locked") {
+      violations.push(`dihapus: ${canonical}`)
     }
   }
   return breachMessage(violations)

@@ -9,6 +9,7 @@ import { buildManifest } from "./mcp-deployment-source"
 import { readStarterLock, starterLockFor, templateLockKey, workspaceLockKey, writeStarterLock, type StarterSnapshot } from "./starter-template"
 import { finalizeSchema } from "@/lib/schema-lock"
 import { wipeTenantSchema } from "@/lib/schema-wipe"
+import { websiteTemplateFilesSchema } from "@/lib/validations/website-template"
 import {
   resolveWebsiteTemplateEnvVars,
   getTenantCustomEnvVarList,
@@ -44,7 +45,7 @@ export type ApplyWebsiteTemplateResult =
       envVarsApplied: string[]
       sourceRevision: string
     }
-  | { ok: false; code: "WORKSPACE_NOT_EMPTY"; message: string }
+  | { ok: false; code: "WORKSPACE_NOT_EMPTY" | "INVALID_TEMPLATE"; message: string }
 
 const APPLY_LEASE_MS = 10 * 60_000
 
@@ -76,6 +77,25 @@ export async function applyWebsiteTemplateToTenant(
   websiteTemplate: ApplyWebsiteTemplateInput,
   options: ApplyWebsiteTemplateOptions = {},
 ): Promise<ApplyWebsiteTemplateResult> {
+  // Validate template bundle & schema BEFORE acquiring the lease or wiping the tenant's schema.
+  const parsedFiles = websiteTemplateFilesSchema.safeParse(websiteTemplate.files)
+  if (!parsedFiles.success) {
+    return {
+      ok: false,
+      code: "INVALID_TEMPLATE",
+      message: `Bundle file Website Template tidak valid: ${parsedFiles.error.issues[0]?.message ?? "struktur file tidak sesuai"}`,
+    }
+  }
+  const rawSchema = websiteTemplate.schemaTemplate?.schema
+  if (!rawSchema || typeof rawSchema !== "object" || Array.isArray(rawSchema)) {
+    return {
+      ok: false,
+      code: "INVALID_TEMPLATE",
+      message: "Schema Template terkait tidak valid atau kosong.",
+    }
+  }
+  const validatedFiles = parsedFiles.data
+
   const starter = options.starter ?? (websiteTemplate.isStarter ? await starterSnapshotOfTemplate(websiteTemplate) : undefined)
   const tenantDb = await getTenantDb(tenantSlug)
   const key = websiteTemplateRunKey(tenantId)
@@ -90,7 +110,23 @@ export async function applyWebsiteTemplateToTenant(
     })
   }
 
-  const pending: TemplateRun = JSON.parse(row.value)
+  let pending: TemplateRun
+  try {
+    const parsed = JSON.parse(row.value)
+    if (!parsed || typeof parsed !== "object" || typeof parsed.templateId !== "string" || (parsed.phase !== "schema" && parsed.phase !== "deploy")) {
+      throw new Error("corrupt template run state")
+    }
+    pending = parsed as TemplateRun
+  } catch {
+    const repaired: TemplateRun = { templateId: websiteTemplate.id, phase: "schema", lease: null, expiresAt: 0 }
+    const repairedValue = JSON.stringify(repaired)
+    const updated = await db.setting.updateMany({ where: { key, value: row.value }, data: { value: repairedValue } })
+    if (!updated.count) {
+      return { ok: false, code: "WORKSPACE_NOT_EMPTY", message: "Template sedang diterapkan. Coba lagi setelah proses selesai." }
+    }
+    row = { value: repairedValue }
+    pending = repaired
+  }
   if (pending.templateId !== websiteTemplate.id) {
     return { ok: false, code: "WORKSPACE_NOT_EMPTY", message: "Lanjutkan template yang sedang diterapkan atau reset workspace." }
   }
@@ -104,7 +140,7 @@ export async function applyWebsiteTemplateToTenant(
   try {
     let imported = 0
     let envVarsApplied: string[] = []
-    const templateFiles = websiteTemplate.files as { path: string; content: string; encoding?: "utf-8" | "base64" }[]
+    const templateFiles = validatedFiles
     if (state.phase === "schema") {
       // Applying a template replaces the workspace schema: every Content Type, Single Type and Component
       // (with their entries) is deleted first, then the template's schema is imported.

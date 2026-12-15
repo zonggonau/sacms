@@ -116,10 +116,11 @@ describe("permissions-engine", () => {
     })
   })
 
-  describe("canPerform — unknown custom role", () => {
-    it("falls back to authenticated defaults", async () => {
+  describe("canPerform — unknown/deleted custom role", () => {
+    it("fails closed (denies all actions) instead of escalating to authenticated defaults", async () => {
       findFirst.mockResolvedValue(null as any)
-      expect(await canPerform("t1", "ghost-role", "posts", "find")).toBe(true)
+      expect(await canPerform("t1", "ghost-role", "posts", "find")).toBe(false)
+      expect(await canPerform("t1", "ghost-role", "posts", "create")).toBe(false)
       expect(await canPerform("t1", "ghost-role", "posts", "delete")).toBe(false)
     })
   })

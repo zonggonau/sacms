@@ -120,12 +120,14 @@ async function loadPermissions(
     include: { permissions: true },
   })
 
-  // Unknown role: system roles fall back to their own default, everything else to
-  // the "authenticated" default (deny-write, allow-read).
+  // Unknown role:
+  // - Built-in system roles ("public" / "authenticated") fall back to their defaults.
+  // - Any unknown or deleted custom role MUST fail CLOSED (deny-all) so deleting a
+  //   custom role or presenting a stale/unknown slug never escalates to wildcard create/read.
   if (!role) {
     return roleSlug === SYSTEM_ROLES.PUBLIC || roleSlug === SYSTEM_ROLES.AUTHENTICATED
       ? systemDefault(roleSlug)
-      : { "*": { ...DEFAULT_AUTHENTICATED_PERMISSIONS } }
+      : {}
   }
 
   // Role exists but has no explicit permissions yet:

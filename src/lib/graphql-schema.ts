@@ -7,7 +7,7 @@ import { resolveContentData } from "@/lib/content-resolver"
 import { rewritePublicMediaUrls } from "@/lib/public-media-url"
 import { triggerWebhooks, executeSyncHooks, WebhookEvents } from "@/lib/webhooks"
 import { snapshotVersion } from "@/lib/content/entry-service"
-import { hashPasswordFieldsRecursive, redactPasswordFields } from "@/lib/content/password-redaction"
+import { hashPasswordFieldsRecursive, loadTenantComponentFieldMap, redactPasswordFields } from "@/lib/content/password-redaction"
 import { enforcePlanLimit } from "@/lib/plan-enforcement"
 import { validateContentEntry } from "@/lib/content-validations"
 import { validateDynamicContent } from "@/lib/validations/dynamic-validator"
@@ -263,12 +263,19 @@ export async function resolveMutationCreate(
     throw new Error(limitCheck.message)
   }
 
-  // B2 Fix: Execute sync hooks (beforeCreate) before writing
-  const hookResult = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_CREATE, args.data)
+  const componentMap = await loadTenantComponentFieldMap(_db, tenantId, contentType.schemaFields)
+
+  // B2 Fix: Execute sync hooks (beforeCreate) before writing — redact passwords so
+  // plaintext secrets are never sent to external webhook URLs or persisted in WebhookLog.
+  const safeHookInput = redactPasswordFields(args.data, contentType.schemaFields, componentMap)
+  const hookResult = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_CREATE, safeHookInput)
   if (!hookResult.allowed) {
     throw new Error(hookResult.rejectMessage || "Rejected by webhook")
   }
-  const hookData = hookResult.modifiedData ?? args.data
+  // Preserve caller's password inputs when hook modifies other fields
+  const hookData = hookResult.modifiedData
+    ? { ...args.data, ...hookResult.modifiedData }
+    : args.data
 
   const dataWithSlugs = await processAutoSlugs(
     tenantId,
@@ -280,7 +287,7 @@ export async function resolveMutationCreate(
     _db
   )
   const validatedData = await validateMutationData(_db, tenantId, contentType, dataWithSlugs, status !== "DRAFT")
-  const hashedData = await hashPasswordFieldsRecursive(validatedData, null, contentType.schemaFields)
+  const hashedData = await hashPasswordFieldsRecursive(validatedData, null, contentType.schemaFields, componentMap)
 
   const entry = await _db.$transaction(async (tx) => {
     const newEntry = await tx.contentEntry.create({
@@ -321,7 +328,7 @@ export async function resolveMutationCreate(
     data: { contentType: slug, source: "graphql" }
   })
 
-  const safeData = redactPasswordFields(parseSingleTypeData(entry.data), contentType.schemaFields)
+  const safeData = redactPasswordFields(parseSingleTypeData(entry.data), contentType.schemaFields, componentMap)
 
   // B2 Fix: Trigger async webhooks after create
   triggerWebhooks(tenantId, WebhookEvents.CONTENT_CREATED, {
@@ -354,12 +361,17 @@ export async function resolveMutationUpdate(
   })
   if (!existing) throw new Error("Entry not found")
 
-  // B2 Fix: Execute sync hooks (beforeUpdate) before writing
-  const hookResult = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_UPDATE, args.data)
+  const componentMap = await loadTenantComponentFieldMap(_db, tenantId, contentType.schemaFields)
+
+  // B2 Fix: Execute sync hooks (beforeUpdate) before writing — redact passwords before sending externally
+  const safeHookInput = redactPasswordFields(args.data, contentType.schemaFields, componentMap)
+  const hookResult = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_UPDATE, safeHookInput)
   if (!hookResult.allowed) {
     throw new Error(hookResult.rejectMessage || "Rejected by webhook")
   }
-  const hookData = hookResult.modifiedData ?? args.data
+  const hookData = hookResult.modifiedData
+    ? { ...args.data, ...hookResult.modifiedData }
+    : args.data
 
   const fullData = { ...parseSingleTypeData(existing.data), ...hookData }
   const dataWithSlugs = await processAutoSlugs(
@@ -376,6 +388,7 @@ export async function resolveMutationUpdate(
     validatedData,
     parseSingleTypeData(existing.data),
     contentType.schemaFields,
+    componentMap,
   )
 
   const updated = await _db.$transaction(async (tx) => {
@@ -402,7 +415,7 @@ export async function resolveMutationUpdate(
     data: { contentType: slug, source: "graphql" }
   })
 
-  const safeUpdatedData = redactPasswordFields(parseSingleTypeData(updated.data), contentType.schemaFields)
+  const safeUpdatedData = redactPasswordFields(parseSingleTypeData(updated.data), contentType.schemaFields, componentMap)
 
   // B2 Fix: Trigger async webhooks after update
   triggerWebhooks(tenantId, WebhookEvents.CONTENT_UPDATED, {
@@ -434,9 +447,11 @@ async function resolveMutationDelete(
   })
   if (!existing) throw new Error("Entry not found")
 
+  const componentMap = await loadTenantComponentFieldMap(_db, tenantId, contentType.schemaFields)
   const safeExistingData = redactPasswordFields(
     parseSingleTypeData(existing.data),
     contentType.schemaFields,
+    componentMap,
   )
 
   // B2 Fix: Execute sync hooks (beforeDelete) before deleting
@@ -505,7 +520,8 @@ async function resolveMutationPublish(
   }
   await validateMutationData(_db, tenantId, contentType, parseSingleTypeData(existing.data), true, id)
 
-  const safeBeforePublish = redactPasswordFields(parseSingleTypeData(existing.data), contentType.schemaFields)
+  const componentMap = await loadTenantComponentFieldMap(_db, tenantId, contentType.schemaFields)
+  const safeBeforePublish = redactPasswordFields(parseSingleTypeData(existing.data), contentType.schemaFields, componentMap)
 
   // B2 Fix: Execute sync hooks (beforePublish) before publishing
   const hookResult = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_PUBLISH, {
@@ -535,7 +551,7 @@ async function resolveMutationPublish(
     data: { contentType: slug, source: "graphql" }
   })
 
-  const safePublishedData = redactPasswordFields(parseSingleTypeData(updated.data), contentType.schemaFields)
+  const safePublishedData = redactPasswordFields(parseSingleTypeData(updated.data), contentType.schemaFields, componentMap)
 
   // B2 Fix: Trigger async webhooks after publish
   triggerWebhooks(tenantId, WebhookEvents.CONTENT_PUBLISHED, {

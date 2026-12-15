@@ -9,9 +9,54 @@ import { getBuildRun, advanceBuildRun } from "@/lib/infrastructure/mcp-build-run
 import { saveDeploymentSource, getLatestDeploymentSource, getDeploymentSourceByRevision, getDeploymentSourceByDeploymentId, listDeploymentSources, type DeploymentSourceFile } from "@/lib/infrastructure/mcp-deployment-source"
 import { findSourceIssues } from "@/lib/infrastructure/deployment-source-guard"
 import { starterLockBreach, workspaceLockKey } from "@/lib/infrastructure/starter-template"
+import { isSafeCanonicalRelativePath } from "@/lib/validations/website-template"
+import { ROOT_DOMAIN } from "@/lib/portal-urls"
+import { logAudit } from "@/lib/audit-log"
 import { safeFetch } from "@/lib/safe-url"
 import { rateLimit } from "@/lib/rate-limit"
 import { McpServer, authContext, UNAUTHORIZED, resolveSubdomainLabel, hasScope, permissionDenied, resolveOwnProjectId, runHttpChecks, resolveDeploymentId, resolveIdempotency, trackWorkspaceOperation } from "./context"
+
+const MAX_DEPLOY_FILES = 300
+const MAX_DEPLOY_TOTAL_BYTES = 25 * 1024 * 1024
+const SAFE_CUSTOM_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
+
+function validateDeployBundleFiles(
+  files: { name: string; content: string; encoding: "utf-8" | "base64" }[],
+): string | null {
+  if (files.length === 0) return "Daftar file deploy tidak boleh kosong."
+  if (files.length > MAX_DEPLOY_FILES) {
+    return `Jumlah file deploy (${files.length}) melebihi batas maksimum ${MAX_DEPLOY_FILES} file.`
+  }
+  let totalBytes = 0
+  const seen = new Set<string>()
+  for (const f of files) {
+    if (!isSafeCanonicalRelativePath(f.name)) {
+      return `Path file tidak valid: '${f.name}'. Gunakan path relatif POSIX kanonik tanpa leading '/', '\\', ':', atau segmen '.' / '..'.`
+    }
+    const key = f.name.trim()
+    if (seen.has(key)) {
+      return `Path file duplikat ditemukan dalam bundel deploy: '${key}'.`
+    }
+    seen.add(key)
+    totalBytes += f.encoding === "base64" ? Math.floor((f.content.length * 3) / 4) : Buffer.byteLength(f.content, "utf-8")
+    if (totalBytes > MAX_DEPLOY_TOTAL_BYTES) {
+      return `Total ukuran bundel deploy melebihi batas maksimum ${MAX_DEPLOY_TOTAL_BYTES / (1024 * 1024)}MB.`
+    }
+  }
+  return null
+}
+
+function isPlatformReservedDomain(cleanDomain: string): boolean {
+  const root = (process.env.NEXT_PUBLIC_ROOT_DOMAIN || ROOT_DOMAIN).toLowerCase()
+  return (
+    cleanDomain === root ||
+    cleanDomain.endsWith(`.${root}`) ||
+    cleanDomain === "vercel.app" ||
+    cleanDomain.endsWith(".vercel.app") ||
+    cleanDomain === "localhost" ||
+    cleanDomain.endsWith(".localhost")
+  )
+}
 
 // A deploy that would change or remove a locked starter file (see starter-template.ts).
 function starterLockedResult(message: string) {
@@ -183,20 +228,55 @@ export function registerDeployTools(server: McpServer) {
           // required enum. One normalized array, used for both calls below.
           const normalizedFiles = (files as { name: string; content: string; encoding?: "utf-8" | "base64" }[]).map((f) => ({
             ...f,
+            name: f.name.trim(),
             encoding: f.encoding || ("utf-8" as const),
           }))
 
+          const bundleError = validateDeployBundleFiles(normalizedFiles)
+          if (bundleError) {
+            if (effectiveRunId) {
+              await advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: "INVALID_BUNDLE" })
+            }
+            return {
+              content: [{ type: "text" as const, text: `❌ ${bundleError}` }],
+              structuredContent: { ok: false as const, code: "INVALID_BUNDLE", message: bundleError },
+              isError: true,
+            }
+          }
+
+          const callerEnvVars = envVars as Record<string, string> | undefined
+          if (callerEnvVars && Object.keys(callerEnvVars).length > 0) {
+            if (!hasScope(auth, "env")) return permissionDenied("env")
+          }
+
           const starterBreach = await starterLockBreach(workspaceLockKey(auth.tenantId), normalizedFiles.map((f) => ({ path: f.name, content: f.content })))
-          if (starterBreach) return starterLockedResult(starterBreach)
+          if (starterBreach) {
+            if (effectiveRunId) {
+              await advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: "STARTER_LOCKED" })
+            }
+            return starterLockedResult(starterBreach)
+          }
 
           // Assemble the workspace's full frontend env (saved Environment
-          // vars + fixed SACMS_* connection vars), then let the caller's
-          // envVars override any non-reserved key.
-          const { resolveFrontendEnv, pushEnvToVercelProject, resolveApiOrigin } = await import(
+          // vars + fixed SACMS_* connection vars), validating any caller-supplied envVars.
+          const { resolveFrontendEnv, pushEnvToVercelProject, resolveApiOrigin, ENV_KEY_RE, RESERVED_ENV_KEYS } = await import(
             "@/lib/infrastructure/frontend-env"
           )
+          const sanitizedCallerEnv: Record<string, string> = {}
+          if (callerEnvVars) {
+            for (const [k, v] of Object.entries(callerEnvVars)) {
+              if (!ENV_KEY_RE.test(k) || RESERVED_ENV_KEYS.includes(k)) {
+                return {
+                  content: [{ type: "text" as const, text: `❌ Nama environment variable '${k}' tidak valid atau merupakan variabel sistem SaCMS yang dilindungi.` }],
+                  structuredContent: { ok: false as const, code: "INVALID_ENV_KEY", message: `Invalid or reserved env key: ${k}` },
+                  isError: true,
+                }
+              }
+              sanitizedCallerEnv[k] = String(v)
+            }
+          }
           const resolvedEnv = await resolveFrontendEnv(auth.tenantId, auth.tenantSlug, resolveApiOrigin())
-          const mergedEnv: Record<string, string> = { ...(envVars as Record<string, string> | undefined), ...resolvedEnv }
+          const mergedEnv: Record<string, string> = { ...sanitizedCallerEnv, ...resolvedEnv }
 
           // Same fixed naming convention as deployTenantFrontend()
           // (dashboard deploy button, AI Site Publish) — one hosting
@@ -473,20 +553,53 @@ export function registerDeployTools(server: McpServer) {
           // on the next read-back.
           const fileMap = new Map(base.files.map((f) => [f.name, { ...f, encoding: f.encoding || ("utf-8" as const) }] as const))
           for (const f of changedFiles) {
-            fileMap.set(f.name, { name: f.name, content: f.content, encoding: f.encoding || "utf-8" })
+            if (!isSafeCanonicalRelativePath(f.name)) {
+              const msg = `Path file tidak valid: '${f.name}'. Gunakan path relatif POSIX kanonik tanpa leading '/', '\\', ':', atau segmen '.' / '..'.`
+              if (effectiveRunId) await advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: "INVALID_BUNDLE" })
+              return { content: [{ type: "text" as const, text: `❌ ${msg}` }], structuredContent: { ok: false as const, code: "INVALID_BUNDLE", message: msg }, isError: true }
+            }
+            const cleanName = f.name.trim()
+            fileMap.set(cleanName, { name: cleanName, content: f.content, encoding: f.encoding || "utf-8" })
           }
-          for (const path of deletedFiles || []) {
-            fileMap.delete(path)
+          for (const delPath of deletedFiles || []) {
+            fileMap.delete(delPath.trim())
           }
           const mergedFiles = Array.from(fileMap.values())
-          const starterBreach = await starterLockBreach(workspaceLockKey(auth.tenantId), mergedFiles.map((f) => ({ path: f.name, content: f.content })))
-          if (starterBreach) return starterLockedResult(starterBreach)
+          const bundleError = validateDeployBundleFiles(mergedFiles)
+          if (bundleError) {
+            if (effectiveRunId) await advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: "INVALID_BUNDLE" })
+            return { content: [{ type: "text" as const, text: `❌ ${bundleError}` }], structuredContent: { ok: false as const, code: "INVALID_BUNDLE", message: bundleError }, isError: true }
+          }
 
-          const { resolveFrontendEnv, pushEnvToVercelProject, resolveApiOrigin } = await import(
+          const callerEnvVars = envVars as Record<string, string> | undefined
+          if (callerEnvVars && Object.keys(callerEnvVars).length > 0) {
+            if (!hasScope(auth, "env")) return permissionDenied("env")
+          }
+
+          const starterBreach = await starterLockBreach(workspaceLockKey(auth.tenantId), mergedFiles.map((f) => ({ path: f.name, content: f.content })))
+          if (starterBreach) {
+            if (effectiveRunId) await advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: "STARTER_LOCKED" })
+            return starterLockedResult(starterBreach)
+          }
+
+          const { resolveFrontendEnv, pushEnvToVercelProject, resolveApiOrigin, ENV_KEY_RE, RESERVED_ENV_KEYS } = await import(
             "@/lib/infrastructure/frontend-env"
           )
+          const sanitizedCallerEnv: Record<string, string> = {}
+          if (callerEnvVars) {
+            for (const [k, v] of Object.entries(callerEnvVars)) {
+              if (!ENV_KEY_RE.test(k) || RESERVED_ENV_KEYS.includes(k)) {
+                return {
+                  content: [{ type: "text" as const, text: `❌ Nama environment variable '${k}' tidak valid atau merupakan variabel sistem SaCMS yang dilindungi.` }],
+                  structuredContent: { ok: false as const, code: "INVALID_ENV_KEY", message: `Invalid or reserved env key: ${k}` },
+                  isError: true,
+                }
+              }
+              sanitizedCallerEnv[k] = String(v)
+            }
+          }
           const resolvedEnv = await resolveFrontendEnv(auth.tenantId, auth.tenantSlug, resolveApiOrigin())
-          const mergedEnv: Record<string, string> = { ...(envVars as Record<string, string> | undefined), ...resolvedEnv }
+          const mergedEnv: Record<string, string> = { ...sanitizedCallerEnv, ...resolvedEnv }
 
           const lockedProjectName = `sacms-${auth.tenantSlug}`
           // Staging candidate, same reasoning as deploy_to_sacms — nothing
@@ -1314,22 +1427,77 @@ export function registerDeployTools(server: McpServer) {
         }
 
         try {
+          const cleanDomain = domain.trim().toLowerCase()
+          if (!cleanDomain || cleanDomain.length > 253 || !SAFE_CUSTOM_DOMAIN_RE.test(cleanDomain)) {
+            return {
+              content: [{ type: "text" as const, text: `❌ Format domain tidak valid: '${domain}'. Gunakan nama domain FQDN yang valid (mis. 'mysite.com' atau 'blog.mysite.com').` }],
+              isError: true,
+            }
+          }
+          if (isPlatformReservedDomain(cleanDomain)) {
+            return {
+              content: [{ type: "text" as const, text: `❌ Domain '${cleanDomain}' merupakan domain platform yang dilindungi dan tidak dapat dipasang sebagai custom domain.` }],
+              isError: true,
+            }
+          }
+
+          // Prevent hijacking a domain already registered to another tenant
+          const [existingCustomDomain, existingTenantDomain] = await Promise.all([
+            db.customDomain.findFirst({ where: { domain: cleanDomain }, select: { tenantId: true } }).catch(() => null),
+            db.tenant.findFirst({ where: { customDomain: cleanDomain }, select: { id: true } }).catch(() => null),
+          ])
+          if (
+            (existingCustomDomain && existingCustomDomain.tenantId !== auth.tenantId) ||
+            (existingTenantDomain && existingTenantDomain.id !== auth.tenantId)
+          ) {
+            return {
+              content: [{ type: "text" as const, text: `❌ Domain '${cleanDomain}' sudah terdaftar di workspace lain.` }],
+              isError: true,
+            }
+          }
+
+          // Enforce plan custom-domain feature & quota
+          const { isFeatureEnabled, getTenantPlanConfig } = await import("@/lib/tenant-plan")
+          const customDomainAllowed = await isFeatureEnabled(auth.tenantId, "ENABLE_CUSTOM_DOMAIN")
+          if (!customDomainAllowed) {
+            return {
+              content: [{ type: "text" as const, text: `❌ Paket workspace ini belum mendukung Custom Domain. Silakan upgrade di /dashboard/${auth.tenantSlug}/subscriptions.` }],
+              isError: true,
+            }
+          }
+          const planCfg = await getTenantPlanConfig(auth.tenantId)
+          const currentDomainCount = await db.customDomain.count({ where: { tenantId: auth.tenantId } }).catch(() => 0)
+          const alreadyOwnedBySelf = existingCustomDomain?.tenantId === auth.tenantId
+          if (!alreadyOwnedBySelf && planCfg.max_custom_domains >= 0 && currentDomainCount >= planCfg.max_custom_domains) {
+            return {
+              content: [{ type: "text" as const, text: `❌ Kuota custom domain (${planCfg.max_custom_domains}) untuk workspace ini sudah tercapai.` }],
+              isError: true,
+            }
+          }
+
           const resolved = await resolveOwnProjectId(auth, projectId)
           if (!resolved.ok) return resolved.response
 
-          const result = await addDomainToProject(resolved.projectId, domain)
-          const config = await getDomainConfig(domain)
+          const result = await addDomainToProject(resolved.projectId, cleanDomain)
+          const config = await getDomainConfig(cleanDomain)
 
           if (auth.tenantId) {
             try {
               await db.setting.upsert({
                 where: { key: `${auth.tenantId}_customDomain` },
-                update: { value: domain },
-                create: { tenantId: auth.tenantId, key: `${auth.tenantId}_customDomain`, value: domain }
+                update: { value: cleanDomain },
+                create: { tenantId: auth.tenantId, key: `${auth.tenantId}_customDomain`, value: cleanDomain }
               })
             } catch (err) {
               console.warn("[MCP configure_deployment_domain] Failed to save customDomain setting:", err)
             }
+            logAudit({
+              tenantId: auth.tenantId,
+              action: "DOMAIN_CONFIGURED",
+              entity: "CustomDomain",
+              entityId: cleanDomain,
+              data: { source: "mcp", projectId: resolved.projectId, verified: result.verified },
+            })
           }
           return {
             content: [{

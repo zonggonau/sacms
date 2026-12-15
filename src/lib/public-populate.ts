@@ -1,6 +1,6 @@
 import { getTenantDb } from "@/lib/database"
 import { authorizeActor, type PublicApiActor } from "@/lib/public-api-actor"
-import { redactPasswordFields } from "@/lib/content/password-redaction"
+import { loadTenantComponentFieldMap, redactPasswordFields } from "@/lib/content/password-redaction"
 
 /**
  * Relation expansion for the public content API (`?populate=`).
@@ -101,12 +101,13 @@ export async function resolvePopulate(args: {
           },
         },
       })
+      const componentMap = await loadTenantComponentFieldMap(tenantDb, tenantId)
       for (const re of entries) {
         let rd: Record<string, unknown> = {}
         try {
           rd = typeof re.data === "string" ? JSON.parse(re.data as string) : ((re.data as Record<string, unknown>) || {})
         } catch { rd = {} }
-        const sanitized = redactPasswordFields(rd, re.contentType?.schemaFields ?? [])
+        const sanitized = redactPasswordFields(rd, re.contentType?.schemaFields ?? [], componentMap)
         byId.set(re.id, { id: re.id, ...sanitized, status: re.status })
       }
     } else {

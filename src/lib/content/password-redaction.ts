@@ -8,7 +8,52 @@ export interface FieldLike {
 
 export type ComponentFieldMap = Map<string, FieldLike[]>
 
-const BCRYPT_HASH_RE = /^\$2[aby]\$\d{2}\$/
+const BCRYPT_HASH_RE = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/
+
+const COMPONENT_FIELD_TYPES = new Set(["component", "repeater", "dynamicZone", "dynamic_zone"])
+
+/**
+ * Loads active component schemas for a tenant (plus global components) into a
+ * `ComponentFieldMap` so `redactPasswordFields` and `hashPasswordFieldsRecursive`
+ * can recurse into nested components, repeatables, and `repeater` dynamic zones.
+ *
+ * Returns `undefined` when no component/repeater fields exist or when the client
+ * mock does not expose `component.findMany`.
+ */
+export async function loadTenantComponentFieldMap(
+  client: { component?: { findMany?: (...args: any[]) => Promise<any[]> } } | null | undefined,
+  tenantId: string | null | undefined,
+  schemaFields?: FieldLike[],
+): Promise<ComponentFieldMap | undefined> {
+  if (schemaFields && !schemaFields.some((f) => COMPONENT_FIELD_TYPES.has(f.type))) {
+    return undefined
+  }
+  if (!client?.component?.findMany) return undefined
+  try {
+    const rows = await client.component.findMany({
+      where: {
+        deletedAt: null,
+        draftTemplateId: null,
+        ...(tenantId ? { OR: [{ tenantId }, { tenantId: null }] } : { tenantId: null }),
+      },
+      orderBy: { tenantId: { sort: "desc", nulls: "last" } },
+      select: {
+        slug: true,
+        schemaFields: { select: { slug: true, type: true, options: true } },
+      },
+    })
+    if (!Array.isArray(rows) || rows.length === 0) return undefined
+    const map: ComponentFieldMap = new Map()
+    for (const row of rows) {
+      if (typeof row?.slug === "string" && !map.has(row.slug) && Array.isArray(row.schemaFields)) {
+        map.set(row.slug, row.schemaFields)
+      }
+    }
+    return map.size > 0 ? map : undefined
+  } catch {
+    return undefined
+  }
+}
 
 function parseOpts(options: unknown): Record<string, unknown> {
   if (!options) return {}
@@ -59,11 +104,13 @@ export function redactPasswordFields<T>(
           out[field.slug] = redactPasswordFields(val, compFields, componentMap)
         }
       }
-    } else if ((field.type === "dynamicZone" || field.type === "dynamic_zone") && Array.isArray(val) && componentMap) {
+    } else if ((field.type === "repeater" || field.type === "dynamicZone" || field.type === "dynamic_zone") && Array.isArray(val) && componentMap) {
+      const opts = parseOpts(field.options)
+      const fallbackSlug = typeof opts.componentSlug === "string" ? opts.componentSlug : null
       out[field.slug] = val.map((block) => {
-        if (!block || typeof block !== "object") return block
+        if (!block || typeof block !== "object" || Array.isArray(block)) return block
         const b = block as Record<string, unknown>
-        const compSlug = typeof b.__component === "string" ? b.__component : null
+        const compSlug = typeof b.__component === "string" ? b.__component : fallbackSlug
         const compFields = compSlug ? componentMap.get(compSlug) : undefined
         if (!compFields?.length) return block
         return redactPasswordFields(b, compFields, componentMap)
@@ -136,13 +183,15 @@ export async function hashPasswordFieldsRecursive(
           )
         }
       }
-    } else if ((field.type === "dynamicZone" || field.type === "dynamic_zone") && Array.isArray(val) && componentMap) {
+    } else if ((field.type === "repeater" || field.type === "dynamicZone" || field.type === "dynamic_zone") && Array.isArray(val) && componentMap) {
+      const opts = parseOpts(field.options)
+      const fallbackSlug = typeof opts.componentSlug === "string" ? opts.componentSlug : null
       const prevArr = Array.isArray(prevVal) ? prevVal : []
       out[field.slug] = await Promise.all(
         val.map((block, i) => {
           if (!block || typeof block !== "object" || Array.isArray(block)) return block
           const b = block as Record<string, unknown>
-          const compSlug = typeof b.__component === "string" ? b.__component : null
+          const compSlug = typeof b.__component === "string" ? b.__component : fallbackSlug
           const compFields = compSlug ? componentMap.get(compSlug) : undefined
           if (!compFields?.length) return block
           const prevBlock =

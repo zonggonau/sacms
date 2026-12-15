@@ -1,4 +1,5 @@
 import { db } from "@/lib/database"
+import { encryptValue, decryptValueIfNeeded } from "@/lib/ssh-crypto"
 import { randomBytes, createHash } from "crypto"
 
 /**
@@ -117,11 +118,15 @@ export function parseWebsiteTemplateEnvVars(files: WebsiteTemplateFile[]): Parse
     }
 
     const placeholderMatch = SACMS_PLACEHOLDER_RE.exec(value)
-    out.push(
-      placeholderMatch
-        ? { key, placeholder: placeholderMatch[1] as SacmsEnvPlaceholder, literalValue: value }
-        : { key, literalValue: value },
-    )
+    if (placeholderMatch) {
+      const placeholder = placeholderMatch[1] as SacmsEnvPlaceholder
+      // Security: NEVER substitute a server API key into a NEXT_PUBLIC_* variable
+      // (Next.js inlines NEXT_PUBLIC_* into client JS bundles and exposes them publicly).
+      if (placeholder === "SACMS_API_KEY" && key.startsWith("NEXT_PUBLIC_")) continue
+      out.push({ key, placeholder, literalValue: value })
+    } else {
+      out.push({ key, literalValue: value })
+    }
   }
   return out
 }
@@ -139,7 +144,9 @@ export async function resolveWebsiteTemplateEnvVars(
   tenantSlug: string,
   files: WebsiteTemplateFile[],
 ): Promise<EnvVar[]> {
-  const parsed = parseWebsiteTemplateEnvVars(files)
+  const parsed = parseWebsiteTemplateEnvVars(files).filter(
+    (v) => !(v.placeholder === "SACMS_API_KEY" && v.key.startsWith("NEXT_PUBLIC_")),
+  )
   if (parsed.length === 0) return []
 
   const needsToken = parsed.some((v) => v.placeholder === "SACMS_API_KEY")
@@ -199,28 +206,36 @@ export async function getFrontendDeployToken(tenantId: string, tenantSlug: strin
   ])
 
   if (existing && storedPlain?.value) {
-    const hash = createHash("sha256").update(storedPlain.value).digest("hex")
-    if (hash === existing.token) return storedPlain.value
+    let decrypted = ""
+    try {
+      decrypted = decryptValueIfNeeded(storedPlain.value)
+    } catch {
+      decrypted = ""
+    }
+    if (decrypted) {
+      const hash = createHash("sha256").update(decrypted).digest("hex")
+      if (hash === existing.token) return decrypted
+    }
   }
 
-  // No valid (token, plaintext) pair on file — mint and store a fresh one.
-  // Covers first-ever creation AND migrating any pre-fix row that still has
-  // its plaintext sitting in `ApiToken.token` (that value never matched the
-  // hash lookup anyway, so rotating it here breaks nothing that worked).
+  // No valid (token, encrypted-copy) pair on file — mint and store a fresh read-scoped service token.
+  // Storing the recoverable copy encrypted via AES-256-GCM (encryptValue) protects against
+  // DB/backup disclosure while keeping it recoverable for redeploys.
   const plainToken = `sacms_live_${randomBytes(24).toString("hex")}`
   const hashedToken = createHash("sha256").update(plainToken).digest("hex")
+  const encryptedToken = encryptValue(plainToken)
 
   if (existing) {
     await db.apiToken.update({ where: { id: existing.id }, data: { token: hashedToken } })
   } else {
     await db.apiToken.create({
-      data: { tenantId, name, token: hashedToken, type: "service", permissions: ["read", "write"] },
+      data: { tenantId, name, token: hashedToken, type: "service", permissions: ["read"] },
     })
   }
   await db.setting.upsert({
     where: { key: FRONTEND_DEPLOY_TOKEN_SETTING_KEY(tenantId) },
-    update: { value: plainToken },
-    create: { key: FRONTEND_DEPLOY_TOKEN_SETTING_KEY(tenantId), tenantId, value: plainToken },
+    update: { value: encryptedToken },
+    create: { key: FRONTEND_DEPLOY_TOKEN_SETTING_KEY(tenantId), tenantId, value: encryptedToken },
   })
   return plainToken
 }

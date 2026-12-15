@@ -251,6 +251,42 @@ export async function upsertLicenseCache(result: LicenseResult, tenantId: string
 }
 
 /**
+ * Tombstone a revoked license inside LicenseCache immediately so neither
+ * getCachedLicense() nor offline RSA fallback can reactivate a revoked key.
+ */
+async function persistRevokedLicenseCache(
+  tenantId: string,
+  licenseKey: string,
+  meta?: { customerName?: string; customerEmail?: string | null; type?: string },
+) {
+  try {
+    const now = new Date()
+    await db.licenseCache?.upsert?.({
+      where: { id: tenantId },
+      update: {
+        licenseKey,
+        status: "revoked",
+        lastValidatedAt: now,
+      },
+      create: {
+        id: tenantId,
+        licenseKey,
+        customerName: meta?.customerName || "",
+        customerEmail: meta?.customerEmail ?? null,
+        type: meta?.type || "enterprise",
+        features: [],
+        issuedAt: now,
+        expiresAt: now,
+        lastValidatedAt: now,
+        status: "revoked",
+      },
+    })
+  } catch {
+    // Non-fatal in minimal unit-test mocks without licenseCache.upsert
+  }
+}
+
+/**
  * Get cached license info
  */
 export async function getCachedLicense(tenantId: string): Promise<LicenseResult | null> {
@@ -260,9 +296,29 @@ export async function getCachedLicense(tenantId: string): Promise<LicenseResult 
     })
     if (!cached) return null
 
+    // Authoritative local revocation check: never let a cached "active" row mask a
+    // license revoked in EnterpriseLicense during the 24h cache window.
+    if (cached.status !== "revoked" && cached.licenseKey) {
+      const dbRecord = await getLicenseFromDb(cached.licenseKey).catch(() => null)
+      if (dbRecord?.status === "revoked") {
+        await persistRevokedLicenseCache(tenantId, cached.licenseKey, dbRecord)
+        return {
+          valid: false,
+          customerName: cached.customerName,
+          customerEmail: cached.customerEmail ?? undefined,
+          type: cached.type,
+          features: cached.features as string[],
+          expiresAt: cached.expiresAt,
+          issuedAt: cached.issuedAt,
+          daysRemaining: 0,
+          status: "revoked",
+        }
+      }
+    }
+
     // Enforce 24-hour cache TTL so revoked/expired licenses re-validate periodically
     const CACHE_TTL_MS = 24 * 60 * 60 * 1000
-    if (cached.lastValidatedAt && Date.now() - cached.lastValidatedAt.getTime() > CACHE_TTL_MS) {
+    if (cached.status !== "revoked" && cached.lastValidatedAt && Date.now() - cached.lastValidatedAt.getTime() > CACHE_TTL_MS) {
       return null
     }
 
@@ -321,15 +377,21 @@ export async function validateLicense(
   providedKey?: string,
   options?: { forceRefresh?: boolean },
 ): Promise<LicenseResult> {
+  const existingCacheRow = await db.licenseCache?.findUnique?.({
+    where: { id: tenantId },
+    select: { licenseKey: true, status: true },
+  }).catch(() => null)
+
   let key = providedKey
   if (!key) {
-    const cached = await db.licenseCache.findUnique({ where: { id: tenantId }, select: { licenseKey: true } })
-    key = cached?.licenseKey || ""
+    key = existingCacheRow?.licenseKey || ""
     if (!key && tenantId !== INSTANCE_LICENSE_ID) {
-      const tenant = await db.tenant.findUnique({ where: { id: tenantId }, select: { licenseKey: true } })
+      const tenant = await db.tenant?.findUnique?.({ where: { id: tenantId }, select: { licenseKey: true } }).catch(() => null)
       key = tenant?.licenseKey || ""
     }
-    if (!key) {
+    // Only fall back to the instance-wide LICENSE_KEY env var for INSTANCE_LICENSE_ID
+    // so free/individual tenant cache rows never inherit the server env key.
+    if (!key && tenantId === INSTANCE_LICENSE_ID) {
       key = process.env.LICENSE_KEY || ""
     }
   }
@@ -340,12 +402,9 @@ export async function validateLicense(
 
   // Step 0: Check the issuing record for an explicit revoke — authoritative,
   // checked before trusting any cache or offline signature verification.
-  // The RSA signature alone proves the key is genuine, not that it's still
-  // allowed to be used; without this check, revoking a license from the
-  // admin panel never actually stopped the key from validating, since the
-  // offline/cache paths below never consulted this table at all.
   const dbRecord = await getLicenseFromDb(key).catch(() => null)
   if (dbRecord?.status === "revoked") {
+    await persistRevokedLicenseCache(tenantId, key, dbRecord)
     return {
       valid: false,
       status: "revoked",
@@ -357,8 +416,14 @@ export async function validateLicense(
     }
   }
 
-  // Step 1: Check cache (unless caller requested a forced fresh validation)
-  if (!options?.forceRefresh) {
+  // If this exact key was previously tombstoned as revoked (e.g. from online Step 4),
+  // never allow offline RSA fallback to reactivate it.
+  if (existingCacheRow?.status === "revoked" && existingCacheRow.licenseKey === key) {
+    return { valid: false, status: "revoked", error: "License has been revoked" }
+  }
+
+  // Step 1: Check cache (unless caller requested a forced fresh validation or passed a different key)
+  if (!options?.forceRefresh && (!providedKey || existingCacheRow?.licenseKey === key)) {
     const cached = await getCachedLicense(tenantId)
     if (cached?.valid && cached.status === "active") {
       recordValidation(key).catch(() => {})
@@ -403,13 +468,24 @@ export async function validateLicense(
 
       if (res.ok) {
         const data = await res.json()
-        // Check if server says revoked
+        // Check if server says revoked — tombstone immediately so offline fallback cannot reactivate
         if (data.status === "revoked") {
+          await persistRevokedLicenseCache(tenantId, key, {
+            customerName: data.customerName || payload.name,
+            customerEmail: data.customerEmail || payload.email,
+            type: data.type || payload.type,
+          })
           return { valid: false, status: "revoked", error: "License has been revoked" }
         }
 
+        const isOnlineValid = data.valid !== false
+        const parsedExpires = data.expiresAt ? new Date(data.expiresAt) : new Date(payload.exp * 1000)
+        const parsedIssued = data.issuedAt ? new Date(data.issuedAt) : new Date(payload.iat * 1000)
+        const expiresAt = Number.isFinite(parsedExpires.getTime()) ? parsedExpires : new Date(payload.exp * 1000)
+        const issuedAt = Number.isFinite(parsedIssued.getTime()) ? parsedIssued : new Date(payload.iat * 1000)
+
         const result: LicenseResult = {
-          valid: data.valid !== false,
+          valid: isOnlineValid,
           customerName: data.customerName || payload.name,
           customerEmail: data.customerEmail || payload.email,
           organization: data.organization,
@@ -418,10 +494,10 @@ export async function validateLicense(
           storageGb: dbRecord?.storageGb ?? data.storageGb ?? payload.storageGb,
           aiCredits: dbRecord?.aiCredits ?? data.aiCredits ?? payload.aiCredits,
           maxWorkspaces: dbRecord?.maxWorkspaces ?? data.maxWorkspaces ?? payload.maxWorkspaces,
-          expiresAt: new Date(data.expiresAt),
-          issuedAt: new Date(data.issuedAt),
-          daysRemaining: Math.max(0, Math.floor((new Date(data.expiresAt).getTime() - Date.now()) / 86400000)),
-          status: "active",
+          expiresAt,
+          issuedAt,
+          daysRemaining: Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 86400000)),
+          status: isOnlineValid ? "active" : (data.status === "expired" ? "expired" : "invalid"),
         }
         await upsertLicenseCache(result, tenantId, key)
         recordValidation(key).catch(() => {})

@@ -159,6 +159,11 @@ export function registerGlobalComponentTools(server: McpServer) {
         const existing = await db.globalComponent.findFirst({ where: { OR: [{ id }, { slug: id }] } })
         if (!existing) return notFound("Global Component", id)
 
+        if (published === false && existing.published) {
+          const denied = requiresPublishScope(auth, "update_global_component")
+          if (denied) return denied
+        }
+
         const parsed = updateGlobalComponentSchema.safeParse({ name, icon, description, category, fields, published })
         if (!parsed.success) return invalidSchema(parsed.error)
 
@@ -209,6 +214,11 @@ export function registerGlobalComponentTools(server: McpServer) {
 
         const existing = await db.globalComponent.findFirst({ where: { OR: [{ id }, { slug: id }] } })
         if (!existing) return notFound("Global Component", id)
+
+        if (existing.published) {
+          const denied = requiresPublishScope(auth, "delete_global_component")
+          if (denied) return denied
+        }
 
         await db.globalComponent.delete({ where: { id: existing.id } })
         const structured = { ok: true as const }

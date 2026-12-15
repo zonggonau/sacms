@@ -52,20 +52,42 @@ export function getClientIp(request: { headers: { get(name: string): string | nu
     }
   }
 
+  // Only trust X-Real-IP above X-Forwarded-For when explicitly opted in via
+  // TRUST_X_REAL_IP=true (e.g. Nginx/Cloudflare setups proven to overwrite it).
+  // Caddy does NOT strip attacker-supplied X-Real-IP headers by default, so
+  // prioritizing X-Real-IP would allow trivial IP spoofing across rate-limits,
+  // IP blacklists, and maintenance whitelists.
+  const trustXRealIp = process.env.TRUST_X_REAL_IP === "true"
   const realIp = request.headers.get("x-real-ip")?.trim()
-  if (realIp && isPlausibleIp(realIp)) {
+  const validRealIp = realIp && isPlausibleIp(realIp) ? realIp : null
+
+  if (trustXRealIp && validRealIp) {
     // Prevent spoofing X-Real-IP: 127.0.0.1 to bypass loopback checks when XFF reports a non-loopback client
-    if (isLoopbackIp(realIp) && xffIp && !isLoopbackIp(xffIp)) {
+    if (isLoopbackIp(validRealIp) && xffIp && !isLoopbackIp(xffIp)) {
       return xffIp
     }
-    return realIp
+    return validRealIp
   }
 
   if (xffIp) return xffIp
+
+  // In non-production environments (local/tests), allow X-Real-IP as fallback when XFF is absent
+  if (process.env.NODE_ENV !== "production" && validRealIp) {
+    return validRealIp
+  }
 
   return FALLBACK_IP
 }
 
 export function isLoopbackIp(ip: string): boolean {
-  return ip === "127.0.0.1" || ip === "::1" || ip === "localhost" || ip.startsWith("127.")
+  const clean = ip.trim().toLowerCase()
+  return (
+    clean === "127.0.0.1" ||
+    clean === "::1" ||
+    clean === "0:0:0:0:0:0:0:1" ||
+    clean === "::ffff:127.0.0.1" ||
+    clean === "localhost" ||
+    clean.startsWith("127.") ||
+    clean.startsWith("::ffff:127.")
+  )
 }

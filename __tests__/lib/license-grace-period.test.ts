@@ -6,7 +6,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 // promises 7 days of continued access + a warning before an actual lockout.
 
 vi.mock("@/lib/database", () => ({
-  db: { licenseCache: { findUnique: vi.fn() } },
+  db: {
+    licenseCache: { findUnique: vi.fn(), upsert: vi.fn().mockResolvedValue({}) },
+    enterpriseLicense: { findUnique: vi.fn().mockResolvedValue(null) },
+  },
 }))
 
 import { db } from "@/lib/database"
@@ -91,5 +94,32 @@ describe("getCachedLicense — 7-day grace period (FR-ENT-005)", () => {
     const result = await getCachedLicense("tenant1")
     expect(result?.valid).toBe(true)
     expect(result?.inGracePeriod).toBe(false)
+  })
+
+  it("revokes immediately when authoritative DB license row is revoked even if cache row still says active", async () => {
+    mockDb.licenseCache.findUnique.mockResolvedValue({
+      licenseKey: "lic_revoked_key",
+      status: "active",
+      expiresAt: daysAgo(-30),
+      customerName: "Acme",
+      type: "enterprise",
+      features: [],
+    })
+    mockDb.enterpriseLicense.findUnique.mockResolvedValueOnce({
+      licenseKey: "lic_revoked_key",
+      status: "revoked",
+      customerName: "Acme",
+      type: "enterprise",
+      expiresAt: daysAgo(-30),
+    })
+
+    const result = await getCachedLicense("tenant1")
+    expect(result?.valid).toBe(false)
+    expect(result?.status).toBe("revoked")
+    expect(mockDb.licenseCache.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: expect.objectContaining({ status: "revoked" }),
+      }),
+    )
   })
 })

@@ -189,7 +189,7 @@ describe("SaCMS Global Schema Template MCP route — source contract", () => {
     const scoped = toolBlockOf("delete_schema_template")
     expect(scoped).toMatch(/confirmCascade/)
     expect(scoped).toMatch(/HAS_DEPENDENTS/)
-    expect(scoped).toMatch(/db\.websiteTemplate\.findMany\(\{\s*where: \{ schemaTemplateId: existing\.id \}/)
+    expect(scoped).toMatch(/db\.websiteTemplate\.findMany\(\{\s*where: \{ schemaTemplateId: existing\.id,\s*deletedAt: null \}/)
     expect(scoped).toMatch(/deletedAt:/)
     expect(scoped).toMatch(/\.update\(/)
   })

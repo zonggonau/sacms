@@ -19,9 +19,20 @@ describe("client-ip", () => {
     else process.env.TRUSTED_PROXY_HOPS = original
   })
 
-  it("prefers x-real-ip when present and plausible", async () => {
+  it("prefers x-forwarded-for over x-real-ip by default to prevent Caddy IP spoofing", async () => {
+    delete process.env.TRUST_X_REAL_IP
     const { getClientIp } = await loadWithHops("1")
-    expect(getClientIp(req({ "x-real-ip": "203.0.113.5", "x-forwarded-for": "1.1.1.1, 2.2.2.2" }))).toBe("203.0.113.5")
+    expect(getClientIp(req({ "x-real-ip": "203.0.113.5", "x-forwarded-for": "1.1.1.1, 2.2.2.2" }))).toBe("2.2.2.2")
+  })
+
+  it("prefers x-real-ip only when TRUST_X_REAL_IP=true is explicitly enabled", async () => {
+    process.env.TRUST_X_REAL_IP = "true"
+    try {
+      const { getClientIp } = await loadWithHops("1")
+      expect(getClientIp(req({ "x-real-ip": "203.0.113.5", "x-forwarded-for": "1.1.1.1, 2.2.2.2" }))).toBe("203.0.113.5")
+    } finally {
+      delete process.env.TRUST_X_REAL_IP
+    }
   })
 
   it("with 1 trusted hop, returns the right-most proxy-appended IP (the real client)", async () => {

@@ -7,7 +7,7 @@ import type { Scope } from "./context"
 export const WORKSPACE_TOOL_SCOPES: Record<string, Scope> = {
   add_deployment_env: "env",
   apply_preview_changes: "write",
-  apply_website_template: "write",
+  apply_website_template: "schema",
   assign_content_type_to_group: "schema",
   audit_website_quality: "read",
   begin_website_project: "write",

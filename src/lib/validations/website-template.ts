@@ -44,18 +44,28 @@ function extensionOf(path: string) {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : ""
 }
 
-// chatgpt8.md P1: a path traversal segment or a leading "/" was never
-// rejected — these files are keyed by `path` and written out verbatim by
-// the Vercel deploy pipeline (deployToVercel's VercelDeploymentFile
-// encoding), so an unchecked "../../.env" or "/etc/passwd"-shaped path
-// would be handed straight to that call instead of failing validation
-// here, where an agent/reviewer can actually see why it was rejected.
-const SAFE_RELATIVE_PATH_RE = /^(?!\/)(?!.*\.\.(\/|$))[^\0]+$/
+// Strict canonical relative POSIX path guard:
+// - No leading/trailing "/", no backslashes "\", no Windows drive/colon ":", no NUL byte
+// - No empty segments ("//"), no "." or ".." traversal segments
+// - Ordinary filenames containing two dots (e.g. "app/..weird-file.ts", ".env.example") stay allowed.
+export function isSafeCanonicalRelativePath(rawPath: string): boolean {
+  const p = rawPath.trim()
+  if (!p || p.length > 300) return false
+  if (p.includes("\0") || p.includes("\\") || p.includes(":")) return false
+  if (p.startsWith("/") || p.endsWith("/")) return false
+  const segments = p.split("/")
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === "..") return false
+  }
+  return true
+}
+
+export const MAX_TOTAL_BUNDLE_BYTES = 10 * 1024 * 1024
 
 export const websiteTemplateFileSchema = z.object({
   path: z.string().trim().min(1).max(300).refine(
-    (p) => SAFE_RELATIVE_PATH_RE.test(p),
-    { message: "path must be a relative path with no '..' segment and no leading '/'." },
+    (p) => isSafeCanonicalRelativePath(p),
+    { message: "path must be a canonical relative POSIX path with no leading/trailing '/', no '\\', no ':', and no '.' or '..' segments." },
   ),
   // Outer cap is the base64 size of the largest binary asset; plain text is
   // held to MAX_TEXT_FILE_CHARS below.
@@ -97,9 +107,18 @@ export const websiteTemplateFilesSchema = z.array(websiteTemplateFileSchema).min
       message: `Binary assets total ${(binaryBytes / 1_000_000).toFixed(1)}MB — the bundle allows ${MAX_BINARY_BUNDLE_BYTES / 1_000_000}MB. Host large media in the workspace's Media Library instead.`,
     })
   }
+  const totalBytes = files.reduce((sum, f) => sum + bundleFileBytes(f), 0)
+  if (totalBytes > MAX_TOTAL_BUNDLE_BYTES) {
+    ctx.addIssue({
+      code: "custom",
+      path: [],
+      message: `Total bundle size ${(totalBytes / 1_000_000).toFixed(1)}MB exceeds the ${MAX_TOTAL_BUNDLE_BYTES / 1_000_000}MB limit.`,
+    })
+  }
   const seen = new Map<string, number>()
   files.forEach((f, i) => {
-    const firstIndex = seen.get(f.path)
+    const normalized = f.path.trim()
+    const firstIndex = seen.get(normalized)
     if (firstIndex !== undefined) {
       ctx.addIssue({
         code: "custom",
@@ -107,7 +126,7 @@ export const websiteTemplateFilesSchema = z.array(websiteTemplateFileSchema).min
         message: `Duplicate file path '${f.path}' — already used at files[${firstIndex}]. Each path must be unique within the bundle.`,
       })
     } else {
-      seen.set(f.path, i)
+      seen.set(normalized, i)
     }
   })
 })

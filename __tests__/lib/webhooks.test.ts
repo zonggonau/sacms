@@ -190,7 +190,6 @@ describe("Webhooks - executeSyncHooks", () => {
     
     expect(result).toEqual({
       allowed: true,
-      modifiedData: { title: "Test" }
     })
     
     // Check failure count increment

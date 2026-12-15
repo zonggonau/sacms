@@ -353,6 +353,7 @@ export async function executeSyncHooks(
   if (!tenant) return { allowed: true }
 
   let currentData = { ...data }
+  let wasModified = false
 
   for (const webhook of matchingWebhooks) {
     const payload: WebhookPayload = {
@@ -427,6 +428,7 @@ export async function executeSyncHooks(
 
           if (result.data && typeof result.data === "object" && !Array.isArray(result.data)) {
             currentData = stripUnsafeObjectKeys(result.data as Record<string, unknown>)
+            wasModified = true
           }
         } catch {
           // Response is not JSON, ignore modification
@@ -459,7 +461,7 @@ export async function executeSyncHooks(
     }
   }
 
-  return { allowed: true, modifiedData: currentData }
+  return wasModified ? { allowed: true, modifiedData: currentData } : { allowed: true }
 }
 
 // ==================== DEAD LETTER QUEUE & RETRY ====================

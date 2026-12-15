@@ -172,14 +172,29 @@ async function createConnection(input: { clientId: string; clientName: string; u
 type RefreshResult = OAuthResult<ReturnType<typeof tokenResponse>>
 interface GraceEntry {
   connectionId: string
+  accessTokenId: string
+  previousAccessTokenId: string | null
   clientId: string
+  userId: string
+  tenantId: string
   value: ReturnType<typeof tokenResponse>
+  expiresAt: number
+}
+
+interface RotatedHashEntry {
+  connectionId: string
+  clientId: string
   expiresAt: number
 }
 
 const inFlightRefreshes = new Map<string, Promise<RefreshResult>>()
 const recentRotations = new Map<string, GraceEntry>()
+// Tracks already-rotated refresh token hashes beyond the 60s concurrency grace
+// window so OAuth 2.1 reuse detection genuinely revokes the compromised connection.
+const rotatedRefreshHistory = new Map<string, RotatedHashEntry>()
 const MAX_GRACE_ENTRIES = 500
+const MAX_ROTATED_HISTORY = 5000
+const ROTATED_HISTORY_TTL_MS = REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000
 
 function pruneGraceEntries(now = Date.now()) {
   for (const [key, entry] of recentRotations) {
@@ -193,17 +208,45 @@ function pruneGraceEntries(now = Date.now()) {
       if (++dropped >= excess) break
     }
   }
+  for (const [key, entry] of rotatedRefreshHistory) {
+    if (entry.expiresAt <= now) rotatedRefreshHistory.delete(key)
+  }
+  if (rotatedRefreshHistory.size > MAX_ROTATED_HISTORY) {
+    const excess = rotatedRefreshHistory.size - MAX_ROTATED_HISTORY
+    let dropped = 0
+    for (const key of rotatedRefreshHistory.keys()) {
+      rotatedRefreshHistory.delete(key)
+      if (++dropped >= excess) break
+    }
+  }
 }
 
 function purgeGraceForConnection(connectionId: string) {
   for (const [key, entry] of recentRotations) {
     if (entry.connectionId === connectionId) recentRotations.delete(key)
   }
+  for (const [key, entry] of rotatedRefreshHistory) {
+    if (entry.connectionId === connectionId) rotatedRefreshHistory.delete(key)
+  }
+}
+
+function purgeGraceForAccessToken(accessTokenId: string) {
+  const connectionIds = new Set<string>()
+  for (const [key, entry] of recentRotations) {
+    if (entry.accessTokenId === accessTokenId || entry.previousAccessTokenId === accessTokenId) {
+      connectionIds.add(entry.connectionId)
+      recentRotations.delete(key)
+    }
+  }
+  for (const connectionId of connectionIds) {
+    purgeGraceForConnection(connectionId)
+  }
 }
 
 export function clearRefreshGraceCacheForTests() {
   inFlightRefreshes.clear()
   recentRotations.clear()
+  rotatedRefreshHistory.clear()
 }
 
 /**
@@ -220,6 +263,17 @@ export async function refreshConnection(input: { refreshToken: string; clientId:
 
   const cached = recentRotations.get(cacheKey)
   if (cached && cached.expiresAt > now) {
+    // Always verify the connection still exists (was not revoked/deleted) and
+    // the user still manages the workspace before serving a grace-window hit.
+    const liveRow = await db.oAuthToken.findFirst({ where: { id: cached.connectionId } })
+    if (!liveRow || liveRow.clientId !== input.clientId || liveRow.expiresAt.getTime() <= Date.now()) {
+      purgeGraceForConnection(cached.connectionId)
+      return fail("invalid_grant", "The refresh token has been revoked or expired.")
+    }
+    if (!(await canManageWorkspace(cached.userId, cached.tenantId))) {
+      await revokeConnection(cached.connectionId, liveRow.accessTokenId)
+      return fail("access_denied", "The user no longer manages this workspace.")
+    }
     return { ok: true, value: cached.value }
   }
 
@@ -228,7 +282,18 @@ export async function refreshConnection(input: { refreshToken: string; clientId:
 
   const work = (async (): Promise<RefreshResult> => {
     const row = await db.oAuthToken.findFirst({ where: { refreshTokenHash: presentedHash } })
-    if (!row || row.clientId !== input.clientId) {
+    if (!row) {
+      // OAuth 2.1 reuse detection: if this hash was previously rotated outside the
+      // grace window, immediately revoke the active connection and its current access token.
+      const reused = rotatedRefreshHistory.get(cacheKey)
+      if (reused && reused.clientId === input.clientId) {
+        const activeConn = await db.oAuthToken.findFirst({ where: { id: reused.connectionId } })
+        await revokeConnection(reused.connectionId, activeConn?.accessTokenId ?? null)
+        return fail("invalid_grant", "The refresh token was already used. The connection has been revoked.")
+      }
+      return fail("invalid_grant", "The refresh token is invalid.")
+    }
+    if (row.clientId !== input.clientId) {
       return fail("invalid_grant", "The refresh token is invalid.")
     }
     if (row.expiresAt.getTime() <= Date.now()) {
@@ -253,8 +318,13 @@ export async function refreshConnection(input: { refreshToken: string; clientId:
       },
     })
     if (swapped.count !== 1) {
-      // Someone else already rotated this token: treat it as reuse.
+      // Someone else already rotated this token: treat it as reuse and revoke
+      // BOTH the stale accessTokenId AND the winning replica's newly minted accessTokenId.
       await db.apiToken.deleteMany({ where: { id: access.id } })
+      const latestConn = await db.oAuthToken.findFirst({ where: { id: row.id } })
+      if (latestConn?.accessTokenId && latestConn.accessTokenId !== row.accessTokenId) {
+        await db.apiToken.deleteMany({ where: { id: latestConn.accessTokenId, type: "mcp" } })
+      }
       await revokeConnection(row.id, row.accessTokenId)
       return fail("invalid_grant", "The refresh token was already used. The connection has been revoked.")
     }
@@ -263,9 +333,18 @@ export async function refreshConnection(input: { refreshToken: string; clientId:
     const value = tokenResponse(access.token, refresh)
     recentRotations.set(cacheKey, {
       connectionId: row.id,
+      accessTokenId: access.id,
+      previousAccessTokenId: row.accessTokenId,
       clientId: input.clientId,
+      userId: row.userId,
+      tenantId: row.tenantId,
       value,
       expiresAt: Date.now() + REFRESH_GRACE_WINDOW_MS,
+    })
+    rotatedRefreshHistory.set(cacheKey, {
+      connectionId: row.id,
+      clientId: input.clientId,
+      expiresAt: Date.now() + ROTATED_HISTORY_TTL_MS,
     })
     return { ok: true, value }
   })()
@@ -288,9 +367,14 @@ export async function revokeConnection(connectionId: string, accessTokenId: stri
 /**
  * Called by the MCP token actions when a user deletes or rotates a token. A
  * connection whose access token is removed here must not come back through its
- * refresh token, so its row goes too.
+ * refresh token, so its row and any in-memory grace cache entries go too.
  */
 export async function dropConnectionsForAccessToken(accessTokenId: string) {
+  purgeGraceForAccessToken(accessTokenId)
+  const matching = await db.oAuthToken.findMany?.({ where: { accessTokenId }, select: { id: true } }).catch(() => [])
+  for (const row of matching || []) {
+    purgeGraceForConnection(row.id)
+  }
   await db.oAuthToken.deleteMany({ where: { accessTokenId } })
 }
 

@@ -392,10 +392,27 @@ export async function resolveDeploymentId(
   | { ok: false; response: { content: { type: "text"; text: string }[]; structuredContent: Record<string, unknown>; isError: true } }
 > {
   const tenant = await db.tenant.findUnique({ where: { id: auth.tenantId }, select: { vercelProjectId: true } })
+  let ownProjectId = tenant?.vercelProjectId || undefined
+  if (!ownProjectId) {
+    const legacySetting = await db.setting
+      ?.findFirst?.({ where: { key: `${auth.tenantId}_vercelProjectId` } })
+      .catch(() => null)
+    ownProjectId = legacySetting?.value || undefined
+  }
 
   if (suppliedId) {
+    if (!ownProjectId) {
+      return {
+        ok: false,
+        response: {
+          content: [{ type: "text", text: `❌ Deployment '${suppliedId}' bukan milik workspace ini (workspace belum memiliki deployment project).` }],
+          structuredContent: { ok: false, code: "FORBIDDEN", message: "Deployment does not belong to this workspace." },
+          isError: true,
+        },
+      }
+    }
     const status = await getDeploymentStatus(suppliedId)
-    if (status.projectId && tenant?.vercelProjectId && tenant.vercelProjectId !== status.projectId) {
+    if (!status.projectId || ownProjectId !== status.projectId) {
       return {
         ok: false,
         response: {
@@ -408,7 +425,7 @@ export async function resolveDeploymentId(
     return { ok: true, id: suppliedId, status }
   }
 
-  if (!tenant?.vercelProjectId) {
+  if (!ownProjectId) {
     return {
       ok: false,
       response: {
@@ -418,7 +435,7 @@ export async function resolveDeploymentId(
       },
     }
   }
-  const latest = await getLatestDeployment(tenant.vercelProjectId)
+  const latest = await getLatestDeployment(ownProjectId)
   if (!latest) {
     return {
       ok: false,
@@ -432,7 +449,7 @@ export async function resolveDeploymentId(
   return {
     ok: true,
     id: latest.id,
-    status: { state: latest.state, deploymentUrl: latest.deploymentUrl, productionUrl: latest.productionUrl, projectId: tenant.vercelProjectId },
+    status: { state: latest.state, deploymentUrl: latest.deploymentUrl, productionUrl: latest.productionUrl, projectId: ownProjectId },
   }
 }
 

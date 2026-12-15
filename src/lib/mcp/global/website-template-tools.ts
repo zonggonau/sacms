@@ -716,6 +716,13 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         })
         if (!existing) return notFound("Website Template", id)
 
+        // Turning published OFF on an already-published template also requires publish scope
+        // so write+delete tokens cannot bypass deletion approval by unpublishing first.
+        if (published === false && existing.published && !dryRun) {
+          const denied = requiresPublishScope(auth, "update_website_template")
+          if (denied) return denied
+        }
+
         if (restoreFromVersion !== undefined) {
           if (files !== undefined || changedFiles !== undefined || deletedFiles !== undefined || schema !== undefined) {
             return {
@@ -966,17 +973,12 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
 
-        const existing = await db.websiteTemplate.findFirst({ where: { OR: [{ id }, { slug: id }] } })
+        const existing = await db.websiteTemplate.findFirst({ where: { deletedAt: null, OR: [{ id }, { slug: id }] } })
         if (!existing) return notFound("Website Template", id)
 
-        if (existing.demoVercelProjectId) {
-          const { deleteVercelProject } = await import("@/lib/vercel-client")
-          await deleteVercelProject(existing.demoVercelProjectId).catch((err) =>
-            console.warn(`[delete_website_template] Failed to delete demo Vercel project for ${existing.slug}:`, err),
-          )
-        }
-
         if (existing.published) {
+          const denied = requiresPublishScope(auth, "delete_website_template")
+          if (denied) return denied
           const [pendingApproval] = await queueApprovals(auth, [{
             action: "delete_website_template",
             targetId: existing.id,
@@ -987,6 +989,13 @@ export function registerWebsiteTemplateTools(server: McpServer) {
             content: [{ type: "text" as const, text: `⏳ Penghapusan Website Template '${existing.name}' (published) menunggu persetujuan admin di /admin/developer/approvals (id: ${pendingApproval.id}).` }],
             structuredContent: { ok: true as const, pendingApproval },
           }
+        }
+
+        if (existing.demoVercelProjectId) {
+          const { deleteVercelProject } = await import("@/lib/vercel-client")
+          await deleteVercelProject(existing.demoVercelProjectId).catch((err) =>
+            console.warn(`[delete_website_template] Failed to delete demo Vercel project for ${existing.slug}:`, err),
+          )
         }
 
         await db.websiteTemplate.update({ where: { id: existing.id }, data: { deletedAt: new Date() } })

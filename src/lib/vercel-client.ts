@@ -73,9 +73,28 @@ async function getVercelHeaders() {
   }
 }
 
+const VERCEL_SAFE_ID_RE = /^[a-zA-Z0-9._-]+$/
+const VERCEL_SAFE_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
+
+function assertSafeVercelId(value: string, label: string): string {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 128 || trimmed === "." || trimmed === ".." || !VERCEL_SAFE_ID_RE.test(trimmed)) {
+    throw new Error(`Invalid Vercel ${label}`)
+  }
+  return encodeURIComponent(trimmed)
+}
+
+function assertSafeVercelDomain(domain: string): { normalized: string; encoded: string } {
+  const normalized = domain.trim().toLowerCase()
+  if (!normalized || normalized.length > 253 || !VERCEL_SAFE_DOMAIN_RE.test(normalized)) {
+    throw new Error(`Invalid domain name: "${domain}"`)
+  }
+  return { normalized, encoded: encodeURIComponent(normalized) }
+}
+
 async function getTeamQuery() {
   const teamId = await getVercelTeamId()
-  return teamId ? `?teamId=${teamId}` : ""
+  return teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""
 }
 
 export interface VercelDeploymentFile {
@@ -410,13 +429,14 @@ export async function redeployLatest(
 export async function getDeploymentStatus(
   deploymentId: string,
 ): Promise<{ state: string; deploymentUrl: string; productionUrl: string | null; projectId?: string; simulated?: boolean }> {
+  const safeDeploymentId = assertSafeVercelId(deploymentId, "deploymentId")
   const token = await getVercelToken()
   if (!token) {
     if (!isMockAllowed("vercel", false)) requireCredentialOutsideMock("vercel", "VERCEL_ACCESS_TOKEN")
     return { state: "READY", deploymentUrl: `https://sacms-site.vercel.app`, productionUrl: null, simulated: true }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v13/deployments/${encodeURIComponent(deploymentId)}${await getTeamQuery()}`, {
+  const res = await fetch(`${VERCEL_API_BASE}/v13/deployments/${safeDeploymentId}${await getTeamQuery()}`, {
     headers: await getVercelHeaders()
   })
 
@@ -505,7 +525,8 @@ export async function getDeploymentFiles(
   const headers = await getVercelHeaders()
   const teamQuery = await getTeamQuery()
 
-  const treeRes = await fetch(`${VERCEL_API_BASE}/v6/deployments/${deploymentId}/files${teamQuery}`, { headers })
+  const safeDeploymentId = assertSafeVercelId(deploymentId, "deploymentId")
+  const treeRes = await fetch(`${VERCEL_API_BASE}/v6/deployments/${safeDeploymentId}/files${teamQuery}`, { headers })
   if (!treeRes.ok) {
     const error = await treeRes.json().catch(() => ({ message: treeRes.statusText }))
     throw new Error(`Gagal mengambil daftar file deployment dari Vercel: ${error.error?.message || error.message || treeRes.statusText}`)
@@ -551,7 +572,8 @@ export async function getDeploymentFiles(
       continue
     }
     try {
-      const fileRes = await fetch(`${VERCEL_API_BASE}/v7/deployments/${deploymentId}/files/${leaf.uid}${teamQuery}`, { headers })
+      const safeLeafUid = assertSafeVercelId(leaf.uid, "file uid")
+      const fileRes = await fetch(`${VERCEL_API_BASE}/v7/deployments/${safeDeploymentId}/files/${safeLeafUid}${teamQuery}`, { headers })
       if (!fileRes.ok) {
         skipped.push(leaf.path)
         continue
@@ -594,13 +616,14 @@ export async function getDeploymentBuildLogs(
   deploymentId: string,
   limit = 200,
 ): Promise<{ lines: string[]; errorLines: string[] }> {
+  const safeDeploymentId = assertSafeVercelId(deploymentId, "deploymentId")
   const token = await getVercelToken()
   if (!token) return { lines: [], errorLines: [] }
 
   const headers = await getVercelHeaders()
   const teamParam = (await getTeamQuery()).replace("?", "&")
 
-  const res = await fetch(`${VERCEL_API_BASE}/v2/deployments/${encodeURIComponent(deploymentId)}/events?limit=${limit}${teamParam}`, { headers })
+  const res = await fetch(`${VERCEL_API_BASE}/v2/deployments/${safeDeploymentId}/events?limit=${limit}${teamParam}`, { headers })
   if (!res.ok) {
     const error = await res.json().catch(() => ({ message: res.statusText }))
     throw new Error(`Gagal mengambil build log dari Vercel: ${error.error?.message || error.message || res.statusText}`)
@@ -633,8 +656,10 @@ export async function promoteDeployment(
     return { ok: true, status: 201 }
   }
 
+  const safeProjectId = assertSafeVercelId(projectId, "projectId")
+  const safeDeploymentId = assertSafeVercelId(deploymentId, "deploymentId")
   const headers = await getVercelHeaders()
-  const res = await fetch(`${VERCEL_API_BASE}/v10/projects/${projectId}/promote/${deploymentId}${await getTeamQuery()}`, {
+  const res = await fetch(`${VERCEL_API_BASE}/v10/projects/${safeProjectId}/promote/${safeDeploymentId}${await getTeamQuery()}`, {
     method: "POST",
     headers,
   })
@@ -674,6 +699,8 @@ export async function getRuntimeLogs(
   const token = await getVercelToken()
   if (!token) return { lines: [], errorLines: [], truncated: false }
 
+  const safeProjectId = assertSafeVercelId(projectId, "projectId")
+  const safeDeploymentId = assertSafeVercelId(deploymentId, "deploymentId")
   const headers = await getVercelHeaders()
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
@@ -682,7 +709,7 @@ export async function getRuntimeLogs(
   let truncated = false
   try {
     const res = await fetch(
-      `${VERCEL_API_BASE}/v1/projects/${projectId}/deployments/${deploymentId}/runtime-logs${await getTeamQuery()}`,
+      `${VERCEL_API_BASE}/v1/projects/${safeProjectId}/deployments/${safeDeploymentId}/runtime-logs${await getTeamQuery()}`,
       { headers, signal: controller.signal },
     )
     if (!res.ok) {
@@ -774,7 +801,8 @@ export async function getVercelDeploymentProtectionStatus(
   const token = await getVercelToken()
   if (!token) return null
 
-  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${projectId}${await getTeamQuery()}`, {
+  const safeProjectId = assertSafeVercelId(projectId, "projectId")
+  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}${await getTeamQuery()}`, {
     headers: await getVercelHeaders(),
   })
   if (!res.ok) return null
@@ -798,7 +826,8 @@ export async function checkVercelProjectExists(projectId: string): Promise<boole
   if (!token) return null
 
   try {
-    const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${projectId}${await getTeamQuery()}`, {
+    const safeProjectId = assertSafeVercelId(projectId, "projectId")
+    const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}${await getTeamQuery()}`, {
       headers: await getVercelHeaders(),
     })
     if (res.status === 404) return false
@@ -817,13 +846,14 @@ export async function checkVercelProjectExists(projectId: string): Promise<boole
  * same either way.
  */
 export async function deleteVercelProject(projectId: string): Promise<{ ok: boolean; error?: string }> {
+  const safeProjectId = assertSafeVercelId(projectId, "projectId")
   const token = await getVercelToken()
   if (!token) {
     if (!isMockAllowed("vercel", false)) requireCredentialOutsideMock("vercel", "VERCEL_ACCESS_TOKEN")
     return { ok: true }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${projectId}${await getTeamQuery()}`, {
+  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}${await getTeamQuery()}`, {
     method: "DELETE",
     headers: await getVercelHeaders(),
   })
@@ -853,7 +883,8 @@ export async function disableVercelDeploymentProtection(
     return { ok: true }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${projectId}${await getTeamQuery()}`, {
+  const safeProjectId = assertSafeVercelId(projectId, "projectId")
+  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}${await getTeamQuery()}`, {
     method: "PATCH",
     headers: await getVercelHeaders(),
     // Clearing both known protection fields — Vercel's API has used
@@ -966,7 +997,8 @@ export async function getProjectPrimaryDomain(projectId: string): Promise<string
   if (!token) return null
 
   try {
-    const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${projectId}/domains${await getTeamQuery()}`, {
+    const safeProjectId = assertSafeVercelId(projectId, "projectId")
+    const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}/domains${await getTeamQuery()}`, {
       headers: await getVercelHeaders(),
     })
     if (!res.ok) return null
@@ -1013,9 +1045,10 @@ export async function upsertVercelProjectEnv(
     return { key, targets, type, created: true, updated: false, simulated: true }
   }
 
+  const safeProjectId = assertSafeVercelId(projectId, "projectId")
   const teamQuery = await getTeamQuery()
   const res = await fetch(
-    `${VERCEL_API_BASE}/v10/projects/${projectId}/env${teamQuery ? `${teamQuery}&upsert=true` : "?upsert=true"}`,
+    `${VERCEL_API_BASE}/v10/projects/${safeProjectId}/env${teamQuery ? `${teamQuery}&upsert=true` : "?upsert=true"}`,
     {
       method: "POST",
       headers: await getVercelHeaders(),
@@ -1039,11 +1072,12 @@ export async function addDomainToProject(
   projectId: string,
   domain: string
 ): Promise<VercelDomainResult> {
+  const { normalized: cleanDomain } = assertSafeVercelDomain(domain)
   const token = await getVercelToken()
   if (!token) {
     if (!isMockAllowed("vercel", false)) requireCredentialOutsideMock("vercel", "VERCEL_ACCESS_TOKEN")
     return {
-      name: domain,
+      name: cleanDomain,
       verified: true,
       verificationRequired: false,
       verificationRecords: [],
@@ -1051,20 +1085,21 @@ export async function addDomainToProject(
     }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v10/projects/${projectId}/domains${await getTeamQuery()}`, {
+  const safeProjectId = assertSafeVercelId(projectId, "projectId")
+  const res = await fetch(`${VERCEL_API_BASE}/v10/projects/${safeProjectId}/domains${await getTeamQuery()}`, {
     method: "POST",
     headers: await getVercelHeaders(),
-    body: JSON.stringify({ name: domain })
+    body: JSON.stringify({ name: cleanDomain })
   })
 
-  const data = await res.json()
+  const data = await res.json().catch(() => ({}))
 
   if (!res.ok && res.status !== 409) {
     throw new Error(`Failed to add domain: ${data.error?.message || data.message || res.statusText}`)
   }
 
   return {
-    name: domain,
+    name: cleanDomain,
     verified: data.verified ?? false,
     verificationRequired: !!(data.verification && data.verification.length > 0),
     verificationRecords: data.verification?.map((v: any) => ({
@@ -1083,10 +1118,12 @@ export async function addDomainToProject(
  * never actually attached — e.g. the add call failed) is not an error here.
  */
 export async function removeDomainFromProject(projectId: string, domain: string): Promise<void> {
+  const { encoded: safeDomain } = assertSafeVercelDomain(domain)
+  const safeProjectId = assertSafeVercelId(projectId, "projectId")
   const token = await getVercelToken()
   if (!token) return
 
-  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${projectId}/domains/${domain}${await getTeamQuery()}`, {
+  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}/domains/${safeDomain}${await getTeamQuery()}`, {
     method: "DELETE",
     headers: await getVercelHeaders(),
   })
@@ -1112,13 +1149,15 @@ export async function setDomainRedirect(
   redirectUrl: string,
   redirectStatusCode: 301 | 302 | 307 | 308 = 307
 ): Promise<{ ok: boolean; error?: string }> {
+  const { encoded: safeDomain } = assertSafeVercelDomain(domain)
+  const safeProjectId = assertSafeVercelId(projectId, "projectId")
   const token = await getVercelToken()
   if (!token) {
     if (!isMockAllowed("vercel", false)) requireCredentialOutsideMock("vercel", "VERCEL_ACCESS_TOKEN")
     return { ok: true }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${projectId}/domains/${domain}${await getTeamQuery()}`, {
+  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}/domains/${safeDomain}${await getTeamQuery()}`, {
     method: "PATCH",
     headers: await getVercelHeaders(),
     body: JSON.stringify({ redirect: redirectUrl, redirectStatusCode }),
@@ -1137,13 +1176,15 @@ export async function clearDomainRedirect(
   projectId: string,
   domain: string
 ): Promise<{ ok: boolean; error?: string }> {
+  const { encoded: safeDomain } = assertSafeVercelDomain(domain)
+  const safeProjectId = assertSafeVercelId(projectId, "projectId")
   const token = await getVercelToken()
   if (!token) {
     if (!isMockAllowed("vercel", false)) requireCredentialOutsideMock("vercel", "VERCEL_ACCESS_TOKEN")
     return { ok: true }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${projectId}/domains/${domain}${await getTeamQuery()}`, {
+  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}/domains/${safeDomain}${await getTeamQuery()}`, {
     method: "PATCH",
     headers: await getVercelHeaders(),
     body: JSON.stringify({ redirect: null, redirectStatusCode: null }),
@@ -1171,13 +1212,14 @@ export async function getDomainConfig(domain: string): Promise<{
    *  their DNS is wrong when it's really our API call that failed. */
   error?: string
 }> {
+  const { encoded: safeDomain } = assertSafeVercelDomain(domain)
   const token = await getVercelToken()
   if (!token) {
     if (!isMockAllowed("vercel", false)) requireCredentialOutsideMock("vercel", "VERCEL_ACCESS_TOKEN")
     return { cname: "cname.vercel-dns.com", aRecord: "76.76.21.21", configured: true, simulated: true }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v6/domains/${domain}/config${await getTeamQuery()}`, {
+  const res = await fetch(`${VERCEL_API_BASE}/v6/domains/${safeDomain}/config${await getTeamQuery()}`, {
     headers: await getVercelHeaders()
   })
 

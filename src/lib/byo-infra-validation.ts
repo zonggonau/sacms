@@ -1,4 +1,5 @@
 import net from "net"
+import dns from "dns/promises"
 import { z } from "zod"
 import { assertPublicHost, assertPublicUrl, SsrfError } from "@/lib/safe-url"
 
@@ -52,11 +53,23 @@ export async function assertSafeSshHost(rawHost: string): Promise<string> {
   return normalized
 }
 
+const ALLOWED_POSTGRES_QUERY_PARAMS = new Set([
+  "sslmode",
+  "schema",
+  "pgbouncer",
+  "connect_timeout",
+  "connection_limit",
+  "pool_timeout",
+  "statement_cache_size",
+  "application_name",
+  "channel_binding",
+])
+
 function extractPostgresTarget(rawUrl: string): { host: string; port: string; dbName: string } | null {
   try {
     const parsed = new URL(rawUrl)
     return {
-      host: parsed.hostname.toLowerCase(),
+      host: parsed.hostname.toLowerCase().replace(/\.+$/, ""),
       port: parsed.port || "5432",
       dbName: parsed.pathname.replace(/^\/+/, "").toLowerCase(),
     }
@@ -65,11 +78,25 @@ function extractPostgresTarget(rawUrl: string): { host: string; port: string; db
   }
 }
 
+async function resolveHostIpsSafe(hostname: string): Promise<Set<string>> {
+  const clean = hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.+$/, "")
+  if (net.isIP(clean)) return new Set([clean])
+  try {
+    const records = await dns.lookup(clean, { all: true })
+    return new Set(records.map((r) => r.address.toLowerCase()))
+  } catch {
+    return new Set()
+  }
+}
+
 /**
  * Validate a user-supplied external PostgreSQL URL:
  * - Must be postgres:// or postgresql://
+ * - Rejects fragment, multi-host syntax, and dangerous libpq/quaint query params
+ *   (e.g., ?host=, ?hostaddr=, ?port=, ?service=, ?passfile=, ?options=) that
+ *   override the URL authority hostname to target internal/Unix sockets
  * - Hostname must resolve strictly to public IPs (SSRF guard)
- * - Must not point to SaCMS's own primary DATABASE_URL / DIRECT_URL
+ * - Must not point to SaCMS's own primary DATABASE_URL / DIRECT_URL server (by hostname OR resolved IP)
  */
 export async function assertSafeExternalPostgresUrl(rawUrl: string): Promise<URL> {
   if (!isValidPostgresUrl(rawUrl)) {
@@ -84,21 +111,43 @@ export async function assertSafeExternalPostgresUrl(rawUrl: string): Promise<URL
   if (!parsed.hostname) {
     throw new SsrfError("Hostname database tidak valid.")
   }
+  if (parsed.hash) {
+    throw new SsrfError("URL database tidak boleh mengandung fragment (#).")
+  }
+  // Reject libpq multi-host syntax (e.g. postgres://public.example,127.0.0.1/db)
+  if (parsed.host.includes(",") || rawUrl.split("?")[0].includes(",")) {
+    throw new SsrfError("URL database multi-host tidak diizinkan.")
+  }
+  // Strict allowlist on query parameters so libpq/quaint overrides like ?host= or ?hostaddr=
+  // cannot redirect connections to loopback, Docker containers, or Unix sockets.
+  for (const key of parsed.searchParams.keys()) {
+    if (!ALLOWED_POSTGRES_QUERY_PARAMS.has(key.toLowerCase())) {
+      throw new SsrfError(`Parameter query database '${key}' tidak diizinkan.`)
+    }
+  }
 
-  await assertPublicHost(parsed.hostname)
+  const normalizedHost = parsed.hostname.toLowerCase().replace(/\.+$/, "")
+  await assertPublicHost(normalizedHost)
 
   const target = extractPostgresTarget(rawUrl)
+  const candidateIps = target ? await resolveHostIpsSafe(target.host) : new Set<string>()
+
   for (const internalEnv of [process.env.DATABASE_URL, process.env.DIRECT_URL]) {
     if (!internalEnv) continue
     const internal = extractPostgresTarget(internalEnv)
-    if (
-      target &&
-      internal &&
-      target.host === internal.host &&
-      target.port === internal.port &&
-      target.dbName === internal.dbName
-    ) {
-      throw new SsrfError("URL database tidak boleh menunjuk ke database internal utama SaCMS.")
+    if (!target || !internal) continue
+
+    // Block ANY database on the same internal master host+port (hostname OR resolved IP match)
+    if (target.port === internal.port) {
+      if (target.host === internal.host) {
+        throw new SsrfError("URL database tidak boleh menunjuk ke server database internal utama SaCMS.")
+      }
+      const internalIps = await resolveHostIpsSafe(internal.host)
+      for (const ip of candidateIps) {
+        if (internalIps.has(ip)) {
+          throw new SsrfError("URL database tidak boleh menunjuk ke server database internal utama SaCMS.")
+        }
+      }
     }
   }
 
