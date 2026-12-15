@@ -15,6 +15,16 @@ export interface ServerTelemetry {
   diskTotalGb: number
 }
 
+const MAX_TELEMETRY_OUTPUT_BYTES = 64 * 1024
+const MAX_SSH_OUTPUT_BYTES = 512 * 1024
+
+function appendBoundedOutput(current: string, chunk: string, maxBytes: number): string {
+  if (current.length >= maxBytes) return current
+  const remaining = maxBytes - current.length
+  if (chunk.length <= remaining) return current + chunk
+  return `${current}${chunk.slice(0, remaining)}\n...[output truncated at ${Math.round(maxBytes / 1024)} KB]`
+}
+
 function sanitizeHost(rawHost: string): string {
   return rawHost
     .trim()
@@ -194,7 +204,7 @@ export async function testSshConnection(config: SshConfig): Promise<{
 
         let out = ""
         stream.on("data", (data: Buffer) => {
-          out += data.toString()
+          out = appendBoundedOutput(out, data.toString(), MAX_TELEMETRY_OUTPUT_BYTES)
         })
 
         stream.on("close", () => {
@@ -291,13 +301,13 @@ export async function executeSshCommand(
 
         stream.on("data", (data: Buffer) => {
           const str = data.toString()
-          stdout += str
+          stdout = appendBoundedOutput(stdout, str, MAX_SSH_OUTPUT_BYTES)
           onOutput?.(str)
         })
 
         stream.stderr.on("data", (data: Buffer) => {
           const str = data.toString()
-          stderr += str
+          stderr = appendBoundedOutput(stderr, str, MAX_SSH_OUTPUT_BYTES)
           onOutput?.(str)
         })
 

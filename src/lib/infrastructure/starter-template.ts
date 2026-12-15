@@ -19,7 +19,10 @@ export const STARTER_REF = "main"
 const STARTER_REPO = `${STARTER_OWNER}/${STARTER_REPO_NAME}`
 
 const CACHE_TTL_MS = 10 * 60_000
+const FETCH_TIMEOUT_MS = 20_000
 const MAX_ARCHIVE_BYTES = 20 * 1024 * 1024
+const MAX_ARCHIVE_FILES = 1_500
+const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 const BINARY_EXT_RE = /\.(png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|eot|pdf|mp4|webm|zip|gz)$/i
 const SAFE_PATH_RE = /^(?!\/)(?!.*\.\.(\/|$))[^\0\\]+$/
 // Machine-local or generated files stay out of the snapshot. package-lock.json is left out as well:
@@ -76,7 +79,10 @@ export function resetStarterCache(): void {
 }
 
 async function resolveStarterCommit(): Promise<string> {
-  const res = await safeFetch(`https://api.github.com/repos/${STARTER_REPO}/commits/${STARTER_REF}`, { headers: GITHUB_HEADERS })
+  const res = await safeFetch(`https://api.github.com/repos/${STARTER_REPO}/commits/${STARTER_REF}`, {
+    headers: GITHUB_HEADERS,
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  })
   if (!res.ok) throw new StarterUnavailableError(`GitHub menjawab ${res.status} untuk ${STARTER_REPO}@${STARTER_REF}.`)
   const body = (await res.json()) as { sha?: unknown }
   if (typeof body.sha !== "string" || !/^[0-9a-f]{40}$/.test(body.sha)) {
@@ -86,26 +92,42 @@ async function resolveStarterCommit(): Promise<string> {
 }
 
 async function downloadStarterFiles(commit: string): Promise<StarterFile[]> {
-  const res = await safeFetch(`https://codeload.github.com/${STARTER_REPO}/zip/${commit}`, { headers: { "User-Agent": GITHUB_HEADERS["User-Agent"] } })
+  const res = await safeFetch(`https://codeload.github.com/${STARTER_REPO}/zip/${commit}`, {
+    headers: { "User-Agent": GITHUB_HEADERS["User-Agent"] },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  })
   if (!res.ok) throw new StarterUnavailableError(`Gagal mengunduh arsip starter (${res.status}).`)
+  const declaredLen = Number(res.headers.get("content-length") ?? "0")
+  if (Number.isFinite(declaredLen) && declaredLen > MAX_ARCHIVE_BYTES) {
+    await res.body?.cancel().catch(() => {})
+    throw new StarterUnavailableError("Arsip starter melebihi batas ukuran.")
+  }
   const bytes = Buffer.from(await res.arrayBuffer())
   if (bytes.length > MAX_ARCHIVE_BYTES) throw new StarterUnavailableError("Arsip starter melebihi batas ukuran.")
 
   const zip = await JSZip.loadAsync(bytes)
   const entries = Object.values(zip.files)
+  if (entries.length > MAX_ARCHIVE_FILES) {
+    throw new StarterUnavailableError("Arsip starter melebihi batas jumlah berkas yang diizinkan.")
+  }
   // GitHub wraps the repository in one folder named <repo>-<sha7>/; strip it so paths are repo-relative.
   const root = (entries[0]?.name ?? "").split("/")[0] + "/"
   if (root === "/") throw new StarterUnavailableError("Arsip starter kosong.")
 
   const files: StarterFile[] = []
+  let totalUncompressedBytes = 0
   for (const entry of entries) {
     if (entry.dir) continue
     if (!entry.name.startsWith(root)) throw new StarterUnavailableError("Arsip starter memuat berkas di luar folder utamanya.")
-    const path = entry.name.slice(root.length)
-    if (!SAFE_PATH_RE.test(path) || EXCLUDED_FILES.has(path) || path.split("/").some((segment) => EXCLUDED_SEGMENTS.has(segment))) continue
-    const binary = BINARY_EXT_RE.test(path)
+    const filePath = entry.name.slice(root.length)
+    if (!SAFE_PATH_RE.test(filePath) || EXCLUDED_FILES.has(filePath) || filePath.split("/").some((segment) => EXCLUDED_SEGMENTS.has(segment))) continue
+    const binary = BINARY_EXT_RE.test(filePath)
     const content = await entry.async(binary ? "base64" : "string")
-    files.push({ path, content, encoding: binary ? "base64" : "utf-8" })
+    totalUncompressedBytes += Buffer.byteLength(content, binary ? "base64" : "utf8")
+    if (totalUncompressedBytes > MAX_UNCOMPRESSED_BYTES) {
+      throw new StarterUnavailableError("Ukuran total arsip starter setelah ekstraksi melebihi batas aman.")
+    }
+    files.push({ path: filePath, content, encoding: binary ? "base64" : "utf-8" })
   }
   if (files.length === 0) throw new StarterUnavailableError("Starter tidak memuat berkas yang bisa dipakai.")
   return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))

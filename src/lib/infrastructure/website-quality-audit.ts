@@ -189,7 +189,12 @@ export function auditWebsiteQuality(input: {
   const uxWarnings: string[] = []
   for (const f of codeFiles) {
     const isClient = /^\s*["']use client["']/.test(f.content)
-    if (isClient && /\bprocess\.env\.SACMS_API_KEY\b|\bmcp_[a-f0-9]{20,}\b|\bsacms_[a-f0-9]{20,}\b/.test(f.content)) {
+    if (
+      isClient &&
+      /\bprocess\.env\.(?:SACMS_API_KEY|NEXT_PUBLIC_SACMS_API_KEY)\b|\b(?:sacms_live_|sacms_mcp_|sacms_sk_)[a-zA-Z0-9_-]{12,}\b|\b(?:mcp_|sacms_)[a-f0-9]{20,}\b/.test(
+        f.content,
+      )
+    ) {
       secBlockers.push(`Paparan secret/SACMS_API_KEY di client component: ${f.path}`)
     }
     if (/dangerouslySetInnerHTML/.test(f.content) && !/(DOMPurify|sanitize|isomorphic-dompurify|sanitizeHtml)/i.test(f.content)) {

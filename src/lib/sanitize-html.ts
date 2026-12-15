@@ -12,7 +12,22 @@ import DOMPurify from "isomorphic-dompurify"
  */
 export function sanitizeHtml(html: string | null | undefined): string {
   if (!html) return ""
-  const clean = DOMPurify.sanitize(html)
+  const clean = DOMPurify.sanitize(html, {
+    FORBID_TAGS: [
+      "style",
+      "form",
+      "input",
+      "textarea",
+      "select",
+      "button",
+      "object",
+      "embed",
+      "iframe",
+      "base",
+      "meta",
+      "link",
+    ],
+  })
   // Quill turns every space in pasted text into a non-breaking space
   // (`&nbsp;`/U+00A0) under some clipboard sources (Word, WhatsApp, PDFs) —
   // confirmed live on a real blog post, where it made a whole paragraph one

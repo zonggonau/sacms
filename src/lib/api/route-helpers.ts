@@ -199,25 +199,56 @@ interface StaffAuthOptions {
  */
 export function isCrossOriginSubdomainCsrf(request: NextRequest): boolean {
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return false
+
+  // Modern browsers send Sec-Fetch-Site on state-changing requests even when Origin is omitted
+  const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase()
+  if (secFetchSite === "cross-site") return true
+
   const origin = request.headers.get("origin")
   if (!origin) return false
+  if (origin.trim().toLowerCase() === "null") return true
+
   try {
-    const originHost = new URL(origin).host.toLowerCase()
+    const originUrl = new URL(origin)
+    const originHost = originUrl.host.toLowerCase()
+    const rawForwardedHost = request.headers.get("x-forwarded-host")
+    // Read right-most x-forwarded-host hop appended by the trusted reverse proxy
+    const forwardedHost = rawForwardedHost ? rawForwardedHost.split(",").pop()?.trim() : ""
     const requestHost = (
-      request.headers.get("x-forwarded-host") ||
+      forwardedHost ||
       request.headers.get("host") ||
-      request.nextUrl.host ||
+      request.nextUrl?.host ||
       ""
     )
       .split(",")[0]
       .trim()
       .toLowerCase()
     if (!requestHost) return false
+
+    // In production, reject HTTP->HTTPS downgrade origins even on the same host
+    if (process.env.NODE_ENV === "production") {
+      const rawFwdProto = request.headers.get("x-forwarded-proto")
+      const reqProto = (
+        (rawFwdProto ? rawFwdProto.split(",").pop()?.trim() : "") ||
+        request.nextUrl?.protocol?.replace(/:$/, "") ||
+        ""
+      ).toLowerCase()
+      if (reqProto === "https" && originUrl.protocol !== "https:") {
+        return true
+      }
+    }
+
     if (originHost === requestHost) return false
     const appUrl = process.env.NEXT_PUBLIC_APP_URL
     if (appUrl) {
       try {
-        if (originHost === new URL(appUrl).host.toLowerCase()) return false
+        const parsedAppUrl = new URL(appUrl)
+        if (
+          originHost === parsedAppUrl.host.toLowerCase() &&
+          (process.env.NODE_ENV !== "production" || originUrl.protocol === parsedAppUrl.protocol)
+        ) {
+          return false
+        }
       } catch {
         // ignore invalid env
       }

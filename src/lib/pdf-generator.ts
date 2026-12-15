@@ -21,6 +21,16 @@ export interface InvoiceData {
    *  primary line instead) when `planName` isn't set. */
   description?: string
   paymentMethod?: string
+  /** Set false for pass-through/non-VAT orders (e.g. domain registrar or one-off template) so the PDF does not back-calculate 11% PPN. Defaults to true. */
+  includeVat?: boolean
+}
+
+export function sanitizePdfFilenameSegment(raw: string, fallback = "doc"): string {
+  const cleaned = String(raw || "")
+    .replace(/[^a-zA-Z0-9._-]+/g, "_")
+    .replace(/^[_.-]+|[_.-]+$/g, "")
+    .slice(0, 80)
+  return cleaned || fallback
 }
 
 // ─── Colour palette ────────────────────────────────────────────────────────
@@ -55,8 +65,9 @@ export function generateInvoicePDF(data: InvoiceData) {
 
   // ─── Calculations ──────────────────────────────────────────────────────
   const total    = data.amount
-  const subtotal = Math.round(total / 1.11)
-  const ppn      = total - subtotal
+  const includeVat = data.includeVat !== false
+  const subtotal = includeVat ? Math.round(total / 1.11) : total
+  const ppn      = includeVat ? total - subtotal : 0
   const fmt      = (n: number) => `Rp ${n.toLocaleString('id-ID')}`   // non-breaking space
 
   const st = (data.status || '').toLowerCase()
@@ -264,8 +275,12 @@ export function generateInvoicePDF(data: InvoiceData) {
     ty += 7
   }
 
-  drawSummaryRow('Subtotal (DPP)', fmt(subtotal))
-  drawSummaryRow('PPN 11%',        fmt(ppn))
+  if (includeVat) {
+    drawSummaryRow('Subtotal (DPP)', fmt(subtotal))
+    drawSummaryRow('PPN 11%',        fmt(ppn))
+  } else {
+    drawSummaryRow('Subtotal', fmt(subtotal))
+  }
 
   // Grand total — bordered box instead of a filled colour stripe; the
   // amount itself carries the one status colour (matches the badge above),
@@ -339,7 +354,7 @@ export function generateInvoicePDF(data: InvoiceData) {
   /* ═══════════════════════════════════════════════════════════════════════
      8. SAVE
   ═══════════════════════════════════════════════════════════════════════ */
-  doc.save(`Invoice_${data.orderId}.pdf`)
+  doc.save(`Invoice_${sanitizePdfFilenameSegment(data.orderId, 'order')}.pdf`)
   return doc
 }
 
@@ -832,8 +847,9 @@ export function generateLicenseContractPDF(data: LicenseContractData) {
     doc.text(`Halaman ${p - 1} / ${pageCount - 1}`, TR, H - 5, { align: 'right' })
   }
 
-  const safeName = partyTwoName.replace(/[^a-z0-9]+/gi, '_')
-  doc.save(`Kontrak_Lisensi_${safeName}_${refCode}.pdf`)
+  const safeName = sanitizePdfFilenameSegment(partyTwoName, 'client')
+  const safeRef = sanitizePdfFilenameSegment(refCode, 'ref')
+  doc.save(`Kontrak_Lisensi_${safeName}_${safeRef}.pdf`)
   return doc
 }
 
@@ -1262,7 +1278,8 @@ export function generateProposalPDF(data: ProposalPdfData) {
   // starting at 1, matching generateLicenseContractPDF's convention.
   footer(`Halaman ${doc.getNumberOfPages() - 1}`)
 
-  const safeName = data.institutionName.replace(/[^a-z0-9]+/gi, '_')
-  doc.save(`Penawaran_${safeName}_${data.proposalNumber}.pdf`)
+  const safeName = sanitizePdfFilenameSegment(data.institutionName, 'instansi')
+  const safeProposalNo = sanitizePdfFilenameSegment(data.proposalNumber, 'proposal')
+  doc.save(`Penawaran_${safeName}_${safeProposalNo}.pdf`)
   return doc
 }

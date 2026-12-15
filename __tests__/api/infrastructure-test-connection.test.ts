@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 
-const { mockQueryRaw, mockDisconnect, mockS3Send } = vi.hoisted(() => ({
+const { mockQueryRaw, mockDisconnect, mockS3Send, mockS3Destroy } = vi.hoisted(() => ({
   mockQueryRaw: vi.fn(),
   mockDisconnect: vi.fn(),
   mockS3Send: vi.fn(),
+  mockS3Destroy: vi.fn(),
 }))
 
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }))
@@ -19,7 +20,8 @@ vi.mock("@/lib/database", () => ({
 }))
 
 vi.mock("@/lib/s3-client", () => ({
-  createS3Client: vi.fn(() => ({ send: mockS3Send })),
+  createS3Client: vi.fn(() => ({ send: mockS3Send, destroy: mockS3Destroy })),
+  createEphemeralS3Client: vi.fn(() => ({ send: mockS3Send, destroy: mockS3Destroy })),
 }))
 
 import { getServerSession } from "next-auth"
@@ -99,6 +101,7 @@ describe("POST /api/user/infrastructure/test", () => {
 
     expect(res.status).toBe(200)
     expect(body.success).toBe(true)
+    expect(mockS3Destroy).toHaveBeenCalledTimes(1)
   })
 
   it("reports failure when the MinIO bucket/credentials are wrong", async () => {
@@ -113,5 +116,6 @@ describe("POST /api/user/infrastructure/test", () => {
     expect(res.status).toBe(200)
     expect(body.success).toBe(false)
     expect(body.message).toContain("NoSuchBucket")
+    expect(mockS3Destroy).toHaveBeenCalledTimes(1)
   })
 })

@@ -54,12 +54,13 @@ const RAW_DOWNLOAD_LIMIT = 10 * 1024 * 1024 // 10 MB cap before WebP compression
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 
 const RASTER_OPTIMIZABLE = new Set(["image/jpeg", "image/png", "image/webp", "image/avif"])
-const IMAGE_ONLY_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"])
+const IMAGE_ONLY_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"])
 const MIME_TO_EXT: Record<string, string> = {
   "image/jpeg": ".jpg",
   "image/png": ".png",
   "image/webp": ".webp",
   "image/gif": ".gif",
+  "image/avif": ".avif",
   "application/pdf": ".pdf",
 }
 
@@ -149,8 +150,8 @@ export async function fetchRemoteMediaSafely(
       headers: {
         "User-Agent": "SaCMS-MediaImporter/1.0",
         Accept: allowDocuments
-          ? "image/webp,image/jpeg,image/png,image/gif,application/pdf;q=0.8"
-          : "image/webp,image/jpeg,image/png,image/gif;q=0.9",
+          ? "image/webp,image/avif,image/jpeg,image/png,image/gif,application/pdf;q=0.8"
+          : "image/webp,image/avif,image/jpeg,image/png,image/gif;q=0.9",
       },
     }
 
@@ -171,13 +172,18 @@ export async function fetchRemoteMediaSafely(
 
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location")
+      await response.body?.cancel().catch(() => {})
       if (!location) {
         throw new MediaImportError("FETCH_FAILED", `Redirect HTTP ${response.status} tanpa header Location.`)
       }
       if (hop === MAX_REDIRECTS) {
         throw new MediaImportError("FETCH_FAILED", `Terlalu banyak redirect (maks ${MAX_REDIRECTS} hop).`)
       }
-      currentUrl = new URL(location, parsedUrl).toString()
+      try {
+        currentUrl = new URL(location, parsedUrl).toString()
+      } catch {
+        throw new MediaImportError("FETCH_FAILED", `Header Location redirect tidak valid pada HTTP ${response.status}.`)
+      }
       continue
     }
 
@@ -185,6 +191,7 @@ export async function fetchRemoteMediaSafely(
   }
 
   if (!response || !response.ok) {
+    await response?.body?.cancel().catch(() => {})
     throw new MediaImportError(
       "FETCH_FAILED",
       `Server remote mengembalikan HTTP ${response?.status ?? 0}.`,
@@ -222,7 +229,7 @@ export async function fetchRemoteMediaSafely(
   if (!allowDocuments && !IMAGE_ONLY_TYPES.has(sniffed)) {
     throw new MediaImportError(
       "UNSUPPORTED_MEDIA_TYPE",
-      `Hanya gambar raster (JPEG, PNG, WebP, GIF) yang diizinkan, diterima: ${sniffed}.`,
+      `Hanya gambar raster (JPEG, PNG, WebP, AVIF, GIF) yang diizinkan, diterima: ${sniffed}.`,
     )
   }
 
@@ -273,10 +280,15 @@ export async function fetchRemoteMediaSafely(
   } else if (sniffed === "image/gif") {
     try {
       const meta = await sharp(rawBuffer, { limitInputPixels: 25_000_000 }).metadata()
-      width = meta.width ?? null
-      height = meta.height ?? null
-    } catch {
-      // Non-fatal for animated GIFs
+      if (!meta.width || !meta.height) {
+        throw new MediaImportError("IMAGE_PROCESS_ERROR", "Dimensi gambar GIF tidak valid.")
+      }
+      width = meta.width
+      height = meta.height
+    } catch (err) {
+      if (err instanceof MediaImportError) throw err
+      const msg = err instanceof Error ? err.message : "Gambar GIF tidak valid."
+      throw new MediaImportError("IMAGE_PROCESS_ERROR", `Gagal memvalidasi gambar GIF: ${msg}`)
     }
   }
 

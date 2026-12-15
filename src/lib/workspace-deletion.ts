@@ -59,12 +59,23 @@ export async function removeWorkspace(workspace: Workspace, removeGlobalSetting 
   if (workspace.slug) await deleteTenantStorage(workspace)
 
   if (rawDbUrl && isManagedWorkspaceDatabase(workspace, rawDbUrl)) {
-    const otherConnection = await db.tenant.findFirst({
+    // Decrypt candidate databaseUrls rather than comparing raw AES-GCM ciphertexts,
+    // which have distinct random IVs even when two workspaces share the same DB URL.
+    const otherTenants = await db.tenant.findMany({
       where: {
-        OR: [{ databaseUrl: workspace.databaseUrl }, { databaseUrl: rawDbUrl }],
+        databaseUrl: { not: null },
         id: { not: workspace.id },
       },
-      select: { id: true },
+      select: { id: true, databaseUrl: true },
+    })
+    const normalizedTarget = rawDbUrl.trim()
+    const otherConnection = otherTenants.find((t) => {
+      if (!t.databaseUrl) return false
+      try {
+        return decryptValueIfNeeded(t.databaseUrl).trim() === normalizedTarget
+      } catch {
+        return false
+      }
     })
     if (!otherConnection && !(await dropEnterpriseDb(rawDbUrl))) {
       throw new Error("Workspace database cleanup failed; retry workspace deletion.")

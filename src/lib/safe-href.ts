@@ -16,7 +16,9 @@ export function isSafeHref(raw: unknown, opts: { allowMailtoTel?: boolean } = {}
   if (typeof raw !== "string") return false
   const cleaned = stripControlChars(raw).trim()
   if (!cleaned) return false
-  if (cleaned.startsWith("/") && !cleaned.startsWith("//")) return true
+  if (cleaned.startsWith("/") && !cleaned.startsWith("//") && !cleaned.startsWith("/\\") && !cleaned.includes("\\")) {
+    return true
+  }
   if (cleaned.startsWith("#")) return true
   try {
     const parsed = new URL(cleaned)
@@ -30,5 +32,6 @@ export function isSafeHref(raw: unknown, opts: { allowMailtoTel?: boolean } = {}
 }
 
 export function safeHrefOrUndefined(raw: unknown, opts?: { allowMailtoTel?: boolean }): string | undefined {
-  return isSafeHref(raw, opts) ? String(raw).trim() : undefined
+  if (!isSafeHref(raw, opts)) return undefined
+  return stripControlChars(String(raw)).trim()
 }

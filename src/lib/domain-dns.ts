@@ -20,20 +20,27 @@ export {
 }
 export type { DomainInfo, ExpectedDnsRecord, DnsDiagnosticsResult }
 
+function resolveDomainVerifySecret(): { secret: string; domainSeparated: boolean } | null {
+  if (process.env.DOMAIN_VERIFY_SECRET) {
+    return { secret: process.env.DOMAIN_VERIFY_SECRET, domainSeparated: false }
+  }
+  if (process.env.NODE_ENV === "production" && process.env.NEXTAUTH_SECRET) {
+    return { secret: process.env.NEXTAUTH_SECRET, domainSeparated: true }
+  }
+  return null
+}
+
 /**
  * Server-only, cryptographically real verification token — HMAC-SHA256
- * keyed on a server secret, unlike domain-parser.ts's buildVerificationToken
- * (base64 of "{tenantId}:hardcoded-string", guessable by anyone who knows a
- * tenantId). This module (`domain-dns.ts`, using Node's `dns/promises`) is
- * never bundled into client code — this file MUST stay server-only, so this
- * is safe to key on a real secret. Falls back to the weaker client-safe
- * token when no secret is configured, matching prior behavior rather than
- * breaking domain verification for deployments that haven't set one yet.
+ * keyed on DOMAIN_VERIFY_SECRET (or a domain-separated derivation from
+ * NEXTAUTH_SECRET in production when DOMAIN_VERIFY_SECRET is unset),
+ * unlike domain-parser.ts's guessable base64 token.
  */
 export function buildServerVerificationToken(tenantId: string): string {
-  const secret = process.env.DOMAIN_VERIFY_SECRET
-  if (!secret) return buildVerificationToken(tenantId)
-  const hmac = createHmac("sha256", secret).update(tenantId).digest("hex").slice(0, 32)
+  const resolved = resolveDomainVerifySecret()
+  if (!resolved) return buildVerificationToken(tenantId)
+  const payload = resolved.domainSeparated ? `domain-verify:${tenantId}` : tenantId
+  const hmac = createHmac("sha256", resolved.secret).update(payload).digest("hex").slice(0, 32)
   return `sacms-verify=${hmac}`
 }
 
@@ -165,7 +172,7 @@ export async function diagnoseDomainDns(domain: string, tenantId: string): Promi
   // 3. Strict token matching — require exact verification token (never bare tenantId)
   let matchedTxtRecord: string | null = null
   let foundMismatchedSacmsChallenge = false
-  const hasServerSecret = Boolean(process.env.DOMAIN_VERIFY_SECRET)
+  const hasServerSecret = Boolean(resolveDomainVerifySecret())
 
   for (const txt of liveTxts) {
     const normalizedTxt = txt.trim()

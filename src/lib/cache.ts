@@ -90,6 +90,8 @@ export async function invalidatePattern(pattern: string): Promise<void> {
 
   try {
     let cursor = 0
+    let iterations = 0
+    const MAX_SCAN_ITERATIONS = 1000
     do {
       const [newCursor, keys] = await redis.scan(cursor, {
         match: pattern,
@@ -98,6 +100,10 @@ export async function invalidatePattern(pattern: string): Promise<void> {
       cursor = Number(newCursor)
       if (keys.length > 0) {
         await redis.del(...keys)
+      }
+      iterations++
+      if (!Number.isFinite(cursor) || cursor < 0 || iterations >= MAX_SCAN_ITERATIONS) {
+        break
       }
     } while (cursor !== 0)
   } catch (error) {

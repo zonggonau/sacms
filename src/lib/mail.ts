@@ -2,6 +2,19 @@ import nodemailer, { type Transporter } from "nodemailer"
 import { Resend } from "resend"
 import { getResolvedMailConfig, getPlatformSettings } from "./settings"
 
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+}
+
+function stripHeaderNewlines(s: string): string {
+  return s.replace(/[\r\n]+/g, " ").trim()
+}
+
 // Cached transporter per config signature
 let cachedTransporter: Transporter | null = null
 let cachedSignature = ""
@@ -90,21 +103,24 @@ export async function getBaseUrl(): Promise<string> {
 
 export async function sendVerificationEmail(email: string, token: string, name: string = "User") {
   const baseUrl = await getBaseUrl()
-  const verifyUrl = `${baseUrl}/api/auth/verify?token=${token}`
+  const verifyUrl = `${baseUrl}/api/auth/verify?token=${encodeURIComponent(token)}`
+  const safeName = escapeHtml(name)
+  const safeVerifyUrl = escapeHtml(verifyUrl)
+  const safeBaseUrl = escapeHtml(baseUrl)
   const subject = "Verifikasi Alamat Email Anda — SaCMS"
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
       <div style="margin-bottom: 20px; border-bottom: 2px solid #f97316; padding-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-        <img src="${baseUrl}/assets/img/header-footer-black-email.png" alt="SaCMS" height="28" style="display: block; width: auto;" />
+        <img src="${safeBaseUrl}/assets/img/header-footer-black-email.png" alt="SaCMS" height="28" style="display: block; width: auto;" />
       </div>
       <h2 style="color: #0f172a; margin-top: 0;">Selamat Datang di SaCMS!</h2>
-      <p style="color: #334155; font-size: 15px; line-height: 1.6;">Halo <strong>${name}</strong>,</p>
+      <p style="color: #334155; font-size: 15px; line-height: 1.6;">Halo <strong>${safeName}</strong>,</p>
       <p style="color: #475569; font-size: 14px; line-height: 1.6;">Terima kasih telah mendaftar di SaCMS (Smart Content Management System). Silakan klik tombol di bawah untuk memverifikasi alamat email Anda dan mengaktifkan akun:</p>
       <div style="margin: 28px 0;">
-        <a href="${verifyUrl}" style="background-color: #f97316; color: white; padding: 12px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block; box-shadow: 0 4px 12px rgba(249, 115, 22, 0.25);">Verifikasi Email Saya</a>
+        <a href="${safeVerifyUrl}" style="background-color: #f97316; color: white; padding: 12px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block; box-shadow: 0 4px 12px rgba(249, 115, 22, 0.25);">Verifikasi Email Saya</a>
       </div>
       <p style="color: #64748b; font-size: 13px;">Atau salin tautan berikut ke browser Anda:</p>
-      <p style="word-break: break-all; color: #f97316; font-size: 13px;"><a href="${verifyUrl}" style="color: #f97316;">${verifyUrl}</a></p>
+      <p style="word-break: break-all; color: #f97316; font-size: 13px;"><a href="${safeVerifyUrl}" style="color: #f97316;">${safeVerifyUrl}</a></p>
       <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
       <p style="color: #94a3b8; font-size: 12px;">Jika Anda tidak merasa mendaftar di SaCMS, abaikan email ini.</p>
     </div>
@@ -158,11 +174,14 @@ export async function sendVerificationEmail(email: string, token: string, name: 
     const t = await getTransporter()
     if (!t) {
       console.warn("⚠️ [Mail] No email provider (Resend or SMTP) configured. Skipping email dispatch.")
-      console.log("================================================================")
-      console.log("🔗 [DEV] DIRECT VERIFICATION LINK (Copy & Paste to Browser):")
-      console.log(verifyUrl)
-      console.log("================================================================")
-      return { success: false, fallbackUrl: verifyUrl }
+      if (process.env.NODE_ENV !== "production") {
+        console.log("================================================================")
+        console.log("🔗 [DEV] DIRECT VERIFICATION LINK (Copy & Paste to Browser):")
+        console.log(verifyUrl)
+        console.log("================================================================")
+        return { success: false, fallbackUrl: verifyUrl }
+      }
+      return { success: false }
     }
     const mailConfig = await getResolvedMailConfig()
     const info = await t.sendMail({
@@ -172,7 +191,7 @@ export async function sendVerificationEmail(email: string, token: string, name: 
       html,
     })
 
-    if (info.messageId && !mailConfig.smtpHost) {
+    if (info.messageId && !mailConfig.smtpHost && process.env.NODE_ENV !== "production") {
       console.log("=========================================")
       console.log("✉️  VERIFICATION EMAIL SENT TO ETHEREAL!")
       console.log("Preview URL: %s", nodemailer.getTestMessageUrl(info))
@@ -184,7 +203,7 @@ export async function sendVerificationEmail(email: string, token: string, name: 
     return info
   } catch (smtpErr: any) {
     console.error("❌ [Mail] SMTP send error:", smtpErr?.message || smtpErr)
-    if (process.env.NODE_ENV !== "production" || baseUrl.includes("localhost")) {
+    if (process.env.NODE_ENV !== "production") {
       console.log("================================================================")
       console.log("🔗 [DEV FALLBACK] DIRECT VERIFICATION LINK (Copy & Paste to Browser):")
       console.log(verifyUrl)
@@ -197,20 +216,22 @@ export async function sendVerificationEmail(email: string, token: string, name: 
 
 export async function sendPasswordResetEmail(email: string, token: string) {
   const baseUrl = await getBaseUrl()
-  const resetUrl = `${baseUrl}/reset-password?token=${token}`
+  const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(token)}`
+  const safeResetUrl = escapeHtml(resetUrl)
+  const safeBaseUrl = escapeHtml(baseUrl)
   const subject = "Atur Ulang Kata Sandi — SaCMS"
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
       <div style="margin-bottom: 20px; border-bottom: 2px solid #f97316; padding-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-        <img src="${baseUrl}/assets/img/header-footer-black-email.png" alt="SaCMS" height="28" style="display: block; width: auto;" />
+        <img src="${safeBaseUrl}/assets/img/header-footer-black-email.png" alt="SaCMS" height="28" style="display: block; width: auto;" />
       </div>
       <h2 style="color: #0f172a; margin-top: 0;">Permintaan Reset Kata Sandi</h2>
       <p style="color: #475569; font-size: 14px; line-height: 1.6;">Kami menerima permintaan untuk mengatur ulang kata sandi akun SaCMS Anda. Klik tombol di bawah untuk membuat kata sandi baru:</p>
       <div style="margin: 28px 0;">
-        <a href="${resetUrl}" style="background-color: #f97316; color: white; padding: 12px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block; box-shadow: 0 4px 12px rgba(249, 115, 22, 0.25);">Atur Ulang Kata Sandi</a>
+        <a href="${safeResetUrl}" style="background-color: #f97316; color: white; padding: 12px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block; box-shadow: 0 4px 12px rgba(249, 115, 22, 0.25);">Atur Ulang Kata Sandi</a>
       </div>
       <p style="color: #64748b; font-size: 13px;">Atau salin tautan berikut ke browser Anda:</p>
-      <p style="word-break: break-all; color: #f97316; font-size: 13px;"><a href="${resetUrl}" style="color: #f97316;">${resetUrl}</a></p>
+      <p style="word-break: break-all; color: #f97316; font-size: 13px;"><a href="${safeResetUrl}" style="color: #f97316;">${safeResetUrl}</a></p>
       <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
       <p style="color: #94a3b8; font-size: 12px;">Jika Anda tidak meminta reset kata sandi, abaikan email ini.</p>
     </div>
@@ -304,10 +325,12 @@ async function dispatch(
   to: string,
   fromOverride?: string | null,
 ) {
+  const safeSubject = stripHeaderNewlines(subject)
+  const safeFromOverride = fromOverride ? stripHeaderNewlines(fromOverride) : null
   const { client: resend, fromEmail } = await getResendClient()
   if (resend) {
     try {
-      const res = await resend.emails.send({ from: fromOverride || fromEmail, to, subject, html })
+      const res = await resend.emails.send({ from: safeFromOverride || fromEmail, to, subject: safeSubject, html })
       if (!res.error) {
         console.log("✅ [Mail] sent via Resend. ID:", res.data?.id)
         return res
@@ -324,12 +347,12 @@ async function dispatch(
   }
   const mailConfig = await getResolvedMailConfig()
   const info = await t.sendMail({
-    from: fromOverride || mailConfig.smtpFrom || fromEmail || '"SaCMS" <noreply@mail.sacms.cloud>',
+    from: safeFromOverride || mailConfig.smtpFrom || fromEmail || '"SaCMS" <noreply@mail.sacms.cloud>',
     to,
-    subject,
+    subject: safeSubject,
     html,
   })
-  if (info.messageId && !mailConfig.smtpHost) {
+  if (info.messageId && !mailConfig.smtpHost && process.env.NODE_ENV !== "production") {
     console.log("✉️  [Mail] Ethereal preview:", nodemailer.getTestMessageUrl(info))
   } else {
     console.log("✅ [Mail] sent via SMTP. MessageId:", info.messageId)
@@ -359,15 +382,16 @@ function memberAuthEmailHtml(copy: {
   expiry: string
   link: string
 }): string {
+  const safeLink = escapeHtml(copy.link)
   return `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
       <h2 style="color: #0f172a; margin-top: 0;">${copy.heading}</h2>
       <p style="color: #475569; font-size: 14px; line-height: 1.6;">${copy.body}</p>
       <div style="margin: 28px 0;">
-        <a href="${copy.link}" style="background-color: #f97316; color: white; padding: 12px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">${copy.button}</a>
+        <a href="${safeLink}" style="background-color: #f97316; color: white; padding: 12px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">${copy.button}</a>
       </div>
       <p style="color: #64748b; font-size: 13px;">${copy.linkFallback}</p>
-      <p style="word-break: break-all; color: #f97316; font-size: 13px;"><a href="${copy.link}" style="color: #f97316;">${copy.link}</a></p>
+      <p style="word-break: break-all; color: #f97316; font-size: 13px;"><a href="${safeLink}" style="color: #f97316;">${safeLink}</a></p>
       <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
       <p style="color: #94a3b8; font-size: 12px;">${copy.expiry}</p>
     </div>`
@@ -408,10 +432,10 @@ export async function sendMemberVerificationEmail(
     code,
   )
   const brand = tenant.brandName || tenant.name || "SaCMS"
-  const subject = fill(t.subject, { brand })
+  const subject = fill(t.subject, { brand: stripHeaderNewlines(brand) })
   const html = memberAuthEmailHtml({
     heading: t.heading,
-    body: fill(t.body, { name, brand }),
+    body: fill(t.body, { name: escapeHtml(name), brand: escapeHtml(brand) }),
     button: t.button,
     linkFallback: t.linkFallback,
     expiry: t.expiry,
@@ -434,10 +458,10 @@ export async function sendMemberPasswordResetEmail(
     code,
   )
   const brand = tenant.brandName || tenant.name || "SaCMS"
-  const subject = fill(t.subject, { brand })
+  const subject = fill(t.subject, { brand: stripHeaderNewlines(brand) })
   const html = memberAuthEmailHtml({
     heading: t.heading,
-    body: fill(t.body, { brand }),
+    body: fill(t.body, { brand: escapeHtml(brand) }),
     button: t.button,
     linkFallback: t.linkFallback,
     expiry: t.expiry,
@@ -466,12 +490,6 @@ export async function sendSupportNotificationEmail({
   messagePreview: string
   viewUrl: string
 }) {
-  // subject/messagePreview/senderName/recipientName are all attacker-
-  // controlled (ticket content from a tenant user) — escaped before going
-  // into this raw HTML template so a crafted ticket can't inject a fake
-  // button/link into the inbox of every super_admin who gets notified.
-  const escapeHtml = (s: string) =>
-    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
   const safeRecipientName = escapeHtml(recipientName)
   const safeSenderName = escapeHtml(senderName)
   const safeSubject = escapeHtml(subject)
@@ -480,11 +498,10 @@ export async function sendSupportNotificationEmail({
 
   // Header injection guard: a crafted ticket subject/sender name containing
   // CR/LF could otherwise inject extra headers into the raw email subject line.
-  const stripNewlines = (s: string) => s.replace(/[\r\n]+/g, " ")
   const isFromAdmin = senderRole === "admin"
   const emailSubject = isFromAdmin
-    ? `[Support SaCMS] Balasan Tiket #${ticketId.slice(-6)}: ${stripNewlines(subject)}`
-    : `[Tiket Baru #${ticketId.slice(-6)}] Pesan dari ${stripNewlines(senderName)}: ${stripNewlines(subject)}`
+    ? `[Support SaCMS] Balasan Tiket #${ticketId.slice(-6)}: ${stripHeaderNewlines(subject)}`
+    : `[Tiket Baru #${ticketId.slice(-6)}] Pesan dari ${stripHeaderNewlines(senderName)}: ${stripHeaderNewlines(subject)}`
 
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">

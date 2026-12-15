@@ -29,7 +29,16 @@ function label(field: SampleField, ctx: ValueContext): string {
 
 function choiceValues(field: SampleField): string[] {
   const choices = field.options?.choices
-  return Array.isArray(choices) ? choices.map((c: any) => String(c.value)).filter(Boolean) : []
+  if (!Array.isArray(choices)) return []
+  return choices
+    .map((c: unknown) => {
+      if (typeof c === "string") return c.trim()
+      if (c && typeof c === "object" && "value" in c && (c as { value?: unknown }).value != null) {
+        return String((c as { value: unknown }).value).trim()
+      }
+      return ""
+    })
+    .filter(Boolean)
 }
 
 function pad(n: number): string {

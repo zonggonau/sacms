@@ -7,7 +7,7 @@
  * pure connection-testing mechanics, no auth.
  */
 import { PrismaClient } from "@/lib/database"
-import { createS3Client } from "@/lib/s3-client"
+import { createEphemeralS3Client } from "@/lib/s3-client"
 import { HeadBucketCommand } from "@aws-sdk/client-s3"
 import type { MinioConfigInput } from "@/lib/byo-infra-validation"
 
@@ -51,8 +51,8 @@ export async function testDatabaseConnection(url: string): Promise<{ success: bo
 
 export async function testStorageConnection(config: MinioConfigInput): Promise<{ success: boolean; message: string }> {
   const { endpoint, accessKey, secretKey, bucket } = config
+  const s3 = createEphemeralS3Client(endpoint, accessKey, secretKey, "us-east-1")
   try {
-    const s3 = createS3Client(endpoint, accessKey, secretKey, "us-east-1")
     await withTimeout(s3.send(new HeadBucketCommand({ Bucket: bucket })), "Koneksi storage timeout (8 detik).")
   } catch (error: unknown) {
     const err = error as {
@@ -91,6 +91,8 @@ export async function testStorageConnection(config: MinioConfigInput): Promise<{
       success: false,
       message: rawMsg || `Gagal terhubung ke storage ${endpoint}${status ? ` (HTTP ${status})` : ""}.`,
     }
+  } finally {
+    s3.destroy()
   }
   return { success: true, message: "Koneksi storage berhasil, bucket ditemukan." }
 }

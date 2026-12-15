@@ -109,7 +109,7 @@ export function generatePlatformJsonLd() {
 /**
  * Generate JSON-LD for FAQs
  */
-export function generateFaqJsonLd(faqs: Array<{ question: string; answer: string }>) {
+export function generateFaqJsonLd(faqs: Array<{ question?: string | null; answer?: string | null }>) {
   if (!faqs || faqs.length === 0) return null
 
   return {
@@ -117,10 +117,10 @@ export function generateFaqJsonLd(faqs: Array<{ question: string; answer: string
     "@type": "FAQPage",
     "mainEntity": faqs.map((faq) => ({
       "@type": "Question",
-      "name": faq.question,
+      "name": faq.question ?? "",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": faq.answer.replace(/<[^>]*>/g, "")
+        "text": (faq.answer ?? "").replace(/<[^>]*>/g, "")
       }
     }))
   }

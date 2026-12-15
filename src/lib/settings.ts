@@ -1,5 +1,7 @@
 import { db } from "@/lib/database"
 import { getRedis } from "@/lib/redis"
+import { SECRET_SETTING_KEYS } from "@/lib/settings-secrets"
+import { decryptValueIfNeeded, encryptValue } from "@/lib/ssh-crypto"
 
 export interface PlatformSettings {
   siteName: string
@@ -156,13 +158,48 @@ function applyEnvFallbacks(settings: PlatformSettings): PlatformSettings {
 
 const CACHE_KEY = "system:platform-settings"
 
+function encryptSecretsForCache(settings: PlatformSettings): PlatformSettings {
+  const out = { ...settings }
+  for (const key of SECRET_SETTING_KEYS) {
+    const val = out[key]
+    if (typeof val === "string" && val.length > 0) {
+      ;(out[key] as string) = encryptValue(val)
+    }
+  }
+  return out
+}
+
+function decryptSecretsFromCache(cached: PlatformSettings): PlatformSettings {
+  const out = { ...cached }
+  for (const key of SECRET_SETTING_KEYS) {
+    const val = out[key]
+    if (typeof val === "string" && val.length > 0) {
+      ;(out[key] as string) = decryptValueIfNeeded(val)
+    }
+  }
+  return out
+}
+
+async function readDbPlatformSettings(): Promise<PlatformSettings | null> {
+  if (!db?.setting?.findMany) return null
+  const settingsList = await db.setting.findMany({
+    where: { tenantId: null }
+  })
+  const map: Record<string, string> = {}
+  for (const s of settingsList) {
+    map[s.key] = s.value
+  }
+  return { ...DEFAULT_PLATFORM_SETTINGS, ...map } as PlatformSettings
+}
+
 export async function getPlatformSettings(): Promise<PlatformSettings> {
   const redis = getRedis()
   if (redis) {
     try {
       const cached = await redis.get<PlatformSettings>(CACHE_KEY)
       if (cached && typeof cached === "object") {
-        return applyEnvFallbacks({ ...DEFAULT_PLATFORM_SETTINGS, ...cached })
+        const decrypted = decryptSecretsFromCache({ ...DEFAULT_PLATFORM_SETTINGS, ...cached })
+        return applyEnvFallbacks(decrypted)
       }
     } catch {
       // fallback to DB
@@ -170,23 +207,15 @@ export async function getPlatformSettings(): Promise<PlatformSettings> {
   }
 
   try {
-    if (!db?.setting?.findMany) {
+    const combined = await readDbPlatformSettings()
+    if (!combined) {
       return applyEnvFallbacks(DEFAULT_PLATFORM_SETTINGS)
     }
-    const settingsList = await db.setting.findMany({
-      where: { tenantId: null }
-    })
-    const map: Record<string, string> = {}
-    for (const s of settingsList) {
-      map[s.key] = s.value
-    }
-    const combined = { ...DEFAULT_PLATFORM_SETTINGS, ...map } as PlatformSettings
 
     if (redis) {
-      // Cache the raw DB-backed values (pre-env-fallback) — env vars can
-      // differ per instance/redeploy, so they're applied fresh on every
-      // read rather than baked into the shared cache.
-      redis.set(CACHE_KEY, combined, { ex: 300 }).catch(() => {})
+      // Cache raw DB-backed values (pre-env-fallback) with secret keys AES-GCM encrypted
+      // so Redis compromise never exposes plaintext platform credentials.
+      redis.set(CACHE_KEY, encryptSecretsForCache(combined), { ex: 300 }).catch(() => {})
     }
     return applyEnvFallbacks(combined)
   } catch (error: any) {
@@ -203,9 +232,10 @@ export async function syncPlatformSettingsCache(newSettings: Partial<PlatformSet
   const redis = getRedis()
   if (redis) {
     try {
-      const current = await getPlatformSettings()
-      const full = { ...current, ...newSettings }
-      await redis.set(CACHE_KEY, full, { ex: 300 })
+      // Base on DB values (not env-fallback values) and encrypt all secret keys before writing to Redis.
+      const dbCurrent = await readDbPlatformSettings().catch(() => null)
+      const full = { ...(dbCurrent ?? DEFAULT_PLATFORM_SETTINGS), ...newSettings }
+      await redis.set(CACHE_KEY, encryptSecretsForCache(full), { ex: 300 })
     } catch (e) {
       console.warn("[Settings] Failed to update Redis cache:", e)
     }

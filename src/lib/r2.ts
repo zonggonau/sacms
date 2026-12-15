@@ -167,13 +167,19 @@ async function ensureBucketExists(s3: S3Client, bucket: string): Promise<void> {
   }
 }
 
-/** A workspace's own MinIO bucket, auto-created on first use. Returns null
- * only when MinIO itself isn't configured at all. */
-export async function getTenantObjectStorage(tenantId: string): Promise<{ s3: S3Client; bucket: string } | null> {
+/** A workspace's own MinIO bucket, optionally auto-created on first write.
+ * Read and delete paths should pass `{ createIfMissing: false }` so probing
+ * arbitrary keys never creates empty public-read buckets. */
+export async function getTenantObjectStorage(
+  tenantId: string,
+  options: { createIfMissing?: boolean } = {},
+): Promise<{ s3: S3Client; bucket: string } | null> {
   const platform = getPlatformStorage()
   if (!platform) return null
   const bucket = getTenantBucketName(tenantId)
-  await ensureBucketExists(platform.s3, bucket)
+  if (options.createIfMissing !== false) {
+    await ensureBucketExists(platform.s3, bucket)
+  }
   return { s3: platform.s3, bucket }
 }
 
@@ -227,6 +233,10 @@ const EXTENSION_BY_MIME: Record<string, string> = {
 
 const ATTACHMENT_MIME_TYPES = new Set([
   "image/svg+xml",
+  "text/html",
+  "application/xhtml+xml",
+  "text/xml",
+  "application/xml",
   "application/zip",
   "application/x-zip-compressed",
   "application/msword",
@@ -510,7 +520,7 @@ export async function deleteFromStorage(storageKey: string, tenantId?: string): 
   // legacy shared bucket — harmless no-op wherever the key doesn't exist.
   const attempts: Promise<void>[] = []
   if (keyTenantId) {
-    const tenantStorage = await getTenantObjectStorage(keyTenantId).catch(() => null)
+    const tenantStorage = await getTenantObjectStorage(keyTenantId, { createIfMissing: false }).catch(() => null)
     if (tenantStorage) attempts.push(deleteKeyAndVariants(tenantStorage.s3, tenantStorage.bucket, storageKey))
   }
   const platform = getPlatformStorage()
@@ -638,9 +648,15 @@ export async function readFromStorage(storageKey: string, tenantId?: string): Pr
       return getObjectBuffer(s3, customConfig.bucket, storageKey)
     }
 
-    const fullPath = path.join(process.cwd(), "public", storageKey)
-    if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) return null
-    return { buffer: fs.readFileSync(fullPath) }
+    try {
+      const uploadRoot = path.join(process.cwd(), "public", "upload")
+      const relKey = storageKey.replace(/^upload\//, "")
+      const fullPath = resolveWithinBase(uploadRoot, relKey)
+      if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) return null
+      return { buffer: fs.readFileSync(fullPath) }
+    } catch {
+      return null
+    }
   }
 
   const keyTenantId = tenantId || extractTenantIdFromPlatformKey(storageKey)
@@ -651,7 +667,7 @@ export async function readFromStorage(storageKey: string, tenantId?: string): Pr
   }
 
   if (keyTenantId) {
-    const tenantStorage = await getTenantObjectStorage(keyTenantId).catch(() => null)
+    const tenantStorage = await getTenantObjectStorage(keyTenantId, { createIfMissing: false }).catch(() => null)
     if (tenantStorage) {
       const fromTenantBucket = await getObjectBuffer(tenantStorage.s3, tenantStorage.bucket, storageKey)
       if (fromTenantBucket) return fromTenantBucket

@@ -130,6 +130,14 @@ export function verifyMemberAccessToken(
     if (parts.length !== 3) return null
 
     const [encodedHeader, encodedPayload, signature] = parts
+    if (!encodedHeader || !encodedPayload || !signature) return null
+
+    const headerJson = base64UrlDecode(encodedHeader)
+    const header = JSON.parse(headerJson) as { alg?: unknown; typ?: unknown }
+    if (!header || typeof header !== "object" || header.alg !== "HS256") {
+      return null
+    }
+
     const expectedSignature = crypto
       .createHmac("sha256", secret)
       .update(`${encodedHeader}.${encodedPayload}`)
@@ -147,10 +155,11 @@ export function verifyMemberAccessToken(
 
     const payloadJson = base64UrlDecode(encodedPayload)
     const payload = JSON.parse(payloadJson) as MemberJwtPayload
+    if (!payload || typeof payload !== "object") return null
 
     const now = Math.floor(Date.now() / 1000)
-    if (payload.exp && payload.exp < now) {
-      return null // Expired
+    if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp) || payload.exp <= now) {
+      return null // Missing, malformed, or expired exp
     }
 
     return payload

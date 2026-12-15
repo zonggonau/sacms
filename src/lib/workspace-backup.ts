@@ -13,6 +13,19 @@ export const BACKUP_UNSUPPORTED = {
 } as const
 
 const identifier = z.string().min(1).max(200)
+const localeCode = z.string().min(2).max(20).regex(/^[a-zA-Z0-9_-]+$/)
+const safeHttpUrl = z.string().max(2048).refine(
+  (value) => {
+    if (!value) return true
+    try {
+      const parsed = new URL(value)
+      return parsed.protocol === "https:" || parsed.protocol === "http:"
+    } catch {
+      return false
+    }
+  },
+  { message: "URL harus menggunakan protokol http:// atau https://" },
+)
 const date = z.iso.datetime({ offset: true }).transform((value) => new Date(value)).nullable().optional()
 const fieldSchema = z.object({
   name: z.string().min(1), slug: identifier, type: identifier, required: z.boolean().optional(),
@@ -34,19 +47,20 @@ export const workspaceBackupSchema = z.object({
     })).default([]),
     contentTypes: z.array(definition.extend({
       ...published, groupId: identifier.nullable().optional(), groupOrder: z.number().int().optional(),
-      docxTemplateUrl: z.string().nullable().optional(),
+      docxTemplateUrl: safeHttpUrl.nullable().optional(),
     })).default([]),
     singleTypes: z.array(definition.extend(published)).default([]),
     components: z.array(definition.extend({ category: z.string().nullable().optional() })).default([]),
     contentEntries: z.array(z.object({
       id: identifier.optional(), contentTypeId: identifier,
-      documentId: identifier.nullable().optional(), data: z.json(), status: z.enum(CONTENT_STATUSES).optional(),
+      documentId: identifier.nullable().optional(), locale: localeCode.optional(),
+      data: z.json(), status: z.enum(CONTENT_STATUSES).optional(),
       publishedAt: date, scheduledAt: date, archivedAt: date, deletedAt: date, createdAt: date, updatedAt: date,
       reviewComment: z.string().nullable().optional(),
       createdBy: identifier.nullable().optional(), updatedBy: identifier.nullable().optional(),
     })).default([]),
     singleTypeData: z.array(z.object({
-      singleTypeId: identifier, enabled: z.boolean().optional(),
+      singleTypeId: identifier, locale: localeCode.optional(), enabled: z.boolean().optional(),
       data: z.json().optional(), draftData: z.json().optional(), publishedAt: date, createdAt: date, updatedAt: date,
     })).default([]),
     mediaFolders: z.array(z.unknown()).default([]),
@@ -173,24 +187,25 @@ export async function restoreBackupContent(tx: Prisma.TransactionClient, tenantI
     for (const { id } of assigned) singletonIds.set(id, id)
   }
 
-  const entryPlans: Array<{ row: WorkspaceBackup["data"]["contentEntries"][number]; id: string; contentTypeId: string }> = []
+  const entryPlans: Array<{ row: WorkspaceBackup["data"]["contentEntries"][number]; id: string; contentTypeId: string; locale: string }> = []
   for (const [index, row] of data.contentEntries.entries()) {
     const contentTypeId = collectionIds.get(row.contentTypeId)
     if (!contentTypeId) continue
+    const rowLocale = row.locale ?? "id"
     const id = row.id
       ? copyId(tenantId, sourceTenantId, row.id)
-      : copyId(tenantId, undefined, `${sourceTenantId ?? ""}:${row.contentTypeId}:${row.documentId ?? index}`)
+      : copyId(tenantId, undefined, `${sourceTenantId ?? ""}:${row.contentTypeId}:${row.documentId ?? index}:${rowLocale}`)
     const existing = row.documentId ? await tx.contentEntry.findFirst({
-      where: { tenantId, contentTypeId, documentId: row.documentId }, select: { id: true },
+      where: { tenantId, contentTypeId, documentId: row.documentId, locale: rowLocale }, select: { id: true },
     }) : null
-    entryPlans.push({ row, id: existing?.id ?? id, contentTypeId })
+    entryPlans.push({ row, id: existing?.id ?? id, contentTypeId, locale: rowLocale })
     if (row.id) references.set(row.id, existing?.id ?? id)
   }
 
-  for (const { row, id, contentTypeId } of entryPlans) {
-    const { id: sourceId, contentTypeId: sourceModelId, createdAt, updatedAt, createdBy, updatedBy, ...entry } = row
-    const authors = sourceTenantId === tenantId ? { createdBy, updatedBy } : {}
-    const values = { ...entry, ...authors, data: remapReferences(entry.data, references) ?? Prisma.JsonNull }
+  for (const { row, id, contentTypeId, locale: rowLocale } of entryPlans) {
+    const { id: _sourceId, contentTypeId: _sourceModelId, createdAt, updatedAt, createdBy: _untrustedCreatedBy, updatedBy: _untrustedUpdatedBy, locale: _rawLocale, ...entry } = row
+    // Never trust uploaded backup JSON to spoof createdBy/updatedBy user IDs
+    const values = { ...entry, locale: rowLocale, data: remapReferences(entry.data, references) ?? Prisma.JsonNull }
     await tx.contentEntry.upsert({
       where: { id, tenantId, contentTypeId },
       create: { id, tenantId, contentTypeId, ...values, createdAt: createdAt ?? undefined, updatedAt: updatedAt ?? undefined },
@@ -199,15 +214,15 @@ export async function restoreBackupContent(tx: Prisma.TransactionClient, tenantI
     imported.contentEntries++
   }
 
-  for (const { singleTypeId: sourceModelId, data: value, draftData, createdAt, updatedAt, ...record } of data.singleTypeData) {
+  for (const { singleTypeId: sourceModelId, locale: rawLocale, data: value, draftData, createdAt, updatedAt, ...record } of data.singleTypeData) {
     const singleTypeId = singletonIds.get(sourceModelId)
     if (!singleTypeId) continue
+    const rowLocale = rawLocale || "id"
     const values = {
       ...record,
       data: value === undefined ? undefined : remapReferences(value, references) ?? Prisma.DbNull,
       draftData: draftData === undefined ? undefined : remapReferences(draftData, references) ?? Prisma.DbNull,
     }
-    const rowLocale = typeof (record as any).locale === "string" && (record as any).locale ? (record as any).locale : "id"
     await tx.tenantSingleTypeAssignment.upsert({
       where: { tenantId_singleTypeId_locale: { tenantId, singleTypeId, locale: rowLocale } },
       create: { tenantId, singleTypeId, locale: rowLocale, ...values, createdAt: createdAt ?? undefined, updatedAt: updatedAt ?? undefined },
