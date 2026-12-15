@@ -35,17 +35,38 @@ export async function loadWorkspaceProjectFacts(tenantId: string, tenantSlug: st
 }
 
 export async function loadGlobalProjectFacts(websiteTemplateId: string): Promise<GlobalProjectFacts> {
+  // Narrow select omits the multi-MB `files` JSONB blob; fileCount & hasPackageJson
+  // are computed directly inside PostgreSQL via jsonb_array_length/EXISTS below.
   const template = await db.websiteTemplate.findFirst({
     where: { deletedAt: null, OR: [{ id: websiteTemplateId }, { slug: websiteTemplateId }] },
-    include: { schemaTemplate: { select: { schema: true } } },
+    select: {
+      id: true,
+      slug: true,
+      published: true,
+      description: true,
+      sourceVersion: true,
+      demoUrl: true,
+      demoSourceVersion: true,
+      schemaTemplate: { select: { schema: true } },
+    },
   })
   if (!template) {
     return { template: null, schemaCounts: { contentTypes: 0, singleTypes: 0, components: 0 }, fileCount: 0, hasPackageJson: false, hasStarterLock: false, preview: null, pendingApproval: null }
   }
 
   const schema = (template.schemaTemplate.schema ?? {}) as { contentTypes?: unknown; singleTypes?: unknown; components?: unknown }
-  const files = Array.isArray(template.files) ? (template.files as { path?: unknown }[]) : []
-  const [preview, approval, starterLock] = await Promise.all([
+  const [fileStats, preview, approval, starterLock] = await Promise.all([
+    typeof db.$queryRaw === "function"
+      ? db.$queryRaw<Array<{ fileCount: number | bigint; hasPackageJson: boolean }>>`
+          SELECT
+            CASE WHEN jsonb_typeof(files) = 'array' THEN jsonb_array_length(files) ELSE 0 END AS "fileCount",
+            CASE WHEN jsonb_typeof(files) = 'array' THEN EXISTS (
+              SELECT 1 FROM jsonb_array_elements(files) AS elem WHERE elem->>'path' = 'package.json'
+            ) ELSE false END AS "hasPackageJson"
+          FROM website_templates
+          WHERE id = ${template.id}
+        `.catch(() => null)
+      : Promise.resolve(null),
     db.mcpPreviewSession.findUnique({ where: { scope_targetId: { scope: "global", targetId: template.id } } }).catch(() => null),
     db.mcpApprovalRequest
       .findFirst({
@@ -56,6 +77,9 @@ export async function loadGlobalProjectFacts(websiteTemplateId: string): Promise
       .catch(() => null),
     readStarterLock(templateLockKey(template.id)).catch(() => null),
   ])
+  const rawStats = Array.isArray(fileStats) ? fileStats[0] : null
+  const fileCount = rawStats ? Number(rawStats.fileCount ?? 0) : 0
+  const hasPackageJson = Boolean(rawStats?.hasPackageJson)
   const now = Date.now()
   return {
     template: {
@@ -72,8 +96,8 @@ export async function loadGlobalProjectFacts(websiteTemplateId: string): Promise
       singleTypes: Array.isArray(schema.singleTypes) ? schema.singleTypes.length : 0,
       components: Array.isArray(schema.components) ? schema.components.length : 0,
     },
-    fileCount: files.length,
-    hasPackageJson: files.some((f) => f.path === "package.json"),
+    fileCount,
+    hasPackageJson,
     hasStarterLock: Boolean(starterLock),
     preview: preview
       ? {

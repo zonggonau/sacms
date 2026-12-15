@@ -145,5 +145,5 @@ export function isGlobalToolInProfile(toolName: string, profile: GlobalMcpProfil
     const role = profile.slice(5) as AgentTeamRole
     return GLOBAL_ROLE_TOOL_SETS[role]?.has(toolName) ?? false
   }
-  return true
+  return false
 }

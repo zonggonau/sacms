@@ -68,7 +68,7 @@ export const STARTER_KITS: Record<string, StarterKit> = {
         slug: "categories",
         fields: [
           { name: "Name", slug: "name", type: "text", required: true },
-          { name: "Slug", slug: "slug", type: "uid", required: true },
+          { name: "Slug", slug: "slug", type: "slug", required: true },
         ]
       },
       {
@@ -76,7 +76,7 @@ export const STARTER_KITS: Record<string, StarterKit> = {
         slug: "posts",
         fields: [
           { name: "Title", slug: "title", type: "text", required: true },
-          { name: "Slug", slug: "slug", type: "uid", required: true },
+          { name: "Slug", slug: "slug", type: "slug", required: true },
           { name: "Subtitle", slug: "subtitle", type: "text", required: false },
           { name: "Content", slug: "content", type: "richText", required: true },
           { name: "Featured Image", slug: "featuredImage", type: "media", required: false },
@@ -213,7 +213,7 @@ export const STARTER_KITS: Record<string, StarterKit> = {
         category: "Page Sections",
         fields: [
           { name: "Title", slug: "title", type: "text", required: true },
-          { name: "Limit", slug: "limit", type: "integer", required: false },
+          { name: "Limit", slug: "limit", type: "number", required: false },
         ]
       },
       {

@@ -71,13 +71,13 @@ export async function provisionTenant(tenantId: string, aiPrompt?: string, websi
       })
 
       if (ownerMember && ownerMember.user) {
-        // Sync the owner user to the dedicated DB
+        // Sync the owner user stub to the dedicated DB without copying the master password hash
+        // (platform authentication always validates against the master DB).
         await tenantDb.user.upsert({
           where: { id: ownerMember.userId },
           update: {
             email: ownerMember.user.email,
             name: ownerMember.user.name,
-            password: ownerMember.user.password,
             role: ownerMember.user.role,
             image: ownerMember.user.image
           },
@@ -85,7 +85,7 @@ export async function provisionTenant(tenantId: string, aiPrompt?: string, websi
             id: ownerMember.userId,
             email: ownerMember.user.email,
             name: ownerMember.user.name,
-            password: ownerMember.user.password,
+            password: null,
             role: ownerMember.user.role,
             image: ownerMember.user.image
           }
@@ -332,8 +332,8 @@ export async function provisionTenant(tenantId: string, aiPrompt?: string, websi
               singleTypeId: singleType.id,
               locale: "id",
               enabled: true,
-              data: JSON.stringify(initialData),
-              publishedAt: new Date()
+              data: initialData,
+              publishedAt: Object.keys(initialData).length > 0 ? new Date() : null,
             }
           })
         }

@@ -7,7 +7,7 @@ export async function syncPaymentStatus(payment: { orderId: string; status: stri
     await applyPaymentOutcome(payment.orderId, "success")
     return
   }
-  if (payment.status !== "pending" && payment.status !== "success") return
+  if (payment.status !== "pending" && payment.status !== "expired" && payment.status !== "success") return
 
   const result = await getPaymentProvider().getTransactionStatus(payment.orderId)
   const raw = result.raw && typeof result.raw === "object" ? (result.raw as Record<string, unknown>) : {}
@@ -38,7 +38,11 @@ export async function syncPaymentStatus(payment: { orderId: string; status: stri
     outcome = "success"
   } else if (result.status === "refunded" || result.status === "chargeback") {
     outcome = result.status
-  } else if (["failed", "cancelled", "expired"].includes(result.status) || (raw.transaction_status === "capture" && raw.fraud_status === "deny")) {
+  } else if (
+    payment.status !== "expired" &&
+    (["failed", "cancelled", "expired"].includes(result.status) ||
+      (raw.transaction_status === "capture" && raw.fraud_status === "deny"))
+  ) {
     outcome = "failed"
   }
 

@@ -74,8 +74,16 @@ export function serializeSchemaFieldOptions(field: SerializableSchemaField): Rec
     options.componentSlug = field.componentSlug ?? (options.componentSlug as string) ?? ""
     options.repeatable = field.repeatable ?? Boolean(options.repeatable)
   } else if (field.type === "slug") {
-    options.autoGenerate = Boolean(field.autoGenerate)
-    options.sourceField = field.autoGenerate ? (field.sourceField || "") : ""
+    const autoGenerate =
+      field.autoGenerate !== undefined ? Boolean(field.autoGenerate) : Boolean(options.autoGenerate)
+    const sourceField =
+      field.sourceField !== undefined
+        ? field.sourceField
+        : typeof options.sourceField === "string"
+          ? options.sourceField
+          : ""
+    options.autoGenerate = autoGenerate
+    options.sourceField = autoGenerate ? sourceField : ""
   }
 
   return options

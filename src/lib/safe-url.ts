@@ -262,8 +262,13 @@ export async function safeFetch(
   const { allowHttp, ...rest } = init
   const { url: safe, resolvedAddress, family } = await resolveAndValidatePublicUrl(url, { allowHttp })
 
-  // Pin the resolved IP using undici.Agent when available in Node runtime.
+  // Pin the resolved IP using undici.Agent + undici.fetch so DNS-rebinding
+  // protection holds in BOTH Node and Bun runtimes (Bun's global fetch ignores
+  // `dispatcher`, whereas undici.fetch honors it directly). If globalThis.fetch
+  // is replaced by a test mock, route through it so unit tests remain interceptable.
   let dispatcher: unknown
+  let undiciFetch: ((input: string, init?: Record<string, unknown>) => Promise<Response>) | null = null
+  const isMockedGlobalFetch = typeof (globalThis.fetch as { mock?: unknown })?.mock !== "undefined"
   try {
     const undici = await import("undici")
     if (undici?.Agent) {
@@ -274,6 +279,9 @@ export async function safeFetch(
           },
         },
       })
+      if (!isMockedGlobalFetch && typeof undici.fetch === "function") {
+        undiciFetch = undici.fetch as unknown as (input: string, init?: Record<string, unknown>) => Promise<Response>
+      }
     }
   } catch {
     // Non-Node/mocked environment: fall back to standard fetch with redirect: "error".
@@ -285,6 +293,9 @@ export async function safeFetch(
     const safeRedirect = rest.redirect === "manual" ? "manual" : "error"
     const fetchOpts: RequestInit & { dispatcher?: unknown } = { ...rest, redirect: safeRedirect }
     if (dispatcher) fetchOpts.dispatcher = dispatcher
+    if (undiciFetch) {
+      return await undiciFetch(safe.toString(), fetchOpts as unknown as Record<string, unknown>)
+    }
     return await fetch(safe.toString(), fetchOpts)
   } finally {
     if (dispatcher && typeof (dispatcher as { close?: () => Promise<void> }).close === "function") {

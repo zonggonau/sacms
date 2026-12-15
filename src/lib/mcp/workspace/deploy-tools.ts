@@ -208,7 +208,7 @@ export function registerDeployTools(server: McpServer) {
           // instead of leaving it stuck in a state the next identical-key
           // retry would misread as still in progress (chatgpt3.md).
           if (effectiveRunId) {
-            advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: "RATE_LIMITED" })
+            await advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: "RATE_LIMITED" })
           }
           const retryAfterSeconds = Math.max(1, Math.ceil((deployLimit.resetAt - Date.now()) / 1000))
           return {
@@ -343,7 +343,7 @@ export function registerDeployTools(server: McpServer) {
           }
 
           if (effectiveRunId) {
-            advanceBuildRun(auth.tenantId, effectiveRunId, {
+            await advanceBuildRun(auth.tenantId, effectiveRunId, {
               stage: "staged",
               deploymentId: result.id,
               sourceRevision: sourceRevision || result.id,
@@ -351,6 +351,14 @@ export function registerDeployTools(server: McpServer) {
               lastError: null,
             })
           }
+
+          logAudit({
+            tenantId: auth.tenantId,
+            action: "DEPLOYMENT_STAGED",
+            entity: "Deployment",
+            entityId: result.id,
+            data: { source: "mcp", tool: "deploy_to_sacms", projectId: result.projectId, sourceRevision, fileCount: normalizedFiles.length },
+          })
 
           return {
             content: [{
@@ -382,7 +390,7 @@ export function registerDeployTools(server: McpServer) {
           }
         } catch (err: any) {
           if (effectiveRunId) {
-            advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: err.message })
+            await advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: err.message })
           }
           return {
             content: [{
@@ -535,7 +543,7 @@ export function registerDeployTools(server: McpServer) {
           // the idempotency claim so a same-key retry isn't wrongly read
           // as still in progress (chatgpt3.md).
           if (effectiveRunId) {
-            advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: "RATE_LIMITED" })
+            await advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: "RATE_LIMITED" })
           }
           const retryAfterSeconds = Math.max(1, Math.ceil((deployLimit.resetAt - Date.now()) / 1000))
           return {
@@ -640,7 +648,7 @@ export function registerDeployTools(server: McpServer) {
           }
 
           if (effectiveRunId) {
-            advanceBuildRun(auth.tenantId, effectiveRunId, {
+            await advanceBuildRun(auth.tenantId, effectiveRunId, {
               stage: "staged",
               deploymentId: result.id,
               sourceRevision: sourceRevision || result.id,
@@ -648,6 +656,14 @@ export function registerDeployTools(server: McpServer) {
               lastError: null,
             })
           }
+
+          logAudit({
+            tenantId: auth.tenantId,
+            action: "DEPLOYMENT_PATCH_STAGED",
+            entity: "Deployment",
+            entityId: result.id,
+            data: { source: "mcp", tool: "deploy_website_patch", projectId: result.projectId, baseSourceRevision, sourceRevision, changedCount: changedFiles.length, deletedCount: (deletedFiles || []).length },
+          })
 
           const structured = {
             ok: true,
@@ -674,7 +690,7 @@ export function registerDeployTools(server: McpServer) {
           }
         } catch (err: any) {
           if (effectiveRunId) {
-            advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: err.message })
+            await advanceBuildRun(auth.tenantId, effectiveRunId, { stage: "failed", lastError: err.message })
           }
           return {
             content: [{ type: "text" as const, text: `❌ Gagal deploy patch: ${err.message}` }],
@@ -891,10 +907,8 @@ export function registerDeployTools(server: McpServer) {
           )
           const resolvedEnv = await resolveFrontendEnv(auth.tenantId, auth.tenantSlug, resolveApiOrigin())
           const lockedProjectName = `sacms-${auth.tenantSlug}`
-          // Explicit "production" — unlike deploy_to_sacms/deploy_website_patch,
-          // rollback is the emergency-recovery path (go back to known-good
-          // NOW); gating it behind an extra staging+promote cycle would
-          // defeat its whole purpose.
+          // Deploys to a STAGING candidate first so the restored revision is verified
+          // before being promoted to production from Infrastructure -> Hosting.
           const subdomainLabel = await resolveSubdomainLabel(auth.tenantId, auth.tenantSlug)
           const result = await deployToVercel(lockedProjectName, normalizedTargetFiles, resolvedEnv, subdomainLabel, "staging")
 
@@ -919,13 +933,22 @@ export function registerDeployTools(server: McpServer) {
           }
 
           if (runId) {
-            advanceBuildRun(auth.tenantId, runId, {
-              stage: "deploying",
+            await advanceBuildRun(auth.tenantId, runId, {
+              stage: "staged",
               deploymentId: result.id,
               sourceRevision: newSourceRevision || result.id,
               hostingProjectId: result.projectId || undefined,
+              lastError: null,
             })
           }
+
+          logAudit({
+            tenantId: auth.tenantId,
+            action: "DEPLOYMENT_ROLLBACK_STAGED",
+            entity: "Deployment",
+            entityId: result.id,
+            data: { source: "mcp", tool: "rollback_website", restoredFromRevision: sourceRevision, newSourceRevision, projectId: result.projectId },
+          })
 
           const structured = {
             ok: true,
@@ -935,15 +958,15 @@ export function registerDeployTools(server: McpServer) {
             productionUrl: result.url,
             deploymentUrl: result.deploymentUrl,
             state: result.state,
-            message: "Rollback dideploy sebagai revisi baru. Call get_deployment_status lalu verify_deployment_url sebelum melapor sukses ke pengguna.",
+            message: "Rollback dideploy ke STAGING sebagai revisi baru (belum live di produksi). Periksa get_deployment_status lalu rilis ke produksi melalui Infrastruktur → Hosting.",
           }
           return {
-            content: [{ type: "text" as const, text: `🚀 Rollback ke ${sourceRevision} sukses sebagai deployment baru ${result.id}.\n- Live URL: ${result.url}` }],
+            content: [{ type: "text" as const, text: `🚧 Rollback ke ${sourceRevision} sukses dideploy ke STAGING sebagai deployment baru ${result.id} (belum live).\n- Staging URL: ${result.deploymentUrl || result.url}\n\nRilis ke produksi melalui Infrastruktur → Hosting setelah status READY.` }],
             structuredContent: structured,
           }
         } catch (err: any) {
           if (runId) {
-            advanceBuildRun(auth.tenantId, runId, { stage: "failed", lastError: err.message })
+            await advanceBuildRun(auth.tenantId, runId, { stage: "failed", lastError: err.message })
           }
           return {
             content: [{ type: "text" as const, text: `❌ Gagal rollback: ${err.message}` }],
@@ -1167,7 +1190,7 @@ export function registerDeployTools(server: McpServer) {
                   const saved = await saveDeploymentSource(auth.tenantId, resolved.id, resolved.status?.projectId, live.files)
                   sourceRevision = saved.id
                   if (persistedNeedsRepair) code = "SOURCE_REPAIRED"
-                  if (runId) advanceBuildRun(auth.tenantId, runId, { sourceRevision: saved.id })
+                  if (runId) await advanceBuildRun(auth.tenantId, runId, { sourceRevision: saved.id })
                 } catch (e) {
                   console.warn("[MCP get_deployment_source] Failed to auto-import live read into source history:", e)
                 }
@@ -1350,10 +1373,10 @@ export function registerDeployTools(server: McpServer) {
               // Not a failure — likely just Vercel still propagating the
               // alias. Leave the run "verifying" (not done, not failed) so
               // a short retry is the expected next step, not a restart.
-              advanceBuildRun(auth.tenantId, runId, { stage: "verifying", lastError: `Production domain is not yet serving deployment ${targetDeploymentId}.` })
+              await advanceBuildRun(auth.tenantId, runId, { stage: "verifying", lastError: `Production domain is not yet serving deployment ${targetDeploymentId}.` })
             } else {
               const firstFailure = results.find((r) => !r.ok)
-              advanceBuildRun(auth.tenantId, runId, allChecksOk
+              await advanceBuildRun(auth.tenantId, runId, allChecksOk
                 // Clear any lastError left over from an earlier failed
                 // attempt — re-verifying successfully must not leave a
                 // stale error sitting on an otherwise-done run (chatgpt3.md).
@@ -1388,7 +1411,7 @@ export function registerDeployTools(server: McpServer) {
           }
         } catch (err: any) {
           if (runId) {
-            advanceBuildRun(auth.tenantId, runId, { stage: "failed", lastError: err.message })
+            await advanceBuildRun(auth.tenantId, runId, { stage: "failed", lastError: err.message })
           }
           return {
             content: [{ type: "text" as const, text: `❌ Gagal memverifikasi URL: ${err.message}` }],

@@ -60,10 +60,17 @@ export async function buildTenantGraphQL(tenantId: string, access: SchemaAccess,
     const ct = assignment.contentType
     const typeName = toPascalCase(ct.slug)
     const queryName = sanitizeFieldName(ct.slug)
-    if (registeredTypeNames.has(typeName)) continue
+    if (registeredTypeNames.has(typeName) || Object.hasOwn(rootValue, queryName)) continue
     registeredTypeNames.add(typeName)
+    const seenFields = new Set(["id", "status", "publishedAt", "createdAt", "updatedAt"])
     const fields = ct.schemaFields
-      .filter((f) => f.type !== "password" && !["id", "status", "publishedAt", "createdAt", "updatedAt"].includes(sanitizeFieldName(f.slug)))
+      .filter((f) => {
+        if (f.type === "password") return false
+        const name = sanitizeFieldName(f.slug)
+        if (seenFields.has(name)) return false
+        seenFields.add(name)
+        return true
+      })
       .map((f) => `  ${sanitizeFieldName(f.slug)}: ${mapFieldTypeToGraphQL(f.type, f.required)}`)
       .join("\n")
 
@@ -116,8 +123,15 @@ type ${typeName}Collection {
     const queryName = sanitizeFieldName(st.slug)
     if (registeredTypeNames.has(typeName) || Object.hasOwn(rootValue, queryName)) continue
     registeredTypeNames.add(typeName)
+    const seenFields = new Set(["publishedAt", "updatedAt"])
     const fields = st.schemaFields
-      .filter((f) => f.type !== "password" && !["publishedAt", "updatedAt"].includes(sanitizeFieldName(f.slug)))
+      .filter((f) => {
+        if (f.type === "password") return false
+        const name = sanitizeFieldName(f.slug)
+        if (seenFields.has(name)) return false
+        seenFields.add(name)
+        return true
+      })
       .map((f) => `  ${sanitizeFieldName(f.slug)}: ${mapFieldTypeToGraphQL(f.type, f.required)}`)
       .join("\n")
 
@@ -634,14 +648,20 @@ function assertContentData(data: unknown): asserts data is Record<string, unknow
 }
 
 function toPascalCase(slug: string): string {
-  return slug
-    .split(/[-_]/)
+  const raw = slug
+    .replace(/[^A-Za-z0-9_-]+/g, "_")
+    .split(/[-_]+/)
+    .filter(Boolean)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join("")
+  if (!raw) return "Type"
+  return /^[0-9]/.test(raw) ? `T_${raw}` : raw
 }
 
 function sanitizeFieldName(slug: string): string {
-  return slug.replace(/[-]/g, "_")
+  const cleaned = slug.replace(/[^A-Za-z0-9_]/g, "_")
+  if (!cleaned) return "_field"
+  return /^[0-9]/.test(cleaned) ? `_${cleaned}` : cleaned
 }
 
 function mapFieldTypeToGraphQL(fieldType: string, required: boolean): string {

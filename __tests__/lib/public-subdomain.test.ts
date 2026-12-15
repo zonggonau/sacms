@@ -11,13 +11,13 @@ vi.mock("server-only", () => ({}))
 
 const tenantFindUnique = vi.fn()
 const tenantFindFirst = vi.fn()
-const tenantUpdate = vi.fn()
+const tenantUpdateMany = vi.fn()
 vi.mock("@/lib/database", () => ({
   db: {
     tenant: {
       findUnique: (...args: any[]) => tenantFindUnique(...args),
       findFirst: (...args: any[]) => tenantFindFirst(...args),
-      update: (...args: any[]) => tenantUpdate(...args),
+      updateMany: (...args: any[]) => tenantUpdateMany(...args),
     },
   },
 }))
@@ -36,18 +36,21 @@ describe("ensurePublicSubdomainToken", () => {
 
     expect(token).toBe("deadbeef01234567")
     expect(tenantFindFirst).not.toHaveBeenCalled()
-    expect(tenantUpdate).not.toHaveBeenCalled()
+    expect(tenantUpdateMany).not.toHaveBeenCalled()
   })
 
-  it("generates a new 16-hex-char token and persists it when the tenant has none yet", async () => {
+  it("generates a new 16-hex-char token and persists it atomically when the tenant has none yet", async () => {
     tenantFindUnique.mockResolvedValue({ publicSubdomainToken: null })
     tenantFindFirst.mockResolvedValue(null) // no collision
-    tenantUpdate.mockResolvedValue({})
+    tenantUpdateMany.mockResolvedValue({ count: 1 })
 
     const token = await ensurePublicSubdomainToken("tenant-2")
 
     expect(token).toMatch(/^[0-9a-f]{16}$/)
-    expect(tenantUpdate).toHaveBeenCalledWith({ where: { id: "tenant-2" }, data: { publicSubdomainToken: token } })
+    expect(tenantUpdateMany).toHaveBeenCalledWith({
+      where: { id: "tenant-2", publicSubdomainToken: null },
+      data: { publicSubdomainToken: token },
+    })
   })
 
   it("regenerates on a collision instead of persisting a duplicate token onto two tenants", async () => {
@@ -55,11 +58,26 @@ describe("ensurePublicSubdomainToken", () => {
     tenantFindFirst
       .mockResolvedValueOnce({ id: "other-tenant" }) // first candidate collides
       .mockResolvedValueOnce(null) // second candidate is free
-    tenantUpdate.mockResolvedValue({})
+    tenantUpdateMany.mockResolvedValue({ count: 1 })
 
     const token = await ensurePublicSubdomainToken("tenant-3")
 
     expect(tenantFindFirst).toHaveBeenCalledTimes(2)
-    expect(tenantUpdate).toHaveBeenCalledWith({ where: { id: "tenant-3" }, data: { publicSubdomainToken: token } })
+    expect(tenantUpdateMany).toHaveBeenCalledWith({
+      where: { id: "tenant-3", publicSubdomainToken: null },
+      data: { publicSubdomainToken: token },
+    })
+  })
+
+  it("returns the winning token if a concurrent request sets publicSubdomainToken first", async () => {
+    tenantFindUnique
+      .mockResolvedValueOnce({ publicSubdomainToken: null })
+      .mockResolvedValueOnce({ publicSubdomainToken: "0123456789abcdef" })
+    tenantFindFirst.mockResolvedValue(null)
+    tenantUpdateMany.mockResolvedValue({ count: 0 })
+
+    const token = await ensurePublicSubdomainToken("tenant-race")
+
+    expect(token).toBe("0123456789abcdef")
   })
 })

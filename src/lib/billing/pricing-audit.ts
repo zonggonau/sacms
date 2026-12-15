@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client"
+import type { Prisma } from "@/lib/database"
 
 type CatalogModel = "accountPlan" | "workspacePlan" | "addon" | "aiCreditPack"
 type CatalogRow = {
@@ -30,7 +30,8 @@ export async function isPricingRecordUsed(tx: Prisma.TransactionClient, model: C
       model === "accountPlan"
         ? { tenantId: null, tenantSlugSnapshot: null }
         : { OR: [{ tenantId: { not: null } }, { tenantSlugSnapshot: { not: null } }] }
-    const [assignment, subscription, checkout] = await Promise.all([
+    // Run fast indexed checks first; only fall back to the JSONB rawResponse scan if neither matched.
+    const [assignment, subscription] = await Promise.all([
       model === "accountPlan"
         ? tx.user.findFirst({ where: { plan: { equals: row.slug, mode: "insensitive" } }, select: { id: true } })
         : tx.tenant.findFirst({ where: { plan: { equals: row.slug, mode: "insensitive" } }, select: { id: true } }),
@@ -38,25 +39,26 @@ export async function isPricingRecordUsed(tx: Prisma.TransactionClient, model: C
         where: { ...scope, plan: { equals: row.slug, mode: "insensitive" } },
         select: { id: true },
       }),
-      tx.paymentTransaction.findFirst({
-        where: { rawResponse: { path: ["intendedPlan"], equals: row.slug }, subscription: scope },
-        select: { id: true },
-      }),
     ])
-    return !!(assignment || subscription || checkout)
+    if (assignment || subscription) return true
+
+    const checkout = await tx.paymentTransaction.findFirst({
+      where: { rawResponse: { path: ["intendedPlan"], equals: row.slug }, subscription: scope },
+      select: { id: true },
+    })
+    return !!checkout
   }
 
   const ids = row.checkoutAlias ? [row.id, row.slug, row.checkoutAlias] : [row.id, row.slug]
-  const [purchase, subscription] = await Promise.all([
-    tx.paymentTransaction.findFirst({
-      where: { OR: ids.map((id) => ({ rawResponse: { path: ["addonId"], equals: id } })) },
-      select: { id: true },
-    }),
-    model === "addon"
-      ? tx.subscription.findFirst({ where: { plan: { in: ids } }, select: { id: true } })
-      : null,
-  ])
-  return !!(purchase || subscription)
+  if (model === "addon") {
+    const subscription = await tx.subscription.findFirst({ where: { plan: { in: ids } }, select: { id: true } })
+    if (subscription) return true
+  }
+  const purchase = await tx.paymentTransaction.findFirst({
+    where: { OR: ids.map((id) => ({ rawResponse: { path: ["addonId"], equals: id } })) },
+    select: { id: true },
+  })
+  return !!purchase
 }
 
 export async function recordPricingChange(

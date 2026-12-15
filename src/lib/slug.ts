@@ -1,5 +1,4 @@
-import { PrismaClient } from "@prisma/client"
-import { db } from "./database"
+import { db, type PrismaClient } from "./database"
 
 /**
  * Generates a URL-friendly slug from a string
@@ -26,7 +25,8 @@ export async function generateUniqueContentSlug(
   fieldSlug: string,
   baseValue: string,
   entryId?: string,
-  prisma: PrismaClient = db
+  prisma: PrismaClient = db,
+  locale?: string,
 ): Promise<string> {
   const baseSlug = slugify(baseValue) || "slug"
   let slug = baseSlug
@@ -37,6 +37,8 @@ export async function generateUniqueContentSlug(
       where: {
         tenantId,
         contentTypeId,
+        deletedAt: null,
+        ...(locale ? { locale } : {}),
         id: entryId ? { not: entryId } : undefined,
         data: {
           path: [fieldSlug],
@@ -117,7 +119,8 @@ export async function processAutoSlugs(
   data: Record<string, any>,
   entityId?: string,
   mode: 'content' | 'single' = 'content',
-  prisma: PrismaClient = db
+  prisma: PrismaClient = db,
+  locale?: string,
 ): Promise<Record<string, any>> {
   const updatedData = { ...data }
   
@@ -150,7 +153,8 @@ export async function processAutoSlugs(
             field.slug,
             sourceValue,
             entityId,
-            prisma
+            prisma,
+            locale,
           )
         } else {
           updatedData[field.slug] = await generateUniqueSingleTypeSlug(

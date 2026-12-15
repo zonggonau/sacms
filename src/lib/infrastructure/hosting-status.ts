@@ -69,14 +69,12 @@ export async function resolveTenantHostingStatus(
     return { deployed: false, url: null, projectId: null, wasCleared: true }
   }
 
-  // Self-heal: `ensureBrandedSubdomain` runs best-effort at deploy time and
-  // swallows failures (a transient Vercel API hiccup, the wildcard DNS not
-  // propagated yet, etc.) — when that happens the tenant is stuck showing
-  // the raw `<project>-<team>.vercel.app` alias forever, since nothing else
-  // ever retries it. Retry here (idempotent) whenever the stored URL isn't
-  // already the branded `<slug>.sites.<root>` one, and persist the nicer
-  // URL the moment it succeeds.
-  if (subdomainLabel && !vercelDeploymentUrl.includes(`.${BRANDED_SUBDOMAIN_ROOT}`)) {
+  // Self-heal: only retry attaching the branded `<label>.sites.<root>` subdomain
+  // when the stored URL is still a raw `.vercel.app` alias — tenants already on
+  // a verified custom domain (e.g. `https://mybrand.com`) must NOT trigger 2
+  // extra Vercel API calls on every status read.
+  const isRawVercelAppUrl = /\.vercel\.app(?:[:/?#]|$)/i.test(vercelDeploymentUrl)
+  if (subdomainLabel && isRawVercelAppUrl && !vercelDeploymentUrl.includes(`.${BRANDED_SUBDOMAIN_ROOT}`)) {
     await ensureBrandedSubdomain(vercelProjectId, subdomainLabel).catch(() => null)
     const healedUrl = await getProjectPrimaryDomain(vercelProjectId).catch(() => null)
     if (healedUrl && healedUrl !== vercelDeploymentUrl) {

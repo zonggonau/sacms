@@ -63,6 +63,14 @@ describe("resolveTenantHostingStatus", () => {
     expect(ensureBrandedSubdomain).not.toHaveBeenCalled()
   })
 
+  it("skips the self-heal attempt when the stored URL is already a custom domain", async () => {
+    checkVercelProjectExists.mockResolvedValue(true)
+    const result = await resolveTenantHostingStatus("t1", "https://mybrand.com", "prj_1", undefined, "acme")
+    expect(result).toEqual({ deployed: true, url: "https://mybrand.com", projectId: "prj_1" })
+    expect(ensureBrandedSubdomain).not.toHaveBeenCalled()
+    expect(getProjectPrimaryDomain).not.toHaveBeenCalled()
+  })
+
   it("retries attaching the branded subdomain and persists the healed URL when it succeeds", async () => {
     checkVercelProjectExists.mockResolvedValue(true)
     ensureBrandedSubdomain.mockResolvedValue("acme.sites.sacms.cloud")

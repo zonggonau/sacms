@@ -11,6 +11,16 @@ import { ROOT_DOMAIN } from "./portal-urls"
 import { stripWrapperPrefix, findInvalidBinaryAssets } from "./infrastructure/deployment-source-guard"
 
 const VERCEL_API_BASE = "https://api.vercel.com"
+const VERCEL_API_TIMEOUT_MS = 30_000
+const VERCEL_DEPLOY_TIMEOUT_MS = 60_000
+const DEPLOYMENT_FILE_FETCH_CONCURRENCY = 8
+
+function vercelFetch(url: string, init: RequestInit = {}, timeoutMs = VERCEL_API_TIMEOUT_MS): Promise<Response> {
+  return fetch(url, {
+    ...init,
+    signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+  })
+}
 
 /**
  * Shared root for every tenant's auto-assigned SaCMS-branded subdomain
@@ -50,7 +60,7 @@ export async function getVercelTeamId(): Promise<string> {
 
 /** Provision an empty project for a target that has never been deployed. */
 export async function createTargetProject(name: string, teamId: string, token: string): Promise<string> {
-  const response = await fetch(`${VERCEL_API_BASE}/v11/projects?teamId=${encodeURIComponent(teamId)}`, {
+  const response = await vercelFetch(`${VERCEL_API_BASE}/v11/projects?teamId=${encodeURIComponent(teamId)}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ name, framework: "nextjs" }),
@@ -216,11 +226,11 @@ export async function deployToVercel(
     body.env = envVars
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v13/deployments${teamQuery}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v13/deployments${teamQuery}`, {
     method: "POST",
     headers,
     body: JSON.stringify(body)
-  })
+  }, VERCEL_DEPLOY_TIMEOUT_MS)
 
   if (!res.ok) {
     const error = await res.json().catch(() => ({ message: res.statusText }))
@@ -304,7 +314,7 @@ async function fetchLatestProductionDeployment(
   const listParams = new URLSearchParams({ projectId, target: "production", limit: "1" })
   if (readyOnly) listParams.set("state", "READY")
   if (teamId) listParams.set("teamId", teamId)
-  const listRes = await fetch(`${VERCEL_API_BASE}/v7/deployments?${listParams.toString()}`, { headers })
+  const listRes = await vercelFetch(`${VERCEL_API_BASE}/v7/deployments?${listParams.toString()}`, { headers })
   if (!listRes.ok) {
     const error = await listRes.json().catch(() => ({ message: listRes.statusText }))
     throw new Error(`Gagal mengambil riwayat deployment dari Vercel: ${error.error?.message || error.message || listRes.statusText}`)
@@ -392,11 +402,11 @@ export async function redeployLatest(
   }
   if (envVars && Object.keys(envVars).length > 0) body.env = envVars
 
-  const res = await fetch(`${VERCEL_API_BASE}/v13/deployments${await getTeamQuery()}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v13/deployments${await getTeamQuery()}`, {
     method: "POST",
     headers,
     body: JSON.stringify(body),
-  })
+  }, VERCEL_DEPLOY_TIMEOUT_MS)
 
   if (!res.ok) {
     const error = await res.json().catch(() => ({ message: res.statusText }))
@@ -436,7 +446,7 @@ export async function getDeploymentStatus(
     return { state: "READY", deploymentUrl: `https://sacms-site.vercel.app`, productionUrl: null, simulated: true }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v13/deployments/${safeDeploymentId}${await getTeamQuery()}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v13/deployments/${safeDeploymentId}${await getTeamQuery()}`, {
     headers: await getVercelHeaders()
   })
 
@@ -526,7 +536,7 @@ export async function getDeploymentFiles(
   const teamQuery = await getTeamQuery()
 
   const safeDeploymentId = assertSafeVercelId(deploymentId, "deploymentId")
-  const treeRes = await fetch(`${VERCEL_API_BASE}/v6/deployments/${safeDeploymentId}/files${teamQuery}`, { headers })
+  const treeRes = await vercelFetch(`${VERCEL_API_BASE}/v6/deployments/${safeDeploymentId}/files${teamQuery}`, { headers })
   if (!treeRes.ok) {
     const error = await treeRes.json().catch(() => ({ message: treeRes.statusText }))
     throw new Error(`Gagal mengambil daftar file deployment dari Vercel: ${error.error?.message || error.message || treeRes.statusText}`)
@@ -558,11 +568,8 @@ export async function getDeploymentFiles(
   const skipped: string[] = [...wrapperDropped]
   let truncated = false
 
+  const eligibleLeaves: { path: string; uid: string; size?: number }[] = []
   for (const leaf of rootedLeaves) {
-    if (files.length >= maxFiles) {
-      truncated = true
-      break
-    }
     if (SKIP_DEPLOYMENT_EXT_RE.test(leaf.path)) {
       skipped.push(leaf.path)
       continue
@@ -571,26 +578,61 @@ export async function getDeploymentFiles(
       skipped.push(leaf.path)
       continue
     }
-    try {
-      const safeLeafUid = assertSafeVercelId(leaf.uid, "file uid")
-      const fileRes = await fetch(`${VERCEL_API_BASE}/v7/deployments/${safeDeploymentId}/files/${safeLeafUid}${teamQuery}`, { headers })
-      if (!fileRes.ok) {
-        skipped.push(leaf.path)
-        continue
+    eligibleLeaves.push(leaf)
+  }
+
+  // Fetch file contents in bounded parallel batches while enforcing maxFiles
+  // and post-decode byte size limits (guards against omitted/misreported leaf.size).
+  for (let i = 0; i < eligibleLeaves.length; i += DEPLOYMENT_FILE_FETCH_CONCURRENCY) {
+    if (files.length >= maxFiles) {
+      truncated = true
+      break
+    }
+    const remainingSlots = maxFiles - files.length
+    const batch = eligibleLeaves.slice(i, i + Math.min(DEPLOYMENT_FILE_FETCH_CONCURRENCY, remainingSlots))
+    const batchResults = await Promise.all(
+      batch.map(async (leaf) => {
+        try {
+          const safeLeafUid = assertSafeVercelId(leaf.uid, "file uid")
+          const fileRes = await vercelFetch(`${VERCEL_API_BASE}/v7/deployments/${safeDeploymentId}/files/${safeLeafUid}${teamQuery}`, { headers })
+          if (!fileRes.ok) return { ok: false as const, path: leaf.path }
+          const data = await fileRes.json().catch(() => null)
+          const raw = typeof data?.data === "string" ? data.data : null
+          if (raw === null) return { ok: false as const, path: leaf.path }
+          const bytes = data.encoding === "base64" ? Buffer.from(raw, "base64") : Buffer.from(raw, "utf-8")
+          if (bytes.length > MAX_DEPLOYMENT_FILE_BYTES) {
+            return { ok: false as const, path: leaf.path }
+          }
+          const isText = isTextFile(leaf.path, bytes)
+          const encoding: "utf-8" | "base64" = isText ? "utf-8" : "base64"
+          const content = isText ? bytes.toString("utf-8") : bytes.toString("base64")
+          return {
+            ok: true as const,
+            file: {
+              name: leaf.path,
+              content,
+              encoding,
+              size: bytes.length,
+              checksum: createHash("sha256").update(bytes).digest("hex"),
+            },
+          }
+        } catch {
+          return { ok: false as const, path: leaf.path }
+        }
+      }),
+    )
+
+    for (const r of batchResults) {
+      if (r.ok) {
+        files.push(r.file)
+      } else {
+        skipped.push(r.path)
       }
-      const data = await fileRes.json().catch(() => null)
-      const raw = typeof data?.data === "string" ? data.data : null
-      if (raw === null) {
-        skipped.push(leaf.path)
-        continue
-      }
-      const bytes = data.encoding === "base64" ? Buffer.from(raw, "base64") : Buffer.from(raw, "utf-8")
-      const isText = isTextFile(leaf.path, bytes)
-      const encoding: "utf-8" | "base64" = isText ? "utf-8" : "base64"
-      const content = isText ? bytes.toString("utf-8") : bytes.toString("base64")
-      files.push({ name: leaf.path, content, encoding, size: bytes.length, checksum: createHash("sha256").update(bytes).digest("hex") })
-    } catch {
-      skipped.push(leaf.path)
+    }
+
+    if (files.length >= maxFiles && i + batch.length < eligibleLeaves.length) {
+      truncated = true
+      break
     }
   }
 
@@ -623,7 +665,7 @@ export async function getDeploymentBuildLogs(
   const headers = await getVercelHeaders()
   const teamParam = (await getTeamQuery()).replace("?", "&")
 
-  const res = await fetch(`${VERCEL_API_BASE}/v2/deployments/${safeDeploymentId}/events?limit=${limit}${teamParam}`, { headers })
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v2/deployments/${safeDeploymentId}/events?limit=${limit}${teamParam}`, { headers })
   if (!res.ok) {
     const error = await res.json().catch(() => ({ message: res.statusText }))
     throw new Error(`Gagal mengambil build log dari Vercel: ${error.error?.message || error.message || res.statusText}`)
@@ -659,7 +701,7 @@ export async function promoteDeployment(
   const safeProjectId = assertSafeVercelId(projectId, "projectId")
   const safeDeploymentId = assertSafeVercelId(deploymentId, "deploymentId")
   const headers = await getVercelHeaders()
-  const res = await fetch(`${VERCEL_API_BASE}/v10/projects/${safeProjectId}/promote/${safeDeploymentId}${await getTeamQuery()}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v10/projects/${safeProjectId}/promote/${safeDeploymentId}${await getTeamQuery()}`, {
     method: "POST",
     headers,
   })
@@ -802,7 +844,7 @@ export async function getVercelDeploymentProtectionStatus(
   if (!token) return null
 
   const safeProjectId = assertSafeVercelId(projectId, "projectId")
-  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}${await getTeamQuery()}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}${await getTeamQuery()}`, {
     headers: await getVercelHeaders(),
   })
   if (!res.ok) return null
@@ -827,7 +869,7 @@ export async function checkVercelProjectExists(projectId: string): Promise<boole
 
   try {
     const safeProjectId = assertSafeVercelId(projectId, "projectId")
-    const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}${await getTeamQuery()}`, {
+    const res = await vercelFetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}${await getTeamQuery()}`, {
       headers: await getVercelHeaders(),
     })
     if (res.status === 404) return false
@@ -853,7 +895,7 @@ export async function deleteVercelProject(projectId: string): Promise<{ ok: bool
     return { ok: true }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}${await getTeamQuery()}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}${await getTeamQuery()}`, {
     method: "DELETE",
     headers: await getVercelHeaders(),
   })
@@ -884,7 +926,7 @@ export async function disableVercelDeploymentProtection(
   }
 
   const safeProjectId = assertSafeVercelId(projectId, "projectId")
-  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}${await getTeamQuery()}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}${await getTeamQuery()}`, {
     method: "PATCH",
     headers: await getVercelHeaders(),
     // Clearing both known protection fields — Vercel's API has used
@@ -998,7 +1040,7 @@ export async function getProjectPrimaryDomain(projectId: string): Promise<string
 
   try {
     const safeProjectId = assertSafeVercelId(projectId, "projectId")
-    const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}/domains${await getTeamQuery()}`, {
+    const res = await vercelFetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}/domains${await getTeamQuery()}`, {
       headers: await getVercelHeaders(),
     })
     if (!res.ok) return null
@@ -1047,7 +1089,7 @@ export async function upsertVercelProjectEnv(
 
   const safeProjectId = assertSafeVercelId(projectId, "projectId")
   const teamQuery = await getTeamQuery()
-  const res = await fetch(
+  const res = await vercelFetch(
     `${VERCEL_API_BASE}/v10/projects/${safeProjectId}/env${teamQuery ? `${teamQuery}&upsert=true` : "?upsert=true"}`,
     {
       method: "POST",
@@ -1086,7 +1128,7 @@ export async function addDomainToProject(
   }
 
   const safeProjectId = assertSafeVercelId(projectId, "projectId")
-  const res = await fetch(`${VERCEL_API_BASE}/v10/projects/${safeProjectId}/domains${await getTeamQuery()}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v10/projects/${safeProjectId}/domains${await getTeamQuery()}`, {
     method: "POST",
     headers: await getVercelHeaders(),
     body: JSON.stringify({ name: cleanDomain })
@@ -1123,7 +1165,7 @@ export async function removeDomainFromProject(projectId: string, domain: string)
   const token = await getVercelToken()
   if (!token) return
 
-  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}/domains/${safeDomain}${await getTeamQuery()}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}/domains/${safeDomain}${await getTeamQuery()}`, {
     method: "DELETE",
     headers: await getVercelHeaders(),
   })
@@ -1157,7 +1199,7 @@ export async function setDomainRedirect(
     return { ok: true }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}/domains/${safeDomain}${await getTeamQuery()}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}/domains/${safeDomain}${await getTeamQuery()}`, {
     method: "PATCH",
     headers: await getVercelHeaders(),
     body: JSON.stringify({ redirect: redirectUrl, redirectStatusCode }),
@@ -1184,7 +1226,7 @@ export async function clearDomainRedirect(
     return { ok: true }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}/domains/${safeDomain}${await getTeamQuery()}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v9/projects/${safeProjectId}/domains/${safeDomain}${await getTeamQuery()}`, {
     method: "PATCH",
     headers: await getVercelHeaders(),
     body: JSON.stringify({ redirect: null, redirectStatusCode: null }),
@@ -1219,7 +1261,7 @@ export async function getDomainConfig(domain: string): Promise<{
     return { cname: "cname.vercel-dns.com", aRecord: "76.76.21.21", configured: true, simulated: true }
   }
 
-  const res = await fetch(`${VERCEL_API_BASE}/v6/domains/${safeDomain}/config${await getTeamQuery()}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v6/domains/${safeDomain}/config${await getTeamQuery()}`, {
     headers: await getVercelHeaders()
   })
 
@@ -1246,7 +1288,7 @@ export async function listVercelProjects(): Promise<{ id: string; name: string; 
   const token = await getVercelToken()
   if (!token) return []
 
-  const res = await fetch(`${VERCEL_API_BASE}/v10/projects?limit=20${(await getTeamQuery()).replace("?", "&")}`, {
+  const res = await vercelFetch(`${VERCEL_API_BASE}/v10/projects?limit=20${(await getTeamQuery()).replace("?", "&")}`, {
     headers: await getVercelHeaders()
   })
 
@@ -1299,7 +1341,7 @@ export async function listVercelProjectsDetailed(): Promise<VercelProjectSummary
     while (guard < 20) {
       guard += 1
       const pageParam = from ? `&from=${from}` : ""
-      const res = await fetch(
+      const res = await vercelFetch(
         `${VERCEL_API_BASE}/v10/projects?limit=100${teamParam}${pageParam}`,
         { headers },
       )

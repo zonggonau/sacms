@@ -42,6 +42,15 @@ export async function ensurePublicSubdomainToken(tenantId: string): Promise<stri
     token = generateToken()
   }
 
-  await db.tenant.update({ where: { id: tenantId }, data: { publicSubdomainToken: token } })
+  // Atomic conditional write prevents concurrent first-deploys from overwriting
+  // an already-chosen subdomain token and breaking a live URL.
+  const claimed = await db.tenant.updateMany({
+    where: { id: tenantId, publicSubdomainToken: null },
+    data: { publicSubdomainToken: token },
+  })
+  if (claimed.count === 0) {
+    const winner = await db.tenant.findUnique({ where: { id: tenantId }, select: { publicSubdomainToken: true } })
+    if (winner?.publicSubdomainToken) return winner.publicSubdomainToken
+  }
   return token
 }

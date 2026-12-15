@@ -17,13 +17,15 @@ const MAX_ANCESTOR_WALK = 10 // safety belt against any data corruption causing 
 
 async function getAncestorIds(tenantDb: any, groupId: string): Promise<string[]> {
   const ancestors: string[] = []
+  const visited = new Set<string>([groupId])
   let currentId: string | null = groupId
   for (let i = 0; i < MAX_ANCESTOR_WALK; i++) {
     const current = await tenantDb.contentTypeGroup.findUnique({
       where: { id: currentId as string },
       select: { parentId: true },
     })
-    if (!current?.parentId) break
+    if (!current?.parentId || visited.has(current.parentId)) break
+    visited.add(current.parentId)
     ancestors.push(current.parentId)
     currentId = current.parentId
   }
@@ -96,44 +98,50 @@ export async function reparentContentTypeGroup(
 ) {
   if (newParentId === id) return { error: "Grup tidak bisa menjadi induk dirinya sendiri" }
 
-  const existing = await tenantDb.contentTypeGroup.findFirst({ where: { id, tenantId } })
-  if (!existing) return { error: "Grup tidak ditemukan" }
+  const runReparent = async (tx: any) => {
+    const existing = await tx.contentTypeGroup.findFirst({ where: { id, tenantId } })
+    if (!existing) return { error: "Grup tidak ditemukan" }
 
-  let newParentDepth = -1
-  if (newParentId) {
-    const newParent = await tenantDb.contentTypeGroup.findFirst({ where: { id: newParentId, tenantId } })
-    if (!newParent) return { error: "Grup tujuan tidak ditemukan" }
+    let newParentDepth = -1
+    if (newParentId) {
+      const newParent = await tx.contentTypeGroup.findFirst({ where: { id: newParentId, tenantId } })
+      if (!newParent) return { error: "Grup tujuan tidak ditemukan" }
 
-    const ancestorsOfNewParent = await getAncestorIds(tenantDb, newParentId)
-    if (ancestorsOfNewParent.includes(id)) {
-      return { error: "Grup tidak bisa dipindahkan ke dalam anaknya sendiri" }
+      const ancestorsOfNewParent = await getAncestorIds(tx, newParentId)
+      if (ancestorsOfNewParent.includes(id)) {
+        return { error: "Grup tidak bisa dipindahkan ke dalam anaknya sendiri" }
+      }
+      newParentDepth = ancestorsOfNewParent.length
+
+      const allGroups = await tx.contentTypeGroup.findMany({
+        where: { tenantId },
+        select: { id: true, name: true, parentId: true, order: true },
+      })
+      const tree = buildGroupTree(allGroups as FlatContentTypeGroup[])
+      const movedNode = findNode(tree, id)
+      const movedSubtreeDepth = movedNode ? subtreeDepth(movedNode) : 0
+
+      if (newParentDepth + 1 + movedSubtreeDepth > MAX_DEPTH) {
+        return { error: "Grup tidak boleh lebih dari 3 tingkat" }
+      }
     }
-    newParentDepth = ancestorsOfNewParent.length
 
-    const allGroups = await tenantDb.contentTypeGroup.findMany({
-      where: { tenantId },
-      select: { id: true, name: true, parentId: true, order: true },
+    const maxOrderAgg = await tx.contentTypeGroup.aggregate({
+      where: { tenantId, parentId: newParentId ?? null },
+      _max: { order: true },
     })
-    const tree = buildGroupTree(allGroups as FlatContentTypeGroup[])
-    const movedNode = findNode(tree, id)
-    const movedSubtreeDepth = movedNode ? subtreeDepth(movedNode) : 0
+    const order = (maxOrderAgg._max?.order ?? -1) + 1
 
-    if (newParentDepth + 1 + movedSubtreeDepth > MAX_DEPTH) {
-      return { error: "Grup tidak boleh lebih dari 3 tingkat" }
-    }
+    const group = await tx.contentTypeGroup.update({
+      where: { id },
+      data: { parentId: newParentId, order },
+    })
+    return { group }
   }
 
-  const maxOrderAgg = await tenantDb.contentTypeGroup.aggregate({
-    where: { tenantId, parentId: newParentId ?? null },
-    _max: { order: true },
-  })
-  const order = (maxOrderAgg._max?.order ?? -1) + 1
-
-  const group = await tenantDb.contentTypeGroup.update({
-    where: { id },
-    data: { parentId: newParentId, order },
-  })
-  return { group }
+  return typeof tenantDb.$transaction === "function"
+    ? tenantDb.$transaction((tx: any) => runReparent(tx))
+    : runReparent(tenantDb)
 }
 
 export async function reorderContentTypeGroups(

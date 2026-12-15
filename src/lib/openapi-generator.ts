@@ -72,6 +72,9 @@ function fieldSchema(field: OpenApiSchemaField): Record<string, unknown> {
     case "url":
       schema = { type: "string", format: "uri" }
       break
+    case "password":
+      schema = { type: "string", format: "password", writeOnly: true }
+      break
     case "json":
     case "component":
     case "media":
@@ -141,17 +144,23 @@ export function buildOpenApiSpec(options: {
     const entrySchema = `${base}Entry`
     const inputSchema = `${base}Input`
 
-    const fieldProps: Record<string, unknown> = {}
+    const inputFieldProps: Record<string, unknown> = {}
+    const responseFieldProps: Record<string, unknown> = {}
     const required: string[] = []
     for (const f of ct.fields) {
-      fieldProps[f.slug] = fieldSchema(f)
+      const schemaDef = fieldSchema(f)
+      inputFieldProps[f.slug] = schemaDef
+      // Password fields are always write-only and redacted from API responses.
+      if (f.type !== "password") {
+        responseFieldProps[f.slug] = schemaDef
+      }
       if (f.required) required.push(f.slug)
     }
 
     schemas[inputSchema] = {
       type: "object",
       description: `Input payload for creating or updating a ${ct.name} entry`,
-      properties: fieldProps,
+      properties: inputFieldProps,
       ...(required.length > 0 ? { required } : {}),
     }
 
@@ -169,7 +178,7 @@ export function buildOpenApiSpec(options: {
         publishedAt: { type: "string", format: "date-time", nullable: true },
         createdAt: { type: "string", format: "date-time" },
         updatedAt: { type: "string", format: "date-time" },
-        ...fieldProps,
+        ...responseFieldProps,
       },
     }
 
@@ -293,7 +302,10 @@ export function buildOpenApiSpec(options: {
   for (const st of singleTypes) {
     const schemaName = `${toPascalCase(st.slug)}Single`
     const fieldProps: Record<string, unknown> = {}
-    for (const f of st.fields) fieldProps[f.slug] = fieldSchema(f)
+    for (const f of st.fields) {
+      if (f.type === "password") continue
+      fieldProps[f.slug] = fieldSchema(f)
+    }
 
     schemas[schemaName] = { type: "object", description: `Singleton data for ${st.name}`, properties: fieldProps }
 

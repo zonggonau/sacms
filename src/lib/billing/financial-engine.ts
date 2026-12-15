@@ -108,8 +108,8 @@ export async function getPlansUnitEconomics(): Promise<PlanEconomics[]> {
  */
 export async function calculateLiveFinancialReports() {
   const now = new Date()
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
-  const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+  const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
+  const lastMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
 
   // 1. Revenue Aggregates + 10 Most Recent Paid Invoices (narrow select, no full-table load or Tenant secret leak)
   const [lifetimeAgg, thisMonthAgg, lastMonthAgg, recentInvoices, activeSubs] = await Promise.all([
@@ -151,7 +151,8 @@ export async function calculateLiveFinancialReports() {
         tenantSlugSnapshot: null,
         AND: [
           { OR: [{ userId: { not: null } }, { tenantId: { not: null } }] },
-          { OR: [{ currentPeriodEnd: { not: null } }, { plan: "free" }] },
+          // Exclude expired paid subscriptions whose currentPeriodEnd has passed so they never inflate live MRR.
+          { OR: [{ currentPeriodEnd: { gt: now } }, { plan: "free" }] },
         ],
       },
       include: {

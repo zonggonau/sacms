@@ -78,12 +78,13 @@ export async function runSamplePlan(input: {
   const { schema, plan, writer, ledger, ledgerKey, mediaIds } = input
 
   const previous = await ledger.load(ledgerKey)
-  if (previous?.complete) {
+  if (previous?.complete && !previous.cleared) {
     return { batchKey: plan.batchKey, skipped: plan.skipped, unfillable: plan.unfillable, ok: true, alreadySeeded: true, created: 0, ids: previous.ids, failures: [] }
   }
 
-  const ids: Record<string, string[]> = { ...(previous?.ids ?? {}) }
-  const createdAt = previous?.createdAt ?? new Date().toISOString()
+  // A cleared batch starts fresh rather than carrying over already-deleted entry ids.
+  const ids: Record<string, string[]> = previous?.cleared ? {} : { ...(previous?.ids ?? {}) }
+  const createdAt = previous?.cleared ? new Date().toISOString() : (previous?.createdAt ?? new Date().toISOString())
   let created = 0
   const failures: SeedFailure[] = []
   const failedTypes = new Set<string>()
@@ -108,6 +109,7 @@ export async function runSamplePlan(input: {
       batchKey: plan.batchKey,
       createdAt,
       complete,
+      cleared: false,
       ids,
       ...(failures.length ? { error: failures[0], failures } : {}),
     })

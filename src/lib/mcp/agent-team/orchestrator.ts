@@ -367,10 +367,25 @@ export async function submitAgentHandoff(params: {
 
       const targets = Array.from(new Set(qaData.issues.map((i) => i.targetRole)))
       const reopenedRoles: AgentTeamRole[] = []
+      const toReset = new Set<AgentTeamRole>(targets)
+
+      // Propagate reset transitively to all downstream dependents so DAG ordering
+      // is strictly preserved (e.g. reopening architect + frontend keeps frontend
+      // pending until architect/backend complete first).
+      let expanded = true
+      while (expanded) {
+        expanded = false
+        for (const role of AGENT_TEAM_ROLES) {
+          if (toReset.has(role)) continue
+          if (session.tasks[role].dependsOn.some((dep) => toReset.has(dep))) {
+            toReset.add(role)
+            expanded = true
+          }
+        }
+      }
+
       for (const target of targets) {
         const targetTask = session.tasks[target]
-        targetTask.status = "ready"
-        targetTask.completedAt = null
         targetTask.feedback.push(
           ...qaData.issues
             .filter((i) => i.targetRole === target)
@@ -379,10 +394,10 @@ export async function submitAgentHandoff(params: {
         reopenedRoles.push(target)
       }
 
-      // If architect/backend was reopened, frontend must also re-verify before QA
-      if ((targets.includes("architect") || targets.includes("backend")) && !targets.includes("frontend")) {
-        session.tasks.frontend.status = "pending"
-        session.tasks.frontend.completedAt = null
+      for (const role of toReset) {
+        const t = session.tasks[role]
+        t.status = "pending"
+        t.completedAt = null
       }
 
       task.status = "pending"
