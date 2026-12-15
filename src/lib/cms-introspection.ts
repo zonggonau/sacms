@@ -6,6 +6,7 @@
  */
 
 import type { PrismaClient } from "../../prisma/generated-client"
+import { loadTenantComponentFieldMap, redactPasswordFields } from "@/lib/content/password-redaction"
 
 /**
  * chatgpt.md: an AI agent reading content values via query_content/
@@ -194,8 +195,9 @@ export async function queryContentForTenant(
   if (!ct) return null
 
   const renderHints = buildRenderHints(ct.schemaFields)
+  const componentMap = await loadTenantComponentFieldMap(tenantDb, tenantId, ct.schemaFields)
 
-  const safeLimit = Math.min(limit ?? 10, 100)
+  const safeLimit = Math.max(1, Math.min(limit ?? 10, 100))
   const safePage = Math.max(page ?? 1, 1)
   const safeSortOrder = sortOrder === "asc" ? "ASC" : "DESC"
 
@@ -284,19 +286,23 @@ export async function queryContentForTenant(
       total,
       totalPages: Math.ceil(total / safeLimit),
     },
-    data: entries.map((e) => ({
-      _id: e.id,
-      _status: e.status,
-      _createdAt: e.createdAt,
-      _publishedAt: e.publishedAt,
-      ...(typeof e.data === "object" && e.data !== null ? e.data : {}),
-    })),
+    data: entries.map((e) => {
+      const rawData = typeof e.data === "object" && e.data !== null ? e.data : {}
+      const safeData = redactPasswordFields(rawData, ct.schemaFields, componentMap)
+      return {
+        _id: e.id,
+        _status: e.status,
+        _createdAt: e.createdAt,
+        _publishedAt: e.publishedAt,
+        ...(safeData && typeof safeData === "object" ? safeData : {}),
+      }
+    }),
   }
 }
 
 export async function listComponentsForTenant(tenantDb: PrismaClient, tenantId: string) {
   const components = await tenantDb.component.findMany({
-    where: { tenantId, draftTemplateId: null },
+    where: { tenantId, draftTemplateId: null, deletedAt: null },
     include: { schemaFields: { orderBy: { order: "asc" } } },
     orderBy: { name: "asc" },
   })

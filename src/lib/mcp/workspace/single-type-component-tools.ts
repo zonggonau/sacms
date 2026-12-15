@@ -4,6 +4,8 @@ import { db, getTenantDb } from "@/lib/database"
 import { VALID_FIELD_TYPES } from "@/lib/field-types"
 import { invalidateSingleTypePublication, singleTypeContentWrite } from "@/lib/single-type-publication"
 import { listComponentsForTenant, buildRenderHints } from "@/lib/cms-introspection"
+import { loadTenantComponentFieldMap, redactPasswordFields, hashPasswordFieldsRecursive } from "@/lib/content/password-redaction"
+import { SITE_SETTINGS_SLUG } from "@/lib/content/site-settings-slug"
 import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, toSafeSlug, checkRelationDependents, countComponentDependents, SchemaFieldOptionsSchema } from "./context"
 
 export function registerSingleTypeAndComponentTools(server: McpServer) {
@@ -84,6 +86,8 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
 
         const assignment = st.tenants[0]
         const renderHints = buildRenderHints(st.schemaFields)
+        const componentMap = await loadTenantComponentFieldMap(tenantDb, auth.tenantId, st.schemaFields)
+        const safeData = redactPasswordFields(assignment?.data || {}, st.schemaFields, componentMap)
 
         const result = {
           singleType: {
@@ -100,7 +104,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
             })),
           },
           ...(renderHints ? { _renderHints: renderHints } : {}),
-          data: assignment?.data || {}
+          data: safeData
         }
 
         return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] }
@@ -208,11 +212,29 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
               { slug: singleTypeSlug, tenantId: auth.tenantId },
               { id: singleTypeSlug, tenantId: auth.tenantId },
             ]
-          }
+          },
+          include: { schemaFields: true },
         })
         if (!st) return { content: [{ type: "text" as const, text: `❌ Single Type '${singleTypeSlug}' not found.` }], structuredContent: { ok: false, code: "NOT_FOUND", message: "Single Type not found." }, isError: true }
 
-        const content = singleTypeContentWrite(data, true)
+        const existingAssignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
+          where: {
+            tenantId_singleTypeId_locale: {
+              tenantId: auth.tenantId,
+              singleTypeId: st.id,
+              locale: "id",
+            },
+          },
+          select: { data: true },
+        })
+        const existingData =
+          existingAssignment?.data && typeof existingAssignment.data === "object" && !Array.isArray(existingAssignment.data)
+            ? (existingAssignment.data as Record<string, unknown>)
+            : null
+        const componentMap = await loadTenantComponentFieldMap(tenantDb, auth.tenantId, st.schemaFields)
+        const hashedData = await hashPasswordFieldsRecursive(data, existingData, st.schemaFields, componentMap)
+
+        const content = singleTypeContentWrite(hashedData, true)
         const assignment = await tenantDb.tenantSingleTypeAssignment.upsert({
           where: {
             tenantId_singleTypeId_locale: {
@@ -231,10 +253,16 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
         })
         await invalidateSingleTypePublication(auth.tenantId, st.slug)
 
+        const safeAssignment = {
+          ...assignment,
+          data: redactPasswordFields(assignment.data, st.schemaFields, componentMap),
+          draftData: redactPasswordFields(assignment.draftData, st.schemaFields, componentMap),
+        }
+
         return {
           content: [{
             type: "text" as const,
-            text: `✅ Single Type '${st.slug}' content saved successfully.\n\n${JSON.stringify(assignment, null, 2)}`
+            text: `✅ Single Type '${st.slug}' content saved successfully.\n\n${JSON.stringify(safeAssignment, null, 2)}`
           }]
         }
       }
@@ -279,24 +307,26 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
         })
         if (!st) return { content: [{ type: "text" as const, text: `❌ Single Type '${singleTypeSlug}' not found.` }], structuredContent: { ok: false, code: "NOT_FOUND", message: "Single Type not found." }, isError: true }
 
-        // Update fields if provided — an explicit empty array clears them.
+        // Update fields atomically inside a transaction so failures never wipe the field set.
         if (fields !== undefined) {
-          await tenantDb.schemaField.deleteMany({
-            where: { singleTypeId: st.id }
-          })
-          if (fields.length > 0) {
-            await tenantDb.schemaField.createMany({
-              data: fields.map((f, idx) => ({
-                singleTypeId: st.id,
-                name: f.name,
-                slug: toSafeSlug(f.slug),
-                type: f.type,
-                required: f.required || false,
-                options: (f.options || {}) as any,
-                order: idx,
-              }))
+          await tenantDb.$transaction(async (tx) => {
+            await tx.schemaField.deleteMany({
+              where: { singleTypeId: st.id }
             })
-          }
+            if (fields.length > 0) {
+              await tx.schemaField.createMany({
+                data: fields.map((f, idx) => ({
+                  singleTypeId: st.id,
+                  name: f.name,
+                  slug: toSafeSlug(f.slug),
+                  type: f.type,
+                  required: f.required || false,
+                  options: (f.options || {}) as any,
+                  order: idx,
+                }))
+              })
+            }
+          })
         }
 
         const updated = await tenantDb.singleType.update({
@@ -335,6 +365,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (!hasScope(auth, "delete")) return permissionDenied("delete")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const tenantDb = await getTenantDb(auth.tenantSlug)
         const st = await tenantDb.singleType.findFirst({
@@ -347,6 +378,12 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
           }
         })
         if (!st) return { content: [{ type: "text" as const, text: `❌ Single Type '${singleTypeSlug}' not found.` }], structuredContent: { ok: false, code: "NOT_FOUND", message: "Single Type not found." }, isError: true }
+        if (st.slug === SITE_SETTINGS_SLUG) {
+          return {
+            content: [{ type: "text" as const, text: `❌ Built-in Single Type '${SITE_SETTINGS_SLUG}' cannot be deleted.` }],
+            isError: true,
+          }
+        }
 
         const dependent = await checkRelationDependents(tenantDb, auth.tenantId, st.slug, { singleTypeId: st.id })
         if (dependent) {
@@ -552,6 +589,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
         const c = await tenantDb.component.findFirst({
           where: {
             draftTemplateId: null,
+            deletedAt: null,
             OR: [
               { slug: componentSlug, tenantId: auth.tenantId },
               { id: componentSlug, tenantId: auth.tenantId },
@@ -613,6 +651,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
         const c = await tenantDb.component.findFirst({
           where: {
             draftTemplateId: null,
+            deletedAt: null,
             OR: [
               { slug: componentSlug, tenantId: auth.tenantId },
               { id: componentSlug, tenantId: auth.tenantId },
@@ -621,24 +660,26 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
         })
         if (!c) return { content: [{ type: "text" as const, text: `❌ Component '${componentSlug}' not found.` }], structuredContent: { ok: false, code: "NOT_FOUND", message: "Component not found." }, isError: true }
 
-        // Update fields if provided — an explicit empty array clears them.
+        // Update fields atomically inside a transaction so failures never wipe the component's fields.
         if (fields !== undefined) {
-          await tenantDb.schemaField.deleteMany({
-            where: { componentId: c.id }
-          })
-          if (fields.length > 0) {
-            await tenantDb.schemaField.createMany({
-              data: fields.map((f, idx) => ({
-                componentId: c.id,
-                name: f.name,
-                slug: toSafeSlug(f.slug),
-                type: f.type,
-                required: f.required || false,
-                options: (f.options || {}) as any,
-                order: idx,
-              }))
+          await tenantDb.$transaction(async (tx) => {
+            await tx.schemaField.deleteMany({
+              where: { componentId: c.id }
             })
-          }
+            if (fields.length > 0) {
+              await tx.schemaField.createMany({
+                data: fields.map((f, idx) => ({
+                  componentId: c.id,
+                  name: f.name,
+                  slug: toSafeSlug(f.slug),
+                  type: f.type,
+                  required: f.required || false,
+                  options: (f.options || {}) as any,
+                  order: idx,
+                }))
+              })
+            }
+          })
         }
 
         const updated = await tenantDb.component.update({
@@ -677,11 +718,13 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (!hasScope(auth, "delete")) return permissionDenied("delete")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const tenantDb = await getTenantDb(auth.tenantSlug)
         const c = await tenantDb.component.findFirst({
           where: {
             draftTemplateId: null,
+            deletedAt: null,
             OR: [
               { slug: componentSlug, tenantId: auth.tenantId },
               { id: componentSlug, tenantId: auth.tenantId },

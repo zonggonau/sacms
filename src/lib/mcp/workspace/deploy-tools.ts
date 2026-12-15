@@ -14,7 +14,7 @@ import { ROOT_DOMAIN } from "@/lib/portal-urls"
 import { logAudit } from "@/lib/audit-log"
 import { safeFetch } from "@/lib/safe-url"
 import { rateLimit } from "@/lib/rate-limit"
-import { McpServer, authContext, UNAUTHORIZED, resolveSubdomainLabel, hasScope, permissionDenied, resolveOwnProjectId, runHttpChecks, resolveDeploymentId, resolveIdempotency, trackWorkspaceOperation } from "./context"
+import { McpServer, authContext, UNAUTHORIZED, resolveSubdomainLabel, hasScope, permissionDenied, resolveOwnProjectId, runHttpChecks, resolveDeploymentId, resolveIdempotency, trackWorkspaceOperation, readResponseBytesBounded } from "./context"
 
 const MAX_DEPLOY_FILES = 300
 const MAX_DEPLOY_TOTAL_BYTES = 25 * 1024 * 1024
@@ -1777,7 +1777,8 @@ export function registerDeployTools(server: McpServer) {
             signal: controller.signal,
           })
 
-          let text = await res.text()
+          const { bytes, truncated: bodyCapped } = await readResponseBytesBounded(res, 256 * 1024)
+          let text = bytes.toString("utf-8")
           // Defense in depth: strip any resolved secret value that made it
           // into the response (e.g. an API that echoes back its own auth
           // header in an error message) before this ever reaches the agent.
@@ -1785,8 +1786,8 @@ export function registerDeployTools(server: McpServer) {
             if (secret) text = text.split(secret).join("[REDACTED]")
           }
           const TRUNCATE_AT = 20000
-          const truncated = text.length > TRUNCATE_AT
-          if (truncated) text = `${text.slice(0, TRUNCATE_AT)}\n…(dipotong, total ${text.length} karakter)`
+          const truncated = bodyCapped || text.length > TRUNCATE_AT
+          if (text.length > TRUNCATE_AT) text = `${text.slice(0, TRUNCATE_AT)}\n…(dipotong, total ${text.length} karakter)`
 
           return {
             content: [{

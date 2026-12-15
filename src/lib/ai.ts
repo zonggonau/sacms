@@ -240,9 +240,9 @@ export async function recordAiUsage(config: AIConfig, usage: UsageTotals, modelI
         }),
       )
     }
-    db.$transaction(ops).catch((err) => console.error("[AI Quota Ledger Error]", err))
+    await db.$transaction(ops).catch((err) => console.error("[AI Quota Ledger Error]", err))
   } else if (config.tenantId && usage.totalTokens > 0) {
-    db.$transaction([
+    await db.$transaction([
       db.tenant.update({
         where: { id: config.tenantId },
         data: { aiTokensUsed: { increment: usage.totalTokens } },
@@ -286,6 +286,8 @@ export async function safeGenerateContent(
 
   await enforceAiQuota(finalConfig)
 
+  const safeMaxTokens = Math.min(Math.max(64, Number(finalConfig.maxTokens) || 4000), 32_000)
+
   try {
     const { model, modelId } = await resolveGatewayModel(finalConfig.overrideModel)
 
@@ -302,8 +304,10 @@ export async function safeGenerateContent(
             ? `${systemPrompt}\n\nRespond with ONLY raw JSON — no markdown code fences, no commentary before or after.`
             : "Respond with ONLY raw JSON — no markdown code fences, no commentary before or after.",
           prompt: userPrompt,
-          maxOutputTokens: finalConfig.maxTokens || 4000,
+          maxOutputTokens: safeMaxTokens,
           temperature: finalConfig.temperature ?? 0.7,
+          maxRetries: 0,
+          abortSignal: AbortSignal.timeout(90_000),
         })
         return { text: JSON.stringify(result.object), usage: toUsageTotals(result.usage) }
       }
@@ -312,8 +316,10 @@ export async function safeGenerateContent(
         model,
         system: systemPrompt || undefined,
         prompt: userPrompt,
-        maxOutputTokens: finalConfig.maxTokens || 4000,
+        maxOutputTokens: safeMaxTokens,
         temperature: finalConfig.temperature ?? 0.7,
+        maxRetries: 0,
+        abortSignal: AbortSignal.timeout(90_000),
       })
       return { text: result.text, usage: toUsageTotals(result.usage) }
     })
@@ -322,7 +328,8 @@ export async function safeGenerateContent(
 
     return { text, model: modelId, usage }
   } catch (error) {
-    if (finalConfig.refundOnFailure) {
+    // Refund reserved credits by default on failure unless caller explicitly opted out (`refundOnFailure: false`).
+    if (finalConfig.refundOnFailure !== false) {
       await refundAiQuota(finalConfig).catch((refundError) => console.error("[AI Quota Refund Error]", refundError))
     }
     throw error

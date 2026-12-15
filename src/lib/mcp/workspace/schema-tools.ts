@@ -330,27 +330,29 @@ export function registerSchemaTools(server: McpServer) {
         })
         if (!ct) return { content: [{ type: "text" as const, text: `❌ Content Type '${slug}' not found.` }], structuredContent: { ok: false, code: "NOT_FOUND", message: "Content Type not found." }, isError: true }
 
-        // Update fields if provided — an explicit empty array clears them.
+        // Update fields atomically inside a transaction so a failure never leaves the schema empty.
         if (fields !== undefined) {
-          await tenantDb.schemaField.deleteMany({
-            where: { contentTypeId: ct.id }
-          })
-          if (fields.length > 0) {
-            await tenantDb.schemaField.createMany({
-              data: fields.map((f, idx) => ({
-                contentTypeId: ct.id,
-                name: f.name,
-                slug: toSafeSlug(f.slug),
-                type: f.type,
-                required: f.required || false,
-                unique: f.unique || false,
-                localizable: f.localizable ?? true,
-                relationSlug: f.relationSlug?.trim() || null,
-                options: (f.options || {}) as any,
-                order: idx,
-              }))
+          await tenantDb.$transaction(async (tx) => {
+            await tx.schemaField.deleteMany({
+              where: { contentTypeId: ct.id }
             })
-          }
+            if (fields.length > 0) {
+              await tx.schemaField.createMany({
+                data: fields.map((f, idx) => ({
+                  contentTypeId: ct.id,
+                  name: f.name,
+                  slug: toSafeSlug(f.slug),
+                  type: f.type,
+                  required: f.required || false,
+                  unique: f.unique || false,
+                  localizable: f.localizable ?? true,
+                  relationSlug: f.relationSlug?.trim() || null,
+                  options: (f.options || {}) as any,
+                  order: idx,
+                }))
+              })
+            }
+          })
         } else if (addFields && addFields.length > 0) {
           const existingBySlug = new Map(ct.schemaFields.map((f) => [f.slug, f]))
           let nextOrder = ct.schemaFields.reduce((max, f) => Math.max(max, f.order), -1) + 1
@@ -425,6 +427,7 @@ export function registerSchemaTools(server: McpServer) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (!hasScope(auth, "delete")) return permissionDenied("delete")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const tenantDb = await getTenantDb(auth.tenantSlug)
         const ct = await tenantDb.contentType.findFirst({
@@ -597,6 +600,7 @@ export function registerSchemaTools(server: McpServer) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (!hasScope(auth, "delete")) return permissionDenied("delete")
+        if (!hasScope(auth, "schema")) return permissionDenied("schema")
 
         const tenantDb = await getTenantDb(auth.tenantSlug)
         const result = await deleteContentTypeGroup(tenantDb, auth.tenantId, id)

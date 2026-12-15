@@ -256,7 +256,9 @@ export async function materializeSchemaIntoTenant(
           tenants: {
             create: {
               tenantId,
-              ...(extraData.draftTemplateId ? {} : { data: {}, publishedAt: new Date() }),
+              // Leave new empty Single Type unpublished until actual content is written so
+              // sample-content seeding does not mistake `{}` for already-populated content.
+              ...(extraData.draftTemplateId ? {} : { publishedAt: null }),
             },
           },
           ...extraData,
@@ -269,12 +271,13 @@ export async function materializeSchemaIntoTenant(
       if (!comp.slug || !comp.name) continue
       const exists = await tx.component.findFirst({ where: { slug: comp.slug, tenantId } })
       if (exists) {
-        if (options.updateExisting) {
+        if (options.updateExisting || (exists as { deletedAt?: Date | null }).deletedAt) {
           await tx.component.update({
             where: { id: exists.id },
             data: {
               name: comp.name,
               description: comp.description || "",
+              deletedAt: null,
             },
           })
           await updateDemoFields(tx, { componentId: exists.id }, comp.fields)
@@ -333,7 +336,7 @@ export async function serializeTenantSchema(
   const [contentTypes, singleTypes, components] = await Promise.all([
     tenantDb.contentType.findMany({ where, include: { schemaFields: { orderBy: { order: "asc" } } } }),
     tenantDb.singleType.findMany({ where, include: { schemaFields: { orderBy: { order: "asc" } } } }),
-    tenantDb.component.findMany({ where, include: { schemaFields: { orderBy: { order: "asc" } } } }),
+    tenantDb.component.findMany({ where: { ...where, deletedAt: null }, include: { schemaFields: { orderBy: { order: "asc" } } } }),
   ])
 
   // Reconstruct the group hierarchy these Content Types actually reference
@@ -364,8 +367,11 @@ export async function serializeTenantSchema(
 
     const depthOf = (id: string): number => {
       let d = 0
+      const visited = new Set<string>([id])
       let current = byId.get(id)
       while (current?.parentId) {
+        if (visited.has(current.parentId)) break
+        visited.add(current.parentId)
         d++
         current = byId.get(current.parentId)
       }

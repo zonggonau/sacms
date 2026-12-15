@@ -50,9 +50,12 @@ export function generateContentSchema(
       case "textarea":
       case "richText":
       case "richtext":
+      case "markdown":
+      case "password":
+      case "color":
+      case "time":
       case "slug":
       case "uid":
-      case "url":
       case "icon":
         fieldSchema = z.preprocess(
           (val) => (val === "" || val === null || val === undefined ? undefined : String(val)),
@@ -61,6 +64,25 @@ export function generateContentSchema(
             : z.string().optional().nullable()
         )
         break
+
+      case "url": {
+        const baseUrl = z.preprocess(
+          (val) => (val === "" || val === null || val === undefined ? undefined : String(val).trim()),
+          isRequired
+            ? z.string(requiredParams).min(1, { message: `${field.name} is required` })
+            : z.string().optional().nullable(),
+        )
+        fieldSchema = baseUrl.refine(
+          (val) => {
+            if (val === undefined || val === null) return true
+            // eslint-disable-next-line no-control-regex
+            const lower = String(val).replace(/[\s\u0000-\u001f]+/g, "").toLowerCase()
+            return !/^(?:javascript|vbscript|data):/i.test(lower)
+          },
+          { message: `${field.name} contains a disallowed URL scheme` },
+        )
+        break
+      }
 
       case "select": {
         // A real, confirmed bug: this used to share the plain "any
@@ -156,7 +178,17 @@ export function generateContentSchema(
 
       case "boolean":
         fieldSchema = z.preprocess(
-          (val) => (val === "" || val === null || val === undefined ? undefined : Boolean(val)),
+          (val) => {
+            if (val === "" || val === null || val === undefined) return undefined
+            if (typeof val === "boolean") return val
+            if (typeof val === "string") {
+              const lower = val.trim().toLowerCase()
+              if (lower === "false" || lower === "0" || lower === "no") return false
+              if (lower === "true" || lower === "1" || lower === "yes") return true
+            }
+            if (typeof val === "number") return val !== 0
+            return Boolean(val)
+          },
           isRequired ? z.boolean(requiredParams) : z.boolean().optional().nullable()
         )
         break

@@ -351,11 +351,6 @@ export async function resolveMutationUpdate(
   const contentType = await requireWritableModel(tenantId, model, _db)
   const { slug } = contentType
 
-  const limitCheck = await enforcePlanLimit(tenantId, "content_entries", userId)
-  if (!limitCheck.allowed) {
-    throw new Error(limitCheck.message)
-  }
-
   const existing = await _db.contentEntry.findFirst({
     where: { id: args.id, contentTypeId: contentType.id, tenantId, deletedAt: null },
   })
@@ -437,11 +432,6 @@ async function resolveMutationDelete(
   const contentType = await requireWritableModel(tenantId, model, _db)
   const { slug } = contentType
 
-  const limitCheck = await enforcePlanLimit(tenantId, "content_entries", userId)
-  if (!limitCheck.allowed) {
-    throw new Error(limitCheck.message)
-  }
-
   const existing = await _db.contentEntry.findFirst({
     where: { id, contentTypeId: contentType.id, tenantId, deletedAt: null },
   })
@@ -497,11 +487,6 @@ async function resolveMutationPublish(
 ) {
   const contentType = await requireWritableModel(tenantId, model, _db)
   const { slug } = contentType
-
-  const limitCheck = await enforcePlanLimit(tenantId, "content_entries", userId)
-  if (!limitCheck.allowed) {
-    throw new Error(limitCheck.message)
-  }
 
   const existing = await _db.contentEntry.findFirst({
     where: { id, contentTypeId: contentType.id, tenantId, deletedAt: null },

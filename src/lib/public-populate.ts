@@ -111,9 +111,14 @@ export async function resolvePopulate(args: {
         byId.set(re.id, { id: re.id, ...sanitized, status: re.status })
       }
     } else {
+      const canReadFullMember = actor.kind === "api-token" && actor.accessLevel === "full-access"
       const members = await tenantDb.member.findMany({
-        where: { id: { in: idList }, tenantId },
-        select: actor.kind === "api-token" ? MEMBER_FULL_SELECT : MEMBER_PUBLIC_SELECT,
+        where: {
+          id: { in: idList },
+          tenantId,
+          ...(!canReadFullMember ? { status: { not: "suspended" } } : {}),
+        },
+        select: canReadFullMember ? MEMBER_FULL_SELECT : MEMBER_PUBLIC_SELECT,
       })
       for (const m of members) byId.set(m.id, m as Record<string, unknown>)
     }

@@ -17,9 +17,27 @@ const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60 // 7 days
 const memorySessions = new Map<string, AgentTeamSession>()
 const memoryLatestIndex = new Map<string, string>()
 
+// Per-namespace in-process promise queue serializing concurrent read-modify-write
+// updates from parallel subagents so handoffs never clobber each other.
+const namespaceLocks = new Map<string, Promise<unknown>>()
+
+async function withNamespaceLock<T>(scope: AgentTeamScope, namespaceKey: string, fn: () => Promise<T>): Promise<T> {
+  const lockKey = `${scope}:${namespaceKey}`
+  const prev = namespaceLocks.get(lockKey) ?? Promise.resolve()
+  const next = prev.catch(() => {}).then(fn)
+  const tracked = next.finally(() => {
+    if (namespaceLocks.get(lockKey) === tracked) {
+      namespaceLocks.delete(lockKey)
+    }
+  })
+  namespaceLocks.set(lockKey, tracked)
+  return next
+}
+
 export function clearInMemoryAgentTeamStore(): void {
   memorySessions.clear()
   memoryLatestIndex.clear()
+  namespaceLocks.clear()
 }
 
 function sessionStorageKey(scope: AgentTeamScope, namespaceKey: string, sessionId: string): string {
@@ -208,6 +226,7 @@ export async function claimAgentTask(params: {
     }
   | { ok: false; code: "not_found" | "blocked" | "invalid_state"; error: string }
 > {
+  return withNamespaceLock(params.scope, params.namespaceKey, async () => {
   const session = await loadSession(params.scope, params.namespaceKey, params.sessionId)
   if (!session) {
     return {
@@ -280,6 +299,7 @@ export async function claimAgentTask(params: {
       upstreamHandoffs,
     },
   }
+  })
 }
 
 export async function submitAgentHandoff(params: {
@@ -297,6 +317,7 @@ export async function submitAgentHandoff(params: {
     }
   | { ok: false; code: "not_found" | "validation" | "invalid_state"; error: string }
 > {
+  return withNamespaceLock(params.scope, params.namespaceKey, async () => {
   const session = await loadSession(params.scope, params.namespaceKey, params.sessionId)
   if (!session) {
     return {
@@ -384,6 +405,7 @@ export async function submitAgentHandoff(params: {
 
   await saveSession(session)
   return { ok: true, session }
+  })
 }
 
 export async function resetOrAbortAgentTeam(params: {
@@ -393,6 +415,7 @@ export async function resetOrAbortAgentTeam(params: {
   action: "abort" | "reset_from_role"
   fromRole?: AgentTeamRole
 }): Promise<{ ok: true; session: AgentTeamSession } | { ok: false; error: string }> {
+  return withNamespaceLock(params.scope, params.namespaceKey, async () => {
   const session = await loadSession(params.scope, params.namespaceKey, params.sessionId)
   if (!session) {
     return { ok: false, error: "Agent team session tidak ditemukan." }
@@ -426,4 +449,5 @@ export async function resetOrAbortAgentTeam(params: {
   recomputeReadyTasks(session)
   await saveSession(session)
   return { ok: true, session }
+  })
 }

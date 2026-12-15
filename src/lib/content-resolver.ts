@@ -13,6 +13,8 @@ interface ContentResolutionOptions {
   includeSingleTypeDraft?: boolean
 }
 
+const MAX_RESOLUTION_DEPTH = 5
+
 /**
  * Resolves a content entry or single type data by resolving its relations and components.
  * This ensures that the dynamic content (like Hero Sections or Related News) is fully
@@ -26,7 +28,7 @@ export async function resolveContentData(
 ): Promise<any> {
   const client = options.client ?? db
   const componentMap = await loadTenantComponentFieldMap(client, tenantId)
-  return resolveFields(tenantId, data, schemaFields, options, new Set(), componentMap)
+  return resolveFields(tenantId, data, schemaFields, options, new Set(), componentMap, 0)
 }
 
 async function resolveFields(
@@ -36,11 +38,13 @@ async function resolveFields(
   settings: ContentResolutionOptions,
   ancestors: ReadonlySet<string>,
   componentMap?: ComponentFieldMap,
+  depth: number = 0,
 ): Promise<any> {
   if (!data || typeof data !== "object" || Array.isArray(data) || !schemaFields || schemaFields.length === 0) return data
 
   const client = settings.client ?? db
   const resolvedData = redactPasswordFields({ ...data }, schemaFields, componentMap)
+  if (depth >= MAX_RESOLUTION_DEPTH) return resolvedData
 
   for (const field of schemaFields) {
     if (field.type === "password") continue
@@ -62,10 +66,10 @@ async function resolveFields(
       // Resolve relation (single or multiple) scoped to the field's declared targetSlug
       if (Array.isArray(value)) {
         resolvedData[field.slug] = await Promise.all(
-          value.map((id) => resolveRelation(tenantId, id, targetModel, targetSlug, settings, ancestors, componentMap))
+          value.map((id) => resolveRelation(tenantId, id, targetModel, targetSlug, settings, ancestors, componentMap, depth + 1))
         )
       } else if (typeof value === 'string' && value.length > 0) {
-        resolvedData[field.slug] = await resolveRelation(tenantId, value, targetModel, targetSlug, settings, ancestors, componentMap)
+        resolvedData[field.slug] = await resolveRelation(tenantId, value, targetModel, targetSlug, settings, ancestors, componentMap, depth + 1)
       }
     } else if (field.type === "component") {
       // Resolve component fields
@@ -96,10 +100,10 @@ async function resolveFields(
         if (componentFields) {
           if (repeatable && Array.isArray(value)) {
             resolvedData[field.slug] = await Promise.all(
-              value.map((item) => resolveFields(tenantId, item, componentFields!, settings, ancestors, componentMap))
+              value.map((item) => resolveFields(tenantId, item, componentFields!, settings, ancestors, componentMap, depth + 1))
             )
           } else if (!repeatable && value && typeof value === 'object' && !Array.isArray(value)) {
-            resolvedData[field.slug] = await resolveFields(tenantId, value, componentFields, settings, ancestors, componentMap)
+            resolvedData[field.slug] = await resolveFields(tenantId, value, componentFields, settings, ancestors, componentMap, depth + 1)
           }
         }
       }
@@ -113,7 +117,7 @@ async function resolveFields(
           if (!compSlug) return block
           const compFields = componentMap?.get(compSlug)
           if (!compFields?.length) return block
-          return resolveFields(tenantId, b, compFields, settings, ancestors, componentMap)
+          return resolveFields(tenantId, b, compFields, settings, ancestors, componentMap, depth + 1)
         })
       )
     }
@@ -134,8 +138,10 @@ async function resolveRelation(
   options: ContentResolutionOptions,
   ancestors: ReadonlySet<string>,
   componentMap?: ComponentFieldMap,
+  depth: number = 0,
 ): Promise<any> {
   if (typeof idOrSlug !== "string") return idOrSlug
+  if (depth > MAX_RESOLUTION_DEPTH) return idOrSlug
 
   const relationKey = `${targetModel}:${targetSlug ?? "*"}:${idOrSlug}`
   if (ancestors.has(relationKey)) return idOrSlug
@@ -161,7 +167,7 @@ async function resolveRelation(
 
       if (assignment) {
         const { data } = readSingleTypeAssignment(assignment, includeDraft)
-        const resolvedData = await resolveFields(tenantId, data, singleType.schemaFields, options, nextAncestors, componentMap)
+        const resolvedData = await resolveFields(tenantId, data, singleType.schemaFields, options, nextAncestors, componentMap, depth)
         return {
           id: idOrSlug, // using slug as ID for single type references
           ...resolvedData,
@@ -186,7 +192,7 @@ async function resolveRelation(
     return member || null
   }
 
-  // Try to find as content entry (default), strictly scoped to targetSlug if declared
+  // Fail-closed: only include unpublished entries when `includeUnpublished === true` explicitly.
   const entry = await client.contentEntry.findFirst({
     where: {
       id: idOrSlug, tenantId, deletedAt: null,
@@ -194,7 +200,7 @@ async function resolveRelation(
         draftTemplateId: null,
         ...(targetSlug ? { slug: targetSlug } : {}),
       },
-      ...(options.includeUnpublished === false && { status: "PUBLISHED" as const }),
+      ...(options.includeUnpublished !== true && { status: "PUBLISHED" as const }),
     },
     include: { contentType: { include: { schemaFields: true } } },
   })
@@ -208,6 +214,7 @@ async function resolveRelation(
       options,
       nextAncestors,
       componentMap,
+      depth,
     )
 
     return {

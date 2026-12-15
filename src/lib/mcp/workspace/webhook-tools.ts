@@ -1,7 +1,10 @@
 // registerWebhookTools — Workspace MCP tools (split out of route.ts; see context.ts).
 import { z } from "zod"
+import { createHmac } from "crypto"
 import { db } from "@/lib/database"
 import { safeFetch } from "@/lib/safe-url"
+import { encryptValue, decryptValueIfNeeded } from "@/lib/ssh-crypto"
+import { logAudit } from "@/lib/audit-log"
 import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, redactWebhook } from "./context"
 
 const WEBHOOK_OUTPUT = z.object({
@@ -138,17 +141,19 @@ export function registerWebhookTools(server: McpServer) {
           return { content: [{ type: "text" as const, text: `❌ Batas maksimum 20 webhook per workspace sudah tercapai. Hapus webhook yang tidak terpakai sebelum membuat yang baru.` }], isError: true }
         }
 
+        const encryptedSecret = secret?.trim() ? encryptValue(secret.trim()) : null
         const webhook = await db.webhook.create({
           data: {
             tenantId: auth.tenantId,
             name: name.trim(),
             url: url.trim(),
             events: events as any,
-            secret: secret || null,
+            secret: encryptedSecret,
             enabled: enabled ?? true,
             hookType: hookType || "async",
           }
         })
+        logAudit({ tenantId: auth.tenantId, action: "webhook.created", entity: "Webhook", entityId: webhook.id, data: { name: webhook.name, url: webhook.url, via: "mcp" } })
 
         const serialized = serializeWebhook(webhook)
         return {
@@ -206,7 +211,7 @@ export function registerWebhookTools(server: McpServer) {
             ...(url ? { url: url.trim() } : {}),
             ...(events ? { events: events as any } : {}),
             ...(enabled !== undefined ? { enabled } : {}),
-            ...(secret !== undefined ? { secret } : {}),
+            ...(secret !== undefined ? { secret: secret.trim() ? encryptValue(secret.trim()) : null } : {}),
           }
         })
 
@@ -241,6 +246,7 @@ export function registerWebhookTools(server: McpServer) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (!hasScope(auth, "delete")) return permissionDenied("delete")
+        if (!hasScope(auth, "webhooks")) return permissionDenied("webhooks")
 
         const existing = await db.webhook.findFirst({
           where: { id, tenantId: auth.tenantId }
@@ -301,15 +307,27 @@ export function registerWebhookTools(server: McpServer) {
 
         const start = Date.now()
         try {
+          const payloadStr = JSON.stringify(testPayload)
+          const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+            "User-Agent": "SaCMS-MCP-Webhook/1.0",
+            "X-Webhook-Event": "webhook.test",
+            "X-Webhook-Timestamp": testPayload.timestamp,
+          }
+          if (webhook.secret) {
+            const plainSecret = decryptValueIfNeeded(webhook.secret)
+            const sig = `sha256=${createHmac("sha256", plainSecret).update(payloadStr).digest("hex")}`
+            headers["X-Webhook-Signature"] = sig
+            headers["X-SaCMS-Signature"] = sig
+          }
           const res = await safeFetch(webhook.url, {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "User-Agent": "SaCMS-MCP-Webhook/1.0",
-              ...(webhook.secret ? { "X-SaCMS-Signature": "test-signature" } : {}),
-            },
-            body: JSON.stringify(testPayload),
+            headers,
+            body: payloadStr,
+            signal: AbortSignal.timeout(10_000),
           })
+          // Drain/cancel body to avoid leaking underlying sockets
+          await res.body?.cancel?.().catch(() => {})
           const durationMs = Date.now() - start
           // `res.ok` (2xx) is DELIVERY success — a 405/5xx means the
           // endpoint responded but rejected the test, which must not be

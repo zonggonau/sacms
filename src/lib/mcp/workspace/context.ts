@@ -70,7 +70,15 @@ export async function resolveToken(rawToken: string): Promise<AuthContext | null
   const clean = rawToken.trim()
   const hashed = createHash("sha256").update(clean).digest("hex")
 
-  let tenantData: { id: string; slug: string; name: string; plan: string; status: string; hostingStatus: string | null } | null = null
+  let tenantData: {
+    id: string
+    slug: string
+    name: string
+    plan: string
+    status: string
+    hostingStatus: string | null
+    hostingExpiresAt?: Date | null
+  } | null = null
   let permissions: string[] = ["read", "write", "delete"]
 
   // MCP is a separate credential system from REST/GraphQL (see public-api-actor.ts).
@@ -87,7 +95,17 @@ export async function resolveToken(rawToken: string): Promise<AuthContext | null
       tenantId: true,
       permissions: true,
       expiresAt: true,
-      tenant: { select: { id: true, slug: true, name: true, plan: true, status: true, hostingStatus: true } }
+      tenant: {
+        select: {
+          id: true,
+          slug: true,
+          name: true,
+          plan: true,
+          status: true,
+          hostingStatus: true,
+          hostingExpiresAt: true,
+        },
+      },
     },
   })
 
@@ -103,43 +121,42 @@ export async function resolveToken(rawToken: string): Promise<AuthContext | null
 
     tenantData = token.tenant
     if (Array.isArray(token.permissions)) {
-      permissions = token.permissions as string[]
+      permissions = token.permissions.filter((p): p is string => typeof p === "string")
+    } else if (token.permissions !== null && token.permissions !== undefined) {
+      // Malformed non-null, non-array permissions fail closed instead of granting defaults.
+      permissions = []
     }
   }
 
   if (!tenantData) return null
 
+  // Hard-block explicitly suspended/deleted workspaces even if hostingStatus is still "active".
+  const isBlockedTenantStatus = ["suspended", "deleted", "deleting"].includes(tenantData.status)
+  const now = new Date()
+
   // ─── Payment Status & Active Subscription Check ────────────────────────────
-  // This `isPaid`/`paymentError` pair gates the WHOLE MCP connection (see
-  // handleMcpRequest below) — it's an account-good-standing check, not a
-  // plan-tier check, so a Free-plan tenant (its own Subscription row is
-  // created with status "active" — see actions/tenant.ts) correctly passes
-  // it: Free tier is intentionally free, not delinquent, and MCP's
-  // schema/content tools are available to every plan. Only a genuinely
-  // lapsed/cancelled subscription should trip this.
   const activeSubscription = await db.subscription.findFirst({
     where: {
       tenantId: tenantData.id,
-      status: { in: ["active", "paid", "trialing"] }
-    }
+      status: { in: ["active", "paid", "trialing"] },
+      OR: [{ currentPeriodEnd: null }, { currentPeriodEnd: { gt: now } }],
+    },
   })
 
-  const isPaid = (tenantData.status === "active" && !!activeSubscription) || tenantData.hostingStatus === "active"
+  const hasValidHosting =
+    tenantData.hostingStatus === "active" &&
+    (!tenantData.hostingExpiresAt || new Date(tenantData.hostingExpiresAt) > now)
+
+  const isPaid = !isBlockedTenantStatus && ((tenantData.status === "active" && !!activeSubscription) || hasValidHosting)
   let paymentError: string | undefined = undefined
 
   if (!isPaid) {
-    paymentError = `❌ Payment Required: Akses MCP dinonaktifkan untuk workspace '${tenantData.slug}'. Status langganan Anda belum aktif/dibayar (status: ${activeSubscription?.status || "unpaid"}). Silakan aktifkan pembayaran melalui dashboard workspace.`
+    paymentError = isBlockedTenantStatus
+      ? `❌ Workspace Suspended: Akses MCP dinonaktifkan karena status workspace '${tenantData.slug}' adalah '${tenantData.status}'.`
+      : `❌ Payment Required: Akses MCP dinonaktifkan untuk workspace '${tenantData.slug}'. Status langganan Anda belum aktif/dibayar (status: ${activeSubscription?.status || "unpaid"}). Silakan aktifkan pembayaran melalui dashboard workspace.`
   }
 
-  // Separate, narrower check for the Vercel-hosting tools specifically
-  // (deploy_to_sacms, configure_deployment_domain, add_deployment_env,
-  // make_deployment_public) — these must exclude Free tier, unlike the
-  // general `isPaid` above. Confirmed live: `isPaid` above was always true
-  // for Free tenants too, so the 4 individual `if (!auth.isPaid)` checks
-  // inside those tool handlers never actually blocked anyone — this plan-
-  // slug check (same helper the dashboard's own deploy route already
-  // gates on) is the real fix.
-  const isHostingPlanPaid = isTenantPlanPaid(tenantData.plan) || tenantData.hostingStatus === "active"
+  const isHostingPlanPaid = !isBlockedTenantStatus && (isTenantPlanPaid(tenantData.plan) || hasValidHosting)
 
   return {
     tenantId: tenantData.id,
@@ -329,6 +346,41 @@ export interface HttpCheckResult {
  * becomes `ok: false` with status 0, same as the other failure modes, so
  * one bad check doesn't abort the whole batch.
  */
+const MAX_HTTP_CHECK_BYTES = 2 * 1024 * 1024
+
+export async function readResponseBytesBounded(res: Response, maxBytes: number): Promise<{ bytes: Buffer; truncated: boolean }> {
+  if (!res.body) {
+    const ab = await res.arrayBuffer().catch(() => new ArrayBuffer(0))
+    const raw = Buffer.from(ab)
+    if (raw.length > maxBytes) return { bytes: raw.subarray(0, maxBytes), truncated: true }
+    return { bytes: raw, truncated: false }
+  }
+  const reader = res.body.getReader()
+  const chunks: Buffer[] = []
+  let total = 0
+  let truncated = false
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      const remaining = maxBytes - total
+      if (value.byteLength > remaining) {
+        if (remaining > 0) chunks.push(Buffer.from(value.subarray(0, remaining)))
+        total = maxBytes
+        truncated = true
+        await reader.cancel().catch(() => {})
+        break
+      }
+      chunks.push(Buffer.from(value))
+      total += value.byteLength
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return { bytes: Buffer.concat(chunks, total), truncated }
+}
+
 export async function runHttpChecks(baseUrl: string, checks: HttpCheckInput[]): Promise<HttpCheckResult[]> {
   const base = baseUrl.replace(/\/$/, "")
   return Promise.all(checks.map(async (check) => {
@@ -341,10 +393,8 @@ export async function runHttpChecks(baseUrl: string, checks: HttpCheckInput[]): 
         signal: controller.signal,
         headers: { "User-Agent": "SaCMS-MCP-Verify/1.0" },
       })
-      // Read raw bytes once — needed for a binary signature/checksum
-      // check, and HTML substring matching works the same off the
-      // decoded text either way.
-      const bytes = Buffer.from(await res.arrayBuffer().catch(() => new ArrayBuffer(0)))
+      // Bound body read to MAX_HTTP_CHECK_BYTES to prevent OOM DoS from giant responses.
+      const { bytes } = await readResponseBytesBounded(res, MAX_HTTP_CHECK_BYTES)
       const html = bytes.toString("utf-8")
       const containsExpectedText = check.expectedText ? html.includes(check.expectedText) : undefined
       const contentType = res.headers.get("content-type") || ""

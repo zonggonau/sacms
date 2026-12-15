@@ -171,6 +171,8 @@ async function generateWithAi(prompt: string, tenantId?: string, userId?: string
         // handful of content types — raised from 16000 to leave real
         // headroom for that larger, more complete structure.
         maxOutputTokens: 24000,
+        maxRetries: 0,
+        abortSignal: AbortSignal.timeout(120_000),
       })
     )
 
@@ -201,24 +203,45 @@ function toKebabSlug(input: string): string {
 
 function normalizeSchemaSlugs(schema: GeneratedSystemSchema): GeneratedSystemSchema {
   type Model = GeneratedSystemSchema["contentTypes"][number]
-  const normalizeModel = (model: Model): Model => ({
-    ...model,
-    slug: toKebabSlug(model.slug),
-    fields: (model.fields || []).map((field) => ({
-      ...field,
-      slug: toKebabSlug(field.slug),
-      ...(field.relationSlug ? { relationSlug: toKebabSlug(field.relationSlug) } : {}),
-      ...(field.componentSlug ? { componentSlug: toKebabSlug(field.componentSlug) } : {}),
-      ...(field.options?.allowedComponents
-        ? { options: { ...field.options, allowedComponents: field.options.allowedComponents.map(toKebabSlug) } }
-        : {}),
-    })),
-  })
+  const dedupeFields = (fields: Model["fields"]) => {
+    const seen = new Set<string>()
+    return (fields || []).map((field) => {
+      const base = toKebabSlug(field.slug)
+      let slug = base
+      let n = 2
+      while (seen.has(slug)) slug = `${base}-${n++}`
+      seen.add(slug)
+      return {
+        ...field,
+        slug,
+        ...(field.relationSlug ? { relationSlug: toKebabSlug(field.relationSlug) } : {}),
+        ...(field.componentSlug ? { componentSlug: toKebabSlug(field.componentSlug) } : {}),
+        ...(field.options?.allowedComponents
+          ? { options: { ...field.options, allowedComponents: field.options.allowedComponents.map(toKebabSlug) } }
+          : {}),
+      }
+    })
+  }
+  const normalizeList = (models: Model[]): Model[] => {
+    const seen = new Set<string>()
+    const out: Model[] = []
+    for (const model of models || []) {
+      const slug = toKebabSlug(model.slug)
+      if (seen.has(slug)) continue
+      seen.add(slug)
+      out.push({
+        ...model,
+        slug,
+        fields: dedupeFields(model.fields),
+      })
+    }
+    return out
+  }
 
   return {
-    contentTypes: (schema.contentTypes || []).map(normalizeModel),
-    singleTypes: (schema.singleTypes || []).map(normalizeModel),
-    components: (schema.components || []).map(normalizeModel),
+    contentTypes: normalizeList(schema.contentTypes || []),
+    singleTypes: normalizeList(schema.singleTypes || []),
+    components: normalizeList(schema.components || []),
   }
 }
 
@@ -316,9 +339,9 @@ export function ensureCoreSingleTypes(schema: GeneratedSystemSchema): GeneratedS
   }
 }
 
-/** Applied once at every return point in generateSystemSchema — the one pipeline every generation path (real AI, blueprint match, heuristic) goes through before the client ever sees it. */
+/** Applied once at every return point in generateSystemSchema — normalize slugs first so alias checks in ensureCoreSingleTypes match `site_settings` -> `site-settings` cleanly, then re-normalize any injected defaults. */
 function finalizeGeneratedSchema(schema: GeneratedSystemSchema): GeneratedSystemSchema {
-  return normalizeSchemaSlugs(ensureCoreSingleTypes(schema))
+  return normalizeSchemaSlugs(ensureCoreSingleTypes(normalizeSchemaSlugs(schema)))
 }
 
 export interface GenerateSystemSchemaResult {

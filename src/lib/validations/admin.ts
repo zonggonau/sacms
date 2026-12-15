@@ -1,9 +1,41 @@
 import { z } from "zod/v4"
+import { VALID_FIELD_TYPES } from "@/lib/field-types"
+
+const ALLOWED_ADMIN_FIELD_TYPES = new Set<string>([
+  ...VALID_FIELD_TYPES,
+  // Legacy aliases still supported by content-validations.ts
+  "integer",
+  "uid",
+  "richtext",
+  "daterange",
+  "media_multiple",
+  "dynamicZone",
+  "dynamic_zone",
+  "file",
+])
+
+const safeHttpUrlSchema = z
+  .string()
+  .url()
+  .refine(
+    (u) => {
+      try {
+        const parsed = new URL(u)
+        return parsed.protocol === "https:" || parsed.protocol === "http:"
+      } catch {
+        return false
+      }
+    },
+    { message: "URL harus menggunakan protokol http atau https" },
+  )
 
 // Shared field definition schema
 const fieldDefinitionSchema = z.object({
   name: z.string().min(1).max(100),
-  type: z.string().min(1),
+  slug: z.string().min(1).max(100).regex(/^[a-z0-9][a-z0-9_-]*$/).optional(),
+  type: z.string().min(1).refine((t) => ALLOWED_ADMIN_FIELD_TYPES.has(t), {
+    message: "Tipe field tidak dikenali",
+  }),
   required: z.boolean().optional(),
   unique: z.boolean().optional(),
   defaultValue: z.any().optional(),
@@ -19,7 +51,7 @@ export const createContentTypeSchema = z.object({
   slug: z.string().min(1).max(100).regex(/^[a-z0-9][a-z0-9-]*$/),
   description: z.string().max(500).optional(),
   showInCms: z.boolean().optional().default(true),
-  docxTemplateUrl: z.string().url().optional().nullable(),
+  docxTemplateUrl: safeHttpUrlSchema.optional().nullable(),
   fields: z.array(fieldDefinitionSchema).optional(),
   groupId: z.string().optional().nullable(),
 })
@@ -30,7 +62,7 @@ export const updateContentTypeSchema = z.object({
   description: z.string().max(500).optional(),
   showInCms: z.boolean().optional(),
   isPublished: z.boolean().optional(),
-  docxTemplateUrl: z.string().url().optional().nullable(),
+  docxTemplateUrl: safeHttpUrlSchema.optional().nullable(),
   fields: z.array(fieldDefinitionSchema).optional(),
   groupId: z.string().optional().nullable(),
 }).passthrough()

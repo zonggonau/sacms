@@ -184,13 +184,18 @@ export async function resolvePublicApiActor(
         rawPerms = []
       }
     }
+    const hadExplicitArray = Array.isArray(rawPerms)
     const sanitized = sanitizePermissions(rawPerms)
+    // Fail-closed when an API token explicitly configures an empty permissions array `[]`.
+    // Legacy rows with `permissions: null` keep their type-based default.
     const effectivePerms: ApiKeyPermission[] =
       sanitized.length > 0
         ? sanitized
-        : apiToken.type === "full-access"
-          ? ["read", "write", "delete"]
-          : ["read"]
+        : hadExplicitArray
+          ? []
+          : apiToken.type === "full-access"
+            ? ["read", "write", "delete"]
+            : ["read"]
     const accessLevel: "read-only" | "full-access" =
       effectivePerms.includes("write") || effectivePerms.includes("delete")
         ? "full-access"

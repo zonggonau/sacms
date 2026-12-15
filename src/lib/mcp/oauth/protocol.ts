@@ -10,6 +10,7 @@
 //   RFC 8707  `resource` indicator (must name this MCP server if sent)
 
 import { createHash, randomBytes, timingSafeEqual } from "crypto"
+import { AGENT_TEAM_ROLES } from "../agent-team/types"
 
 export const MCP_OAUTH_SCOPE = "mcp"
 export const ACCESS_TOKEN_TTL_SECONDS = 4 * 60 * 60 // 4 hours; refreshed via refresh_token
@@ -35,7 +36,13 @@ export function mcpResource(origin: string, workspaceSlug?: string): string {
   return workspaceSlug ? `${origin}/api/mcp/w/${workspaceSlug}` : `${origin}/api/mcp`
 }
 
-const ALLOWED_PROFILES = new Set(["full", "builder", "content", "ops"])
+const ALLOWED_PROFILES = new Set([
+  "full",
+  "builder",
+  "content",
+  "ops",
+  ...AGENT_TEAM_ROLES.map((r) => `role:${r}`),
+])
 
 /** Which MCP endpoint a resource URL names: shared (`workspaceSlug: null`), one workspace, or neither (`null`).
  *  Tolerates an optional `?profile=builder|content|ops|full` query param (since the

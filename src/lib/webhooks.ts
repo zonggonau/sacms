@@ -128,11 +128,12 @@ export async function triggerWebhooks(
   data: Record<string, unknown>
 ): Promise<void> {
   try {
-    // Get all enabled webhooks for this tenant that subscribe to this event
+    // Get all enabled async webhooks for this tenant (exclude sync-only hooks so events:["*"] never double-fires)
     const webhooks = await db.webhook.findMany({
       where: {
         tenantId,
         enabled: true,
+        NOT: { hookType: { in: ["sync", "SYNC_BEFORE"] } },
       },
     })
 
@@ -510,6 +511,15 @@ export async function processWebhookRetries(): Promise<{
   exhausted: number
 }> {
   const now = new Date()
+
+  // Reclaim stale "processing" rows left behind by a crashed worker (>10 minutes old)
+  const staleBefore = new Date(now.getTime() - 10 * 60_000)
+  await db.webhookDeadLetter
+    .updateMany({
+      where: { status: "processing", updatedAt: { lte: staleBefore } },
+      data: { status: "retrying", updatedAt: now },
+    })
+    .catch(() => {})
 
   // Get entries ready for retry
   const entries = await db.webhookDeadLetter.findMany({

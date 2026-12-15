@@ -134,13 +134,12 @@ export function parseFilters(
       conditions.push({ field, operator: op, value })
       conditionCount++
     } else if (p1 && p2 && p3 && !p4 && /^\d+$/.test(p3)) {
-      // filters[field][$op][idx] — array-valued operator, see this
-      // function's own header comment.
+      // filters[field][$op][idx] — only array-valued operators ($in / $notIn) accept indexed sub-keys.
       const field = p1
       const op = p2
       const idx = parseInt(p3, 10)
 
-      if (!allowedFields.has(field) || !ALLOWED_OPERATORS.has(op) || idx > 100) {
+      if (!allowedFields.has(field) || (op !== "$in" && op !== "$notIn") || idx > 100) {
         rejected.push(key)
         continue
       }
@@ -282,6 +281,7 @@ function conditionToSQL(
       }
     case "$in": {
       const values = toValueArray(cond.value)
+      if (values.length === 0) return { sql: "1 = 0", params: [] }
       const placeholders = values.map((_, i) => `$${paramIdx + i}`).join(",")
       return {
         sql: `${jsonPath} IN (${placeholders})`,
@@ -290,16 +290,21 @@ function conditionToSQL(
     }
     case "$notIn": {
       const values = toValueArray(cond.value)
+      if (values.length === 0) return { sql: "1 = 1", params: [] }
       const placeholders = values.map((_, i) => `$${paramIdx + i}`).join(",")
       return {
         sql: `${jsonPath} NOT IN (${placeholders})`,
         params: values,
       }
     }
-    case "$null":
-      return { sql: `${jsonPath} IS NULL`, params: [] }
-    case "$notNull":
-      return { sql: `${jsonPath} IS NOT NULL`, params: [] }
+    case "$null": {
+      const isFalse = String(cond.value ?? "true").toLowerCase() === "false"
+      return { sql: isFalse ? `${jsonPath} IS NOT NULL` : `${jsonPath} IS NULL`, params: [] }
+    }
+    case "$notNull": {
+      const isFalse = String(cond.value ?? "true").toLowerCase() === "false"
+      return { sql: isFalse ? `${jsonPath} IS NULL` : `${jsonPath} IS NOT NULL`, params: [] }
+    }
     default:
       return null
   }

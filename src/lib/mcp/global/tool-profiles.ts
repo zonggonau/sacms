@@ -23,13 +23,17 @@ const ROLE_PROFILE_SET = new Set<string>(GLOBAL_ROLE_PROFILES)
 
 export function resolveGlobalProfile(raw: string | null | undefined): GlobalMcpProfile {
   const normalized = (raw || "").trim().toLowerCase()
+  if (!normalized || normalized === "full") {
+    return "full"
+  }
   if (normalized === "builder" || normalized === "catalog") {
     return normalized
   }
   if (ROLE_PROFILE_SET.has(normalized)) {
     return normalized as GlobalRoleProfile
   }
-  return "full"
+  // Fail-closed to least-privilege non-destructive/narrow catalog profile on unknown/typo profile values.
+  return "catalog"
 }
 
 const GLOBAL_BUILDER_TOOLS = new Set([

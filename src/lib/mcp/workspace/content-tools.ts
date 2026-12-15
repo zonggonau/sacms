@@ -4,6 +4,7 @@ import { getTenantDb } from "@/lib/database"
 import { createContentEntry, updateContentEntry, deleteContentEntry, contentRevalidatePaths } from "@/lib/content/entry-service"
 import { revalidatePath } from "next/cache"
 import { queryContentForTenant, buildRenderHints } from "@/lib/cms-introspection"
+import { loadTenantComponentFieldMap, redactPasswordFields } from "@/lib/content/password-redaction"
 import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, mcpEntryContext } from "./context"
 
 export function registerContentTools(server: McpServer) {
@@ -44,9 +45,18 @@ export function registerContentTools(server: McpServer) {
         if (!result) return { content: [{ type: "text" as const, text: `❌ Content Type '${contentTypeSlug}' not found.` }], structuredContent: { ok: false, code: "NOT_FOUND", message: "Content Type not found." }, isError: true }
 
         const serialized = JSON.parse(JSON.stringify(result))
+        const structured = {
+          contentType: serialized.contentType as string,
+          total: Number(serialized.pagination?.total ?? 0),
+          page: Number(serialized.pagination?.page ?? page),
+          limit: Number(serialized.pagination?.limit ?? limit),
+          totalPages: Number(serialized.pagination?.totalPages ?? 0),
+          items: Array.isArray(serialized.data) ? serialized.data : [],
+          ...(serialized._renderHints ? { _renderHints: serialized._renderHints } : {}),
+        }
         return {
-          structuredContent: serialized,
-          content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+          structuredContent: structured,
+          content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
         }
       }
     )
@@ -85,6 +95,12 @@ export function registerContentTools(server: McpServer) {
         }
 
         const renderHints = buildRenderHints(entry.contentType.schemaFields)
+        const componentMap = await loadTenantComponentFieldMap(tenantDb, auth.tenantId, entry.contentType.schemaFields)
+        const safeData = redactPasswordFields(
+          typeof entry.data === "object" && entry.data !== null ? entry.data : {},
+          entry.contentType.schemaFields,
+          componentMap,
+        )
         const result = {
           _id: entry.id,
           _contentType: entry.contentType.slug,
@@ -94,7 +110,7 @@ export function registerContentTools(server: McpServer) {
           _updatedAt: entry.updatedAt.toISOString(),
           _publishedAt: entry.publishedAt ? entry.publishedAt.toISOString() : null,
           ...(renderHints ? { _renderHints: renderHints } : {}),
-          ...(typeof entry.data === "object" && entry.data !== null ? entry.data : {}),
+          ...(safeData && typeof safeData === "object" ? safeData : {}),
         }
 
         return {

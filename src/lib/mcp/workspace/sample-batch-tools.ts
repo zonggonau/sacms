@@ -2,7 +2,7 @@
 // created by seed_sample_content. Only what a batch's ledger recorded is touched.
 import { z } from "zod"
 import { revalidatePath } from "next/cache"
-import { db, getTenantDb } from "@/lib/database"
+import { db, getTenantDb, Prisma } from "@/lib/database"
 import { deleteContentEntry, contentRevalidatePaths } from "@/lib/content/entry-service"
 import { queryContentForTenant } from "@/lib/cms-introspection"
 import { invalidateSingleTypePublication } from "@/lib/single-type-publication"
@@ -17,8 +17,7 @@ const textResult = (value: unknown, isError = false) => ({
   ...(isError ? { isError: true } : {}),
 })
 
-// Loaded lazily: the Prisma runtime is only needed when a batch is cleared.
-const DbNull = async () => (await import("@prisma/client")).Prisma.DbNull
+// Use Prisma.DbNull from the generated client exported by @/lib/database.
 
 async function loadRecord(tenantId: string, batchId: string): Promise<SeedRecord | null> {
   const row = await db.setting.findUnique({ where: { key: ledgerKeyFor(tenantId, batchId) } })
@@ -138,8 +137,8 @@ export function registerSampleBatchTools(server: McpServer) {
         },
         clearSingle: async (singleType) => {
           const result = await tenantDb.tenantSingleTypeAssignment.updateMany({
-            where: { tenantId: auth.tenantId, singleType: { slug: singleType } },
-            data: { data: await DbNull(), draftData: await DbNull(), publishedAt: null },
+            where: { tenantId: auth.tenantId, locale: "id", singleType: { slug: singleType } },
+            data: { data: Prisma.DbNull, draftData: Prisma.DbNull, publishedAt: null },
           })
           await invalidateSingleTypePublication(auth.tenantId, singleType)
           return result.count > 0
