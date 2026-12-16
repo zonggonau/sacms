@@ -112,7 +112,7 @@ export default function GlobalAdminDashboard() {
 
   useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/auth/login")
+      router.replace("/login")
     } else if (status === "authenticated" && !isSuperAdmin) {
       const role = session?.user?.role
       if (role === "employee") {
