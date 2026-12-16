@@ -6,10 +6,10 @@ import {
   ArrowLeft, Plus, Edit, Trash2, FileText, Eye, 
   Clock, CheckCircle2, Archive, Search, Filter,
   CheckSquare, Square, Download, MoreHorizontal, ImageIcon, AlertCircle,
-  Check, Layers, Sparkles, LayoutGrid, Table2, Kanban,
-  Columns, ChevronDown, X, Link2, FileDown, Loader2,
+  Sparkles, Table2, Kanban,
+  Columns, ChevronDown, X, FileDown, Loader2,
   ArrowUpDown, ArrowUp, ArrowDown, Copy, CalendarRange, FileSpreadsheet, RotateCcw,
-  ListFilter, User
+  ListFilter, User, Star
 } from "lucide-react"
 import {
   Dialog,
@@ -63,7 +63,17 @@ import {
   restoreEntryAction,
   permanentlyDeleteEntryAction,
 } from "@/actions/content"
-import { extractEntryLabel, extractEntrySubtitle, RelationLabelItem } from "@/lib/relation-labels"
+import { extractEntryLabel, resolveRelationTargetSlug, RelationLabelItem } from "@/lib/relation-labels"
+import {
+  SYSTEM_COLUMNS,
+  SYSTEM_COLUMN_KEYS,
+  SYSTEM_COLUMN_LABEL_MAP,
+  isFieldTableEligible,
+  selectDefaultColumns,
+  sanitizeVisibleColumns,
+  formatCellTextValue,
+  resolveSelectLabel,
+} from "@/lib/cms/table-columns"
 import { allowedUserTransitions, CONTENT_STATUSES, isWorkflowStatus, WorkflowStatus } from "@/lib/content-workflow-rules"
 import { normalizeSelectOptions } from "@/lib/select-options"
 import { safeHrefOrUndefined } from "@/lib/safe-href"
@@ -111,11 +121,6 @@ function parseEntryData(entry: any) {
   } catch {
     return { ...entry, data: {} }
   }
-}
-
-function stripHtml(html: string) {
-  if (!html) return ""
-  return html.replace(/<[^>]*>?/gm, '').replace(/&nbsp;/g, ' ')
 }
 
 export function sanitizeCsvCell(value: unknown): string {
@@ -174,6 +179,7 @@ export function ContentEntriesManager({
       ? initialEntries.length < initialTotalCount
       : initialEntries.length >= 200
   const [entries, setEntries] = useState<any[]>(initialEntries)
+  const [totalCount, setTotalCount] = useState<number>(initialTotalCount ?? initialEntries.length)
   const [entriesPage, setEntriesPage] = useState(() => entryPageForCount(initialEntries.length))
   const [hasMoreEntries, setHasMoreEntries] = useState(initialHasMore)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
@@ -223,6 +229,7 @@ export function ContentEntriesManager({
 
     if (useInitial) {
       setEntries(initialEntries)
+      setTotalCount(initialTotalCount ?? initialEntries.length)
       setRelationLabelsMap(initialRelationLabels)
       setEntriesPage(entryPageForCount(initialEntries.length))
       setHasMoreEntries(initialHasMore)
@@ -237,10 +244,12 @@ export function ContentEntriesManager({
             return
           }
           const newEntries = (result.entries || []).map(parseEntryData)
+          const total = result.meta?.pagination?.total ?? newEntries.length
           setEntries(newEntries)
+          setTotalCount(total)
           setRelationLabelsMap(result.relationLabels || {})
           setEntriesPage(1)
-          setHasMoreEntries(newEntries.length < (result.meta?.pagination?.total ?? newEntries.length))
+          setHasMoreEntries(newEntries.length < total)
         })
         .catch(() => {
           if (!request.cancelled) setSearchError("Filter entri gagal dimuat.")
@@ -251,7 +260,7 @@ export function ContentEntriesManager({
     }
 
     return () => { request.cancelled = true }
-  }, [query, tenantSlug, contentTypeSlug, initialEntries, initialRelationLabels, initialHasMore, searchAttempt, isTrashView])
+  }, [query, tenantSlug, contentTypeSlug, initialEntries, initialTotalCount, initialRelationLabels, initialHasMore, searchAttempt, isTrashView])
 
   const toggleSort = (column: "createdAt" | "updatedAt" | "status") => {
     if (sortBy === column) {
@@ -283,7 +292,9 @@ export function ContentEntriesManager({
       })
       setRelationLabelsMap(prev => ({ ...prev, ...result.relationLabels }))
       setEntriesPage(nextPage)
-      setHasMoreEntries(nextPage * ENTRIES_PAGE_SIZE < (result.meta?.pagination?.total ?? 0))
+      const total = result.meta?.pagination?.total
+      if (typeof total === "number") setTotalCount(total)
+      setHasMoreEntries(nextPage * ENTRIES_PAGE_SIZE < (total ?? 0))
     } catch {
       if (!request.cancelled) toast({ variant: "destructive", title: "Gagal Memuat Data" })
     } finally {
@@ -291,16 +302,41 @@ export function ContentEntriesManager({
     }
   }
 
-  // Default visible columns: first 4 fields
+  // Eligible non-password, CMS-visible fields & smart default columns (never showing technical ID by default)
+  const eligibleFields = useMemo(
+    () => (contentType?.fields || []).filter(isFieldTableEligible),
+    [contentType],
+  )
+
   const defaultColumns = useMemo(() => {
-    const fields = contentType?.fields || []
-    const keys = fields.slice(0, 4).map((f: any) => f.slug)
-    return keys.length > 0 ? keys : ["id"]
-  }, [contentType])
+    const selected = selectDefaultColumns(eligibleFields, 5)
+    return selected.length > 0 ? selected : [SYSTEM_COLUMN_KEYS.CREATED_AT]
+  }, [eligibleFields])
+
+  const validColumnKeys = useMemo(() => {
+    const valid = new Set<string>()
+    for (const f of eligibleFields) {
+      valid.add(f.slug)
+      const ft = String(f.type || "").toLowerCase()
+      if (ft === "relation" || f.relationSlug) {
+        const targetKey = f.options?.targetModel === "member" ? "__member__" : resolveRelationTargetSlug(f)
+        const relSchema = targetKey ? relatedSchemas[targetKey] : null
+        if (relSchema?.fields) {
+          for (const rf of relSchema.fields.filter(isFieldTableEligible)) {
+            valid.add(`${f.slug}.${rf.slug}`)
+          }
+        }
+      }
+    }
+    for (const sys of SYSTEM_COLUMNS) {
+      valid.add(sys.key)
+    }
+    return valid
+  }, [eligibleFields, relatedSchemas])
 
   const storageKey = `sacms_cols_${tenantSlug}_${contentTypeSlug}`
 
-  // Load visible columns from localStorage or use defaults
+  // Load visible columns from localStorage or use smart defaults
   const [visibleColumns, setVisibleColumns] = useState<string[]>(defaultColumns)
   const [downloadingDocxId, setDownloadingDocxId] = useState<string | null>(null)
 
@@ -376,21 +412,18 @@ export function ContentEntriesManager({
       a.remove()
       URL.revokeObjectURL(url)
 
-      toast({ title: "Data Diekspor", description: `${payload.count} entri berhasil diunduh sebagai JSON.` })
+      toast({
+        title: payload.truncated ? "Data Diekspor (Terpotong)" : "Data Diekspor",
+        description: payload.truncated
+          ? `${payload.count} entri pertama diunduh sebagai JSON (sebagian data melebihi batas ekspor sekaligus).`
+          : `${payload.count} entri berhasil diunduh sebagai JSON.`,
+      })
     } catch (err: any) {
       toast({ variant: "destructive", title: "Gagal Mengekspor Data", description: err.message })
     } finally {
       setIsExportingEntries(false)
     }
   }
-
-  // Structured field types a flat CSV cell can't represent faithfully —
-  // serialized as JSON text in their cell instead of being dropped, same
-  // spirit as the JSON export's own fidelity concerns, but this export is
-  // explicitly a flattened report/spreadsheet view, never meant to be
-  // re-imported (JSON stays the only round-trip format, see entries/export
-  // route.ts's own comment on this).
-  const CSV_STRUCTURAL_TYPES = new Set(["relation", "component", "repeater", "media", "mediaMultiple", "file", "json"])
 
   const csvCell = sanitizeCsvCell
 
@@ -405,19 +438,35 @@ export function ContentEntriesManager({
         throw new Error(errJson.error || "Gagal mengekspor data")
       }
       const payload = await res.json()
-      const fields = contentType?.fields || []
+      const exportFields = (contentType?.fields || []).filter(
+        (f: any) => String(f.type || "").toLowerCase() !== "password",
+      )
 
-      const headers = ["id", "status", ...fields.map((f: any) => f.name || f.slug), "publishedAt", "createdAt"]
+      const headers = ["id", "status", "locale", ...exportFields.map((f: any) => f.name || f.slug), "publishedAt", "createdAt"]
       const rows = (payload.entries || []).map((e: any) => {
-        const row = [e.sourceId, e.status]
-        for (const f of fields) {
+        const row: unknown[] = [e.sourceId, e.status, e.locale || "id"]
+        for (const f of exportFields) {
           const raw = e.data?.[f.slug]
-          if (CSV_STRUCTURAL_TYPES.has(f.type)) {
-            row.push(raw ? JSON.stringify(raw) : "")
-          } else if (f.type === "richText") {
-            row.push(stripHtml(raw || ""))
+          if (raw === undefined || raw === null || raw === "") {
+            row.push("")
+          } else if (String(f.type || "").toLowerCase() === "relation" || f.relationSlug) {
+            const ids = Array.isArray(raw) ? raw : [raw]
+            const labels = ids
+              .map((item: unknown) => {
+                const id =
+                  typeof item === "string"
+                    ? item
+                    : item && typeof item === "object" && "id" in item
+                      ? String((item as any).id)
+                      : ""
+                if (!id) return ""
+                return relationLabelsMap[id]?.label || id
+              })
+              .filter(Boolean)
+            row.push(labels.join(", "))
           } else {
-            row.push(raw ?? "")
+            const formatted = formatCellTextValue(raw, f.type, f.options, relationLabelsMap)
+            row.push(formatted === "-" ? "" : formatted)
           }
         }
         row.push(e.publishedAt || "", e.createdAt || "")
@@ -426,7 +475,7 @@ export function ContentEntriesManager({
 
       const csv = [headers, ...rows].map(row => row.map(csvCell).join(",")).join("\r\n")
       // BOM so Excel detects UTF-8 instead of mangling non-ASCII (e.g. Indonesian diacritics).
-      const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" })
+      const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" })
       const url = URL.createObjectURL(blob)
       const a = document.createElement("a")
       a.href = url
@@ -436,7 +485,12 @@ export function ContentEntriesManager({
       a.remove()
       URL.revokeObjectURL(url)
 
-      toast({ title: "Data Diekspor", description: `${rows.length} entri berhasil diunduh sebagai CSV.` })
+      toast({
+        title: payload.truncated ? "Data Diekspor (Terpotong)" : "Data Diekspor",
+        description: payload.truncated
+          ? `${rows.length} entri pertama diunduh sebagai CSV (sebagian data melebihi batas ekspor sekaligus).`
+          : `${rows.length} entri berhasil diunduh sebagai CSV.`,
+      })
     } catch (err: any) {
       toast({ variant: "destructive", title: "Gagal Mengekspor Data", description: err.message })
     } finally {
@@ -483,18 +537,21 @@ export function ContentEntriesManager({
       const saved = localStorage.getItem(storageKey)
       if (saved) {
         const parsed = JSON.parse(saved)
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setVisibleColumns(parsed)
-        }
+        setVisibleColumns(sanitizeVisibleColumns(parsed, validColumnKeys, defaultColumns))
+      } else {
+        setVisibleColumns(defaultColumns)
       }
-    } catch {}
-  }, [storageKey])
+    } catch {
+      setVisibleColumns(defaultColumns)
+    }
+  }, [storageKey, validColumnKeys, defaultColumns])
 
   const handleSaveVisibleColumns = (cols: string[]) => {
-    setVisibleColumns(cols)
+    const cleaned = sanitizeVisibleColumns(cols, validColumnKeys, defaultColumns)
+    setVisibleColumns(cleaned)
     try {
-      localStorage.setItem(storageKey, JSON.stringify(cols))
-      toast({ title: "Pengaturan Kolom Disimpan", description: `${cols.length} kolom aktif dipilih.` })
+      localStorage.setItem(storageKey, JSON.stringify(cleaned))
+      toast({ title: "Pengaturan Kolom Disimpan", description: `${cleaned.length} kolom aktif dipilih.` })
     } catch {}
   }
 
@@ -526,14 +583,13 @@ export function ContentEntriesManager({
   // Available search target options
   const searchOptions = useMemo(() => {
     const opts = [{ value: "all", label: "Semua Kolom" }]
-    const fields = contentType?.fields || []
-    for (const f of fields) {
+    for (const f of eligibleFields) {
       opts.push({ value: f.slug, label: f.name })
-      // If relation, also add sub-fields
-      const targetSlug = f.relationSlug || f.options?.targetSlug
-      const relSchema = targetSlug ? relatedSchemas[targetSlug] : null
+      // If relation, also add eligible sub-fields (including Member targets)
+      const targetKey = f.options?.targetModel === "member" ? "__member__" : resolveRelationTargetSlug(f)
+      const relSchema = targetKey ? relatedSchemas[targetKey] : null
       if (relSchema && relSchema.fields?.length > 0) {
-        for (const rf of relSchema.fields) {
+        for (const rf of relSchema.fields.filter(isFieldTableEligible)) {
           opts.push({
             value: `${f.slug}.${rf.slug}`,
             label: `${f.name} ➔ ${rf.name}`
@@ -542,7 +598,7 @@ export function ContentEntriesManager({
       }
     }
     return opts
-  }, [contentType, relatedSchemas])
+  }, [eligibleFields, relatedSchemas])
 
   const filteredEntries = entries
 
@@ -888,11 +944,14 @@ export function ContentEntriesManager({
 
   // Resolve column header title
   const getColumnHeader = (colKey: string): string => {
+    if (SYSTEM_COLUMN_LABEL_MAP[colKey]) {
+      return SYSTEM_COLUMN_LABEL_MAP[colKey]
+    }
     if (colKey.includes(".")) {
       const [relSlug, subSlug] = colKey.split(".")
       const relField = contentType?.fields.find((f: any) => f.slug === relSlug)
-      const targetSlug = relField?.relationSlug || relField?.options?.targetSlug
-      const relSchema = targetSlug ? relatedSchemas[targetSlug] : null
+      const targetKey = relField?.options?.targetModel === "member" ? "__member__" : resolveRelationTargetSlug(relField)
+      const relSchema = targetKey ? relatedSchemas[targetKey] : null
       const subField = relSchema?.fields.find((f: any) => f.slug === subSlug)
       return `${relField?.name || relSlug} ➔ ${subField?.name || subSlug}`
     }
@@ -1054,7 +1113,9 @@ export function ContentEntriesManager({
                     {contentType?.name || "Entri Konten"}
                   </h1>
                   <Badge variant="outline" className="text-[10px] font-mono rounded-md font-semibold">
-                    {filteredEntries.length} Entri
+                    {filteredEntries.length < totalCount
+                      ? `${filteredEntries.length} / ${totalCount} Entri`
+                      : `${totalCount} Entri`}
                   </Badge>
                   {hasDocxTemplate && (
                     <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 text-[10px] font-bold rounded-md gap-1 px-2 py-0.5 shadow-2xs">
@@ -1733,12 +1794,77 @@ export function ContentEntriesManager({
                           </TableCell>
                           
                           {/* Dynamic Cells Rendering */}
-                          {visibleColumns.map((colKey, colIdx) => {
+                          {visibleColumns.map((colKey) => {
+                            // 1. Optional System Columns
+                            if (colKey === SYSTEM_COLUMN_KEYS.LOCALE) {
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  <Badge variant="outline" className="text-[10px] font-mono uppercase rounded-md px-1.5 py-0.5">
+                                    {entry.locale || "id"}
+                                  </Badge>
+                                </TableCell>
+                              )
+                            }
+                            if (
+                              colKey === SYSTEM_COLUMN_KEYS.CREATED_AT ||
+                              colKey === SYSTEM_COLUMN_KEYS.PUBLISHED_AT ||
+                              colKey === SYSTEM_COLUMN_KEYS.SCHEDULED_AT
+                            ) {
+                              const rawDate =
+                                colKey === SYSTEM_COLUMN_KEYS.CREATED_AT
+                                  ? entry.createdAt
+                                  : colKey === SYSTEM_COLUMN_KEYS.PUBLISHED_AT
+                                    ? entry.publishedAt
+                                    : entry.scheduledAt
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs text-muted-foreground whitespace-nowrap" suppressHydrationWarning>
+                                  {rawDate ? formatCellTextValue(String(rawDate), "datetime") : "-"}
+                                </TableCell>
+                              )
+                            }
+                            if (colKey === SYSTEM_COLUMN_KEYS.ID) {
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  <div className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
+                                    <span title={entry.id}>{entry.id.substring(0, 10)}…</span>
+                                    <button
+                                      type="button"
+                                      aria-label="Salin ID entri"
+                                      onClick={() => {
+                                        copyToClipboard(entry.id)
+                                        toast({ title: "ID Entri Disalin" })
+                                      }}
+                                      className="p-0.5 rounded hover:bg-muted hover:text-foreground cursor-pointer"
+                                    >
+                                      <Copy className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                </TableCell>
+                              )
+                            }
+
+                            // 2. Nested Relation Sub-Field (e.g. "category.slug" or "author.email")
                             if (colKey.includes(".")) {
-                              // Nested Relation Field (e.g. "pejabat.jabatan")
                               const [relSlug, subSlug] = colKey.split(".")
-                              const relId = data[relSlug]
-                              const ids = Array.isArray(relId) ? relId : (relId ? [relId] : [])
+                              const relField = contentType?.fields.find((f: any) => f.slug === relSlug)
+                              const targetKey =
+                                relField?.options?.targetModel === "member"
+                                  ? "__member__"
+                                  : resolveRelationTargetSlug(relField)
+                              const relSchema = targetKey ? relatedSchemas[targetKey] : null
+                              const subFieldDef = relSchema?.fields?.find((f: any) => f.slug === subSlug)
+
+                              const relRaw = data[relSlug]
+                              const rawList = Array.isArray(relRaw) ? relRaw : relRaw ? [relRaw] : []
+                              const ids = rawList
+                                .map((item: unknown) =>
+                                  typeof item === "string"
+                                    ? item
+                                    : item && typeof item === "object" && "id" in item
+                                      ? String((item as any).id)
+                                      : "",
+                                )
+                                .filter(Boolean)
 
                               if (ids.length === 0) {
                                 return (
@@ -1748,16 +1874,165 @@ export function ContentEntriesManager({
                                 )
                               }
 
+                              const formattedValues = ids
+                                .map((id: string) => {
+                                  const relData = relationLabelsMap[id]?.data
+                                  const subVal = relData ? relData[subSlug] : undefined
+                                  return formatCellTextValue(subVal, subFieldDef?.type, subFieldDef?.options, relationLabelsMap)
+                                })
+                                .filter((v) => v && v !== "-")
+
                               return (
                                 <TableCell key={colKey} className="py-3 text-xs">
-                                  <div className="flex flex-wrap gap-1 max-w-[240px]">
-                                    {ids.map((id: string, i: number) => {
-                                      const relData = relationLabelsMap[id]?.data
-                                      const subVal = relData ? relData[subSlug] : undefined
+                                  {formattedValues.length === 0 ? (
+                                    <span className="text-muted-foreground">-</span>
+                                  ) : formattedValues.length === 1 ? (
+                                    <span className="font-medium text-foreground truncate max-w-[240px] block" title={formattedValues[0]}>
+                                      {formattedValues[0]}
+                                    </span>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-1 max-w-[240px]">
+                                      {formattedValues.map((v, i) => (
+                                        <Badge key={i} variant="outline" className="text-[11px] font-medium rounded-md px-1.5 py-0">
+                                          {v}
+                                        </Badge>
+                                      ))}
+                                    </div>
+                                  )}
+                                </TableCell>
+                              )
+                            }
+
+                            // 3. Primary Field Column (clean data per field type, no forced ID subtitle)
+                            const field = contentType?.fields.find((f: any) => f.slug === colKey)
+                            const val = data[colKey]
+                            const fieldType = (field?.type || "").toLowerCase()
+                            const isFile = fieldType === "file"
+                            const isMedia = ["media", "image", "mediamultiple", "media_multiple", "gallery", "picture"].includes(fieldType)
+                            const isRelation =
+                              fieldType === "relation" ||
+                              !!field?.relationSlug ||
+                              (typeof val === "string" && !!relationLabelsMap[val])
+
+                            if (isFile) {
+                              const rawFirst = Array.isArray(val) ? val[0] : val
+                              const fileUrl =
+                                typeof rawFirst === "string"
+                                  ? rawFirst
+                                  : rawFirst && typeof rawFirst === "object" && "url" in rawFirst
+                                    ? String((rawFirst as any).url || "")
+                                    : ""
+                              const fileName =
+                                rawFirst && typeof rawFirst === "object" && typeof (rawFirst as any).name === "string"
+                                  ? (rawFirst as any).name
+                                  : fileUrl
+                                    ? decodeURIComponent(fileUrl.split("/").pop()?.split("?")[0] || "Berkas")
+                                    : ""
+                              const extraCount = Array.isArray(val) && val.length > 1 ? val.length - 1 : 0
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  {fileName ? (
+                                    <div className="inline-flex items-center gap-1.5 max-w-[220px] rounded-lg border border-border/70 bg-muted/30 px-2 py-1">
+                                      <FileText className="h-3.5 w-3.5 text-primary shrink-0" />
+                                      <span className="truncate font-medium text-foreground" title={fileName}>
+                                        {fileName}
+                                      </span>
+                                      {extraCount > 0 && (
+                                        <span className="text-[10px] font-bold text-muted-foreground shrink-0">+{extraCount}</span>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-muted-foreground">-</span>
+                                  )}
+                                </TableCell>
+                              )
+                            }
+
+                            if (isMedia) {
+                              const rawList = Array.isArray(val) ? val : val ? [val] : []
+                              const rawFirst = rawList[0]
+                              const rawUrl =
+                                typeof rawFirst === "string"
+                                  ? rawFirst
+                                  : rawFirst && typeof rawFirst === "object" && "url" in rawFirst
+                                    ? (rawFirst as { url?: unknown }).url
+                                    : undefined
+                              const safeImg = safeHrefOrUndefined(rawUrl)
+                              const extraCount = rawList.length > 1 ? rawList.length - 1 : 0
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <div className="w-10 h-10 rounded-xl bg-muted/40 flex items-center justify-center overflow-hidden border border-border/80 shrink-0">
+                                      {safeImg ? (
+                                        <img
+                                          src={safeImg}
+                                          alt=""
+                                          className="w-full h-full object-cover"
+                                          onError={(e) => {
+                                            ;(e.target as HTMLImageElement).style.display = "none"
+                                          }}
+                                        />
+                                      ) : (
+                                        <ImageIcon className="h-4 w-4 text-muted-foreground/30" />
+                                      )}
+                                    </div>
+                                    {extraCount > 0 && (
+                                      <Badge variant="secondary" className="text-[10px] font-bold px-1.5 py-0 rounded-md">
+                                        +{extraCount}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                </TableCell>
+                              )
+                            }
+
+                            if (isRelation) {
+                              const rawList = Array.isArray(val) ? val : val ? [val] : []
+                              const ids = rawList
+                                .map((item: unknown) =>
+                                  typeof item === "string"
+                                    ? item
+                                    : item && typeof item === "object" && "id" in item
+                                      ? String((item as any).id)
+                                      : "",
+                                )
+                                .filter(Boolean)
+                              if (ids.length === 0) {
+                                return (
+                                  <TableCell key={colKey} className="py-3 text-xs text-muted-foreground">
+                                    -
+                                  </TableCell>
+                                )
+                              }
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  <div className="flex flex-wrap gap-1.5 max-w-[260px]">
+                                    {ids.map((id: string, idx: number) => {
+                                      const item = relationLabelsMap[id]
+                                      const isMissing = !item
+                                      const isDeleted = item?.label?.includes("(Terhapus)")
+                                      const label = item?.label || "Data tidak ditemukan"
+                                      const sub = item?.subtitle
+
                                       return (
-                                        <span key={i} className="font-medium text-foreground">
-                                          {subVal !== undefined && subVal !== null ? String(subVal) : "-"}
-                                        </span>
+                                        <Badge
+                                          key={`${id}-${idx}`}
+                                          variant="secondary"
+                                          title={isMissing ? "Data relasi tidak ditemukan atau telah dihapus" : label}
+                                          className={cn(
+                                            "text-xs font-semibold py-0.5 px-2.5 border inline-flex items-center gap-1 rounded-lg shadow-2xs",
+                                            isMissing || isDeleted
+                                              ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
+                                              : "bg-muted/50 hover:bg-muted/80 border-border/80 text-foreground",
+                                          )}
+                                        >
+                                          <span className="truncate max-w-[180px]">{label}</span>
+                                          {sub && (
+                                            <span className="text-[10px] text-muted-foreground font-normal ml-0.5 opacity-80 truncate max-w-[100px]">
+                                              • {sub}
+                                            </span>
+                                          )}
+                                        </Badge>
                                       )
                                     })}
                                   </div>
@@ -1765,101 +2040,130 @@ export function ContentEntriesManager({
                               )
                             }
 
-                            // Primary Field Column
-                            const field = contentType?.fields.find((f: any) => f.slug === colKey)
-                            const val = data[colKey]
-                            const fieldType = (field?.type || "").toLowerCase()
-                            const isMedia = ['media', 'image', 'file', 'mediamultiple', 'gallery', 'picture'].includes(fieldType)
-                            const isRichText = ['richtext', 'textarea', 'markdown', 'longtext'].includes(fieldType)
-                            const isRelation = fieldType === 'relation' || !!field?.relationSlug || (typeof val === 'string' && !!relationLabelsMap[val])
+                            if (fieldType === "boolean" || typeof val === "boolean") {
+                              const hasBool = val !== undefined && val !== null && val !== ""
+                              const isTrue = val === true || val === "true"
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  {!hasBool ? (
+                                    <span className="text-muted-foreground">-</span>
+                                  ) : (
+                                    <Badge
+                                      variant="outline"
+                                      className={cn(
+                                        "text-[11px] font-bold rounded-full px-2.5 py-0.5",
+                                        isTrue
+                                          ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25"
+                                          : "bg-muted text-muted-foreground border-border/80",
+                                      )}
+                                    >
+                                      {isTrue ? "Ya" : "Tidak"}
+                                    </Badge>
+                                  )}
+                                </TableCell>
+                              )
+                            }
 
+                            if (fieldType === "rating") {
+                              const num = Number(val)
+                              const hasRating = val !== undefined && val !== null && val !== "" && !Number.isNaN(num)
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  {hasRating ? (
+                                    <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-foreground">
+                                      <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                                      {formatCellTextValue(val, "rating", field?.options)}
+                                    </span>
+                                  ) : (
+                                    <span className="text-muted-foreground">-</span>
+                                  )}
+                                </TableCell>
+                              )
+                            }
+
+                            if (fieldType === "color") {
+                              const colorStr = typeof val === "string" ? val.trim() : ""
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  {colorStr ? (
+                                    <span className="inline-flex items-center gap-2 font-mono text-[11px] text-foreground">
+                                      <span
+                                        className="h-4 w-4 rounded-md border border-border shrink-0 shadow-2xs"
+                                        style={{ backgroundColor: colorStr }}
+                                      />
+                                      {colorStr}
+                                    </span>
+                                  ) : (
+                                    <span className="text-muted-foreground">-</span>
+                                  )}
+                                </TableCell>
+                              )
+                            }
+
+                            if (fieldType === "select") {
+                              const label = resolveSelectLabel(val, field?.options)
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  {label !== "-" ? (
+                                    <Badge variant="outline" className="text-[11px] font-medium rounded-lg px-2 py-0.5 bg-muted/30">
+                                      {label}
+                                    </Badge>
+                                  ) : (
+                                    <span className="text-muted-foreground">-</span>
+                                  )}
+                                </TableCell>
+                              )
+                            }
+
+                            if (fieldType === "multiselect" || fieldType === "tags") {
+                              const rawItems = Array.isArray(val)
+                                ? val
+                                : typeof val === "string"
+                                  ? val.split(",").map((s) => s.trim()).filter(Boolean)
+                                  : []
+                              const displayItems = rawItems
+                                .map((item) =>
+                                  fieldType === "multiselect"
+                                    ? resolveSelectLabel(item, field?.options)
+                                    : String(item),
+                                )
+                                .filter((s) => s && s !== "-")
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  {displayItems.length === 0 ? (
+                                    <span className="text-muted-foreground">-</span>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-1 max-w-[240px]">
+                                      {displayItems.slice(0, 3).map((item, idx) => (
+                                        <Badge key={idx} variant="secondary" className="text-[11px] font-medium rounded-md px-1.5 py-0">
+                                          {item}
+                                        </Badge>
+                                      ))}
+                                      {displayItems.length > 3 && (
+                                        <Badge variant="outline" className="text-[10px] font-bold rounded-md px-1.5 py-0">
+                                          +{displayItems.length - 3}
+                                        </Badge>
+                                      )}
+                                    </div>
+                                  )}
+                                </TableCell>
+                              )
+                            }
+
+                            const formatted = formatCellTextValue(val, field?.type, field?.options, relationLabelsMap)
+                            const isNumeric = ["currency", "percent", "number", "integer", "decimal", "float", "biginteger"].includes(fieldType)
                             return (
                               <TableCell key={colKey} className="py-3 text-xs">
-                                {isMedia ? (
-                                  (() => {
-                                    const rawFirst = Array.isArray(val) ? val[0] : val
-                                    const rawUrl =
-                                      typeof rawFirst === "string"
-                                        ? rawFirst
-                                        : rawFirst && typeof rawFirst === "object" && "url" in rawFirst
-                                          ? (rawFirst as { url?: unknown }).url
-                                          : undefined
-                                    const safeImg = safeHrefOrUndefined(rawUrl)
-                                    return (
-                                      <div className="w-10 h-10 rounded-xl bg-muted/40 flex items-center justify-center overflow-hidden border border-border/80">
-                                        {safeImg ? (
-                                          <img
-                                            src={safeImg}
-                                            alt=""
-                                            className="w-full h-full object-cover"
-                                            onError={(e) => {
-                                              ;(e.target as HTMLImageElement).style.display = "none"
-                                            }}
-                                          />
-                                        ) : (
-                                          <ImageIcon className="h-4 w-4 text-muted-foreground/30" />
-                                        )}
-                                      </div>
-                                    )
-                                  })()
-                                ) : isRelation ? (
-                                  (() => {
-                                    const ids = Array.isArray(val) ? val : (val ? [val] : [])
-                                    if (ids.length === 0) return <span className="text-muted-foreground">-</span>
-
-                                    return (
-                                      <div className="flex flex-wrap gap-1.5 max-w-[260px]">
-                                        {ids.map((id: string, idx: number) => {
-                                          const item = relationLabelsMap[id]
-                                          const label = item?.label || (id.length > 12 ? id.substring(0, 8) : id)
-                                          const sub = item?.subtitle
-
-                                          return (
-                                            <Badge 
-                                              key={idx} 
-                                              variant="secondary" 
-                                              className="text-xs font-bold py-0.5 px-2.5 bg-muted/50 hover:bg-muted/80 border border-border/80 text-foreground inline-flex items-center gap-1 rounded-lg shadow-2xs"
-                                            >
-                                              <span>{label}</span>
-                                              {sub && (
-                                                <span className="text-[10px] text-muted-foreground font-normal ml-0.5 opacity-80">
-                                                  • {sub}
-                                                </span>
-                                              )}
-                                            </Badge>
-                                          )
-                                        })}
-                                      </div>
-                                    )
-                                  })()
-                                ) : (
-                                  <div className="flex flex-col gap-0.5">
-                                    <span className="font-semibold text-foreground truncate max-w-[240px]">
-                                      {(() => {
-                                        if (val === undefined || val === null || val === "") return "-"
-                                        if (typeof val === "boolean") return val ? "Ya" : "Tidak"
-                                        if (typeof val === "number") return String(val)
-                                        if (Array.isArray(val)) {
-                                          return val.map((item) => (typeof item === "object" && item !== null ? JSON.stringify(item) : String(item))).join(", ")
-                                        }
-                                        if (typeof val === "object") {
-                                          const obj = val as Record<string, unknown>
-                                          if (typeof obj.meta_title === "string") return obj.meta_title
-                                          if (typeof obj.text === "string") return obj.text
-                                          if (typeof obj.number === "string") return `${obj.code || ""} ${obj.number}`.trim()
-                                          if (typeof obj.from === "string") return `${obj.from}${obj.to ? ` – ${obj.to}` : ""}`
-                                          return JSON.stringify(obj)
-                                        }
-                                        return isRichText ? stripHtml(String(val)) : String(val)
-                                      })()}
-                                    </span>
-                                    {colIdx === 0 && (
-                                      <span className="text-[10px] font-mono text-muted-foreground">
-                                        ID: {entry.id.substring(0, 10)}...
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
+                                <span
+                                  className={cn(
+                                    "font-semibold text-foreground truncate max-w-[240px] block",
+                                    isNumeric && "tabular-nums whitespace-nowrap",
+                                    formatted === "-" && "font-normal text-muted-foreground",
+                                  )}
+                                  title={formatted !== "-" ? formatted : undefined}
+                                >
+                                  {formatted}
+                                </span>
                               </TableCell>
                             )
                           })}
