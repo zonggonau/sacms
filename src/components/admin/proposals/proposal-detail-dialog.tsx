@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useSession } from "next-auth/react"
 import {
   Dialog,
@@ -78,9 +78,16 @@ export function ProposalDetailDialog({
   const [featuresText, setFeaturesText] = useState("")
   const [suggestingFeatures, setSuggestingFeatures] = useState(false)
   const [generatingPdf, setGeneratingPdf] = useState(false)
+  const lastLoadedIdRef = useRef<string | null>(null)
 
   useEffect(() => {
-    if (!proposal) return
+    if (!proposal) {
+      lastLoadedIdRef.current = null
+      return
+    }
+    if (lastLoadedIdRef.current === proposal.id) return
+    lastLoadedIdRef.current = proposal.id
+
     setInstitutionName(proposal.institutionName)
     setInstitutionType(proposal.institutionType || "")
     setContactName(proposal.contactName || "")
@@ -100,7 +107,7 @@ export function ProposalDetailDialog({
       })
       .catch(() => {})
       .finally(() => setLoading(false))
-  }, [proposal?.id])
+  }, [proposal])
 
   if (!proposal) return null
 

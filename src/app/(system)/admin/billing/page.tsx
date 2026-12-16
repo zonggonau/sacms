@@ -239,7 +239,7 @@ export default function AdminBillingOverviewPage() {
         <Card className="rounded-2xl border border-emerald-500/30 bg-gradient-to-b from-card to-emerald-500/[0.03] shadow-xs">
           <CardHeader className="flex flex-row items-center justify-between pb-2 p-5">
             <CardTitle className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Laba Kotor Bulanan (Gross)</CardTitle>
-            <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold text-xs">
+            <div className="min-w-8 h-8 px-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold text-xs whitespace-nowrap shrink-0">
               {s.grossMarginPercent ?? 0}%
             </div>
           </CardHeader>

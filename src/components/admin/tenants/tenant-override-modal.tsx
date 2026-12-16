@@ -69,7 +69,20 @@ export function TenantOverrideModal({
         </DialogHeader>
 
         <form onSubmit={onSubmit} className="space-y-4 py-2">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="maxContentTypes">Maks Model / Skema</Label>
+              <Input
+                id="maxContentTypes"
+                type="number"
+                min={0}
+                step={1}
+                placeholder="Default paket"
+                value={formData.maxContentTypes}
+                onChange={(e) => setFormData({ ...formData, maxContentTypes: e.target.value })}
+              />
+            </div>
+
             <div className="space-y-1.5">
               <Label htmlFor="maxContentEntries">Maks Entri Konten</Label>
               <Input

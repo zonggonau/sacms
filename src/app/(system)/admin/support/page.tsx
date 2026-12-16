@@ -35,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { useToast } from "@/hooks/use-toast"
 import { ImageLightboxDialog } from "@/components/image-lightbox-dialog"
 import { AdminPageSkeleton } from "@/components/admin/admin-page-skeleton"
@@ -150,6 +151,7 @@ function AdminSupportContent() {
   // Responsive layout state
   const [mobileShowThread, setMobileShowThread] = useState(false)
   const [showInspector, setShowInspector] = useState(true)
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false)
 
   // Filters
   const [searchInput, setSearchInput] = useState("")
@@ -794,9 +796,21 @@ function AdminSupportContent() {
                     type="button"
                     variant={showInspector ? "secondary" : "ghost"}
                     size="icon"
+                    aria-label="Tampilkan atau sembunyikan panel konteks workspace dan AI Triage"
                     className="h-8 w-8 rounded-xl hidden xl:inline-flex"
                     onClick={() => setShowInspector((v) => !v)}
                     title="Tampilkan / Sembunyikan Panel Konteks & AI Triage"
+                  >
+                    <PanelRight className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={mobileInspectorOpen ? "secondary" : "ghost"}
+                    size="icon"
+                    aria-label="Buka panel konteks workspace dan AI Triage"
+                    className="h-8 w-8 rounded-xl inline-flex xl:hidden"
+                    onClick={() => setMobileInspectorOpen(true)}
+                    title="Konteks Workspace & AI Triage"
                   >
                     <PanelRight className="h-4 w-4" />
                   </Button>
@@ -1104,7 +1118,7 @@ function AdminSupportContent() {
                 <p className="text-[11px] text-muted-foreground truncate">{selectedTicket.user?.email || "-"}</p>
               </div>
 
-              {selectedTicket.tenant?.slug && (
+              {selectedTicket.tenant?.slug && session?.user?.role === "super_admin" && (
                 <Button asChild variant="outline" size="sm" className="w-full h-8 text-xs rounded-lg gap-1.5">
                   <Link href={`/admin/tenants?search=${encodeURIComponent(selectedTicket.tenant.slug)}`}>
                     <ExternalLink className="h-3.5 w-3.5" />
@@ -1188,6 +1202,109 @@ function AdminSupportContent() {
               )}
             </div>
           </aside>
+        )}
+        {/* Mobile / Tablet (< xl) Inspector & AI Triage Sheet */}
+        {selectedTicket && (
+          <Sheet open={mobileInspectorOpen} onOpenChange={setMobileInspectorOpen}>
+            <SheetContent side="right" className="w-[340px] max-w-[92vw] p-0 flex flex-col">
+              <SheetHeader className="p-4 border-b border-border/60">
+                <SheetTitle className="text-sm font-bold">Konteks Workspace &amp; AI Triage</SheetTitle>
+                <SheetDescription className="text-xs">
+                  Detail workspace pelapor dan ringkasan otomatis tiket ini.
+                </SheetDescription>
+              </SheetHeader>
+              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                <div className="rounded-xl border border-border/70 bg-card p-3.5 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">Workspace</span>
+                    <span className="font-bold text-foreground truncate">{selectedTicket.tenant?.name || "Global"}</span>
+                  </div>
+                  {selectedTicket.tenant?.slug && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">Slug</span>
+                      <code className="text-[11px] font-mono bg-muted px-1.5 py-0.5 rounded">{selectedTicket.tenant.slug}</code>
+                    </div>
+                  )}
+                  {selectedTicket.tenant?.plan && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">Paket</span>
+                      <Badge variant="secondary" className="text-[10px] uppercase font-bold">{selectedTicket.tenant.plan}</Badge>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">Database</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium">
+                      <Database className="h-3 w-3 text-primary" />
+                      {selectedTicket.tenant?.hasDedicatedDb ? "Dedicated (BYODB)" : "Shared Pool"}
+                    </span>
+                  </div>
+                  <div className="pt-2 border-t border-border/60 space-y-0.5">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Pelapor</p>
+                    <p className="font-semibold text-foreground truncate">{selectedTicket.user?.name || "-"}</p>
+                    <p className="text-[11px] text-muted-foreground truncate">{selectedTicket.user?.email || "-"}</p>
+                  </div>
+                  {selectedTicket.tenant?.slug && session?.user?.role === "super_admin" && (
+                    <Button asChild variant="outline" size="sm" className="w-full h-8 text-xs rounded-lg gap-1.5">
+                      <Link href={`/admin/tenants?search=${encodeURIComponent(selectedTicket.tenant.slug)}`}>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Kelola di Manajemen Workspace
+                      </Link>
+                    </Button>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-primary/25 bg-card p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Wand2 className="h-3.5 w-3.5 text-primary" />
+                      <h4 className="text-[11px] font-bold uppercase tracking-wider text-foreground">AI Triage</h4>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleRunAiTriage}
+                      disabled={loadingTriage}
+                      className="h-7 px-2.5 text-[11px] rounded-lg gap-1 border-primary/30 text-primary hover:bg-primary/10"
+                    >
+                      {loadingTriage ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                      {activeTriage ? "Analisis Ulang" : "Ringkas AI"}
+                    </Button>
+                  </div>
+                  {activeTriage ? (
+                    <div className="space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="outline" className={cn("text-[10px] font-bold", sentimentMeta(activeTriage.sentiment).className)}>
+                          Sentimen: {sentimentMeta(activeTriage.sentiment).label}
+                        </Badge>
+                        <Badge variant="outline" className={cn("text-[10px] font-bold capitalize", priorityBadgeClass(activeTriage.suggestedPriority))}>
+                          Saran: {activeTriage.suggestedPriority}
+                        </Badge>
+                      </div>
+                      {activeTriage.summaryBullets.length > 0 && (
+                        <ul className="list-disc pl-4 space-y-1 text-[11px] text-foreground">
+                          {activeTriage.summaryBullets.map((b, idx) => (
+                            <li key={idx}>{b}</li>
+                          ))}
+                        </ul>
+                      )}
+                      {activeTriage.actionItems.length > 0 && (
+                        <ul className="list-decimal pl-4 space-y-1 text-[11px] text-muted-foreground">
+                          {activeTriage.actionItems.map((item, idx) => (
+                            <li key={idx}>{item}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      Klik <strong>Ringkas AI</strong> untuk menganalisis sentimen pelanggan dan saran tindak lanjut.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </SheetContent>
+          </Sheet>
         )}
       </div>
 

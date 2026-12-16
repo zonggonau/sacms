@@ -74,12 +74,14 @@ export function BillingSubSidebar() {
     return pathname === itemHref || pathname.startsWith(`${itemHref}/`)
   }
 
+  const isSuperAdmin = session?.user?.role === "super_admin"
+
   const renderSidebarContent = () => (
     <div className="flex h-full flex-col bg-card border-r border-border shadow-none">
       {/* Header seragam dengan NestedSidebarHeader */}
       <NestedSidebarHeader
-        backHref="/admin"
-        backTooltip="Kembali ke Admin Hub"
+        backHref={isSuperAdmin ? "/admin" : "/dashboard"}
+        backTooltip={isSuperAdmin ? "Kembali ke Admin Hub" : "Kembali ke Dashboard"}
         logoHref="/admin/billing"
         portalBadge="Keuangan"
       />

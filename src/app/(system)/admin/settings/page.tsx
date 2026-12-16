@@ -36,6 +36,7 @@ export default function AdminSettingsPage() {
   const { confirm, dialog: confirmDialog } = useConfirm()
 
   const [loading, setLoading] = useState(true)
+  const [savedMaintenanceMode, setSavedMaintenanceMode] = useState(false)
   const [saving, setSaving] = useState(false)
   const [purgingCache, setPurgingCache] = useState(false)
   const [testAiLoading, setTestAiLoading] = useState(false)
@@ -156,6 +157,7 @@ export default function AdminSettingsPage() {
           const data = await res.json().catch(() => ({}))
           if (data.settings && Object.keys(data.settings).length > 0) {
             setSettings((prev) => ({ ...prev, ...data.settings }))
+            setSavedMaintenanceMode(data.settings.maintenanceMode === "true")
           }
           if (data.envStatus) {
             setEnvStatus(data.envStatus)
@@ -185,6 +187,7 @@ export default function AdminSettingsPage() {
       })
       const data = await res.json().catch(() => ({}))
       if (res.ok) {
+        setSavedMaintenanceMode(settings.maintenanceMode === "true")
         toast({ title: "Pengaturan Berhasil Disimpan", description: "Seluruh parameter konfigurasi platform berhasil disinkronkan ke database & Redis cache." })
       } else {
         toast({ variant: "destructive", title: "Validasi Gagal", description: data.error || data.message || "Terjadi kesalahan saat menyimpan pengaturan platform." })
@@ -346,12 +349,21 @@ export default function AdminSettingsPage() {
             </div>
           </div>
 
-          {/* Maintenance Mode Warning if Active */}
-          {settings.maintenanceMode === "true" && (
-            <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center gap-3 text-amber-700 dark:text-amber-300 shadow-xs">
+          {/* Maintenance Mode Warning — reflects real saved state, plus unsaved draft notice */}
+          {savedMaintenanceMode && (
+            <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center gap-3 text-amber-800 dark:text-amber-300 shadow-xs">
               <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
               <div className="text-xs">
                 <strong className="font-bold">Mode Pemeliharaan Sedang Aktif:</strong> Dashboard workspace tenant saat ini dikunci untuk pengguna biasa.
+                {settings.maintenanceMode !== "true" && " (Draft dimatikan — klik Simpan Perubahan untuk membuka akses kembali.)"}
+              </div>
+            </div>
+          )}
+          {!savedMaintenanceMode && settings.maintenanceMode === "true" && (
+            <div className="p-4 bg-muted/50 border border-amber-500/30 rounded-2xl flex items-center gap-3 text-amber-800 dark:text-amber-300 shadow-xs">
+              <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div className="text-xs">
+                <strong className="font-bold">Belum Disimpan:</strong> Mode Pemeliharaan baru akan aktif mengunci tenant setelah Anda menekan <strong>Simpan Perubahan</strong>.
               </div>
             </div>
           )}
@@ -837,7 +849,18 @@ export default function AdminSettingsPage() {
                       <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Mode Transaksi</Label>
                       <Select 
                         value={settings.midtransMode}
-                        onValueChange={v => setSettings(prev => ({ ...prev, midtransMode: v as any }))}
+                        onValueChange={async (v) => {
+                          if (v === "production" && settings.midtransMode !== "production") {
+                            const ok = await confirm({
+                              title: "Aktifkan Mode Production Midtrans?",
+                              description: "Seluruh checkout pelanggan akan memproses transaksi uang asli setelah Anda menyimpan pengaturan. Pastikan Server Key dan Client Key sudah merupakan kredensial Production.",
+                              confirmLabel: "Pilih Production",
+                              variant: "destructive",
+                            })
+                            if (!ok) return
+                          }
+                          setSettings(prev => ({ ...prev, midtransMode: v as any }))
+                        }}
                       >
                         <SelectTrigger className="h-9 rounded-xl text-xs bg-muted/20 border-border/80"><SelectValue /></SelectTrigger>
                         <SelectContent className="rounded-xl border-border bg-card">
@@ -1123,7 +1146,18 @@ export default function AdminSettingsPage() {
                       </div>
                       <Switch 
                         checked={settings.maintenanceMode === "true"}
-                        onCheckedChange={c => setSettings(prev => ({ ...prev, maintenanceMode: c ? "true" : "false" }))}
+                        onCheckedChange={async (c) => {
+                          if (c) {
+                            const ok = await confirm({
+                              title: "Aktifkan Mode Pemeliharaan Global?",
+                              description: "Setelah disimpan, seluruh dashboard workspace tenant akan terkunci bagi pengguna biasa (kecuali IP pada whitelist & Super Admin).",
+                              confirmLabel: "Aktifkan di Draft",
+                              variant: "destructive",
+                            })
+                            if (!ok) return
+                          }
+                          setSettings(prev => ({ ...prev, maintenanceMode: c ? "true" : "false" }))
+                        }}
                       />
                     </div>
 

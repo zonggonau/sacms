@@ -33,12 +33,8 @@ import {
   ShieldCheck,
   ChevronDown,
   LayoutGrid,
-  FileText,
   Code2,
-  TrendingUp,
   Cloud,
-  Cpu,
-  Crown,
 } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useState, useEffect } from "react"
@@ -71,21 +67,16 @@ const adminNavSections: NavSection[] = [
       { title: "Dashboard", href: "/admin", icon: LayoutDashboard, exact: true },
       { title: "Support & Chat CS", href: "/admin/support", icon: Headphones },
       { title: "Tenants / Workspace", href: "/admin/tenants", icon: Building2 },
+      { title: "Penawaran", href: "/admin/proposals", icon: Handshake },
       { title: "Billing & Revenue", href: "/admin/billing", icon: CreditCard },
       { title: "Pricing & Plans", href: "/admin/pricing", icon: Tag },
     ],
   },
   {
-    label: "KONTEN",
-    icon: FileText,
-    items: [
-      { title: "CMS Frontend", href: "/admin/cms", icon: Layout, superAdminOnly: true },
-    ],
-  },
-  {
-    label: "DEVELOPER",
+    label: "KONTEN & DEVELOPER",
     icon: Code2,
     items: [
+      { title: "CMS Frontend", href: "/admin/cms", icon: Layout, superAdminOnly: true },
       { title: "MCP Server", href: "/admin/developer/mcp", icon: Server, superAdminOnly: true },
       { title: "Website Template", href: "/admin/developer/templates", icon: LayoutTemplate, superAdminOnly: true },
       { title: "Global Component", href: "/admin/developer/schema", icon: Boxes, superAdminOnly: true },
@@ -93,43 +84,24 @@ const adminNavSections: NavSection[] = [
     ],
   },
   {
-    label: "PENJUALAN",
-    icon: TrendingUp,
-    items: [
-      { title: "Penawaran", href: "/admin/proposals", icon: Handshake },
-    ],
-  },
-  {
-    label: "IDENTITY & ACCESS",
+    label: "IDENTITY & ENTERPRISE",
     icon: Shield,
     items: [
       { title: "Users & Access", href: "/admin/users", icon: Users },
+      { title: "Enterprise Licenses", href: "/admin/enterprise/licenses", icon: Gem },
     ],
   },
   {
-    label: "INFRASTRUCTURE",
+    label: "INFRASTRUCTURE & SYSTEM",
     icon: Cloud,
     items: [
       { title: "Custom Domains", href: "/admin/domains", icon: Globe },
       { title: "Webhooks & DLQ", href: "/admin/webhooks", icon: Webhook },
       { title: "Databases & Routing", href: "/admin/databases", icon: Database },
-    ],
-  },
-  {
-    label: "SYSTEM & AUDIT",
-    icon: Cpu,
-    items: [
       { title: "Monitoring", href: "/admin/monitoring", icon: Activity, superAdminOnly: true },
       { title: "Audit Logs", href: "/admin/audit-logs", icon: ClipboardList, superAdminOnly: true },
       { title: "Project Vercel", href: "/admin/vercel-projects", icon: Rocket, superAdminOnly: true },
       { title: "Platform Settings", href: "/admin/settings", icon: Settings },
-    ],
-  },
-  {
-    label: "ENTERPRISE",
-    icon: Crown,
-    items: [
-      { title: "Enterprise Licenses", href: "/admin/enterprise/licenses", icon: Gem },
     ],
   },
 ]
@@ -153,7 +125,7 @@ function roleLabel(role: string | undefined): string {
 export function GlobalAdminSidebar() {
   const pathname = usePathname()
   const { theme, setTheme } = useTheme()
-  const { data: session } = useSession()
+  const { data: session, status } = useSession()
   const [mounted, setMounted] = useState(false)
   const [isProfileOpen, setIsProfileOpen] = useState(false)
   const [unreadSupportCount, setUnreadSupportCount] = useState(0)
@@ -229,6 +201,7 @@ export function GlobalAdminSidebar() {
 
   const getFilteredNav = () => {
     const role = session?.user?.role
+    if (status === "loading" || !role) return []
     const sectionsWithBadges = adminNavSections.map(sec => ({
       ...sec,
       items: sec.items.map(item => {
@@ -239,7 +212,7 @@ export function GlobalAdminSidebar() {
       })
     }))
 
-    if (!role || role === "super_admin") return sectionsWithBadges
+    if (role === "super_admin") return sectionsWithBadges
 
     // Staf Internal ("employee") and Bendahara ("finance") are narrow
     // /admin/* roles — allow-list their exact pages rather than relying on

@@ -47,7 +47,7 @@ export default function AdminMcpApprovalsPage() {
   const [requests, setRequests] = useState<ApprovalRequest[]>([])
   const [pendingCount, setPendingCount] = useState(0)
   const [loading, setLoading] = useState(true)
-  const [deciding, setDeciding] = useState<string | null>(null)
+  const [deciding, setDeciding] = useState<{ id: string; decision: "approve" | "reject" } | null>(null)
 
   const isAdmin = session?.user?.role === "super_admin"
 
@@ -85,7 +85,16 @@ export default function AdminMcpApprovalsPage() {
       })
       if (!ok) return
     }
-    setDeciding(request.id)
+    if (decision === "reject") {
+      const ok = await confirm({
+        title: `Tolak permintaan "${request.targetName}"?`,
+        description: `Permintaan "${request.actionLabel}" dari agent akan ditandai ditolak dan tidak diterapkan.`,
+        confirmLabel: "Tolak Permintaan",
+        variant: "destructive",
+      })
+      if (!ok) return
+    }
+    setDeciding({ id: request.id, decision })
     try {
       const res = await fetch(`/api/admin/mcp-approvals/${request.id}`, {
         method: "POST",
@@ -199,11 +208,20 @@ export default function AdminMcpApprovalsPage() {
                         variant={request.action === "cascade_delete_schema_template" ? "destructive" : "default"}
                         className="h-8 px-3 rounded-xl text-xs font-bold"
                       >
-                        {deciding === request.id ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Check className="h-3.5 w-3.5 mr-1.5" />}
+                        {deciding?.id === request.id && deciding.decision === "approve" ? (
+                          <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                        ) : (
+                          <Check className="h-3.5 w-3.5 mr-1.5" />
+                        )}
                         Setujui
                       </Button>
                       <Button size="sm" variant="outline" disabled={deciding !== null} onClick={() => decide(request, "reject")} className="h-8 px-3 rounded-xl text-xs font-bold">
-                        <X className="h-3.5 w-3.5 mr-1.5" /> Tolak
+                        {deciding?.id === request.id && deciding.decision === "reject" ? (
+                          <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                        ) : (
+                          <X className="h-3.5 w-3.5 mr-1.5" />
+                        )}
+                        Tolak
                       </Button>
                     </div>
                   )}

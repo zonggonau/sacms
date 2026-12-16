@@ -19,15 +19,15 @@ function FailedContent() {
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center space-y-4 bg-background text-foreground">
-      <Loader2 className="h-12 w-12 animate-spin text-destructive" />
-      <p className="text-sm font-black animate-pulse uppercase tracking-widest text-destructive">Payment Failed...</p>
+      <Loader2 className="h-10 w-10 animate-spin text-destructive" />
+      <p className="text-xs font-bold animate-pulse uppercase tracking-widest text-destructive">Pembayaran Gagal, Mengalihkan...</p>
     </div>
   )
 }
 
 export default function PaymentFailedPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-background"><Loader2 className="h-12 w-12 animate-spin text-orange-500" /></div>}>
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-background"><Loader2 className="h-10 w-10 animate-spin text-primary" /></div>}>
       <FailedContent />
     </Suspense>
   )

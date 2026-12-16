@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useSession } from "next-auth/react"
 import { useRouter } from "next/navigation"
 import { Boxes, Search, RefreshCw, Trash2, Loader2 } from "lucide-react"
@@ -42,7 +42,7 @@ export default function AdminDeveloperSchemaPage() {
     if (status === "unauthenticated") router.push("/login")
   }, [status, router])
 
-  const fetchComponents = async () => {
+  const fetchComponents = useCallback(async () => {
     try {
       const res = await fetch("/api/admin/global-components")
       if (res.ok) {
@@ -57,11 +57,15 @@ export default function AdminDeveloperSchemaPage() {
       setLoading(false)
       setRefreshing(false)
     }
-  }
+  }, [toast])
 
   useEffect(() => {
-    if (isAdmin) fetchComponents()
-  }, [isAdmin])
+    if (!isAdmin) {
+      if (status === "authenticated") setLoading(false)
+      return
+    }
+    fetchComponents()
+  }, [isAdmin, status, fetchComponents])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -106,7 +110,7 @@ export default function AdminDeveloperSchemaPage() {
     setToDelete(null)
   }
 
-  if (status === "loading" || loading) {
+  if (status === "loading") {
     return (
       <div className="flex flex-1 min-h-[80vh] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -118,6 +122,14 @@ export default function AdminDeveloperSchemaPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-12 text-center text-muted-foreground">
         <p>Akses dibatasi khusus untuk Super Administrator.</p>
+      </div>
+    )
+  }
+
+  if (loading) {
+    return (
+      <div className="flex flex-1 min-h-[80vh] items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
       </div>
     )
   }

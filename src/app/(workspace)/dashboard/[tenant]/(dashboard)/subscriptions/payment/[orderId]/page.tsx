@@ -20,7 +20,7 @@ export default function PaymentResultPage() {
 
   useEffect(() => {
     if (sessionStatus === "unauthenticated") {
-      router.push("/auth/login")
+      router.push("/login")
       return
     }
     if (!session?.user?.id) return
@@ -60,7 +60,7 @@ export default function PaymentResultPage() {
       } catch (err: unknown) {
         if ((err as { name?: string })?.name === "AbortError" || !active) return false
         console.error("Error fetching transaction:", err)
-        setError("Failed to load payment status")
+        setError("Gagal memuat status pembayaran.")
         setStatus("failed")
         return false
       }
@@ -99,27 +99,27 @@ export default function PaymentResultPage() {
     switch (status) {
       case "success":
         return (
-          <div className="w-16 h-16 rounded-none bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-500">
-            <CheckCircle2 className="h-10 w-10" />
+          <div className="w-16 h-16 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
+            <CheckCircle2 className="h-9 w-9" />
           </div>
         )
       case "failed":
         return (
-          <div className="w-16 h-16 rounded-none bg-destructive/10 border border-destructive/20 flex items-center justify-center text-destructive">
-            <XCircle className="h-10 w-10" />
+          <div className="w-16 h-16 rounded-2xl bg-destructive/10 border border-destructive/20 flex items-center justify-center text-destructive">
+            <XCircle className="h-9 w-9" />
           </div>
         )
       case "needs_review":
       case "pending":
         return (
-          <div className="w-16 h-16 rounded-none bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-500 animate-pulse">
-            <Clock className="h-10 w-10" />
+          <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-600 dark:text-amber-400 animate-pulse">
+            <Clock className="h-9 w-9" />
           </div>
         )
       default:
         return (
-          <div className="w-16 h-16 rounded-none bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-500">
-            <Loader2 className="h-10 w-10 animate-spin" />
+          <div className="w-16 h-16 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
+            <Loader2 className="h-9 w-9 animate-spin" />
           </div>
         )
     }
@@ -128,15 +128,15 @@ export default function PaymentResultPage() {
   const getStatusTitle = () => {
     switch (status) {
       case "success":
-        return "Payment Successful!"
+        return "Pembayaran Berhasil!"
       case "failed":
-        return "Payment Failed"
+        return "Pembayaran Gagal"
       case "pending":
-        return "Payment Pending"
+        return "Menunggu Pembayaran"
       case "needs_review":
         return "Pesanan Sedang Ditinjau"
       default:
-        return "Processing Payment"
+        return "Memproses Pembayaran"
     }
   }
 
@@ -145,35 +145,35 @@ export default function PaymentResultPage() {
       case "success":
         return "Pembayaran dikonfirmasi dan pesanan Anda sudah selesai diproses."
       case "failed":
-        return "We couldn't process your payment. Please try again or contact support if the problem persists."
+        return "Pembayaran tidak dapat diproses. Silakan coba lagi atau hubungi tim dukungan jika kendala berlanjut."
       case "pending":
         if (transaction?.paymentStatus === "success") {
           return "Pembayaran sudah dikonfirmasi. Pesanan Anda sedang diproses."
         }
-        return "Your payment is being processed. This may take a few moments. Please wait while we confirm your payment."
+        return "Pembayaran Anda sedang diproses. Mohon tunggu beberapa saat sementara kami mengonfirmasi transaksi Anda."
       case "needs_review":
         return "Pembayaran sudah dikonfirmasi. Hubungi dukungan dengan ID pesanan di bawah agar kami dapat menyelesaikannya."
       default:
-        return "Please wait while we confirm your payment status..."
+        return "Mohon tunggu sementara kami mengonfirmasi status pembayaran Anda..."
     }
   }
 
   return (
     <div className="p-6 lg:p-8 flex items-center justify-center text-foreground flex-1 flex-col w-full">
       <div className="max-w-2xl w-full">
-        <Card className="border border-border rounded-none shadow-none bg-card text-card-foreground">
-          <CardHeader className="text-center pb-6 border-b border-border rounded-none">
-            <div className="flex justify-center mb-6">
+        <Card className="border border-border rounded-2xl shadow-sm bg-card text-card-foreground overflow-hidden">
+          <CardHeader className="text-center pb-6 border-b border-border/60">
+            <div className="flex justify-center mb-5">
               {getStatusIcon()}
             </div>
-            <CardTitle className="text-3xl font-black uppercase tracking-tight">{getStatusTitle()}</CardTitle>
-            <CardDescription className="text-xs text-muted-foreground font-medium mt-2 max-w-md mx-auto">
+            <CardTitle className="text-2xl sm:text-3xl font-black tracking-tight">{getStatusTitle()}</CardTitle>
+            <CardDescription className="text-xs sm:text-sm text-muted-foreground font-medium mt-2 max-w-md mx-auto">
               {getStatusMessage()}
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-6 space-y-6">
             {error && (
-              <div className="mb-4 p-4 bg-destructive/10 border border-destructive text-destructive font-bold text-xs uppercase tracking-wider rounded-none">
+              <div className="mb-4 p-4 bg-destructive/10 border border-destructive/30 text-destructive font-semibold text-xs rounded-xl">
                 {error}
               </div>
             )}
@@ -181,31 +181,31 @@ export default function PaymentResultPage() {
             {transaction && (
               <div className="space-y-6">
                 <div>
-                  <h3 className="text-xs font-black uppercase tracking-widest text-muted-foreground mb-4">Transaction Details</h3>
-                  <div className="space-y-3 text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    <div className="flex justify-between">
-                      <span>Order ID</span>
-                      <span className="font-mono text-foreground font-black">{transaction.orderId}</span>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-4">Detail Transaksi</h3>
+                  <div className="space-y-3 text-xs font-semibold text-muted-foreground">
+                    <div className="flex justify-between gap-4">
+                      <span>ID Pesanan</span>
+                      <span className="font-mono text-foreground font-bold text-right break-all">{transaction.orderId}</span>
                     </div>
-                    <div className="flex justify-between">
-                      <span>Amount</span>
+                    <div className="flex justify-between gap-4">
+                      <span>Nominal</span>
                       <span className="text-foreground font-black text-sm">{formatPrice(transaction.amount)}</span>
                     </div>
-                    <div className="flex justify-between">
-                      <span>Payment Method</span>
-                      <span className="text-foreground font-black capitalize">
+                    <div className="flex justify-between gap-4">
+                      <span>Metode Pembayaran</span>
+                      <span className="text-foreground font-bold capitalize">
                         {transaction.paymentType || "-"}
                       </span>
                     </div>
-                    <div className="flex justify-between">
-                      <span>Transaction ID</span>
-                      <span className="font-mono text-foreground font-black">
+                    <div className="flex justify-between gap-4">
+                      <span>ID Transaksi</span>
+                      <span className="font-mono text-foreground font-bold text-right break-all">
                         {transaction.transactionId || "-"}
                       </span>
                     </div>
-                    <div className="flex justify-between">
-                      <span>Date</span>
-                      <span className="text-foreground font-black">
+                    <div className="flex justify-between gap-4">
+                      <span>Tanggal</span>
+                      <span className="text-foreground font-bold">
                         {new Date(transaction.createdAt).toLocaleDateString("id-ID", {
                           day: "numeric",
                           month: "long",
@@ -217,22 +217,22 @@ export default function PaymentResultPage() {
                 </div>
 
                 {transaction.subscription && (
-                  <div className="border-t border-border pt-6">
-                    <h3 className="text-xs font-black uppercase tracking-widest text-muted-foreground mb-4">Subscription</h3>
-                    <div className="space-y-3 text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                      <div className="flex justify-between">
-                        <span>Plan</span>
-                        <span className="text-foreground font-black uppercase tracking-widest">
+                  <div className="border-t border-border/60 pt-6">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-4">Langganan</h3>
+                    <div className="space-y-3 text-xs font-semibold text-muted-foreground">
+                      <div className="flex justify-between gap-4">
+                        <span>Paket</span>
+                        <span className="text-foreground font-bold uppercase tracking-wider">
                           {transaction.subscription.plan}
                         </span>
                       </div>
-                      <div className="flex justify-between">
+                      <div className="flex justify-between gap-4">
                         <span>Status</span>
                         <span
-                          className={`font-black uppercase tracking-widest ${
+                          className={`font-bold uppercase tracking-wider ${
                             transaction.subscription.status === "active"
-                              ? "text-orange-500"
-                              : "text-orange-500/70"
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-amber-600 dark:text-amber-400"
                           }`}
                         >
                           {transaction.subscription.status}
@@ -250,16 +250,16 @@ export default function PaymentResultPage() {
                   ? `/dashboard/${tenantSlug}/infrastructure?tab=domains`
                   : `/dashboard/${tenantSlug}/subscriptions`)}
                 variant="outline"
-                className="flex-1 rounded-none font-bold uppercase text-xs h-12 shadow-none border-border hover:bg-muted"
+                className="flex-1 rounded-xl font-bold text-xs h-11 border-border hover:bg-muted"
               >
-                {transaction?.isDomainPurchase ? "Kembali ke Domain" : "Back to Subscriptions"}
+                {transaction?.isDomainPurchase ? "Kembali ke Domain" : "Kembali ke Langganan"}
               </Button>
               {status === "success" && (
                 <Button
                   onClick={() => router.push(`/dashboard/${tenantSlug}`)}
-                  className="flex-1 rounded-none font-bold uppercase text-xs h-12 bg-orange-500 hover:bg-orange-600 text-white border-none shadow-none"
+                  className="flex-1 rounded-xl font-bold text-xs h-11 bg-primary hover:bg-primary/90 text-primary-foreground"
                 >
-                  Go to Dashboard
+                  Ke Dashboard Workspace
                 </Button>
               )}
               {!transaction?.isDomainPurchase && (status === "failed" || status === "pending") && (
@@ -272,19 +272,17 @@ export default function PaymentResultPage() {
                         : `/dashboard/${tenantSlug}/subscriptions`,
                     )
                   }}
-                  className="flex-1 rounded-none font-bold uppercase text-xs h-12 bg-orange-500 hover:bg-orange-600 text-white border-none shadow-none"
+                  className="flex-1 rounded-xl font-bold text-xs h-11 bg-primary hover:bg-primary/90 text-primary-foreground"
                 >
-                  Try Again
+                  Coba Lagi
                 </Button>
               )}
             </div>
 
             {status === "pending" && (
-              <div className="mt-6 p-4 bg-orange-500/5 border border-orange-500/10 rounded-none">
+              <div className="mt-6 p-4 bg-amber-500/10 border border-amber-500/20 rounded-xl">
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  <strong className="text-orange-500 uppercase tracking-wider block mb-1">Note:</strong> Some payment methods (like bank transfers) may take longer
-                  to process. You can check back later or refresh this page to see the latest
-                  status.
+                  <strong className="text-amber-700 dark:text-amber-400 block mb-1">Catatan:</strong> Beberapa metode pembayaran (seperti transfer bank) memerlukan waktu lebih lama untuk diverifikasi. Anda dapat memuat ulang halaman ini nanti untuk melihat status terbaru.
                 </p>
               </div>
             )}
@@ -295,9 +293,9 @@ export default function PaymentResultPage() {
           <Button
             variant="ghost"
             onClick={() => router.push(`/dashboard/${tenantSlug}`)}
-            className="text-muted-foreground hover:text-foreground font-black text-xs uppercase tracking-widest rounded-none"
+            className="text-muted-foreground hover:text-foreground font-bold text-xs rounded-xl"
           >
-            ← Back to Dashboard
+            ← Kembali ke Dashboard
           </Button>
         </div>
       </div>

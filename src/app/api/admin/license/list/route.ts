@@ -29,6 +29,8 @@ export const GET = withAdminAuth(
       and.push({ status: { not: "revoked" } }, { expiresAt: { lt: now } })
     } else if (status === "revoked") {
       and.push({ status: "revoked" })
+    } else if (status === "inactive") {
+      and.push({ OR: [{ status: "revoked" }, { expiresAt: { lt: now } }] })
     }
     if (search) {
       and.push({

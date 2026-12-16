@@ -376,6 +376,18 @@ export default function AdminMonitoringPage() {
             </Card>
           )}
 
+          {!vpsLoading && vpsConfigured && vpsError && (
+            <Card className="border border-destructive/30 bg-destructive/5 rounded-2xl shadow-xs">
+              <CardContent className="p-5 flex items-start gap-3">
+                <AlertTriangle className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-bold text-destructive">Gagal memuat status VPS Contabo</p>
+                  <p className="text-xs text-muted-foreground mt-1">{vpsError}</p>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {vpsInstances.map((instance) => {
             const isRunning = instance.status === "running"
             return (

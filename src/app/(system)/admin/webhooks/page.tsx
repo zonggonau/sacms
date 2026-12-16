@@ -39,6 +39,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 import {
   Dialog,
   DialogContent,
@@ -208,6 +209,7 @@ export default function AdminWebhooksPage() {
   const { data: session, status } = useSession()
   const router = useRouter()
   const { toast } = useToast()
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   const [activeTab, setActiveTab] = useState<"dlq" | "logs" | "webhooks">("dlq")
   const [webhooks, setWebhooks] = useState<WebhookItem[]>([])
@@ -314,11 +316,14 @@ export default function AdminWebhooksPage() {
   )
 
   useEffect(() => {
-    if (!isAdmin) return
+    if (!isAdmin) {
+      if (status === "authenticated") setLoading(false)
+      return
+    }
     const controller = new AbortController()
     fetchData(undefined, controller.signal)
     return () => controller.abort()
-  }, [isAdmin, fetchData])
+  }, [isAdmin, status, fetchData])
 
   const handleRetry = async (deadLetterId: string) => {
     setActionId(deadLetterId)
@@ -347,6 +352,13 @@ export default function AdminWebhooksPage() {
   }
 
   const handleDeleteDlq = async (deadLetterId: string) => {
+    const ok = await confirm({
+      title: "Hapus entri Dead Letter Queue?",
+      description: "Payload event webhook yang gagal ini akan dihapus permanen dan tidak bisa dikirim ulang.",
+      confirmLabel: "Hapus Entri DLQ",
+      variant: "destructive",
+    })
+    if (!ok) return
     setActionId(deadLetterId)
     try {
       const res = await fetch("/api/admin/webhooks", {
@@ -405,6 +417,15 @@ export default function AdminWebhooksPage() {
   }
 
   const handleToggleWebhook = async (item: WebhookItem) => {
+    if (item.enabled) {
+      const ok = await confirm({
+        title: `Nonaktifkan webhook "${item.name}"?`,
+        description: "Pengiriman event ke endpoint tenant ini akan dihentikan hingga diaktifkan kembali.",
+        confirmLabel: "Nonaktifkan Webhook",
+        variant: "destructive",
+      })
+      if (!ok) return
+    }
     setActionId(item.id)
     try {
       const res = await fetch("/api/admin/webhooks", {
@@ -466,7 +487,7 @@ export default function AdminWebhooksPage() {
     }
   }
 
-  if (status === "loading" || loading) {
+  if (status === "loading") {
     return (
       <div className="flex flex-1 min-h-[80vh] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -482,12 +503,21 @@ export default function AdminWebhooksPage() {
     )
   }
 
+  if (loading) {
+    return (
+      <div className="flex flex-1 min-h-[80vh] items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    )
+  }
+
   const totalLogsAll = (stats?.successLogsCount || 0) + (stats?.failedLogsCount || 0)
   const successRate =
     totalLogsAll > 0 ? Math.round(((stats?.successLogsCount || 0) / totalLogsAll) * 100) : 100
 
   return (
     <div className="flex flex-1 flex-col w-full">
+      {confirmDialog}
       <div className="flex-1 bg-background text-foreground flex flex-col w-full">
         <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto space-y-6">
           {/* Header */}

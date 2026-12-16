@@ -36,6 +36,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 import {
   Dialog,
   DialogContent,
@@ -88,6 +89,7 @@ export default function AdminCustomDomainsPage() {
   const { data: session, status } = useSession()
   const router = useRouter()
   const { toast } = useToast()
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   const [domains, setDomains] = useState<CustomDomainItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -168,11 +170,14 @@ export default function AdminCustomDomainsPage() {
   )
 
   useEffect(() => {
-    if (!isAdmin) return
+    if (!isAdmin) {
+      if (status === "authenticated") setLoading(false)
+      return
+    }
     const controller = new AbortController()
     fetchDomains(controller.signal)
     return () => controller.abort()
-  }, [isAdmin, fetchDomains])
+  }, [isAdmin, status, fetchDomains])
 
   const handleCopy = async (key: string, value: string) => {
     try {
@@ -215,6 +220,15 @@ export default function AdminCustomDomainsPage() {
   }
 
   const handleUpdateStatus = async (item: CustomDomainItem, action: "verify" | "set_pending") => {
+    if (action === "set_pending") {
+      const ok = await confirm({
+        title: `Ubah domain "${item.domain}" menjadi Pending?`,
+        description: "Routing domain kustom akan langsung dihentikan hingga diverifikasi ulang.",
+        confirmLabel: "Ubah ke Pending",
+        variant: "destructive",
+      })
+      if (!ok) return
+    }
     setActionLoading(item.id)
     try {
       const res = await fetch("/api/admin/domains", {
@@ -281,7 +295,7 @@ export default function AdminCustomDomainsPage() {
     }
   }
 
-  if (status === "loading" || loading) {
+  if (status === "loading") {
     return (
       <div className="flex flex-1 min-h-[80vh] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -297,11 +311,20 @@ export default function AdminCustomDomainsPage() {
     )
   }
 
+  if (loading) {
+    return (
+      <div className="flex flex-1 min-h-[80vh] items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    )
+  }
+
   const displayedRecords: ExpectedDnsRecord[] =
     liveDiagnostics?.records || dnsGuideDomain?.expectedRecords || []
 
   return (
     <div className="flex flex-1 flex-col w-full">
+      {confirmDialog}
       <div className="flex-1 bg-background text-foreground flex flex-col w-full">
         <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto space-y-6">
           {/* Header */}

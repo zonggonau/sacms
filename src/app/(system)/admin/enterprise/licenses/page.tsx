@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/table"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 import { useToast } from "@/hooks/use-toast"
 import {
   Gem,
@@ -149,6 +150,7 @@ interface LicenseSummary {
 export default function EnterpriseLicensesPage() {
   const { data: session, status } = useSession()
   const { toast } = useToast()
+  const { confirm, dialog: confirmDialog } = useConfirm()
   const isSuperAdmin = session?.user?.role === "super_admin"
 
   const [licenses, setLicenses] = useState<License[]>([])
@@ -283,6 +285,13 @@ export default function EnterpriseLicensesPage() {
   }
 
   const handleReleaseActivation = async (licenseId: string, activation: LicenseActivationRow) => {
+    const ok = await confirm({
+      title: `Lepas slot aktivasi ${activation.userEmail || activation.userId}?`,
+      description: "Akun tersebut tidak lagi memakai kuota lisensi Enterprise ini dan slot aktivasi akan tersedia kembali.",
+      confirmLabel: "Lepas Slot",
+      variant: "destructive",
+    })
+    if (!ok) return
     setReleasingActivationId(activation.id)
     try {
       const res = await fetch(`/api/admin/license/${licenseId}/activations/${activation.id}`, {
@@ -583,6 +592,7 @@ export default function EnterpriseLicensesPage() {
 
   return (
     <TooltipProvider>
+      {confirmDialog}
       <div className="flex flex-1 flex-col w-full">
         <div className="flex-1 bg-background text-foreground flex flex-col w-full">
           <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto space-y-6">
@@ -912,10 +922,10 @@ export default function EnterpriseLicensesPage() {
 
               <button
                 type="button"
-                onClick={() => { setStatusFilter("revoked"); setPage(1) }}
+                onClick={() => { setStatusFilter("inactive"); setPage(1) }}
                 className="text-left"
               >
-                <Card className={cn("rounded-2xl border bg-card shadow-xs h-full transition-colors hover:border-destructive/50", statusFilter === "revoked" ? "border-destructive bg-destructive/5" : "border-border/80")}>
+                <Card className={cn("rounded-2xl border bg-card shadow-xs h-full transition-colors hover:border-destructive/50", statusFilter === "inactive" ? "border-destructive bg-destructive/5" : "border-border/80")}>
                   <CardHeader className="flex flex-row items-center justify-between pb-2 p-5">
                     <CardTitle className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Dicabut / Kadaluarsa</CardTitle>
                     <div className="w-8 h-8 rounded-xl bg-destructive/10 text-destructive flex items-center justify-center">
@@ -1006,6 +1016,7 @@ export default function EnterpriseLicensesPage() {
                   <SelectItem value="expiring_soon" className="text-xs rounded-lg">Segera Kadaluarsa (≤30h)</SelectItem>
                   <SelectItem value="expired" className="text-xs rounded-lg">Kadaluarsa</SelectItem>
                   <SelectItem value="revoked" className="text-xs rounded-lg">Dicabut</SelectItem>
+                  <SelectItem value="inactive" className="text-xs rounded-lg">Dicabut / Kadaluarsa</SelectItem>
                 </SelectContent>
               </Select>
               <Button

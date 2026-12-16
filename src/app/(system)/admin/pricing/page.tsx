@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
@@ -261,10 +261,11 @@ interface CategoryManagerProps {
   canEdit: boolean
   items: any[] | undefined
   loading: boolean
+  error?: string | null
   onReload: () => Promise<void>
 }
 
-function CategoryManager({ config, canEdit, items = [], loading, onReload }: CategoryManagerProps) {
+function CategoryManager({ config, canEdit, items = [], loading, error, onReload }: CategoryManagerProps) {
   const { toast } = useToast()
   const { confirm, dialog: confirmDialog } = useConfirm()
   const [isDialogOpen, setIsDialogOpen] = useState(false)
@@ -364,6 +365,15 @@ function CategoryManager({ config, canEdit, items = [], loading, onReload }: Cat
 
   const handleQuickToggleActive = async (item: any, nextActive: boolean) => {
     if (!canEdit || togglingId) return
+    if (!nextActive) {
+      const ok = await confirm({
+        title: `Nonaktifkan paket "${item.name}"?`,
+        description: "Paket yang dinonaktifkan tidak lagi muncul di halaman harga publik maupun checkout pelanggan baru. Pelanggan aktif saat ini tidak terputus otomatis.",
+        confirmLabel: "Nonaktifkan Paket",
+        variant: "destructive",
+      })
+      if (!ok) return
+    }
     setTogglingId(item.id)
     try {
       const res = await fetch(`${config.apiPath}/${item.id}`, {
@@ -459,7 +469,15 @@ function CategoryManager({ config, canEdit, items = [], loading, onReload }: Cat
         </div>
       </CardHeader>
       <CardContent className="p-0 overflow-x-auto">
-        {loading && items.length === 0 ? (
+        {error && items.length === 0 ? (
+          <div className="py-12 px-6 text-center space-y-3">
+            <p className="text-xs font-bold text-destructive">Gagal memuat data {config.title}</p>
+            <p className="text-xs text-muted-foreground max-w-md mx-auto">{error}</p>
+            <Button variant="outline" size="sm" className="h-8 text-xs rounded-xl gap-1.5" onClick={onReload}>
+              <RefreshCw className="h-3.5 w-3.5" /> Coba Lagi
+            </Button>
+          </div>
+        ) : loading && items.length === 0 ? (
           <div className="flex items-center justify-center py-16">
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
           </div>
@@ -600,10 +618,15 @@ function CategoryManager({ config, canEdit, items = [], loading, onReload }: Cat
                       value={form[f.key] ?? ""}
                       onChange={(e) => updateField(f.key, e.target.value)}
                       placeholder={f.placeholder}
-                      className={`h-9 text-xs rounded-lg ${hasError ? "border-destructive" : ""}`}
-                      disabled={isSaving}
+                      className={`h-9 text-xs rounded-lg ${hasError ? "border-destructive" : ""} ${editingId && f.key === "slug" ? "bg-muted/60 font-mono opacity-80" : ""}`}
+                      disabled={isSaving || (Boolean(editingId) && f.key === "slug")}
                       required={f.required}
                     />
+                  )}
+                  {editingId && f.key === "slug" && (
+                    <p className="text-[10px] text-muted-foreground">
+                      Slug dikunci pada paket yang sudah ada agar referensi langganan &amp; checkout tetap konsisten.
+                    </p>
                   )}
 
                   {f.key === "yearlyPrice" && yearlySavingsInfo && (
@@ -700,6 +723,8 @@ export default function AdminPricingPage() {
   const [activeTab, setActiveTab] = useState(CATEGORIES[0].key)
   const [cache, setCache] = useState<Record<string, any[]>>({})
   const [loadingMap, setLoadingMap] = useState<Record<string, boolean>>({})
+  const [errorMap, setErrorMap] = useState<Record<string, string | null>>({})
+  const attemptedKeysRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -711,14 +736,18 @@ export default function AdminPricingPage() {
 
   const loadCategory = useCallback(
     async (config: CategoryConfig) => {
+      attemptedKeysRef.current.add(config.key)
       setLoadingMap((prev) => ({ ...prev, [config.key]: true }))
+      setErrorMap((prev) => ({ ...prev, [config.key]: null }))
       try {
         const res = await fetch(config.apiPath)
         const data = await safeParseJson(res)
         if (!res.ok) throw new Error(data?.error || `Gagal memuat data (HTTP ${res.status})`)
         setCache((prev) => ({ ...prev, [config.key]: data?.[config.listKey] || [] }))
       } catch (err: any) {
-        toast({ variant: "destructive", title: "Gagal Memuat", description: err.message })
+        const msg = err?.message || "Gagal memuat data"
+        setErrorMap((prev) => ({ ...prev, [config.key]: msg }))
+        toast({ variant: "destructive", title: "Gagal Memuat", description: msg })
       } finally {
         setLoadingMap((prev) => ({ ...prev, [config.key]: false }))
       }
@@ -726,15 +755,15 @@ export default function AdminPricingPage() {
     [toast],
   )
 
-  // Load active tab lazily only if not yet cached
+  // Load active tab lazily only once until manually refreshed — prevents infinite retry/toast spam on error
   useEffect(() => {
     if (status !== "authenticated" || !isAuthorized) return
     const cfg = CATEGORIES.find((c) => c.key === activeTab)
     if (!cfg) return
-    if (!(cfg.key in cache) && !loadingMap[cfg.key]) {
+    if (!attemptedKeysRef.current.has(cfg.key)) {
       loadCategory(cfg)
     }
-  }, [activeTab, status, isAuthorized, cache, loadingMap, loadCategory])
+  }, [activeTab, status, isAuthorized, loadCategory])
 
   if (status === "loading" || (status === "authenticated" && !isAuthorized)) {
     return (
@@ -774,6 +803,7 @@ export default function AdminPricingPage() {
               canEdit={canEdit}
               items={cache[c.key]}
               loading={Boolean(loadingMap[c.key])}
+              error={errorMap[c.key]}
               onReload={() => loadCategory(c)}
             />
           </TabsContent>

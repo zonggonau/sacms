@@ -3,6 +3,14 @@
 import { Skeleton } from "@/components/ui/skeleton"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 
+const GRID_COLS_MAP: Record<number, string> = {
+  1: "lg:grid-cols-1",
+  2: "lg:grid-cols-2",
+  3: "lg:grid-cols-3",
+  4: "lg:grid-cols-4",
+  5: "lg:grid-cols-5",
+}
+
 export function AdminPageSkeleton({ 
   headerTitle = "Memuat Halaman Admin...",
   cardsCount = 4,
@@ -12,8 +20,10 @@ export function AdminPageSkeleton({
   cardsCount?: number
   layout?: "table" | "grid" | "dashboard" | "form"
 }) {
+  const lgColsClass = GRID_COLS_MAP[cardsCount] ?? "lg:grid-cols-4"
+
   return (
-    <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto space-y-6 animate-in fade-in duration-300">
+    <div aria-label={headerTitle} className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto space-y-6 animate-in fade-in duration-300">
       {/* Header Feed */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-border/70">
         <div className="space-y-1.5">
@@ -31,7 +41,7 @@ export function AdminPageSkeleton({
 
       {/* KPI Cards Strip */}
       {cardsCount > 0 && (
-        <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-${cardsCount} gap-4`}>
+        <div className={`grid grid-cols-1 sm:grid-cols-2 ${lgColsClass} gap-4`}>
           {Array.from({ length: cardsCount }).map((_, i) => (
             <Card key={i} className="border border-border/80 shadow-xs bg-card rounded-2xl p-5 space-y-3">
               <div className="flex items-center justify-between">

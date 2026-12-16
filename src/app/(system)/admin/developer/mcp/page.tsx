@@ -91,13 +91,16 @@ export default function AdminDeveloperMcpPage() {
     : ""
 
   useEffect(() => {
-    if (!isAdmin) return
+    if (!isAdmin) {
+      if (status === "authenticated") setLoading(false)
+      return
+    }
     ;(async () => {
       const res = await getGlobalSchemaMcpTokensAction()
       if ("tokens" in res && res.tokens) setTokens(res.tokens)
       setLoading(false)
     })()
-  }, [isAdmin])
+  }, [isAdmin, status])
 
   const handleCopy = (text: string, label: string) => {
     copyToClipboard(text)
@@ -163,7 +166,7 @@ export default function AdminDeveloperMcpPage() {
     }
   }
 
-  if (status === "loading" || loading) {
+  if (status === "loading") {
     return (
       <div className="flex flex-1 min-h-[80vh] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -175,6 +178,14 @@ export default function AdminDeveloperMcpPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-12 text-center text-muted-foreground">
         <p>Akses dibatasi khusus untuk Super Administrator.</p>
+      </div>
+    )
+  }
+
+  if (loading) {
+    return (
+      <div className="flex flex-1 min-h-[80vh] items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
       </div>
     )
   }

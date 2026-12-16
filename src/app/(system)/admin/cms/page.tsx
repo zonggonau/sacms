@@ -24,6 +24,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 import {
@@ -41,14 +43,25 @@ export default function AdminCmsPage() {
   const { data: session, status } = useSession()
   const router = useRouter()
   const { toast } = useToast()
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   const [loading, setLoading] = useState(true)
   const [data, setData] = useState<SectionData>({})
   const [activeKey, setActiveKey] = useState(CMS_SECTIONS[0].key)
   const [saving, setSaving] = useState(false)
   const [savingAll, setSavingAll] = useState(false)
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false)
+  const [dirtySections, setDirtySections] = useState<Set<string>>(() => new Set())
   const importInputRef = useRef<HTMLInputElement>(null)
+  const hasUnsavedChanges = dirtySections.size > 0
+
+  const markSectionDirty = (sectionKey: string) => {
+    setDirtySections((prev) => {
+      if (prev.has(sectionKey)) return prev
+      const next = new Set(prev)
+      next.add(sectionKey)
+      return next
+    })
+  }
 
   const isAdmin = session?.user?.role === "super_admin"
 
@@ -96,7 +109,11 @@ export default function AdminCmsPage() {
       if ("error" in res && res.error) {
         toast({ variant: "destructive", title: "Gagal Menyimpan", description: res.error })
       } else {
-        setHasUnsavedChanges(false)
+        setDirtySections((prev) => {
+          const next = new Set(prev)
+          next.delete(activeKey)
+          return next
+        })
         toast({
           title: "Berhasil",
           description: `Section "${activeSection.label}" tersimpan dan langsung tampil di website.`,
@@ -110,12 +127,12 @@ export default function AdminCmsPage() {
   }
 
   const updateObjectField = (fieldKey: string, value: unknown) => {
-    setHasUnsavedChanges(true)
+    markSectionDirty(activeKey)
     setData((prev) => ({ ...prev, [activeKey]: { ...prev[activeKey], [fieldKey]: value } }))
   }
 
   const updateArrayItemField = (index: number, fieldKey: string, value: unknown) => {
-    setHasUnsavedChanges(true)
+    markSectionDirty(activeKey)
     setData((prev) => {
       const items = [...(prev[activeKey] || [])]
       items[index] = { ...items[index], [fieldKey]: value }
@@ -124,12 +141,12 @@ export default function AdminCmsPage() {
   }
 
   const addArrayItem = () => {
-    setHasUnsavedChanges(true)
+    markSectionDirty(activeKey)
     setData((prev) => ({ ...prev, [activeKey]: [...(prev[activeKey] || []), {}] }))
   }
 
   const removeArrayItem = (index: number) => {
-    setHasUnsavedChanges(true)
+    markSectionDirty(activeKey)
     setData((prev) => {
       const items = [...(prev[activeKey] || [])]
       items.splice(index, 1)
@@ -138,7 +155,7 @@ export default function AdminCmsPage() {
   }
 
   const moveArrayItem = (index: number, direction: -1 | 1) => {
-    setHasUnsavedChanges(true)
+    markSectionDirty(activeKey)
     setData((prev) => {
       const items = [...(prev[activeKey] || [])]
       const targetIndex = index + direction
@@ -181,10 +198,16 @@ export default function AdminCmsPage() {
     })
   }
 
-  const handleFillEmptyFromDefault = () => {
+  const handleFillEmptyFromDefault = async () => {
+    const ok = await confirm({
+      title: "Isi section kosong dari data default?",
+      description: "Field dan section yang masih kosong akan diisi otomatis dengan konten bawaan SaCMS di editor. Data yang sudah terisi tidak ditimpa, dan perubahan baru tayang setelah Anda klik Simpan Semua.",
+      confirmLabel: "Isi Default",
+    })
+    if (!ok) return
     const filled = buildCompleteLandingJson(CMS_SECTIONS, data, { fillEmptyFromDefault: true })
     setData(filled)
-    setHasUnsavedChanges(true)
+    setDirtySections(new Set(CMS_SECTIONS.map((s) => s.key)))
     toast({
       title: "Data Default Dimuat",
       description: "Section & field yang masih kosong telah diisi dari data default. Klik Simpan Semua untuk menerapkannya ke website.",
@@ -231,9 +254,21 @@ export default function AdminCmsPage() {
         return
       }
 
-      setData((prev) => ({ ...prev, ...updates }))
-      setHasUnsavedChanges(true)
       const count = Object.keys(updates).length
+      const ok = await confirm({
+        title: `Impor ${count} section dari "${file.name}"?`,
+        description: `Data editor pada ${count} section yang cocok akan ditimpa dengan isi berkas JSON ini. Perubahan baru tayang ke publik setelah Anda klik Simpan Semua.`,
+        confirmLabel: "Timpa & Impor",
+        variant: "destructive",
+      })
+      if (!ok) return
+
+      setData((prev) => ({ ...prev, ...updates }))
+      setDirtySections((prev) => {
+        const next = new Set(prev)
+        for (const k of Object.keys(updates)) next.add(k)
+        return next
+      })
       toast({
         title: "Import Berhasil",
         description:
@@ -257,7 +292,7 @@ export default function AdminCmsPage() {
       if ("error" in res && res.error) {
         toast({ variant: "destructive", title: "Gagal Disimpan", description: res.error })
       } else {
-        setHasUnsavedChanges(false)
+        setDirtySections(new Set())
         toast({
           title: "Semua Section Tersimpan",
           description: "Seluruh section tersimpan atomik dan langsung tampil di website.",
@@ -287,7 +322,8 @@ export default function AdminCmsPage() {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-background text-foreground overflow-hidden">
+    <div className="flex h-[calc(100dvh-3.5rem)] md:h-dvh flex-col bg-background text-foreground overflow-hidden">
+      {confirmDialog}
       {/* Top bar */}
       <div className="shrink-0 border-b border-border bg-card px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
@@ -299,7 +335,7 @@ export default function AdminCmsPage() {
               <p className="text-sm font-black tracking-tight truncate">CMS Frontend</p>
               {hasUnsavedChanges && (
                 <Badge variant="outline" className="text-[9px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 rounded-full">
-                  Belum Disimpan
+                  {dirtySections.size} Belum Disimpan
                 </Badge>
               )}
             </div>
@@ -357,23 +393,55 @@ export default function AdminCmsPage() {
         </div>
       </div>
 
+      {/* Mobile section picker (replaces fixed 240px sidebar on < md viewports) */}
+      <div className="md:hidden shrink-0 border-b border-border bg-card/60 px-4 py-2 flex items-center gap-2">
+        <Select value={activeKey} onValueChange={setActiveKey}>
+          <SelectTrigger aria-label="Pilih section CMS" className="h-9 flex-1 text-xs font-semibold rounded-xl bg-background">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="max-h-72">
+            {CMS_SECTIONS.map((s) => (
+              <SelectItem key={s.key} value={s.key} className="text-xs">
+                {s.label}{dirtySections.has(s.key) ? " •" : ""}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button variant="outline" size="sm" asChild className="h-9 rounded-xl text-xs shrink-0">
+          <Link href="/admin/cms/blog">
+            <Newspaper className="h-3.5 w-3.5 mr-1.5" /> Blog
+          </Link>
+        </Button>
+      </div>
+
       {/* Body: section nav + editor */}
       <div className="flex-1 flex min-h-0">
-        <nav className="w-60 shrink-0 border-r border-border bg-card/40 overflow-y-auto py-3 px-2.5 space-y-0.5">
+        <nav className="hidden md:block w-60 shrink-0 border-r border-border bg-card/40 overflow-y-auto py-3 px-2.5 space-y-0.5">
           {CMS_SECTIONS.map((s) => {
             const Icon = s.icon
             const active = s.key === activeKey
+            const isDirty = dirtySections.has(s.key)
             return (
               <button
                 key={s.key}
+                type="button"
                 onClick={() => setActiveKey(s.key)}
                 className={cn(
-                  "w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl transition-colors text-left",
+                  "w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl transition-colors text-left cursor-pointer",
                   active ? "bg-primary text-primary-foreground font-bold" : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
                 )}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{s.label}</span>
+                <span className="truncate flex-1">{s.label}</span>
+                {isDirty && (
+                  <span
+                    aria-label="Belum disimpan"
+                    className={cn(
+                      "h-2 w-2 rounded-full shrink-0",
+                      active ? "bg-primary-foreground" : "bg-amber-500"
+                    )}
+                  />
+                )}
               </button>
             )
           })}

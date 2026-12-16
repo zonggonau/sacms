@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { RbacMatrixView } from "@/components/admin/rbac-matrix-view"
 import { AdminPageSkeleton } from "@/components/admin/admin-page-skeleton"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 import {
   Loader2,
   Users,
@@ -162,6 +163,7 @@ function AdminUsersContent() {
 
   const isSuperAdmin = session?.user?.role === "super_admin"
   const isAdmin = isSuperAdmin
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   const [users, setUsers] = useState<UserRecord[]>([])
   const [initialLoaded, setInitialLoaded] = useState(false)
@@ -315,6 +317,13 @@ function AdminUsersContent() {
   }
 
   const handleRevokeSessions = async (targetUser: UserRecord) => {
+    const ok = await confirm({
+      title: `Putus semua sesi aktif ${targetUser.email}?`,
+      description: "Pengguna akan otomatis keluar dari seluruh perangkat dan wajib masuk kembali.",
+      confirmLabel: "Putus Semua Sesi",
+      variant: "destructive",
+    })
+    if (!ok) return
     setRevokingSessionsId(targetUser.id)
     try {
       const res = await fetch(`/api/admin/users/${targetUser.id}/revoke-sessions`, { method: "POST" })
@@ -381,6 +390,13 @@ function AdminUsersContent() {
   }
 
   const handleRevokeVerify = async (targetUser: UserRecord) => {
+    const ok = await confirm({
+      title: `Cabut status verifikasi email ${targetUser.email}?`,
+      description: "Pengguna harus memverifikasi ulang alamat emailnya sebelum dapat menggunakan fitur yang mensyaratkan akun terverifikasi.",
+      confirmLabel: "Cabut Verifikasi",
+      variant: "destructive",
+    })
+    if (!ok) return
     setVerifyingUserId(targetUser.id)
     try {
       const res = await fetch(`/api/admin/users/${targetUser.id}/verify`, {
@@ -697,7 +713,7 @@ function AdminUsersContent() {
     }).catch(() => {})
   }
 
-  if (status === "loading" || (!initialLoaded && listLoading)) {
+  if (status === "loading") {
     return (
       <div className="flex flex-1 flex-col w-full">
         <AdminPageSkeleton layout="table" cardsCount={4} />
@@ -713,10 +729,19 @@ function AdminUsersContent() {
     )
   }
 
+  if (!initialLoaded && listLoading) {
+    return (
+      <div className="flex flex-1 flex-col w-full">
+        <AdminPageSkeleton layout="table" cardsCount={4} />
+      </div>
+    )
+  }
+
   const hasActiveFilters = Boolean(searchInput || roleFilter !== "all" || verifiedFilter !== "all")
 
   return (
     <div className="flex flex-1 flex-col w-full">
+      {confirmDialog}
       <div className="flex-1 bg-background text-foreground flex flex-col w-full">
         <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto space-y-6">
           {/* Header */}

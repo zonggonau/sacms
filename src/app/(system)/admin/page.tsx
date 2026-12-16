@@ -50,6 +50,12 @@ interface SystemHealth {
 }
 
 function getHealthBadgeClasses(status?: "healthy" | "degraded" | "down") {
+  if (!status) {
+    return {
+      dot: "bg-muted-foreground/60",
+      badge: "border-border text-muted-foreground bg-muted/40",
+    }
+  }
   if (status === "down") {
     return {
       dot: "bg-destructive",
@@ -107,8 +113,15 @@ export default function GlobalAdminDashboard() {
   useEffect(() => {
     if (status === "unauthenticated") {
       router.push("/auth/login")
+    } else if (status === "authenticated" && !isSuperAdmin) {
+      const role = session?.user?.role
+      if (role === "employee") {
+        router.replace("/admin/support")
+      } else if (role === "finance") {
+        router.replace("/admin/billing")
+      }
     }
-  }, [status, router])
+  }, [status, isSuperAdmin, session?.user?.role, router])
 
   const fetchDashboardData = useCallback(async (signal?: AbortSignal) => {
     setRefreshing(true)

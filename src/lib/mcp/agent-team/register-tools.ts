@@ -34,7 +34,6 @@ function jsonText(data: unknown, isError = false): ToolResult {
 const RoleEnum = z.enum(AGENT_TEAM_ROLES)
 
 export function registerAgentTeamTools(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   server: any,
   scope: AgentTeamScope,
   getAuth: () => AgentTeamAuthContext | undefined,

@@ -1,28 +1,27 @@
-"use client"
+import { notFound, redirect } from "next/navigation"
+import { getServerSession } from "next-auth"
+import { authOptions } from "@/lib/auth"
+import { db } from "@/lib/database"
 
-import { useEffect } from "react"
-import { useRouter, useParams } from "next/navigation"
-import { useSession } from "next-auth/react"
-import { Loader2 } from "lucide-react"
+export default async function AdminTenantRedirectPage({
+  params,
+}: {
+  params: Promise<{ tenant: string }>
+}) {
+  const session = await getServerSession(authOptions)
+  if (!session?.user) {
+    redirect("/login")
+  }
 
-export default function AdminTenantRedirectPage() {
-  const { data: session, status } = useSession()
-  const router = useRouter()
-  const params = useParams()
-  const tenantSlug = params?.tenant as string
+  const { tenant } = await params
+  const found = await db.tenant.findFirst({
+    where: { OR: [{ slug: tenant }, { id: tenant }] },
+    select: { slug: true },
+  })
 
-  useEffect(() => {
-    if (status === "authenticated") {
-      // Redirect to tenant configuration page
-      router.replace(`/dashboard/${tenantSlug}`)
-    } else if (status === "unauthenticated") {
-      router.replace("/login")
-    }
-  }, [status, router, tenantSlug])
+  if (!found) {
+    notFound()
+  }
 
-  return (
-    <div className="flex items-center justify-center flex-1 flex-col w-full">
-      <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-    </div>
-  )
+  redirect(`/dashboard/${encodeURIComponent(found.slug)}`)
 }

@@ -15,6 +15,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 import { useAdminTenants, Tenant } from "@/hooks/admin/use-admin-tenants"
 import { TenantTable } from "@/components/admin/tenants/tenant-table"
 import { TenantFormModal } from "@/components/admin/tenants/tenant-form-modal"
@@ -27,6 +28,7 @@ export default function AdminTenantsPage() {
   const { data: session, status: sessionStatus } = useSession()
   const router = useRouter()
   const { toast } = useToast()
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   const isSuperAdmin = session?.user?.role === "super_admin"
 
@@ -197,6 +199,16 @@ export default function AdminTenantsPage() {
   }
 
   const handleStatusChange = async (id: string, status: string) => {
+    if (status === "suspended") {
+      const target = tenants.find((t) => t.id === id)
+      const ok = await confirm({
+        title: `Tangguhkan workspace "${target?.name || id}"?`,
+        description: "Workspace yang ditangguhkan akan langsung terkunci untuk seluruh pengguna dan API publiknya sampai diaktifkan kembali.",
+        confirmLabel: "Tangguhkan Workspace",
+        variant: "destructive",
+      })
+      if (!ok) return
+    }
     try {
       const res = await fetch(`/api/admin/tenants/${id}`, {
         method: "PATCH",
@@ -260,6 +272,13 @@ export default function AdminTenantsPage() {
 
   const handleResetOverrides = async () => {
     if (!overrideTenant) return
+    const ok = await confirm({
+      title: `Reset override kuota "${overrideTenant.name}"?`,
+      description: "Seluruh batas kuota kustom untuk workspace ini akan dihapus dan dikembalikan ke default paket langganan.",
+      confirmLabel: "Ya, Reset ke Default",
+      variant: "destructive",
+    })
+    if (!ok) return
     setOverrideLoading(true)
     try {
       const res = await fetch(`/api/admin/tenants/${overrideTenant.id}/override`, { method: "DELETE" })
@@ -342,6 +361,7 @@ export default function AdminTenantsPage() {
 
   return (
     <div className="flex flex-1 flex-col w-full">
+      {confirmDialog}
       <div className="flex-1 bg-background text-foreground flex flex-col w-full">
         <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto space-y-6">
           {/* Header */}

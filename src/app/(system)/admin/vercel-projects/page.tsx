@@ -153,11 +153,14 @@ export default function AdminVercelProjectsPage() {
   )
 
   useEffect(() => {
-    if (!isAdmin) return
+    if (!isAdmin) {
+      if (status === "authenticated") setLoading(false)
+      return
+    }
     const controller = new AbortController()
     fetchProjects(controller.signal)
     return () => controller.abort()
-  }, [isAdmin, fetchProjects])
+  }, [isAdmin, status, fetchProjects])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -234,7 +237,7 @@ export default function AdminVercelProjectsPage() {
     }
   }
 
-  if (status === "loading" || loading) {
+  if (status === "loading") {
     return (
       <div className="flex flex-1 min-h-[80vh] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -246,6 +249,14 @@ export default function AdminVercelProjectsPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-12 text-center text-muted-foreground">
         <p>Akses dibatasi khusus untuk Super Administrator.</p>
+      </div>
+    )
+  }
+
+  if (loading) {
+    return (
+      <div className="flex flex-1 min-h-[80vh] items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
       </div>
     )
   }

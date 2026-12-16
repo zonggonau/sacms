@@ -38,6 +38,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 
 interface RateLimitEntry {
   limit: number
@@ -130,6 +131,7 @@ export default function AdminDatabasesPage() {
   const { data: session, status } = useSession()
   const router = useRouter()
   const { toast } = useToast()
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   const [data, setData] = useState<DatabaseHealthData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -197,11 +199,14 @@ export default function AdminDatabasesPage() {
   )
 
   useEffect(() => {
-    if (!isAdmin) return
+    if (!isAdmin) {
+      if (status === "authenticated") setLoading(false)
+      return
+    }
     const controller = new AbortController()
     fetchDbStatus(controller.signal)
     return () => controller.abort()
-  }, [isAdmin, fetchDbStatus])
+  }, [isAdmin, status, fetchDbStatus])
 
   const handleTestTenantDb = async (tenant: RoutingTenantItem) => {
     setTestingId(tenant.id)
@@ -251,6 +256,15 @@ export default function AdminDatabasesPage() {
   }
 
   const handleClearCooldown = async (tenantId?: string) => {
+    const ok = await confirm({
+      title: tenantId ? "Reset koneksi & cooldown database tenant ini?" : "Reset seluruh pool & cooldown database?",
+      description: tenantId
+        ? "Koneksi pool dedicated tenant ini akan ditutup dan diinisialisasi ulang pada permintaan berikutnya."
+        : "Semua cooldown koneksi database akan dibersihkan dan koneksi idle akan di-reset.",
+      confirmLabel: "Ya, Reset Pool",
+      variant: "destructive",
+    })
+    if (!ok) return
     setClearingId(tenantId || "__all__")
     try {
       const res = await fetch("/api/admin/databases", {
@@ -287,7 +301,7 @@ export default function AdminDatabasesPage() {
     }
   }
 
-  if (status === "loading" || loading) {
+  if (status === "loading") {
     return (
       <div className="flex flex-1 min-h-[80vh] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -303,6 +317,14 @@ export default function AdminDatabasesPage() {
     )
   }
 
+  if (loading) {
+    return (
+      <div className="flex flex-1 min-h-[80vh] items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    )
+  }
+
   const primaryDb = data?.primaryDb
   const cache = data?.cache
   const pool = data?.poolDiagnostics
@@ -311,6 +333,7 @@ export default function AdminDatabasesPage() {
 
   return (
     <div className="flex flex-1 flex-col w-full">
+      {confirmDialog}
       <div className="flex-1 bg-background text-foreground flex flex-col w-full">
         <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto space-y-6">
           {/* Header */}

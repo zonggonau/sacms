@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useSession } from "next-auth/react"
 import { useRouter } from "next/navigation"
 import {
@@ -71,7 +71,7 @@ export default function AdminDeveloperTemplatesPage() {
     if (status === "unauthenticated") router.push("/login")
   }, [status, router])
 
-  const fetchTemplates = async () => {
+  const fetchTemplates = useCallback(async () => {
     try {
       const res = await fetch("/api/admin/website-templates")
       if (res.ok) {
@@ -86,11 +86,15 @@ export default function AdminDeveloperTemplatesPage() {
       setLoading(false)
       setRefreshing(false)
     }
-  }
+  }, [toast])
 
   useEffect(() => {
-    if (isAdmin) fetchTemplates()
-  }, [isAdmin])
+    if (!isAdmin) {
+      if (status === "authenticated") setLoading(false)
+      return
+    }
+    fetchTemplates()
+  }, [isAdmin, status, fetchTemplates])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -208,7 +212,7 @@ export default function AdminDeveloperTemplatesPage() {
     setTemplateToDelete(null)
   }
 
-  if (status === "loading" || loading) {
+  if (status === "loading") {
     return (
       <div className="flex flex-1 min-h-[80vh] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -220,6 +224,14 @@ export default function AdminDeveloperTemplatesPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-12 text-center text-muted-foreground">
         <p>Akses dibatasi khusus untuk Super Administrator.</p>
+      </div>
+    )
+  }
+
+  if (loading) {
+    return (
+      <div className="flex flex-1 min-h-[80vh] items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
       </div>
     )
   }

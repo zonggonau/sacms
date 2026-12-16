@@ -7,21 +7,22 @@ import {
   Globe,
   Plus,
   ArrowRight,
-  ExternalLink,
-  Shield,
   Layers,
   Sparkles,
   Server,
-  FolderTree,
-  Database,
-  Users,
   CreditCard,
   Settings,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { getUserPlanConfig } from "@/lib/tenant-plan"
+
+function formatQuotaNumber(value: number | null | undefined): string {
+  if (value == null) return "0"
+  if (value < 0 || value >= 999_000) return "Unlimited"
+  return value.toLocaleString("id-ID")
+}
 
 const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN || "sacms.cloud"
 
@@ -62,6 +63,10 @@ export default async function OwnerDashboardPage({
   })
 
   if (!ownerUser) {
+    redirect("/dashboard")
+  }
+
+  if (session.user.role !== "super_admin" && session.user.id !== ownerUser.id) {
     redirect("/dashboard")
   }
 
@@ -117,12 +122,12 @@ export default async function OwnerDashboardPage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <Link href="/dashboard">
-              <Button className="rounded-xl h-10 px-4 text-xs font-bold bg-primary text-primary-foreground shadow-sm flex items-center gap-2">
+            <Button asChild className="rounded-xl h-10 px-4 text-xs font-bold bg-primary text-primary-foreground shadow-sm flex items-center gap-2">
+              <Link href="/dashboard">
                 <Plus className="h-4 w-4" />
                 Buat Workspace Baru
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </div>
         </div>
 
@@ -132,7 +137,7 @@ export default async function OwnerDashboardPage({
             <span className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1.5">
               <Server className="h-3.5 w-3.5 text-primary" /> Total Workspace
             </span>
-            <div className="text-xl font-black text-foreground">{allWorkspaces.length} <span className="text-xs text-muted-foreground font-normal">/ {planConfig.max_workspaces}</span></div>
+            <div className="text-xl font-black text-foreground">{allWorkspaces.length} <span className="text-xs text-muted-foreground font-normal">/ {formatQuotaNumber(planConfig.max_workspaces)}</span></div>
           </div>
 
           <div className="p-3.5 rounded-2xl bg-background/80 border border-border/70 space-y-1">
@@ -155,7 +160,7 @@ export default async function OwnerDashboardPage({
             <span className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5 text-purple-500" /> AI Credits
             </span>
-            <div className="text-xl font-black text-foreground">{planConfig.max_ai_credits || 0}</div>
+            <div className="text-xl font-black text-foreground">{formatQuotaNumber(planConfig.max_ai_credits)}</div>
           </div>
         </div>
       </div>
@@ -182,18 +187,17 @@ export default async function OwnerDashboardPage({
               <p className="text-xs text-muted-foreground">
                 Buat workspace pertama Anda untuk mulai mengelola konten.
               </p>
-              <Link href="/dashboard">
-                <Button size="sm" className="rounded-xl mt-2 font-bold text-xs bg-primary text-primary-foreground">
+              <Button asChild size="sm" className="rounded-xl mt-2 font-bold text-xs bg-primary text-primary-foreground">
+                <Link href="/dashboard">
                   <Plus className="h-3.5 w-3.5 mr-1.5" /> Buat Workspace
-                </Button>
-              </Link>
+                </Link>
+              </Button>
             </div>
           </Card>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {allWorkspaces.map((ws) => {
               const directSubdomain = `${ws.slug}.${ROOT_DOMAIN}`
-              const primaryDomain = ws.customDomains.find((d) => d.isPrimary)?.domain || directSubdomain
 
               return (
                 <Card key={ws.id} className="rounded-2xl border border-border/80 shadow-xs hover:border-primary/40 transition-all bg-card overflow-hidden flex flex-col justify-between">
@@ -244,9 +248,9 @@ export default async function OwnerDashboardPage({
                   </div>
 
                   {/* Card Actions Footer */}
-                  <div className="p-4 pt-0 flex items-center justify-between gap-2 border-t border-border/40 mt-2">
+                  <div className="p-4 pt-3 flex items-center justify-between gap-2 border-t border-border/40 mt-2">
                     <Link
-                      href={`/dashboard/${ws.slug}`}
+                      href={`/dashboard/${ws.slug}/settings`}
                       className="text-xs font-bold text-muted-foreground hover:text-foreground flex items-center gap-1 py-1.5 px-2.5 rounded-lg hover:bg-muted"
                     >
                       <Settings className="h-3.5 w-3.5" />

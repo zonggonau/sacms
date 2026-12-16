@@ -17,19 +17,19 @@ export default function AdminError({
 
   return (
     <div className="flex-1 flex flex-col items-center justify-center w-full min-h-[50vh] p-6 text-center">
-      <div className="w-16 h-16 rounded-none bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500 mb-6">
+      <div className="w-16 h-16 rounded-2xl bg-destructive/10 border border-destructive/20 flex items-center justify-center text-destructive mb-6">
         <AlertTriangle className="h-8 w-8" />
       </div>
-      <h2 className="text-xl font-black uppercase tracking-tight mb-2">System Error</h2>
+      <h2 className="text-xl font-black tracking-tight mb-2 text-foreground">Terjadi Kesalahan Sistem</h2>
       <p className="text-sm text-muted-foreground max-w-md mb-8">
-        Failed to load administration data. Please try again.
+        Gagal memuat halaman administrasi. Silakan coba muat ulang beberapa saat lagi.
       </p>
       <Button 
         onClick={() => reset()}
-        className="rounded-none bg-orange-500 hover:bg-orange-600 font-bold px-8 shadow-none"
+        className="rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold px-6 shadow-xs"
       >
         <RefreshCw className="mr-2 h-4 w-4" />
-        Try Again
+        Coba Lagi
       </Button>
     </div>
   )

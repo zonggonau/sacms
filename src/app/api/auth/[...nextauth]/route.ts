@@ -15,7 +15,6 @@ async function auth(req: NextRequest, ctx: unknown) {
   const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || ""
   const host = rawHost.split(",")[0].trim()
   const options = getAuthOptionsForHost(isPlatformHost(host))
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return NextAuth(options)(req as any, ctx as any)
 }
 
