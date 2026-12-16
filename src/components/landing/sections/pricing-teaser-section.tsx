@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { ArrowRight, CheckCircle2 } from "lucide-react"
 import { formatRupiah } from "@/lib/utils"
+import { sanitizeHtml } from "@/lib/sanitize-html"
 import type { PricingPlan } from "../types"
 
 /**
@@ -33,26 +34,33 @@ export function PricingTeaserSection({ plans = [] }: { plans?: PricingPlan[] }) 
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 max-w-4xl mx-auto">
-          {shown.map((plan) => (
-            <div
-              key={plan.name}
-              className={`relative p-6 rounded-2xl border bg-card/70 backdrop-blur-xl flex flex-col gap-3 ${
-                plan.isPopular ? "border-primary shadow-lg shadow-primary/10" : "border-border/60"
-              }`}
-            >
-              {plan.isPopular && (
-                <Badge className="absolute -top-3 left-6 text-[10px] font-bold">Paling Populer</Badge>
-              )}
-              <p className="text-sm font-bold text-foreground">{plan.name}</p>
-              <p className="text-2xl font-black text-foreground">
-                {formatRupiah(plan.price)}
-                {plan.price > 0 && <span className="text-xs font-semibold text-muted-foreground">/bulan</span>}
-              </p>
-              {plan.description && (
-                <p className="text-xs text-muted-foreground font-medium leading-relaxed">{plan.description}</p>
-              )}
-            </div>
-          ))}
+          {shown.map((plan) => {
+            const rawPlan = plan as PricingPlan & { is_popular?: boolean; popular?: boolean }
+            const isPopular = Boolean(rawPlan.isPopular || rawPlan.is_popular || rawPlan.popular)
+            return (
+              <div
+                key={plan.name}
+                className={`relative p-6 rounded-2xl border bg-card/70 backdrop-blur-xl flex flex-col gap-3 ${
+                  isPopular ? "border-primary shadow-lg shadow-primary/10" : "border-border/60"
+                }`}
+              >
+                {isPopular && (
+                  <Badge className="absolute -top-3 left-6 text-[10px] font-bold">Paling Populer</Badge>
+                )}
+                <p className="text-sm font-bold text-foreground">{plan.name}</p>
+                <p className="text-2xl font-black text-foreground">
+                  {formatRupiah(plan.price)}
+                  {plan.price > 0 && <span className="text-xs font-semibold text-muted-foreground">/bulan</span>}
+                </p>
+                {plan.description && (
+                  <div
+                    className="text-xs text-muted-foreground font-medium leading-relaxed [&>p]:mb-0 [&_p]:mb-0"
+                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(plan.description) }}
+                  />
+                )}
+              </div>
+            )
+          })}
         </div>
 
         <div className="flex flex-wrap justify-center gap-3">

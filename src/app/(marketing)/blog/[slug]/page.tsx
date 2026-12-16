@@ -57,7 +57,7 @@ export async function generateMetadata({ params }: BlogDetailPageProps): Promise
 
   if (!post) {
     return {
-      title: "Artikel Tidak Ditemukan — SaCMS",
+      title: { absolute: "Artikel Tidak Ditemukan — SaCMS" },
       description: "Artikel yang Anda cari tidak ditemukan atau sudah dipindahkan.",
       robots: { index: false, follow: true },
     }
@@ -69,7 +69,7 @@ export async function generateMetadata({ params }: BlogDetailPageProps): Promise
     : [{ url: `${siteUrl}/og-image.png`, width: 1200, height: 630, alt: post.title }]
 
   return {
-    title: `${post.title} — SaCMS Blog`,
+    title: { absolute: `${post.title} — SaCMS Blog` },
     description: cleanDescription,
     keywords: [
       post.category || "Headless CMS",

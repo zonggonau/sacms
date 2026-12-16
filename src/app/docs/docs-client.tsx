@@ -2,7 +2,9 @@
 
 import { useState, useEffect, useMemo } from "react"
 import Link from "next/link"
+import { useTheme } from "next-themes"
 import { copyToClipboard } from "@/lib/clipboard"
+import { Logo } from "@/components/ui/logo"
 import {
   Plug,
   Terminal,
@@ -30,6 +32,10 @@ import {
   FileText,
   MessageSquareCode,
   Lock,
+  Sun,
+  Moon,
+  ChevronDown,
+  X,
 } from "lucide-react"
 import {
   WORKSPACE_MCP_VERSION,
@@ -131,6 +137,7 @@ const SECTION_IDS = [
 ]
 
 export function DocsClient() {
+  const { resolvedTheme, setTheme } = useTheme()
   const [origin, setOrigin] = useState("https://sacms.cloud")
   const [tenantSlug, setTenantSlug] = useState("my-workspace")
   const [selectedProfile, setSelectedProfile] = useState<WorkspaceMcpProfile>("builder")
@@ -139,6 +146,7 @@ export function DocsClient() {
   const [toolProfileFilter, setToolProfileFilter] = useState<WorkspaceMcpProfile>("full")
   const [searchQuery, setSearchQuery] = useState("")
   const [activeSection, setActiveSection] = useState("mcp-overview")
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -220,26 +228,24 @@ export function DocsClient() {
       {/* Top Navigation Bar */}
       <header className="sticky top-0 z-40 w-full border-b border-border/80 bg-background/85 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Link href="/" className="flex items-center gap-2 group">
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-orange-600 to-amber-500 flex items-center justify-center shadow-md shadow-orange-500/20 group-hover:scale-105 transition-transform">
-                <Layers className="w-4 h-4 text-white" />
-              </div>
-              <span className="font-bold text-lg tracking-tight">SaCMS Docs</span>
+          <div className="flex items-center gap-3 min-w-0">
+            <Link href="/" className="flex items-center gap-2 group shrink-0">
+              <Logo iconSize="sm" variant="wide" useOrange={true} />
+              <span className="font-bold text-sm tracking-tight text-muted-foreground border-l border-border pl-2">Docs</span>
             </Link>
             <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300 border border-violet-200 dark:border-violet-900/50">
               <Sparkles className="w-3 h-3" /> Workspace MCP v{WORKSPACE_MCP_VERSION}
             </span>
           </div>
 
-          <div className="flex items-center gap-3 sm:gap-4">
-            <div className="hidden md:flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/50 px-2.5 py-1 rounded-full font-medium">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+          <div className="flex items-center gap-2 sm:gap-3.5">
+            <div className="hidden md:flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/50 px-2.5 py-1 rounded-full font-medium">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse motion-reduce:animate-none" />
               MCP Server Active
             </div>
             <a
               href="#mcp-workspace-guide"
-              className="text-xs sm:text-sm font-medium text-muted-foreground hover:text-violet-600 dark:hover:text-violet-400 transition-colors flex items-center gap-1"
+              className="text-xs sm:text-sm font-medium text-muted-foreground hover:text-violet-600 dark:hover:text-violet-400 transition-colors hidden sm:flex items-center gap-1"
             >
               <Plug className="w-3.5 h-3.5 text-violet-500" />
               Panduan MCP
@@ -256,6 +262,16 @@ export function DocsClient() {
             >
               REST API
             </a>
+            <button
+              type="button"
+              onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+              aria-label="Ubah tema terang atau gelap"
+              title="Ubah tema terang / gelap"
+              className="h-8 w-8 rounded-lg border border-border bg-background hover:bg-muted flex items-center justify-center text-foreground transition-colors cursor-pointer"
+            >
+              <Sun className="w-4 h-4 hidden dark:block" />
+              <Moon className="w-4 h-4 block dark:hidden" />
+            </button>
             <Link
               href="/dashboard"
               className="px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-lg bg-foreground text-background hover:bg-foreground/90 shadow-sm transition-all"
@@ -267,20 +283,60 @@ export function DocsClient() {
       </header>
 
       {/* Main Container */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 pb-24 flex flex-col lg:flex-row gap-10">
-        {/* Sticky Sidebar Navigation */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 lg:pt-8 pb-24 flex flex-col lg:flex-row gap-8 lg:gap-10">
+        {/* Sticky Sidebar Navigation (Collapsible on Mobile) */}
         <aside className="lg:w-64 shrink-0">
-          <div className="lg:sticky lg:top-24 space-y-6">
+          <div className="lg:sticky lg:top-24 space-y-4 lg:space-y-6">
+            {/* Mobile TOC Toggle */}
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((open) => !open)}
+              aria-expanded={mobileNavOpen}
+              className="lg:hidden w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-border bg-card text-xs font-bold text-foreground shadow-2xs"
+            >
+              <span className="flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-primary" />
+                Daftar Isi &amp; Pencarian Tool
+              </span>
+              <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${mobileNavOpen ? "rotate-180" : ""}`} />
+            </button>
+
+            <div className={`${mobileNavOpen ? "block" : "hidden"} lg:block space-y-6`}>
             {/* Search filter input */}
-            <div className="relative">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <input
-                type="text"
-                placeholder="Cari tool MCP..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500 transition-all placeholder:text-muted-foreground"
-              />
+            <div className="space-y-1.5">
+              <div className="relative">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  type="text"
+                  aria-label="Cari tool MCP"
+                  placeholder="Cari tool MCP..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500 transition-all placeholder:text-muted-foreground"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    aria-label="Hapus pencarian tool"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              {searchQuery.trim() && (
+                <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
+                  <span>{filteredTools.length} tool cocok</span>
+                  <a
+                    href="#mcp-tools"
+                    onClick={() => setMobileNavOpen(false)}
+                    className="font-semibold text-primary hover:underline"
+                  >
+                    Lihat hasil →
+                  </a>
+                </div>
+              )}
             </div>
 
             {/* Workspace MCP Section */}
@@ -400,6 +456,7 @@ export function DocsClient() {
                   </a>
                 </li>
               </ul>
+            </div>
             </div>
           </div>
         </aside>
@@ -1000,6 +1057,26 @@ export function DocsClient() {
               </div>
 
               {/* Tools Grid */}
+              {filteredTools.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border bg-card/60 p-10 text-center space-y-3">
+                  <Search className="w-8 h-8 mx-auto text-muted-foreground/40" />
+                  <p className="text-sm font-bold text-foreground">Tidak ada tool MCP yang cocok</p>
+                  <p className="text-xs text-muted-foreground">
+                    Coba ubah kata kunci pencarian atau pilih profile/kategori lain.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("")
+                      setSelectedCategory("all")
+                      setToolProfileFilter("full")
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground cursor-pointer"
+                  >
+                    Reset Filter
+                  </button>
+                </div>
+              ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {filteredTools.map((tool) => (
                   <div
@@ -1050,6 +1127,7 @@ export function DocsClient() {
                   </div>
                 ))}
               </div>
+              )}
             </div>
 
             {/* ============================================================= */}

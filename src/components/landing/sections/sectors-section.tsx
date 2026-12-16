@@ -1,6 +1,4 @@
-"use client"
-
-import { Landmark, Store, Newspaper, ShoppingCart, ShieldCheck } from "lucide-react"
+import { Landmark } from "lucide-react"
 import { getIcon } from "../icon-map"
 import type { SectorItem } from "../types"
 

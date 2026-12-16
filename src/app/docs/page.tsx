@@ -1,14 +1,15 @@
 import type { Metadata } from "next"
 import { DocsClient } from "./docs-client"
+import { WORKSPACE_MCP_TOOLS, WORKSPACE_MCP_VERSION } from "./workspace-mcp-catalog"
 import { getSiteUrl, SEO_CONFIG, generateDocsJsonLd } from "@/lib/seo"
 
 const siteUrl = getSiteUrl()
 const docsUrl = `${siteUrl}/docs`
 
 export const metadata: Metadata = {
-  title: "Dokumentasi Workspace MCP, REST API & GraphQL — SaCMS",
+  title: { absolute: "Dokumentasi Workspace MCP, REST API & GraphQL — SaCMS" },
   description:
-    "Panduan lengkap Dual MCP Server v5.4 (110 Workspace Tools + 62 Global Tools, Live Sandbox Preview, OAuth 2.1 PKCE, Tool Profiles), REST API (?locale=), Dynamic GraphQL, dan TypeScript SDK untuk Antigravity, Cursor, VS Code Copilot, Claude, dan ChatGPT.",
+    `Panduan lengkap Dual MCP Server v${WORKSPACE_MCP_VERSION} (${WORKSPACE_MCP_TOOLS.length} Workspace Tools, Live Sandbox Preview, OAuth 2.1 PKCE, Tool Profiles), REST API (?locale=), Dynamic GraphQL, dan TypeScript SDK untuk Antigravity, Cursor, VS Code Copilot, Claude, dan ChatGPT.`,
   keywords: [
     "SaCMS Documentation",
     "Headless CMS API",

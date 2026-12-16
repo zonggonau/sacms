@@ -18,7 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Loader2, Crown, Eye, EyeOff, CheckCircle2, Mail, RefreshCw } from "lucide-react"
+import { Loader2, Crown, Eye, EyeOff, CheckCircle2, Mail, RefreshCw, AlertCircle, Check, Sparkles } from "lucide-react"
 import { Logo } from "@/components/ui/logo"
 import { useToast } from "@/hooks/use-toast"
 import { registerUser, resendVerificationAction } from "@/actions/auth"
@@ -39,6 +39,7 @@ export function RegisterForm() {
   const [checkingUsers, setCheckingUsers] = useState(true)
   const [isFirstUser, setIsFirstUser] = useState(false)
   const [isSuccess, setIsSuccess] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
   const [termsModalOpen, setTermsModalOpen] = useState(false)
   const { data: session, status } = useSession()
 
@@ -51,19 +52,27 @@ export function RegisterForm() {
     agreeTerms: false,
   })
 
-  const getPasswordStrength = (p: string) => {
-    let score = 0
-    if (p.length >= 8) score += 1
-    if (/\d/.test(p)) score += 1
-    if (/[!@#$%^&*(),.?":{}|<>]/.test(p)) score += 1
-    if (/[A-Z]/.test(p)) score += 1
-    return score
+  const passwordChecks = {
+    minLength: formData.password.length >= 8,
+    hasUpper: /[A-Z]/.test(formData.password),
+    hasDigit: /\d/.test(formData.password),
+    hasSymbol: /[!@#$%^&*(),.?":{}|<>_\-+=[\]\\/`~;']/.test(formData.password),
   }
-
-  const strength = getPasswordStrength(formData.password)
+  const strength =
+    (passwordChecks.minLength ? 1 : 0) +
+    (passwordChecks.hasUpper ? 1 : 0) +
+    (passwordChecks.hasDigit ? 1 : 0) +
+    (passwordChecks.hasSymbol ? 1 : 0)
+  const isPasswordValid = passwordChecks.minLength && strength >= 3
   const strengthLabels = ["Sangat Lemah", "Lemah", "Sedang", "Kuat", "Sangat Kuat"]
-  const strengthColors = ["bg-red-500", "bg-red-500", "bg-yellow-500", "bg-emerald-400", "bg-emerald-600"]
-  const strengthIndicatorClasses = strengthColors.map((c) => `[&>[data-slot=progress-indicator]]:${c}`)
+  // Static Tailwind v4 class literals so utility scanner includes every variant
+  const strengthIndicatorClasses = [
+    "[&>[data-slot=progress-indicator]]:bg-red-500",
+    "[&>[data-slot=progress-indicator]]:bg-red-500",
+    "[&>[data-slot=progress-indicator]]:bg-amber-500",
+    "[&>[data-slot=progress-indicator]]:bg-emerald-500",
+    "[&>[data-slot=progress-indicator]]:bg-emerald-600",
+  ]
 
   // Redirect if already logged in
   useEffect(() => {
@@ -130,19 +139,26 @@ export function RegisterForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    
+    setFormError(null)
+
     if (!formData.agreeTerms) {
-      toast({ title: "Perhatian", description: "Anda harus menyetujui syarat & ketentuan layanan", variant: "destructive" })
+      const msg = "Anda harus menyetujui syarat & ketentuan layanan."
+      setFormError(msg)
+      toast({ title: "Perhatian", description: msg, variant: "destructive" })
       return
     }
 
     if (formData.password !== formData.confirmPassword) {
-      toast({ title: "Perhatian", description: "Konfirmasi kata sandi tidak cocok dengan kata sandi", variant: "destructive" })
+      const msg = "Konfirmasi kata sandi tidak cocok dengan kata sandi."
+      setFormError(msg)
+      toast({ title: "Perhatian", description: msg, variant: "destructive" })
       return
     }
 
-    if (strength < 3) {
-      toast({ title: "Perhatian", description: "Kata sandi terlalu lemah. Pastikan minimal berstatus 'Kuat'.", variant: "destructive" })
+    if (!isPasswordValid) {
+      const msg = "Kata sandi wajib minimal 8 karakter dan memenuhi minimal 3 kriteria kekuatan (huruf besar, angka, simbol)."
+      setFormError(msg)
+      toast({ title: "Perhatian", description: msg, variant: "destructive" })
       return
     }
 
@@ -171,10 +187,12 @@ export function RegisterForm() {
         setIsSuccess(true)
         setResendCooldown(60)
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : "Terjadi kesalahan saat memproses pendaftaran."
+      setFormError(msg)
       toast({
         title: "Pendaftaran Gagal",
-        description: error instanceof Error ? error.message : "Terjadi kesalahan saat memproses pendaftaran.",
+        description: msg,
         variant: "destructive",
       })
     } finally {
@@ -216,6 +234,22 @@ export function RegisterForm() {
               {isFirstUser ? "Inisialisasi akun Super Admin SaCMS" : "Mulai bangun dan kelola konten digital dengan SaCMS"}
             </p>
           </div>
+
+          {plan && plan !== "free" && !isSuccess && (
+            <div className="mb-5 px-3.5 py-2.5 rounded-xl border border-primary/25 bg-primary/5 flex items-center gap-2 text-xs">
+              <Sparkles className="w-4 h-4 text-primary shrink-0" />
+              <span className="text-muted-foreground">
+                Paket dipilih: <strong className="text-foreground capitalize">{plan.replace(/-/g, " ")}</strong>
+              </span>
+            </div>
+          )}
+
+          {formError && !isSuccess && (
+            <div role="alert" className="mb-5 p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-xs flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="font-medium leading-relaxed">{formError}</span>
+            </div>
+          )}
 
           {isFirstUser && !isSuccess && (
             <div className="mb-6 p-3.5 rounded-xl border border-orange-500/30 bg-orange-500/10 flex items-center gap-3 backdrop-blur-sm">
@@ -261,11 +295,9 @@ export function RegisterForm() {
                 </Button>
               </div>
 
-              <Link href={loginHref} className="block pt-2">
-                <Button className="w-full h-11 bg-primary hover:bg-primary/90 text-white rounded-full font-bold shadow-lg shadow-primary/20 transition-all hover:scale-[1.02] text-xs cursor-pointer">
-                  Masuk ke Halaman Login
-                </Button>
-              </Link>
+              <Button asChild className="w-full h-11 bg-primary hover:bg-primary/90 text-primary-foreground rounded-full font-bold shadow-lg shadow-primary/20 transition-all hover:scale-[1.02] text-xs cursor-pointer mt-2">
+                <Link href={loginHref}>Masuk ke Halaman Login</Link>
+              </Button>
             </div>
           ) : (
 
@@ -274,7 +306,8 @@ export function RegisterForm() {
                 <Label htmlFor="name" className="text-xs font-bold text-foreground/80">Nama Lengkap</Label>
                 <Input 
                   id="name" 
-                  type="text" 
+                  type="text"
+                  autoComplete="name"
                   placeholder="John Doe" 
                   value={formData.name} 
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })} 
@@ -287,7 +320,8 @@ export function RegisterForm() {
                 <Label htmlFor="email" className="text-xs font-bold text-foreground/80">Alamat Email</Label>
                 <Input 
                   id="email" 
-                  type="email" 
+                  type="email"
+                  autoComplete="email"
                   placeholder="nama@email.com" 
                   value={formData.email} 
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })} 
@@ -301,7 +335,9 @@ export function RegisterForm() {
                 <div className="relative">
                   <Input 
                     id="password" 
-                    type={showPassword ? "text" : "password"} 
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    aria-invalid={Boolean(formData.password && !isPasswordValid)}
                     placeholder="••••••••" 
                     value={formData.password} 
                     onChange={(e) => setFormData({ ...formData, password: e.target.value })} 
@@ -311,24 +347,38 @@ export function RegisterForm() {
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-primary focus:outline-none transition-colors"
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-md p-0.5 transition-colors"
                     aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
                 {formData.password && (
-                  <div className="mt-2 space-y-1">
+                  <div className="mt-2 space-y-1.5">
                     <Progress
                       value={(strength === 0 ? 1 : strength) * 25}
                       className={`h-1.5 bg-secondary/50 ${strengthIndicatorClasses[strength]}`}
                     />
-                    <p className={`text-[10px] font-bold tracking-wide uppercase ${strength < 2 ? "text-red-500" : strength < 3 ? "text-yellow-500" : "text-emerald-500"}`}>
-                      {strengthLabels[strength]}
-                    </p>
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className={`font-bold tracking-wide uppercase ${!passwordChecks.minLength || strength < 2 ? "text-destructive" : strength < 3 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                        {passwordChecks.minLength ? strengthLabels[strength] : "Terlalu Pendek (< 8 karakter)"}
+                      </span>
+                    </div>
                   </div>
                 )}
-                <p className="text-[10px] text-muted-foreground font-medium mt-0.5">Min. 8 karakter, 1 angka, 1 huruf besar, & 1 simbol khusus.</p>
+                <ul className="grid grid-cols-2 gap-x-2 gap-y-1 pt-1 text-[10px] text-muted-foreground">
+                  {[
+                    { ok: passwordChecks.minLength, label: "Min. 8 karakter (wajib)" },
+                    { ok: passwordChecks.hasUpper, label: "1 huruf besar (A-Z)" },
+                    { ok: passwordChecks.hasDigit, label: "1 angka (0-9)" },
+                    { ok: passwordChecks.hasSymbol, label: "1 simbol khusus (!@#)" },
+                  ].map((rule) => (
+                    <li key={rule.label} className={`flex items-center gap-1 ${rule.ok ? "text-emerald-600 dark:text-emerald-400 font-semibold" : ""}`}>
+                      <Check className={`w-3 h-3 shrink-0 ${rule.ok ? "opacity-100" : "opacity-30"}`} />
+                      <span>{rule.label}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
               <div className="space-y-1.5">
@@ -336,7 +386,9 @@ export function RegisterForm() {
                 <div className="relative">
                   <Input 
                     id="confirmPassword" 
-                    type={showConfirmPassword ? "text" : "password"} 
+                    type={showConfirmPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    aria-invalid={Boolean(formData.confirmPassword && formData.confirmPassword !== formData.password)}
                     placeholder="••••••••" 
                     value={formData.confirmPassword} 
                     onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })} 
@@ -346,7 +398,7 @@ export function RegisterForm() {
                   <button
                     type="button"
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-primary focus:outline-none transition-colors"
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-md p-0.5 transition-colors"
                     aria-label={showConfirmPassword ? "Sembunyikan konfirmasi kata sandi" : "Tampilkan konfirmasi kata sandi"}
                   >
                     {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -449,7 +501,7 @@ export function RegisterForm() {
 
               <Button 
                 type="submit" 
-                className="w-full h-11 bg-primary hover:bg-primary/90 text-white rounded-full font-bold shadow-lg shadow-primary/20 hover:shadow-primary/40 transition-all hover:-translate-y-0.5 mt-5 text-xs cursor-pointer" 
+                className="w-full h-11 bg-primary hover:bg-primary/90 text-primary-foreground rounded-full font-bold shadow-lg shadow-primary/20 hover:shadow-primary/40 transition-all hover:-translate-y-0.5 mt-5 text-xs cursor-pointer" 
                 disabled={loading}
               >
                 {loading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}

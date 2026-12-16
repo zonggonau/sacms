@@ -1,12 +1,21 @@
+import type { Metadata } from "next"
+import Link from "next/link"
 import { redirect } from "next/navigation"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { db } from "@/lib/database"
 import { findClient } from "@/lib/mcp/oauth/service"
 import { isValidCodeChallenge, mcpResource, parseMcpResource, publicOrigin } from "@/lib/mcp/oauth/protocol"
+import { Logo } from "@/components/ui/logo"
+import { Button } from "@/components/ui/button"
 import { ConsentForm } from "./consent-form"
 
 export const dynamic = "force-dynamic"
+
+export const metadata: Metadata = {
+  title: { absolute: "Otorisasi Akses MCP — SaCMS" },
+  robots: { index: false, follow: false },
+}
 
 type SearchParams = Record<string, string | string[] | undefined>
 
@@ -14,12 +23,25 @@ function first(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value) ?? ""
 }
 
-function ErrorCard({ title, message }: { title: string; message: string }) {
+function ErrorCard({ title, message, showDashboardCta = true }: { title: string; message: string; showDashboardCta?: boolean }) {
   return (
     <main className="min-h-screen flex items-center justify-center p-4 bg-background">
-      <div className="max-w-md w-full rounded-2xl border border-border/80 bg-card p-6 shadow-xs space-y-2">
-        <h1 className="text-base font-bold text-foreground">{title}</h1>
-        <p className="text-xs text-muted-foreground">{message}</p>
+      <div className="max-w-md w-full rounded-2xl border border-border/80 bg-card p-6 sm:p-8 shadow-xs space-y-4">
+        <Logo iconSize="sm" variant="wide" useOrange={true} />
+        <div className="space-y-1.5">
+          <h1 className="text-base font-bold text-foreground">{title}</h1>
+          <p className="text-xs text-muted-foreground leading-relaxed">{message}</p>
+        </div>
+        {showDashboardCta && (
+          <div className="flex flex-wrap gap-2 pt-2">
+            <Button asChild size="sm" className="rounded-xl text-xs font-bold">
+              <Link href="/dashboard">Kembali ke Dashboard</Link>
+            </Button>
+            <Button asChild size="sm" variant="outline" className="rounded-xl text-xs font-semibold">
+              <Link href="/login">Ganti Akun</Link>
+            </Button>
+          </div>
+        )}
       </div>
     </main>
   )
@@ -64,12 +86,14 @@ export default async function OAuthAuthorizePage({ searchParams }: { searchParam
     redirect(url.toString())
   }
 
+  const backQuery = new URLSearchParams(
+    Object.entries(params).flatMap(([k, v]) => (v === undefined ? [] : [[k, Array.isArray(v) ? v[0] : v] as [string, string]])),
+  ).toString()
+  const backUrl = `/oauth/authorize?${backQuery}`
+
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) {
-    const back = `/oauth/authorize?${new URLSearchParams(
-      Object.entries(params).flatMap(([k, v]) => (v === undefined ? [] : [[k, Array.isArray(v) ? v[0] : v] as [string, string]])),
-    ).toString()}`
-    redirect(`/login?callbackUrl=${encodeURIComponent(back)}`)
+    redirect(`/login?callbackUrl=${encodeURIComponent(backUrl)}`)
   }
 
   const memberships = await db.tenantMember.findMany({
@@ -89,7 +113,7 @@ export default async function OAuthAuthorizePage({ searchParams }: { searchParam
     ? allWorkspaces.filter((w) => w.slug === lockedSlug || w.id === lockedSlug).map(({ slug, name }) => ({ slug, name }))
     : allWorkspaces.map(({ slug, name }) => ({ slug, name }))
   if (lockedSlug && workspaces.length === 0) {
-    return <ErrorCard title="Anda tidak bisa menyambungkan workspace ini" message={`Workspace "${lockedSlug}" tidak ditemukan untuk akun Anda, atau Anda bukan owner atau admin-nya. Minta owner workspace menyambungkan aplikasinya.`} />
+    return <ErrorCard title="Anda tidak bisa menyambungkan workspace ini" message={`Workspace "${lockedSlug}" tidak ditemukan untuk akun Anda (${session.user.email || "aktif"}), atau Anda bukan owner atau admin-nya. Minta owner workspace menyambungkan aplikasinya atau ganti akun.`} />
   }
 
   return (
@@ -97,6 +121,8 @@ export default async function OAuthAuthorizePage({ searchParams }: { searchParam
       <ConsentForm
         clientName={client.name}
         redirectHost={new URL(redirectUri).host}
+        userEmail={session.user.email || ""}
+        switchAccountHref={`/login?callbackUrl=${encodeURIComponent(backUrl)}`}
         workspaces={workspaces}
         locked={lockedSlug !== null}
         request={{

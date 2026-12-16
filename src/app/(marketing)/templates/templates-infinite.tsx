@@ -1,7 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Loader2, ArrowUp } from "lucide-react"
+import { Loader2, ArrowUp, RefreshCw } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { TemplateGallery } from "@/components/landing/template-gallery"
 import type { WebsiteTemplateItem } from "@/components/landing/types"
 
@@ -17,6 +18,7 @@ export function TemplatesInfinite({
   const [templates, setTemplates] = useState(initialTemplates)
   const [hasMore, setHasMore] = useState(initialHasMore)
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState(false)
   const [showBackToTop, setShowBackToTop] = useState(false)
   const sentinelRef = useRef<HTMLDivElement>(null)
   const loadingRef = useRef(false)
@@ -25,6 +27,7 @@ export function TemplatesInfinite({
     if (loadingRef.current || !hasMore) return
     loadingRef.current = true
     setLoading(true)
+    setLoadError(false)
     try {
       const res = await fetch(`/api/public/templates?offset=${templates.length}&limit=${PAGE_SIZE}`)
       if (res.ok) {
@@ -32,10 +35,10 @@ export function TemplatesInfinite({
         setTemplates((prev) => [...prev, ...(data.templates || [])])
         setHasMore(!!data.hasMore)
       } else {
-        setHasMore(false)
+        setLoadError(true)
       }
     } catch {
-      setHasMore(false)
+      setLoadError(true)
     } finally {
       loadingRef.current = false
       setLoading(false)
@@ -44,7 +47,7 @@ export function TemplatesInfinite({
 
   useEffect(() => {
     const sentinel = sentinelRef.current
-    if (!sentinel || !hasMore) return
+    if (!sentinel || !hasMore || loadError) return
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -54,7 +57,7 @@ export function TemplatesInfinite({
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [hasMore, loadMore])
+  }, [hasMore, loadError, loadMore])
 
   useEffect(() => {
     const onScroll = () => setShowBackToTop(window.scrollY > 800)
@@ -75,6 +78,18 @@ export function TemplatesInfinite({
         </div>
       )}
 
+      {loadError && !loading && (
+        <div className="flex flex-col items-center justify-center gap-2.5 py-8 text-center">
+          <p className="text-xs text-muted-foreground font-medium">
+            Gagal memuat daftar template berikutnya.
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={loadMore} className="rounded-xl text-xs gap-1.5">
+            <RefreshCw className="h-3.5 w-3.5" />
+            Coba Lagi
+          </Button>
+        </div>
+      )}
+
       {!hasMore && templates.length > PAGE_SIZE && (
         <p className="text-center text-xs text-muted-foreground font-medium py-10">
           Anda telah melihat semua template.
@@ -86,7 +101,7 @@ export function TemplatesInfinite({
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
           aria-label="Kembali ke atas"
-          className="fixed bottom-6 right-6 z-40 h-11 w-11 rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/25 flex items-center justify-center hover:scale-110 transition-transform"
+          className="fixed bottom-22 right-6 z-40 h-11 w-11 rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/25 flex items-center justify-center hover:scale-110 transition-transform cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
         >
           <ArrowUp className="h-5 w-5" />
         </button>

@@ -7,7 +7,7 @@ import { getLandingData } from "@/lib/public-api"
 import { getSiteUrl } from "@/lib/seo"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
-import { Sparkles, ArrowRight, CreditCard, ShieldCheck } from "lucide-react"
+import { ArrowRight, CreditCard } from "lucide-react"
 
 export const revalidate = 60
 
@@ -107,14 +107,10 @@ export default async function HargaPage() {
         )}
 
         {/* Addons Section */}
-        <div id="addons">
-          <AddonsSection addons={addons} />
-        </div>
+        <AddonsSection addons={addons} />
 
         {/* FAQ Section */}
-        <div id="faq">
-          <FaqSection faq={faq} />
-        </div>
+        <FaqSection faq={faq} />
 
         {/* CTA Banner */}
         <CtaBanner cta={cta} />

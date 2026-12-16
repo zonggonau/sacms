@@ -33,7 +33,7 @@ export function TemplateGallery({
             key={t.id}
             type="button"
             onClick={() => setActive(t)}
-            className="group text-left relative border border-border/60 bg-card/60 backdrop-blur-xl hover:border-primary/40 hover:shadow-xl hover:shadow-primary/5 hover:-translate-y-1 transition-all duration-300 overflow-hidden flex flex-col"
+            className="group text-left relative rounded-2xl border border-border/60 bg-card/60 backdrop-blur-xl hover:border-primary/40 hover:shadow-xl hover:shadow-primary/5 hover:-translate-y-1 transition-all duration-300 overflow-hidden flex flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             {/* A live <iframe> here rendered blank — every deployed
                 template's own frame-ancestors/X-Frame-Options header

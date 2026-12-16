@@ -7,7 +7,7 @@ import { getLandingData } from "@/lib/public-api"
 import { getSiteUrl } from "@/lib/seo"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
-import { Sparkles, ArrowRight, Users2, Shield, HeartHandshake } from "lucide-react"
+import { ArrowRight, Users2 } from "lucide-react"
 
 export const revalidate = 60
 
@@ -95,19 +95,13 @@ export default async function TentangPage() {
         </section>
 
         {/* About Story & Metrics */}
-        <div id="about">
-          <AboutSection about={about} />
-        </div>
+        <AboutSection about={about} />
 
         {/* Engineering Team */}
-        <div id="team">
-          <TeamSection owners={owners} />
-        </div>
+        <TeamSection owners={owners} />
 
         {/* Testimonials */}
-        <div id="testimonials">
-          <TestimonialsSection testimonials={testimonials} />
-        </div>
+        <TestimonialsSection testimonials={testimonials} />
 
         {/* CTA Banner */}
         <CtaBanner cta={cta} />

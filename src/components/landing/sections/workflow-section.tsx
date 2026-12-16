@@ -1,5 +1,3 @@
-"use client"
-
 import { getIcon } from "../icon-map"
 import type { WorkflowStep } from "../types"
 import { sanitizeHtml } from "@/lib/sanitize-html"

@@ -1,13 +1,13 @@
 "use client"
 
-import { useState, useEffect, type CSSProperties } from "react"
+import { useState, useEffect, Suspense, type CSSProperties } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { signIn, useSession } from "next-auth/react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Loader2, Eye, EyeOff, CheckCircle2, AlertCircle, Mail, RefreshCw } from "lucide-react"
+import { Loader2, Eye, EyeOff, AlertCircle, Mail, RefreshCw } from "lucide-react"
 import { Logo } from "@/components/ui/logo"
 import { useToast } from "@/hooks/use-toast"
 import { resendVerificationAction } from "@/actions/auth"
@@ -19,11 +19,12 @@ interface TenantBrand {
   faviconUrl: string | null
 }
 
-export default function LoginPage() {
+function LoginFormContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const { toast } = useToast()
   const [loading, setLoading] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
   const [resending, setResending] = useState(false)
   const [resendCooldown, setResendCooldown] = useState(0)
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null)
@@ -178,6 +179,7 @@ export default function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setFormError(null)
     setLoading(true)
 
     try {
@@ -197,7 +199,8 @@ export default function LoginPage() {
           errorTitle = "Aktivasi Akun Diperlukan"
           setUnverifiedEmail(formData.email)
         }
-          
+
+        setFormError(errorMessage)
         toast({
           title: errorTitle,
           description: errorMessage,
@@ -234,10 +237,12 @@ export default function LoginPage() {
       }
       
       window.location.href = destination
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : "Terjadi kesalahan sistem yang tidak terduga."
+      setFormError(msg)
       toast({
         title: "Terjadi Kesalahan",
-        description: error.message || "Terjadi kesalahan sistem yang tidak terduga.",
+        description: msg,
         variant: "destructive",
       })
     } finally {
@@ -251,7 +256,7 @@ export default function LoginPage() {
   const registerHref = registerParams.toString() ? `/register?${registerParams.toString()}` : "/register"
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-background text-foreground px-4 relative overflow-hidden">
+    <main className="min-h-screen flex flex-col items-center justify-center bg-background text-foreground px-4 relative overflow-hidden">
       {/* Background Blurs */}
       <div className="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none">
         <div className="absolute -top-[20%] -left-[10%] w-[50%] h-[50%] bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-primary/20 via-transparent to-transparent blur-3xl opacity-50" />
@@ -281,6 +286,13 @@ export default function LoginPage() {
               {brand ? `Akses workspace ${brand.name}` : "Akses workspace dan kelola konten digital Anda"}
             </p>
           </div>
+
+          {formError && !unverifiedEmail && (
+            <div role="alert" className="mb-5 p-3.5 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-xs flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="font-medium leading-relaxed">{formError}</span>
+            </div>
+          )}
 
           {unverifiedEmail && (
             <div className="mb-5 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs space-y-2">
@@ -315,6 +327,8 @@ export default function LoginPage() {
               <Input
                 id="email"
                 type="email"
+                autoComplete="email"
+                aria-invalid={Boolean(formError)}
                 placeholder="nama@email.com"
                 value={formData.email}
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
@@ -335,6 +349,8 @@ export default function LoginPage() {
                 <Input
                   id="password"
                   type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
+                  aria-invalid={Boolean(formError)}
                   placeholder="••••••••"
                   value={formData.password}
                   onChange={(e) => setFormData({ ...formData, password: e.target.value })}
@@ -344,7 +360,7 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-primary focus:outline-none transition-colors"
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-md p-0.5 transition-colors"
                   aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -355,7 +371,7 @@ export default function LoginPage() {
             <Button
               type="submit"
               disabled={loading}
-              className="w-full h-11 bg-primary hover:bg-primary/90 text-white rounded-full font-bold shadow-lg shadow-primary/20 hover:shadow-primary/40 transition-all hover:-translate-y-0.5 mt-5 text-xs cursor-pointer"
+              className="w-full h-11 bg-primary hover:bg-primary/90 text-primary-foreground rounded-full font-bold shadow-lg shadow-primary/20 hover:shadow-primary/40 transition-all hover:-translate-y-0.5 mt-5 text-xs cursor-pointer"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
               Masuk ke Akun
@@ -372,6 +388,20 @@ export default function LoginPage() {
           )}
         </div>
       </div>
-    </div>
+    </main>
+  )
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-background">
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+        </div>
+      }
+    >
+      <LoginFormContent />
+    </Suspense>
   )
 }

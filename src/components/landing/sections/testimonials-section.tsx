@@ -1,5 +1,3 @@
-"use client"
-
 import { Quote } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import type { TestimonialItem } from "../types"
@@ -9,7 +7,7 @@ export function TestimonialsSection({ testimonials = [] }: { testimonials?: Test
   if (!testimonials || testimonials.length === 0) return null
 
   return (
-    <section id="testimonials" className="py-24 sm:py-32 relative bg-background border-t border-border/50 overflow-hidden">
+    <section id="testimonials" className="py-24 sm:py-32 relative bg-background border-t border-border/50 scroll-mt-24 overflow-hidden">
       {/* Background Effect */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[1000px] h-[500px] opacity-10 pointer-events-none">
         <div className="absolute inset-0 bg-gradient-to-tr from-primary/25 to-primary/5 blur-3xl rounded-full" />

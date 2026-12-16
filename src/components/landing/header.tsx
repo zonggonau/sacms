@@ -1,21 +1,27 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { Menu, X, LayoutDashboard } from "lucide-react"
+import { Menu, X, LayoutDashboard, Sun, Moon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import { useTheme } from "next-themes"
 import { motion, AnimatePresence } from "framer-motion"
 import { Logo } from "@/components/ui/logo"
 import { useSession } from "next-auth/react"
 import { cn } from "@/lib/utils"
 
-export function LandingHeader({ brandName, registrationOpen = true }: { brandName?: string; registrationOpen?: boolean }) {
+export function LandingHeader({ registrationOpen = true }: { brandName?: string; registrationOpen?: boolean }) {
   const { data: session, status } = useSession()
+  const { resolvedTheme, setTheme } = useTheme()
   const pathname = usePathname()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
+
+  const toggleTheme = () => {
+    setTheme(resolvedTheme === "dark" ? "light" : "dark")
+  }
 
   const navItems = [
     { label: "Beranda", href: "/" },
@@ -93,7 +99,20 @@ export function LandingHeader({ brandName, registrationOpen = true }: { brandNam
           })}
         </nav>
 
-        <div className="flex items-center gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={toggleTheme}
+            aria-label="Ubah tema terang atau gelap"
+            title="Ubah tema terang / gelap"
+            className="rounded-full text-foreground hover:bg-primary/10 h-9 w-9"
+          >
+            <Sun className="w-4 h-4 hidden dark:block" />
+            <Moon className="w-4 h-4 block dark:hidden" />
+          </Button>
+
           <div className="hidden sm:flex items-center gap-2.5">
             {status === "authenticated" && session?.user ? (
               <>
@@ -108,32 +127,36 @@ export function LandingHeader({ brandName, registrationOpen = true }: { brandNam
                   </Avatar>
                   <span className="truncate max-w-[120px]">{userName}</span>
                 </Link>
-                <Link href={dashboardUrl}>
-                  <Button className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground font-bold px-5 shadow-sm hover:scale-[1.02] transition-all gap-1.5 text-xs h-8">
+                <Button asChild className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground font-bold px-5 shadow-sm hover:scale-[1.02] transition-all gap-1.5 text-xs h-8">
+                  <Link href={dashboardUrl}>
                     <LayoutDashboard className="w-3.5 h-3.5" />
                     {actionLabel}
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </>
             ) : (
               <>
-                <Link href="/login">
-                  <Button variant="ghost" size="sm" className="rounded-full text-foreground hover:text-primary hover:bg-primary/10 font-bold px-4 text-xs h-8">
-                    Masuk
-                  </Button>
-                </Link>
+                <Button asChild variant="ghost" size="sm" className="rounded-full text-foreground hover:text-primary hover:bg-primary/10 font-bold px-4 text-xs h-8">
+                  <Link href="/login">Masuk</Link>
+                </Button>
                 {registrationOpen && (
-                  <Link href="/register">
-                    <Button size="sm" className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground font-bold px-5 shadow-sm hover:scale-[1.02] transition-all text-xs h-8">
-                      Mulai Gratis
-                    </Button>
-                  </Link>
+                  <Button asChild size="sm" className="rounded-full bg-primary hover:bg-primary/90 text-primary-foreground font-bold px-5 shadow-sm hover:scale-[1.02] transition-all text-xs h-8">
+                    <Link href="/register">Mulai Gratis</Link>
+                  </Button>
                 )}
               </>
             )}
           </div>
 
-          <Button variant="ghost" size="icon" className="md:hidden rounded-full text-foreground hover:bg-primary/10 h-9 w-9" onClick={() => setMobileMenuOpen(!mobileMenuOpen)}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={mobileMenuOpen ? "Tutup menu navigasi" : "Buka menu navigasi"}
+            aria-expanded={mobileMenuOpen}
+            className="md:hidden rounded-full text-foreground hover:bg-primary/10 h-9 w-9"
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+          >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </Button>
         </div>
@@ -182,26 +205,26 @@ export function LandingHeader({ brandName, registrationOpen = true }: { brandNam
                       <p className="text-xs text-muted-foreground truncate">{session.user.email}</p>
                     </div>
                   </div>
-                  <Link href={dashboardUrl} onClick={() => setMobileMenuOpen(false)}>
-                    <Button className="w-full rounded-2xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold h-11 shadow-sm gap-2 text-xs">
+                  <Button asChild className="w-full rounded-2xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold h-11 shadow-sm gap-2 text-xs">
+                    <Link href={dashboardUrl} onClick={() => setMobileMenuOpen(false)}>
                       <LayoutDashboard className="w-4 h-4" />
                       {actionLabel}
-                    </Button>
-                  </Link>
+                    </Link>
+                  </Button>
                 </div>
               ) : (
                 <div className="flex flex-col gap-2.5 pt-4 pb-2 mt-1 border-t border-border/50">
-                  <Link href="/login" onClick={() => setMobileMenuOpen(false)}>
-                    <Button variant="outline" className="w-full rounded-2xl border-border/60 font-bold h-11 text-xs">
+                  <Button asChild variant="outline" className="w-full rounded-2xl border-border/60 font-bold h-11 text-xs">
+                    <Link href="/login" onClick={() => setMobileMenuOpen(false)}>
                       Masuk
-                    </Button>
-                  </Link>
-                  {registrationOpen && (
-                    <Link href="/register" onClick={() => setMobileMenuOpen(false)}>
-                      <Button className="w-full rounded-2xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold h-11 shadow-sm text-xs">
-                        Mulai Gratis
-                      </Button>
                     </Link>
+                  </Button>
+                  {registrationOpen && (
+                    <Button asChild className="w-full rounded-2xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold h-11 shadow-sm text-xs">
+                      <Link href="/register" onClick={() => setMobileMenuOpen(false)}>
+                        Mulai Gratis
+                      </Link>
+                    </Button>
                   )}
                 </div>
               )}

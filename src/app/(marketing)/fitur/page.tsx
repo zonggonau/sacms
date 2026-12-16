@@ -4,11 +4,10 @@ import { SectorsSection } from "@/components/landing/sections/sectors-section"
 import { WorkflowSection } from "@/components/landing/sections/workflow-section"
 import { CtaBanner } from "@/components/landing/sections/cta-banner"
 import { getLandingData } from "@/lib/public-api"
-import { getSiteUrl, SEO_CONFIG } from "@/lib/seo"
-import { Badge } from "@/components/ui/badge"
+import { getSiteUrl } from "@/lib/seo"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
-import { Sparkles, ArrowRight, Zap, Database, Shield, Globe } from "lucide-react"
+import { Sparkles, ArrowRight } from "lucide-react"
 
 export const revalidate = 60
 
@@ -96,14 +95,10 @@ export default async function FiturPage() {
         </section>
 
         {/* Features Bento Grid */}
-        <div id="fitur">
-          <FeaturesBento features={features} />
-        </div>
+        <FeaturesBento features={features} />
 
         {/* Sectors Solution Section */}
-        <div id="sektor">
-          <SectorsSection sectors={sectors} />
-        </div>
+        <SectorsSection sectors={sectors} />
 
         {/* Workflow Section */}
         <WorkflowSection workflow={workflow} />

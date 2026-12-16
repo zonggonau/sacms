@@ -1,5 +1,3 @@
-"use client"
-
 import { getIcon } from "../icon-map"
 import { formatRupiah } from "@/lib/utils"
 import type { AddonItem } from "../types"
@@ -58,7 +56,7 @@ export function AddonsSection({ addons = [] }: { addons?: AddonItem[] }) {
                         {addon.unit && <span className="text-[10px] text-muted-foreground font-medium ml-1">/{addon.unit}</span>}
                       </span>
                     ) : (
-                      <span className="inline-flex items-center text-xs font-bold text-green-500 px-3 py-1 bg-green-500/10 rounded-full">
+                      <span className="inline-flex items-center text-xs font-bold text-emerald-700 dark:text-emerald-400 px-3 py-1 bg-emerald-500/10 rounded-full">
                         Gratis
                       </span>
                     )}

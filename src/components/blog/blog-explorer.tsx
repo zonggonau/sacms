@@ -3,18 +3,14 @@
 import { useState, useMemo } from "react"
 import Link from "next/link"
 import { motion, AnimatePresence } from "framer-motion"
-import { 
-  Search, 
-  Calendar, 
-  Clock, 
-  User, 
-  ArrowRight, 
-  Sparkles, 
-  Tag, 
-  CheckCircle2, 
-  Mail,
-  Send,
-  BookOpen
+import {
+  Search,
+  Calendar,
+  Clock,
+  User,
+  ArrowRight,
+  Sparkles,
+  BookOpen,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -43,8 +39,6 @@ interface BlogExplorerProps {
 export function BlogExplorer({ initialPosts }: BlogExplorerProps) {
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedCategory, setSelectedCategory] = useState("Semua")
-  const [newsletterEmail, setNewsletterEmail] = useState("")
-  const [subscribed, setSubscribed] = useState(false)
 
   // Extract unique categories
   const categories = useMemo(() => {
@@ -90,12 +84,6 @@ export function BlogExplorer({ initialPosts }: BlogExplorerProps) {
     return filteredPosts
   }, [filteredPosts, featuredPost, searchQuery, selectedCategory])
 
-  const handleNewsletterSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!newsletterEmail) return
-    setSubscribed(true)
-  }
-
   const getPostSlug = (post: BlogPost) => {
     return post.slug || post.id || post.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
   }
@@ -112,17 +100,20 @@ export function BlogExplorer({ initialPosts }: BlogExplorerProps) {
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <Input
               type="text"
+              aria-label="Cari artikel blog"
               placeholder="Cari artikel, topik, atau kata kunci..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-12 pl-11 pr-4 bg-background/80 border-border/60 rounded-2xl text-sm font-medium focus-visible:ring-2 focus-visible:ring-primary shadow-inner"
+              className="h-12 pl-11 pr-20 bg-background/80 border-border/60 rounded-2xl text-sm font-medium focus-visible:ring-2 focus-visible:ring-primary shadow-inner"
             />
             {searchQuery && (
               <button
+                type="button"
+                aria-label="Hapus kata kunci pencarian"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-muted-foreground hover:text-foreground bg-muted px-2 py-0.5 rounded-lg"
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-muted-foreground hover:text-foreground bg-muted px-2.5 py-1 rounded-lg cursor-pointer"
               >
-                Clear
+                Hapus
               </button>
             )}
           </div>
@@ -134,12 +125,14 @@ export function BlogExplorer({ initialPosts }: BlogExplorerProps) {
         </div>
 
         {/* Category Filter Pills */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
           {categories.map((cat) => {
             const active = selectedCategory === cat
             return (
               <button
                 key={cat}
+                type="button"
+                aria-pressed={active}
                 onClick={() => setSelectedCategory(cat)}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 shrink-0 flex items-center gap-2 cursor-pointer ${
                   active
@@ -149,7 +142,7 @@ export function BlogExplorer({ initialPosts }: BlogExplorerProps) {
               >
                 <span>{cat}</span>
                 {cat !== "Semua" && (
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                  <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
                     active ? "bg-primary-foreground/20 text-primary-foreground" : "bg-muted text-muted-foreground"
                   }`}>
                     {initialPosts.filter((p) => p.category?.toLowerCase() === cat.toLowerCase()).length}
@@ -245,12 +238,12 @@ export function BlogExplorer({ initialPosts }: BlogExplorerProps) {
                   </div>
                 </div>
 
-                <Link href={`/blog/${getPostSlug(featuredPost)}`}>
-                  <Button className="rounded-2xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs h-10 px-5 shadow-lg shadow-primary/20 gap-2 group/btn">
+                <Button asChild className="rounded-2xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs h-10 px-5 shadow-lg shadow-primary/20 gap-2 group/btn">
+                  <Link href={`/blog/${getPostSlug(featuredPost)}`}>
                     <span>Baca Artikel</span>
                     <ArrowRight className="w-4 h-4 transition-transform group-hover/btn:translate-x-1" />
-                  </Button>
-                </Link>
+                  </Link>
+                </Button>
               </div>
             </div>
           </div>
@@ -260,7 +253,7 @@ export function BlogExplorer({ initialPosts }: BlogExplorerProps) {
       {/* ───────────────────────────────────────────────────────────── */}
       {/* Articles Grid */}
       {/* ───────────────────────────────────────────────────────────── */}
-      {gridPosts.length === 0 ? (
+      {filteredPosts.length === 0 ? (
         <div className="bg-card/40 border border-border/60 rounded-3xl p-16 text-center space-y-4">
           <div className="w-16 h-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto mb-2">
             <Search className="w-8 h-8 opacity-60" />
@@ -270,6 +263,7 @@ export function BlogExplorer({ initialPosts }: BlogExplorerProps) {
             Coba ubah kata kunci pencarian Anda atau pilih kategori lain untuk melihat artikel yang tersedia.
           </p>
           <Button
+            type="button"
             variant="outline"
             onClick={() => {
               setSearchQuery("")
@@ -280,7 +274,7 @@ export function BlogExplorer({ initialPosts }: BlogExplorerProps) {
             Reset Pencarian
           </Button>
         </div>
-      ) : (
+      ) : gridPosts.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
           <AnimatePresence mode="popLayout">
             {gridPosts.map((post, idx) => {
@@ -374,47 +368,37 @@ export function BlogExplorer({ initialPosts }: BlogExplorerProps) {
             })}
           </AnimatePresence>
         </div>
-      )}
+      ) : null}
 
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* Newsletter Subscription Section */}
+      {/* CTA Card (replaces previous non-functional newsletter form) */}
       {/* ───────────────────────────────────────────────────────────── */}
       <div className="relative rounded-3xl overflow-hidden p-8 sm:p-12 border border-primary/20 bg-gradient-to-br from-primary/10 via-card to-blue-500/10 text-center shadow-2xl">
-        <div className="max-w-2xl mx-auto space-y-6 relative z-10">
+        <div className="max-w-2xl mx-auto space-y-5 relative z-10">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-primary/10 border border-primary/20 text-primary text-xs font-bold">
-            <Mail className="w-3.5 h-3.5" />
-            <span>SaCMS Newsletter</span>
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Mulai Bangun dengan SaCMS</span>
           </div>
 
           <h2 className="text-2xl sm:text-3xl font-black tracking-tight">
-            Dapatkan Wawasan & Update Arsitektur Langsung di Inbox Anda
+            Siap Menerapkan Arsitektur Headless CMS Modern?
           </h2>
 
           <p className="text-xs sm:text-sm text-muted-foreground font-medium leading-relaxed max-w-lg mx-auto">
-            Bergabunglah dengan ribuan developer, CTO, dan digital agency untuk menerima artikel teknis, tips optimasi Next.js, dan pembaruan fitur SaCMS.
+            Eksplorasi dokumentasi Workspace MCP, Dynamic GraphQL, dan REST API atau buat workspace gratis dalam hitungan menit.
           </p>
 
-          {subscribed ? (
-            <div className="p-4 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl flex items-center justify-center gap-3 text-emerald-500 font-bold text-sm">
-              <CheckCircle2 className="w-5 h-5" />
-              <span>Terima kasih! Anda telah berhasil berlangganan newsletter kami.</span>
-            </div>
-          ) : (
-            <form onSubmit={handleNewsletterSubmit} className="flex flex-col sm:flex-row items-center justify-center gap-3 max-w-md mx-auto">
-              <Input
-                type="email"
-                placeholder="nama@email.com"
-                value={newsletterEmail}
-                onChange={(e) => setNewsletterEmail(e.target.value)}
-                required
-                className="h-12 bg-background/90 border-border/80 rounded-2xl text-xs font-medium px-4 focus-visible:ring-primary shadow-inner"
-              />
-              <Button type="submit" className="w-full sm:w-auto h-12 px-6 rounded-2xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs shadow-lg shadow-primary/25 gap-2 shrink-0">
-                <Send className="w-3.5 h-3.5" />
-                <span>Berlangganan</span>
-              </Button>
-            </form>
-          )}
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
+            <Button asChild className="w-full sm:w-auto h-11 px-6 rounded-2xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs shadow-lg shadow-primary/25 gap-2">
+              <Link href="/register">
+                <span>Mulai Gratis Sekarang</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="w-full sm:w-auto h-11 px-6 rounded-2xl border-border/80 font-bold text-xs">
+              <Link href="/docs">Baca Dokumentasi API &amp; MCP</Link>
+            </Button>
+          </div>
         </div>
       </div>
     </div>

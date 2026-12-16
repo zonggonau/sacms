@@ -1,5 +1,3 @@
-"use client"
-
 import type { AboutData } from "../types"
 import { sanitizeHtml } from "@/lib/sanitize-html"
 
@@ -8,7 +6,7 @@ export function AboutSection({ about }: { about: AboutData | null }) {
   const description = about?.description || `<p>SaCMS (Smart Content Management System) lahir dengan misi: 'Build smarter. Manage easier. Scale faster.' Kami mendemokratisasi teknologi enterprise-grade untuk seluruh pengembang, bisnis, dan instansi.</p><p class="mt-3">Dibangun dengan arsitektur headless modern, kami memastikan setiap data terkelola dengan aman, terisolasi, dan berkinerja maksimal.</p>`
 
   return (
-    <section id="about" className="py-24 sm:py-32 relative bg-background border-t border-border/50 overflow-hidden">
+    <section id="about" className="py-24 sm:py-32 relative bg-background border-t border-border/50 scroll-mt-24 overflow-hidden">
       {/* Background Effect */}
       <div className="absolute top-1/2 right-0 w-[600px] h-[600px] opacity-10 pointer-events-none">
         <div className="absolute inset-0 bg-gradient-to-l from-primary/20 to-primary/5 blur-3xl rounded-full translate-x-1/2 -translate-y-1/2" />
@@ -49,7 +47,7 @@ export function AboutSection({ about }: { about: AboutData | null }) {
           ].map((item, i) => (
             <div 
               key={item.label} 
-              className={`group relative p-6 rounded-3xl bg-card/40 backdrop-blur-xl border border-border/50 shadow-md hover:shadow-xl hover:shadow-primary/10 hover:-translate-y-1 transition-all duration-300 overflow-hidden ${i === 1 || i === 2 ? 'lg:translate-y-6' : ''}`}
+              className={`group relative p-6 rounded-3xl bg-card/40 backdrop-blur-xl border border-border/50 shadow-md hover:shadow-xl hover:shadow-primary/10 hover:-translate-y-1 transition-all duration-300 overflow-hidden ${i === 1 || i === 3 ? 'lg:translate-y-6' : ''}`}
             >
               {/* Subtle hover gradient */}
               <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none">

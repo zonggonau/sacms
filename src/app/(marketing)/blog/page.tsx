@@ -15,7 +15,7 @@ export async function generateMetadata(): Promise<Metadata> {
     "Eksplorasi wawasan teknis, arsitektur hybrid multi-tenancy, tutorial pengembangan modern, Dynamic GraphQL, dan strategi optimasi sistem Headless CMS bersama SaCMS."
 
   return {
-    title,
+    title: { absolute: title },
     description,
     keywords: [
       "SaCMS Blog",

@@ -1,5 +1,3 @@
-"use client"
-
 import Link from "next/link"
 import type { FooterData } from "../types"
 import { Logo } from "@/components/ui/logo"
@@ -16,7 +14,7 @@ export function FooterSection({ footer }: { footer: FooterData | null }) {
 
       <div className="container px-6 max-w-6xl mx-auto relative z-10">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-12 lg:gap-8 mb-16">
-          <div className="space-y-4">
+          <div className="lg:col-span-2 space-y-4">
             <Link href="/" className="inline-block">
               <Logo iconSize="md" variant="wide" showText={true} useOrange={true} />
             </Link>

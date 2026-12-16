@@ -59,7 +59,7 @@ export function FaqSection({ faq = [] }: { faq?: FaqItem[] }) {
               value={`faq-${i}`}
               className="group border border-border/50 rounded-2xl overflow-hidden transition-all duration-300 bg-card/30 hover:bg-card/50 hover:border-primary/20 backdrop-blur-md data-[state=open]:bg-card/80 data-[state=open]:shadow-md data-[state=open]:shadow-primary/5 data-[state=open]:border-primary/30 data-[state=open]:hover:bg-card/80 data-[state=open]:backdrop-blur-xl"
             >
-              <AccordionTrigger className="items-center gap-0 p-5 sm:p-6 rounded-none text-left transition-colors hover:no-underline focus-visible:ring-0 focus-visible:border-transparent [&>svg]:hidden">
+              <AccordionTrigger className="items-center gap-0 p-5 sm:p-6 rounded-none text-left transition-colors hover:no-underline focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-inset [&>svg]:hidden">
                 <span className="text-base sm:text-lg font-bold pr-4 transition-colors text-foreground group-hover:text-primary/80 group-data-[state=open]:text-primary">
                   {item.question}
                 </span>

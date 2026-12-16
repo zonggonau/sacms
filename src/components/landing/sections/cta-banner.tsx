@@ -32,7 +32,7 @@ export function CtaBanner({ cta }: { cta: CtaData | null }) {
           <div className="absolute bottom-0 left-0 w-64 h-64 bg-black/20 blur-3xl rounded-full -translate-x-1/2 translate-y-1/2 pointer-events-none" />
 
           <div className="relative z-10 max-w-3xl mx-auto">
-            <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-white mb-4 tracking-tight leading-tight">
+            <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-primary-foreground mb-4 tracking-tight leading-tight">
               {title}
             </h2>
             <div 
@@ -41,24 +41,20 @@ export function CtaBanner({ cta }: { cta: CtaData | null }) {
             />
             <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center">
               {isAuthenticated ? (
-                <Link href={dashboardUrl}>
-                  <Button size="lg" className="w-full sm:w-auto h-11 px-8 bg-white text-primary hover:bg-white/90 rounded-full font-bold text-sm shadow-xl shadow-black/10 transition-all hover:scale-105 gap-2">
+                <Button asChild size="lg" className="w-full sm:w-auto h-11 px-8 bg-white text-primary hover:bg-white/90 rounded-full font-bold text-sm shadow-xl shadow-black/10 transition-all hover:scale-105 gap-2">
+                  <Link href={dashboardUrl}>
                     <LayoutDashboard className="w-4 h-4" />
                     Buka Dashboard
-                  </Button>
-                </Link>
-              ) : (
-                <Link href="/register">
-                  <Button size="lg" className="w-full sm:w-auto h-11 px-8 bg-white text-primary hover:bg-white/90 rounded-full font-bold text-sm shadow-xl shadow-black/10 transition-all hover:scale-105">
-                    {buttonPrimary}
-                  </Button>
-                </Link>
-              )}
-              <Link href="/docs">
-                <Button size="lg" variant="outline" className="w-full sm:w-auto h-11 px-8 rounded-full border-white/30 text-white bg-white/10 backdrop-blur-md hover:bg-white/20 hover:border-white/50 font-bold text-sm transition-all hover:scale-105">
-                  {buttonSecondary}
+                  </Link>
                 </Button>
-              </Link>
+              ) : (
+                <Button asChild size="lg" className="w-full sm:w-auto h-11 px-8 bg-white text-primary hover:bg-white/90 rounded-full font-bold text-sm shadow-xl shadow-black/10 transition-all hover:scale-105">
+                  <Link href="/register">{buttonPrimary}</Link>
+                </Button>
+              )}
+              <Button asChild size="lg" variant="outline" className="w-full sm:w-auto h-11 px-8 rounded-full border-white/40 text-white bg-white/10 backdrop-blur-md hover:bg-white/20 hover:border-white/60 font-bold text-sm transition-all hover:scale-105">
+                <Link href="/docs">{buttonSecondary}</Link>
+              </Button>
             </div>
           </div>
         </div>
