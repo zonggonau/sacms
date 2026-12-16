@@ -264,14 +264,23 @@ export async function getUserWorkspaceLicense(userId: string): Promise<{ license
   return { licensed: false, max: 0 }
 }
 
+function isTenantDbUnavailableError(err: unknown): boolean {
+  return err instanceof Error && err.name === "TenantDatabaseUnavailableError"
+}
+
 async function getStorageUsedBytes(tenantId: string): Promise<number> {
   const tenantDb = await getTenantDb(tenantId)
   try {
     const result = await tenantDb.media.aggregate({ where: { tenantId }, _sum: { size: true, variantBytes: true } })
     return Number(result._sum.size ?? 0) + Number(result._sum.variantBytes ?? 0)
-  } catch {
+  } catch (err) {
+    // Never retry a broken/offline DB connection as if it were a missing column.
+    if (isTenantDbUnavailableError(err)) throw err
     // A connected database (BYODB) may not have the variantBytes column yet.
-    const result = await tenantDb.media.aggregate({ where: { tenantId }, _sum: { size: true } }).catch(() => null)
+    const result = await tenantDb.media.aggregate({ where: { tenantId }, _sum: { size: true } }).catch((fallbackErr) => {
+      if (isTenantDbUnavailableError(fallbackErr)) throw fallbackErr
+      return null
+    })
     return Number(result?._sum?.size ?? 0)
   }
 }

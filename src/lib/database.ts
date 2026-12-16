@@ -222,9 +222,16 @@ function acquireTenantClient(rawDbUrl: string, slug: string, forceFresh: boolean
     datasources: { db: { url: dbUrl } },
     log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
   })
+  const assertNotInCooldown = (): void => {
+    const until = unavailableConnections.get(dbUrl)
+    if (until && until > Date.now()) {
+      throw new TenantDatabaseUnavailableError()
+    }
+  }
   const scopedClient = rawClient.$extends({
     query: {
       async $allOperations({ args, query }) {
+        assertNotInCooldown()
         try {
           return await query(args)
         } catch (error) {
@@ -240,6 +247,7 @@ function acquireTenantClient(rawDbUrl: string, slug: string, forceFresh: boolean
       const value = Reflect.get(target, property, receiver)
       if (property !== '$transaction' || typeof value !== 'function') return value
       return async (...args: unknown[]) => {
+        assertNotInCooldown()
         try {
           return await Reflect.apply(value, target, args)
         } catch (error) {
