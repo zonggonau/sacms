@@ -393,13 +393,14 @@ export async function getEntriesAction(
       total = count
     }
 
-    // Batch fetch human-readable relation labels
+    // Batch fetch human-readable relation labels (pass master `db` as schema fallback for BYODB workspaces)
     const { batchFetchRelationLabels } = await import("@/lib/relation-labels")
     const relationLabels = await batchFetchRelationLabels(
       tenantDb,
       access.tenantId,
       entries,
-      contentType.fields
+      contentType.fields,
+      { schemaDb: db },
     )
 
     const sanitizedEntries = entries.map((entry) => ({
@@ -410,11 +411,140 @@ export async function getEntriesAction(
     return { 
       entries: sanitizedEntries, 
       relationLabels,
+      targetName: contentType.name,
       meta: { pagination: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) } } 
     }
   } catch (error) {
     console.error("Error fetching entries:", error)
     return { error: "Gagal memuat daftar entri konten." }
+  }
+}
+
+/**
+ * Hydrate specific selected relation IDs (even when outside the first 100 entries
+ * or soft-deleted) and read Single Type / Member relation targets for any CMS reader.
+ */
+export async function resolveRelationEntriesAction(
+  tenantSlug: string,
+  targetSlug: string,
+  ids: string[],
+  targetModel?: string | null,
+) {
+  try {
+    const session = await getServerSession(authOptions)
+    if (!session?.user) return { error: "Unauthorized" }
+
+    const access = await getTenantAccess(session, tenantSlug)
+    if (!access) return { error: "Forbidden" }
+
+    const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_READ)
+    if (!rbac.allowed) return { error: "Forbidden: Missing content.read permission" }
+
+    const cleanIds = Array.from(
+      new Set((ids || []).filter((id): id is string => typeof id === "string" && id.trim().length > 0).map((id) => id.trim())),
+    ).slice(0, 100)
+
+    const tenantDb = await getTenantDb(tenantSlug)
+
+    if (targetModel === "member") {
+      if (cleanIds.length === 0) return { entries: [], targetName: "Member" }
+      const members = await tenantDb.member.findMany({
+        where: { id: { in: cleanIds }, tenantId: access.tenantId },
+        select: { id: true, name: true, email: true, role: true },
+      })
+      return {
+        targetName: "Member",
+        entries: members.map((m) => ({ id: m.id, data: m })),
+      }
+    }
+
+    if (targetModel === "single-type") {
+      const findSt = async (client: any) =>
+        client.singleType.findFirst({
+          where: {
+            slug: targetSlug,
+            draftTemplateId: null,
+            OR: [
+              { tenantId: access.tenantId },
+              { tenantId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } },
+            ],
+          },
+          include: {
+            tenants: { where: { tenantId: access.tenantId } },
+            schemaFields: { orderBy: { order: "asc" as const } },
+          },
+        })
+      const st = (await findSt(tenantDb)) ?? (tenantDb !== db ? await findSt(db) : null)
+      if (!st) return { error: "Halaman statis tidak ditemukan" }
+      const fields = parseSchemaFieldOptions(st.schemaFields)
+      const preferred =
+        st.tenants?.find((t: any) => t.locale === "id" && (t.draftData || t.data)) ||
+        st.tenants?.find((t: any) => t.draftData || t.data) ||
+        st.tenants?.[0]
+      let parsed = preferred?.draftData ?? preferred?.data ?? {}
+      if (typeof parsed === "string") {
+        try { parsed = JSON.parse(parsed) } catch { parsed = {} }
+      }
+      const safe = redactPasswordFields({ name: st.name, ...(parsed || {}) }, fields)
+      return {
+        targetName: st.name,
+        entries: [{ id: st.id, slug: st.slug, data: safe }],
+      }
+    }
+
+    const findCt = async (client: any) =>
+      client.contentType.findFirst({
+        where: {
+          slug: targetSlug,
+          draftTemplateId: null,
+          OR: [
+            { tenantId: access.tenantId },
+            { tenantId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } },
+          ],
+        },
+        include: { schemaFields: { orderBy: { order: "asc" as const } } },
+      })
+    const ct = (await findCt(tenantDb)) ?? (tenantDb !== db ? await findCt(db) : null)
+    if (!ct) {
+      // Fallback: targetSlug might be a Single Type when targetModel wasn't explicitly saved
+      const fallback = await resolveRelationEntriesAction(tenantSlug, targetSlug, cleanIds, "single-type")
+      return fallback
+    }
+
+    if (cleanIds.length === 0) {
+      return { entries: [], targetName: ct.name }
+    }
+
+    const fields = parseSchemaFieldOptions(ct.schemaFields)
+    const scopeWhere = ct.tenantId === null
+      ? { OR: [{ tenantId: access.tenantId }, { tenantId: null }] }
+      : { tenantId: access.tenantId }
+
+    const rows = await tenantDb.contentEntry.findMany({
+      where: {
+        id: { in: cleanIds },
+        contentTypeId: ct.id,
+        ...scopeWhere,
+      },
+      select: { id: true, data: true, deletedAt: true },
+    })
+
+    const mapped = rows.map((row) => {
+      let parsed = row.data
+      if (typeof parsed === "string") {
+        try { parsed = JSON.parse(parsed) } catch { parsed = {} }
+      }
+      return {
+        id: row.id,
+        data: redactPasswordFields(parsed, fields),
+        ...(row.deletedAt ? { deleted: true } : {}),
+      }
+    })
+
+    return { entries: mapped, targetName: ct.name }
+  } catch (error) {
+    console.error("Error resolving relation entries:", error)
+    return { error: "Gagal memuat detail relasi." }
   }
 }
 

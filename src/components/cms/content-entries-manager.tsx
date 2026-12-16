@@ -1576,6 +1576,7 @@ export function ContentEntriesManager({
               onPermanentlyDelete={handlePermanentlyDeleteEntry}
               canDelete={canDeleteEntry}
               restoreWindowDays={TRASH_RESTORE_WINDOW_DAYS}
+              relationLabels={relationLabelsMap}
             />
           ) : isServerSearching || searchQuery.trim() !== debouncedSearch ? (
             <p role="status" className="py-6 text-center text-sm text-muted-foreground">Memuat entri…</p>
@@ -1598,6 +1599,7 @@ export function ContentEntriesManager({
                 userRole={userRole}
                 customPermissions={customPermissions}
                 navBasePath={navBasePath}
+                relationLabels={relationLabelsMap}
                 onStatusChange={() => router.refresh()}
                 onDeleteEntry={() => router.refresh()}
               />
@@ -1609,6 +1611,7 @@ export function ContentEntriesManager({
                 tenantSlug={tenantSlug}
                 contentTypeSlug={contentTypeSlug}
                 navBasePath={navBasePath}
+                relationLabels={relationLabelsMap}
               />
             </div>
           ) : (
@@ -2071,6 +2074,7 @@ function TrashPanel({
   onPermanentlyDelete,
   canDelete,
   restoreWindowDays,
+  relationLabels = {},
 }: {
   entries: any[]
   isLoading: boolean
@@ -2080,6 +2084,7 @@ function TrashPanel({
   onPermanentlyDelete: (id: string) => void
   canDelete: boolean
   restoreWindowDays: number
+  relationLabels?: Record<string, RelationLabelItem>
 }) {
   return (
     <Card className="rounded-2xl border-border/80 shadow-xs overflow-hidden bg-card animate-in fade-in duration-200">
@@ -2114,7 +2119,7 @@ function TrashPanel({
               {entries.map((entry) => (
                 <TableRow key={entry.id} className="hover:bg-muted/20 transition-colors border-b border-border/60 last:border-b-0">
                   <TableCell className="pl-5 py-3 text-xs font-semibold text-foreground">
-                    {extractEntryLabel(entry.data, entry.id)}
+                    {extractEntryLabel(entry.data, entry.id, { relationLabels })}
                   </TableCell>
                   <TableCell className="py-3 text-xs text-muted-foreground" suppressHydrationWarning>
                     {entry.deletedAt ? new Date(entry.deletedAt).toLocaleString('id-ID') : "-"}

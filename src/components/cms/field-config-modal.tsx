@@ -274,9 +274,36 @@ export function FieldConfigModal({
                   relationType={editingField.relationType || "manyToOne"}
                   targetModel={editingField.targetModel || "content-type"}
                   targetSlug={editingField.targetSlug || ""}
+                  displayField={
+                    editingField.options && typeof editingField.options === "object" && typeof editingField.options.displayField === "string"
+                      ? editingField.options.displayField
+                      : ""
+                  }
                   onRelationTypeChange={(v) => setEditingField(prev => prev ? ({ ...prev, relationType: v }) : null)}
-                  onTargetModelChange={(v) => setEditingField(prev => prev ? ({ ...prev, targetModel: v, targetSlug: "" }) : null)}
-                  onTargetSlugChange={(v) => setEditingField(prev => prev ? ({ ...prev, targetSlug: v }) : null)}
+                  onTargetModelChange={(v) => setEditingField(prev => prev ? ({
+                    ...prev,
+                    targetModel: v,
+                    targetSlug: "",
+                    options: prev.options && typeof prev.options === "object"
+                      ? { ...prev.options, displayField: undefined }
+                      : prev.options,
+                  }) : null)}
+                  onTargetSlugChange={(v) => setEditingField(prev => prev ? ({
+                    ...prev,
+                    targetSlug: v,
+                    options: prev.options && typeof prev.options === "object"
+                      ? { ...prev.options, displayField: undefined }
+                      : prev.options,
+                  }) : null)}
+                  onDisplayFieldChange={(v) => setEditingField(prev => {
+                    if (!prev) return null
+                    const currentOpts = prev.options && typeof prev.options === "object" && !Array.isArray(prev.options)
+                      ? { ...prev.options }
+                      : {}
+                    if (v) currentOpts.displayField = v
+                    else delete currentOpts.displayField
+                    return { ...prev, options: currentOpts }
+                  })}
                   customContentTypes={templateContentTypes}
                   customSingleTypes={templateSingleTypes}
                 />

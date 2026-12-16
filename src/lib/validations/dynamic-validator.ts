@@ -112,11 +112,40 @@ export async function validateDynamicContent(
           break
         }
 
-        if (!field.relationSlug) break
+        const relTargetSlug =
+          field.relationSlug ||
+          (typeof opts?.targetSlug === "string" ? opts.targetSlug : "") ||
+          (typeof opts?.targetContentType === "string" ? opts.targetContentType : "")
+
+        if (opts?.targetModel === "single-type") {
+          if (!relTargetSlug) break
+          const targetSingleType = await (client as any).singleType?.findFirst?.({
+            where: {
+              slug: relTargetSlug,
+              draftTemplateId: null,
+              OR: [
+                { tenantId },
+                { tenantId: null, tenants: { some: { tenantId, enabled: true } } },
+              ],
+            },
+            select: { id: true, slug: true },
+          })
+          if (!targetSingleType) {
+            errors[field.slug] = `${field.name} points at an unknown single type`
+            break
+          }
+          const validValues = new Set([targetSingleType.id, targetSingleType.slug])
+          if (!(targetIds as string[]).every((v) => validValues.has(v))) {
+            errors[field.slug] = `${field.name} references a single type that doesn't exist`
+          }
+          break
+        }
+
+        if (!relTargetSlug) break
         // Deterministic lookup: prefer tenant-owned model first, otherwise require an assigned/enabled global model.
         let targetContentType = await client.contentType.findFirst({
           where: {
-            slug: field.relationSlug,
+            slug: relTargetSlug,
             tenantId,
             draftTemplateId: null,
           },
@@ -125,7 +154,7 @@ export async function validateDynamicContent(
         if (!targetContentType) {
           targetContentType = await client.contentType.findFirst({
             where: {
-              slug: field.relationSlug,
+              slug: relTargetSlug,
               tenantId: null,
               draftTemplateId: null,
               tenants: { some: { tenantId, enabled: true } },

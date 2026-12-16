@@ -8,7 +8,7 @@ import { Card } from "@/components/ui/card"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
-import { extractEntryLabel } from "@/lib/relation-labels"
+import { extractEntryLabel, type RelationLabelItem } from "@/lib/relation-labels"
 
 const WEEKDAY_LABELS = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"]
 const MONTH_LABELS = [
@@ -46,11 +46,13 @@ export function ContentCalendarView({
   entries,
   contentTypeSlug,
   navBasePath,
+  relationLabels = {},
 }: {
   entries: CalendarEntry[]
   tenantSlug: string
   contentTypeSlug: string
   navBasePath: string
+  relationLabels?: Record<string, RelationLabelItem>
 }) {
   const router = useRouter()
   const [cursor, setCursor] = useState(() => startOfDay(new Date()))
@@ -113,10 +115,10 @@ export function ContentCalendarView({
             ) : (
               <CheckCircle2 className="h-2.5 w-2.5 shrink-0" />
             )}
-            <span className="truncate">{extractEntryLabel(entry.data, entry.id)}</span>
+            <span className="truncate">{extractEntryLabel(entry.data, entry.id, { relationLabels })}</span>
           </button>
         </TooltipTrigger>
-        <TooltipContent>{extractEntryLabel(entry.data, entry.id)}</TooltipContent>
+        <TooltipContent>{extractEntryLabel(entry.data, entry.id, { relationLabels })}</TooltipContent>
       </Tooltip>
     )
   }

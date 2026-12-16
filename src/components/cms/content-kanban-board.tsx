@@ -130,18 +130,23 @@ function statusLabelOf(status: string): string {
   return STATUS_LABELS[status] || status
 }
 
-import { extractEntryLabel } from "@/lib/relation-labels"
+import { extractEntryLabel, type RelationLabelItem } from "@/lib/relation-labels"
 
-function extractCardTitle(entry: any): string {
+function extractCardTitle(entry: any, relationLabels?: Record<string, RelationLabelItem>): string {
   const data = entry.data || {}
-  return extractEntryLabel(data, entry.id)
+  return extractEntryLabel(data, entry.id, { relationLabels })
 }
 
 function isImageUrl(raw: unknown): raw is string {
   if (typeof raw !== "string") return false
   const safe = safeHrefOrUndefined(raw)
   if (!safe) return false
-  return /\.(jpg|jpeg|png|webp|gif|avif)(\?|$)/i.test(safe)
+  return (
+    /\.(jpg|jpeg|png|webp|gif|avif)(\?|$)/i.test(safe) ||
+    safe.includes("/api/media/serve") ||
+    safe.includes("/api/public/media") ||
+    safe.startsWith("/upload/")
+  )
 }
 
 function extractCardImage(entry: any): string | null {
@@ -165,6 +170,7 @@ interface ContentKanbanBoardProps {
   userRole?: string
   customPermissions?: string[] | null
   navBasePath: string
+  relationLabels?: Record<string, RelationLabelItem>
   onStatusChange?: (entryId: string, newStatus: string) => void
   onDeleteEntry?: (entryId: string) => void
 }
@@ -176,6 +182,7 @@ export function ContentKanbanBoard({
   userRole = "owner",
   customPermissions = null,
   navBasePath,
+  relationLabels = {},
   onStatusChange,
   onDeleteEntry,
 }: ContentKanbanBoardProps) {
@@ -355,6 +362,7 @@ export function ContentKanbanBoard({
               tenantSlug={tenantSlug}
               contentTypeSlug={contentTypeSlug}
               navBasePath={navBasePath}
+              relationLabels={relationLabels}
               onDeleteCard={handleDeleteCard}
               userRole={userRole}
               customPermissions={customPermissions}
@@ -382,6 +390,7 @@ export function ContentKanbanBoard({
               tenantSlug={tenantSlug}
               contentTypeSlug={contentTypeSlug}
               navBasePath={navBasePath}
+              relationLabels={relationLabels}
               isOverlay
             />
           </div>
@@ -397,6 +406,7 @@ function KanbanColumnDroppable({
   tenantSlug,
   contentTypeSlug,
   navBasePath,
+  relationLabels,
   onDeleteCard,
   userRole,
   customPermissions,
@@ -407,6 +417,7 @@ function KanbanColumnDroppable({
   tenantSlug: string
   contentTypeSlug: string
   navBasePath: string
+  relationLabels?: Record<string, RelationLabelItem>
   onDeleteCard: (id: string) => void
   userRole: string
   customPermissions: string[] | null
@@ -476,6 +487,7 @@ function KanbanColumnDroppable({
               tenantSlug={tenantSlug}
               contentTypeSlug={contentTypeSlug}
               navBasePath={navBasePath}
+              relationLabels={relationLabels}
               onDeleteCard={onDeleteCard}
               userRole={userRole}
               customPermissions={customPermissions}
@@ -493,6 +505,7 @@ function KanbanCardDraggable({
   tenantSlug,
   contentTypeSlug,
   navBasePath,
+  relationLabels,
   onDeleteCard,
   userRole,
   customPermissions,
@@ -502,6 +515,7 @@ function KanbanCardDraggable({
   tenantSlug: string
   contentTypeSlug: string
   navBasePath: string
+  relationLabels?: Record<string, RelationLabelItem>
   onDeleteCard: (id: string) => void
   userRole: string
   customPermissions: string[] | null
@@ -523,6 +537,7 @@ function KanbanCardDraggable({
         tenantSlug={tenantSlug}
         contentTypeSlug={contentTypeSlug}
         navBasePath={navBasePath}
+        relationLabels={relationLabels}
         onDeleteCard={onDeleteCard}
         userRole={userRole}
         customPermissions={customPermissions}
@@ -537,6 +552,7 @@ function KanbanCardItem({
   tenantSlug,
   contentTypeSlug,
   navBasePath,
+  relationLabels,
   onDeleteCard,
   userRole = "owner",
   customPermissions = null,
@@ -547,6 +563,7 @@ function KanbanCardItem({
   tenantSlug: string
   contentTypeSlug: string
   navBasePath: string
+  relationLabels?: Record<string, RelationLabelItem>
   onDeleteCard?: (id: string) => void
   userRole?: string
   customPermissions?: string[] | null
@@ -554,7 +571,7 @@ function KanbanCardItem({
   isOverlay?: boolean
 }) {
   const router = useRouter()
-  const title = extractCardTitle(entry)
+  const title = extractCardTitle(entry, relationLabels)
   const imageUrl = extractCardImage(entry)
   const formattedDate = new Date(entry.updatedAt || entry.createdAt).toLocaleDateString("id-ID", {
     day: "numeric",

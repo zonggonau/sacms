@@ -10,6 +10,7 @@ import { WorkspaceDbUnavailable } from "@/components/dashboard/workspace-db-unav
 import { parseSchemaFieldOptions } from "@/actions/content-pipeline"
 import { isStudioFieldEnabled } from "@/lib/field-visibility"
 import { redactPasswordFields } from "@/lib/content/password-redaction"
+import { batchFetchRelationLabels, extractEntryLabel } from "@/lib/relation-labels"
 import { CmsPreviewClient, type PreviewFieldItem } from "@/components/cms/cms-preview-client"
 
 function parseJsonRecord(raw: unknown): Record<string, unknown> {
@@ -114,6 +115,13 @@ export default async function ContentPreview({
       const schemaFields = parseSchemaFieldOptions(entry.contentType.schemaFields)
       const visibleFields = schemaFields.filter((f) => isStudioFieldEnabled(f) && f.type !== "password")
       const cleanData = redactPasswordFields(parseJsonRecord(entry.data), schemaFields)
+      const relationLabels = await batchFetchRelationLabels(
+        tenantDb,
+        access.tenantId,
+        [{ data: cleanData }],
+        schemaFields,
+        { schemaDb: db },
+      )
 
       const fields: PreviewFieldItem[] = visibleFields.map((f) => ({
         slug: f.slug,
@@ -122,15 +130,18 @@ export default async function ContentPreview({
         value: cleanData[f.slug],
       }))
 
+      const entryTitle = extractEntryLabel(cleanData, entry.contentType.name, { relationLabels })
+
       return (
         <CmsPreviewClient
-          title={`Pratinjau ${entry.contentType.name}`}
-          subtitle={`Koleksi: ${entry.contentType.slug}`}
+          title={entryTitle}
+          subtitle={`Koleksi: ${entry.contentType.name}`}
           status={entry.status}
           updatedAt={entry.updatedAt.toISOString()}
           editHref={`/dashboard/${tenantSlug}/cms/content/${entry.contentType.slug}/edit/${entry.id}`}
           backHref={`/dashboard/${tenantSlug}/cms/content/${entry.contentType.slug}`}
           fields={fields}
+          relationLabels={relationLabels}
           liveSiteUrl={liveSiteUrl}
         />
       )
@@ -173,6 +184,13 @@ export default async function ContentPreview({
       const visibleFields = schemaFields.filter((f) => isStudioFieldEnabled(f) && f.type !== "password")
       const rawData = parseJsonRecord(assignment.draftData ?? assignment.data)
       const cleanData = redactPasswordFields(rawData, schemaFields)
+      const relationLabels = await batchFetchRelationLabels(
+        tenantDb,
+        access.tenantId,
+        [{ data: cleanData }],
+        schemaFields,
+        { schemaDb: db },
+      )
 
       const fields: PreviewFieldItem[] = visibleFields.map((f) => ({
         slug: f.slug,
@@ -181,15 +199,18 @@ export default async function ContentPreview({
         value: cleanData[f.slug],
       }))
 
+      const localeQuery = assignment.locale ? `?locale=${encodeURIComponent(assignment.locale)}` : ""
+
       return (
         <CmsPreviewClient
           title={`Pratinjau ${assignment.singleType.name}`}
-          subtitle={`Halaman Statis: ${assignment.singleType.slug}${assignment.locale ? ` · Bahasa: ${assignment.locale.toUpperCase()}` : ""}`}
+          subtitle={`Halaman Statis${assignment.locale ? ` · Bahasa: ${assignment.locale.toUpperCase()}` : ""}`}
           status={assignment.publishedAt ? "PUBLISHED" : "DRAFT"}
           updatedAt={assignment.updatedAt.toISOString()}
-          editHref={`/dashboard/${tenantSlug}/cms/single-types/${assignment.singleType.slug}`}
+          editHref={`/dashboard/${tenantSlug}/cms/single-types/${assignment.singleType.slug}${localeQuery}`}
           backHref={`/dashboard/${tenantSlug}/cms/single-types`}
           fields={fields}
+          relationLabels={relationLabels}
           liveSiteUrl={liveSiteUrl}
         />
       )

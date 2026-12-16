@@ -48,17 +48,21 @@ function recentEntryTitle(id: string, value: Prisma.JsonValue, fields: Pick<Sche
       data = null
     }
   }
-  if (!data || typeof data !== "object" || Array.isArray(data)) return id.slice(0, 8)
+  if (!data || typeof data !== "object" || Array.isArray(data)) return "Entri Tanpa Judul"
 
-  const titleFields = fields.filter(
-    ({ slug, type }) =>
-      (type === "text" && /^(name|nama|title|judul|label|subject|headline|perihal|kode|nomor)(?:$|[-_])/i.test(slug)) ||
-      (type === "slug" && slug === "slug"),
+  const visibleScalarFields = parseSchemaFieldOptions(fields).filter(
+    (field) =>
+      field.type !== "password" &&
+      field.type !== "relation" &&
+      field.type !== "media" &&
+      field.type !== "mediaMultiple" &&
+      field.type !== "component" &&
+      field.type !== "repeater" &&
+      field.showInCms &&
+      isFieldVisible(field, data),
   )
   const values = Object.fromEntries(
-    parseSchemaFieldOptions(titleFields)
-      .filter((field) => field.showInCms && isFieldVisible(field, data))
-      .map(({ slug }) => [slug, (data as Record<string, unknown>)[slug]]),
+    visibleScalarFields.map(({ slug }) => [slug, (data as Record<string, unknown>)[slug]]),
   )
   return extractEntryLabel(values, id)
 }

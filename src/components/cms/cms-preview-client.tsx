@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { WorkflowStatusBadge } from "@/components/content/workflow-status"
 import { sanitizeHtml } from "@/lib/sanitize-html"
 import { safeHrefOrUndefined } from "@/lib/safe-href"
+import type { RelationLabelItem } from "@/lib/relation-labels"
 import { cn } from "@/lib/utils"
 import {
   ArrowLeft,
@@ -20,6 +21,9 @@ import {
   Globe,
   Check,
   X,
+  Link2,
+  Star,
+  MapPin,
 } from "lucide-react"
 
 export interface PreviewFieldItem {
@@ -37,6 +41,7 @@ interface CmsPreviewClientProps {
   editHref: string
   backHref: string
   fields: PreviewFieldItem[]
+  relationLabels?: Record<string, RelationLabelItem>
   liveSiteUrl?: string | null
 }
 
@@ -104,10 +109,173 @@ function renderMediaPreview(val: unknown) {
   )
 }
 
-function renderFieldValue(item: PreviewFieldItem) {
+function renderStructuredObject(
+  obj: Record<string, unknown>,
+  relationLabels: Record<string, RelationLabelItem>,
+): React.ReactNode {
+  const entries = Object.entries(obj).filter(
+    ([k, v]) => k !== "_uid" && k !== "__component" && v !== null && v !== undefined && v !== "",
+  )
+  if (entries.length === 0) {
+    return <span className="text-xs italic text-muted-foreground/70">Kosong</span>
+  }
+  return (
+    <div className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-3">
+      {typeof obj.__component === "string" && (
+        <Badge variant="outline" className="text-[10px] font-semibold">
+          {obj.__component.replace(/[-_]+/g, " ")}
+        </Badge>
+      )}
+      <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+        {entries.map(([k, v]) => {
+          const prettyKey = k.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+          let renderedVal: React.ReactNode
+          if (typeof v === "string" && relationLabels[v]) {
+            const rel = relationLabels[v]
+            renderedVal = (
+              <Badge variant="secondary" className="rounded-lg text-xs font-semibold gap-1">
+                <Link2 className="h-3 w-3 text-primary" />
+                {rel.label}
+                {rel.subtitle && <span className="text-[10px] text-muted-foreground font-normal">• {rel.subtitle}</span>}
+              </Badge>
+            )
+          } else if (Array.isArray(v) && v.every((x) => typeof x === "string" && relationLabels[x])) {
+            renderedVal = (
+              <div className="flex flex-wrap gap-1">
+                {v.map((id, i) => (
+                  <Badge key={i} variant="secondary" className="rounded-lg text-xs font-semibold gap-1">
+                    <Link2 className="h-3 w-3 text-primary" />
+                    {relationLabels[id as string].label}
+                  </Badge>
+                ))}
+              </div>
+            )
+          } else if (typeof v === "boolean") {
+            renderedVal = v ? "Ya" : "Tidak"
+          } else if (typeof v === "object" && v !== null) {
+            renderedVal = Array.isArray(v)
+              ? `${v.length} item`
+              : renderStructuredObject(v as Record<string, unknown>, relationLabels)
+          } else {
+            renderedVal = <span className="text-foreground break-words">{String(v)}</span>
+          }
+          return (
+            <div key={k} className="space-y-0.5">
+              <dt className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{prettyKey}</dt>
+              <dd>{renderedVal}</dd>
+            </div>
+          )
+        })}
+      </dl>
+    </div>
+  )
+}
+
+function renderFieldValue(item: PreviewFieldItem, relationLabels: Record<string, RelationLabelItem>) {
   const { type, value } = item
   if (value === null || value === undefined || value === "") {
     return <span className="text-xs italic text-muted-foreground/70">Belum diisi</span>
+  }
+
+  if (type === "relation") {
+    const ids = Array.isArray(value) ? value : [value]
+    const cleanIds = ids.map((v) => (typeof v === "string" ? v : v && typeof v === "object" && "id" in v ? String((v as any).id) : String(v))).filter(Boolean)
+    if (cleanIds.length === 0) {
+      return <span className="text-xs italic text-muted-foreground/70">Belum diisi</span>
+    }
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        {cleanIds.map((id, idx) => {
+          const resolved = relationLabels[id]
+          return (
+            <Badge key={`${id}-${idx}`} variant="secondary" className="rounded-lg py-1 px-2.5 text-xs font-semibold gap-1.5 border border-border/70">
+              <Link2 className="h-3 w-3 text-primary shrink-0" />
+              <span>{resolved?.label || "Data tidak ditemukan"}</span>
+              {resolved?.subtitle && (
+                <span className="text-[10px] text-muted-foreground font-normal">• {resolved.subtitle}</span>
+              )}
+            </Badge>
+          )
+        })}
+      </div>
+    )
+  }
+
+  if (type === "currency" && (typeof value === "number" || !Number.isNaN(Number(value)))) {
+    return (
+      <p className="text-sm font-bold text-foreground">
+        {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(Number(value))}
+      </p>
+    )
+  }
+
+  if (type === "percent" && (typeof value === "number" || !Number.isNaN(Number(value)))) {
+    return <p className="text-sm font-semibold text-foreground">{Number(value)}%</p>
+  }
+
+  if (type === "rating" && (typeof value === "number" || !Number.isNaN(Number(value)))) {
+    return (
+      <div className="inline-flex items-center gap-1 text-sm font-semibold text-amber-600 dark:text-amber-400">
+        <Star className="h-4 w-4 fill-current" />
+        <span>{Number(value)} / 5</span>
+      </div>
+    )
+  }
+
+  if ((type === "date" || type === "datetime") && typeof value === "string") {
+    const parsed = new Date(value)
+    if (!Number.isNaN(parsed.getTime())) {
+      return (
+        <p className="text-sm text-foreground">
+          {type === "date"
+            ? parsed.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })
+            : parsed.toLocaleString("id-ID", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+        </p>
+      )
+    }
+  }
+
+  if (type === "location" && typeof value === "object" && value !== null) {
+    const loc = value as { lat?: number; lng?: number; address?: string }
+    return (
+      <div className="inline-flex items-center gap-1.5 text-sm text-foreground">
+        <MapPin className="h-4 w-4 text-primary shrink-0" />
+        <span>{loc.address || `${loc.lat ?? "-"}, ${loc.lng ?? "-"}`}</span>
+      </div>
+    )
+  }
+
+  if (type === "phone" && typeof value === "object" && value !== null) {
+    const ph = value as { code?: string; number?: string }
+    return <p className="text-sm text-foreground">{`${ph.code || ""} ${ph.number || ""}`.trim() || "-"}</p>
+  }
+
+  if (type === "button" && typeof value === "object" && value !== null) {
+    const btn = value as { text?: string; label?: string; url?: string }
+    return (
+      <div className="inline-flex items-center gap-2 rounded-xl border border-border/70 bg-muted/30 px-3 py-1.5 text-xs">
+        <span className="font-bold text-foreground">{btn.text || btn.label || "Tombol"}</span>
+        {btn.url && <span className="text-muted-foreground font-mono truncate max-w-xs">{btn.url}</span>}
+      </div>
+    )
+  }
+
+  if ((type === "component" || type === "repeater" || type === "dynamic_zone" || type === "dynamicZone") && typeof value === "object") {
+    if (Array.isArray(value)) {
+      if (value.length === 0) return <span className="text-xs italic text-muted-foreground/70">Belum diisi</span>
+      return (
+        <div className="space-y-2.5">
+          {value.map((entryItem, idx) =>
+            entryItem && typeof entryItem === "object" ? (
+              <div key={idx}>{renderStructuredObject(entryItem as Record<string, unknown>, relationLabels)}</div>
+            ) : (
+              <p key={idx} className="text-sm text-foreground">{String(entryItem)}</p>
+            ),
+          )}
+        </div>
+      )
+    }
+    return renderStructuredObject(value as Record<string, unknown>, relationLabels)
   }
 
   if (type === "boolean") {
@@ -208,6 +376,7 @@ export function CmsPreviewClient({
   editHref,
   backHref,
   fields,
+  relationLabels = {},
   liveSiteUrl,
 }: CmsPreviewClientProps) {
   const [viewport, setViewport] = useState<ViewportMode>("desktop")
@@ -348,7 +517,7 @@ export function CmsPreviewClient({
                         </span>
                         <span className="text-[10px] font-mono text-muted-foreground/60">{field.type}</span>
                       </div>
-                      <div>{renderFieldValue(field)}</div>
+                      <div>{renderFieldValue(field, relationLabels)}</div>
                     </div>
                   ))
                 )}

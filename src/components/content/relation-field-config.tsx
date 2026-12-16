@@ -29,7 +29,13 @@ const TARGET_MODELS = [
 interface TypeItem {
   slug: string
   name: string
+  fields?: Array<{ slug: string; name: string; type: string }>
+  schemaFields?: Array<{ slug: string; name: string; type: string }>
 }
+
+const DISPLAYABLE_FIELD_TYPES = new Set([
+  "text", "email", "slug", "uid", "select", "phone", "url", "number", "integer", "decimal", "float",
+])
 
 interface RelationFieldConfigProps {
   tenantSlug?: string // Optional for global admin
@@ -37,9 +43,11 @@ interface RelationFieldConfigProps {
   relationType: string
   targetModel: string
   targetSlug: string
+  displayField?: string
   onRelationTypeChange: (v: string) => void
   onTargetModelChange: (v: string) => void
   onTargetSlugChange: (v: string) => void
+  onDisplayFieldChange?: (v: string) => void
   disabled?: boolean
   customContentTypes?: TypeItem[]
   customSingleTypes?: TypeItem[]
@@ -50,9 +58,11 @@ export function RelationFieldConfig({
   relationType,
   targetModel,
   targetSlug,
+  displayField,
   onRelationTypeChange,
   onTargetModelChange,
   onTargetSlugChange,
+  onDisplayFieldChange,
   disabled,
   customContentTypes,
   customSingleTypes,
@@ -94,6 +104,20 @@ export function RelationFieldConfig({
   }, [targetModel, onTargetModelChange])
 
   const targetList = targetModel === "content-type" ? contentTypes : singleTypes
+  const selectedTarget = useMemo(
+    () => targetList.find((item) => item.slug === targetSlug) ?? null,
+    [targetList, targetSlug],
+  )
+  const displayableTargetFields = useMemo(() => {
+    if (targetModel === "member") {
+      return [
+        { slug: "name", name: "Nama Member", type: "text" },
+        { slug: "email", name: "Email", type: "email" },
+      ]
+    }
+    const rawFields = selectedTarget?.fields || selectedTarget?.schemaFields || []
+    return rawFields.filter((f) => DISPLAYABLE_FIELD_TYPES.has((f.type || "").toLowerCase()))
+  }, [targetModel, selectedTarget])
 
   return (
     <div className="space-y-3 border border-border/80 rounded-xl p-3.5 bg-muted/20 shadow-xs">
@@ -163,8 +187,35 @@ export function RelationFieldConfig({
       )}
       {targetModel === "member" && (
         <p className="text-[11px] text-muted-foreground">
-          Field ini akan menyimpan referensi ke akun Member (end-user) workspace ini — mis. "Pemilik Akun" atau "Penulis".
+          Field ini akan menyimpan referensi ke akun Member (end-user) workspace ini — mis. &quot;Pemilik Akun&quot; atau &quot;Penulis&quot;.
         </p>
+      )}
+
+      {/* Optional Display Field — lets schema authors pick the exact target field shown in dropdowns & tables */}
+      {onDisplayFieldChange && (targetModel === "member" || Boolean(targetSlug)) && displayableTargetFields.length > 0 && (
+        <div className="space-y-1 pt-1 border-t border-border/50">
+          <Label className="text-xs">Field Label Tampilan (Opsional)</Label>
+          <Select
+            value={displayField || "__auto__"}
+            onValueChange={(v) => onDisplayFieldChange(v === "__auto__" ? "" : v)}
+            disabled={disabled}
+          >
+            <SelectTrigger>
+              <SelectValue placeholder="Otomatis (Nama / Judul)" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__auto__">Otomatis (Deteksi Nama / Judul)</SelectItem>
+              {displayableTargetFields.map((f) => (
+                <SelectItem key={f.slug} value={f.slug}>
+                  {f.name} ({f.slug})
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-[10px] text-muted-foreground">
+            Menentukan kolom target yang tampil pada dropdown pilih relasi dan tabel CMS (bukan ID).
+          </p>
+        </div>
       )}
     </div>
   )

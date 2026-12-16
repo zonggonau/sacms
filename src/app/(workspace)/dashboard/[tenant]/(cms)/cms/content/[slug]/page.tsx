@@ -7,6 +7,9 @@ import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { redirect, notFound } from "next/navigation"
 import { ContentEntriesManager } from "@/components/cms/content-entries-manager"
 import { redactPasswordFields } from "@/lib/content/password-redaction"
+import { parseSchemaFieldOptions } from "@/actions/content-pipeline"
+import { isStudioFieldEnabled } from "@/lib/field-visibility"
+import { resolveRelationTargetSlug } from "@/lib/relation-labels"
 import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
 import { WorkspaceDbUnavailable } from "@/components/dashboard/workspace-db-unavailable"
 import { isWorkspaceAdmin } from "@/lib/rbac/staff"
@@ -70,15 +73,10 @@ export default async function CMSContentTypeEntriesPage({
 
   if (!contentType) notFound()
   
+  const normalizedFields = parseSchemaFieldOptions(contentType.schemaFields)
   const mappedContentType = {
     ...contentType,
-    fields: contentType.schemaFields.map(f => {
-      let parsedOptions = f.options
-      if (typeof f.options === 'string') {
-        try { parsedOptions = JSON.parse(f.options) } catch { parsedOptions = {} }
-      }
-      return { ...f, options: parsedOptions || {} }
-    })
+    fields: normalizedFields,
   }
 
   // First page only — ContentEntriesManager's "Muat Lebih Banyak" button
@@ -120,50 +118,77 @@ export default async function CMSContentTypeEntriesPage({
     }
   })
 
-  // Batch fetch human-readable labels for relations
+  // Batch fetch human-readable labels for relations (pass master `db` as schema fallback for BYODB workspaces)
   const { batchFetchRelationLabels } = await import("@/lib/relation-labels")
   const relationLabels = await batchFetchRelationLabels(
     tenantDb,
     access.tenantId,
     parsedEntries,
-    mappedContentType.fields
+    mappedContentType.fields,
+    { schemaDb: db },
   )
 
-  // Load schemas of all related content types for column configurator
+  // Load schemas of all related content types (and Member targets) for column configurator
   const relationSlugs = Array.from(
     new Set(
       mappedContentType.fields
-        .filter((f) => f.type === "relation" || f.relationSlug)
-        .map((f) => f.relationSlug || (f.options as any)?.targetSlug)
+        .filter((f) => (f.type === "relation" || f.relationSlug) && (f.options as any)?.targetModel !== "member")
+        .map((f) => resolveRelationTargetSlug(f))
         .filter(Boolean)
     )
   ) as string[]
 
-  let relatedSchemas: Record<string, { name: string; slug: string; fields: any[] }> = {}
+  const hasMemberRelation = mappedContentType.fields.some(
+    (f) => f.type === "relation" && (f.options as any)?.targetModel === "member"
+  )
+
+  const relatedSchemas: Record<string, { name: string; slug: string; fields: any[] }> = {}
+  if (hasMemberRelation) {
+    relatedSchemas["__member__"] = {
+      name: "Member",
+      slug: "__member__",
+      fields: [
+        { id: "member-name", name: "Nama", slug: "name", type: "text", required: false },
+        { id: "member-email", name: "Email", slug: "email", type: "email", required: false },
+        { id: "member-role", name: "Peran", slug: "role", type: "text", required: false },
+      ],
+    }
+  }
   if (relationSlugs.length > 0) {
-    const relatedTypes = await tenantDb.contentType.findMany({
-      where: {
-        slug: { in: relationSlugs },
-        draftTemplateId: null,
-        OR: [
-          { tenantId: access.tenantId },
-          { tenantId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } },
-        ]
-      },
+    const relWhere = {
+      slug: { in: relationSlugs },
+      draftTemplateId: null,
+      OR: [
+        { tenantId: access.tenantId },
+        { tenantId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } },
+      ]
+    }
+    let relatedTypes = await tenantDb.contentType.findMany({
+      where: relWhere,
       include: { schemaFields: { orderBy: { order: "asc" } } }
     })
+    if (relatedTypes.length === 0 && tenantDb !== db) {
+      relatedTypes = await db.contentType.findMany({
+        where: relWhere,
+        include: { schemaFields: { orderBy: { order: "asc" } } }
+      })
+    }
 
     for (const rt of relatedTypes) {
-      relatedSchemas[rt.slug] = {
-        name: rt.name,
-        slug: rt.slug,
-        fields: rt.schemaFields.map((f) => ({
+      const safeRelFields = parseSchemaFieldOptions(rt.schemaFields)
+        .filter((f) => f.type !== "password" && isStudioFieldEnabled(f))
+        .map((f) => ({
           id: f.id,
           name: f.name,
           slug: f.slug,
           type: f.type,
-          required: f.required
+          required: f.required,
+          options: f.options,
         }))
+      relatedSchemas[rt.slug] = {
+        name: rt.name,
+        slug: rt.slug,
+        fields: safeRelFields,
       }
     }
   }
