@@ -210,7 +210,9 @@ export function AdvancedField({
             </Label>
           )}
 
-          <MapPicker value={loc} onChange={onChange} />
+          <div className={disabled ? "pointer-events-none opacity-60" : undefined} aria-disabled={disabled}>
+            <MapPicker value={loc} onChange={(next) => { if (!disabled) onChange(next) }} />
+          </div>
 
           <div className="grid grid-cols-2 gap-2 mt-2">
             <div className="relative">

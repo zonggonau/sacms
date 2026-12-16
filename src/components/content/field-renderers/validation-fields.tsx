@@ -2,20 +2,27 @@
 
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { cn } from "@/lib/utils"
 
 interface ValidationFieldProps {
+  id?: string
   value: string
   onChange: (value: string) => void
   required?: boolean
+  disabled?: boolean
+  error?: string
   placeholder?: string
   label?: string
   type?: "email" | "password" | "uid"
 }
 
 export function ValidationField({
+  id,
   value,
   onChange,
   required,
+  disabled = false,
+  error,
   placeholder,
   label,
   type = "email",
@@ -37,26 +44,34 @@ export function ValidationField({
     if (placeholder) return placeholder
     switch (type) {
       case "email":
-        return "Enter email address"
+        return "Masukkan alamat email..."
       case "password":
-        return "Enter password"
+        return "Masukkan kata sandi..."
       case "uid":
-        return "Enter unique identifier"
+        return "Masukkan kode / pengenal unik..."
       default:
-        return "Enter value"
+        return "Masukkan nilai..."
     }
   }
 
   return (
-    <div className="space-y-2">
-      {label && <Label>{label}</Label>}
+    <div className="space-y-1.5">
+      {label && <Label htmlFor={id} className="text-xs font-bold">{label}</Label>}
       <Input
+        id={id}
         type={getInputType()}
         value={value || ""}
         onChange={(e) => onChange(e.target.value)}
         placeholder={getPlaceholder()}
         required={required}
-        autoComplete={type === "password" ? "new-password" : "off"}
+        disabled={disabled}
+        aria-invalid={Boolean(error)}
+        autoComplete={type === "password" ? "new-password" : type === "email" ? "email" : "off"}
+        className={cn(
+          "h-10 rounded-xl text-xs",
+          type === "uid" && "font-mono",
+          error && "border-destructive focus-visible:ring-destructive",
+        )}
       />
     </div>
   )

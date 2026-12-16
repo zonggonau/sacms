@@ -12,8 +12,6 @@ import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { Label } from "@/components/ui/label"
-import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useConfirm } from "@/components/ui/confirm-dialog"
 import { DEFAULT_AI_MODEL } from "@/components/content/ai-model-select"
@@ -29,42 +27,9 @@ import {
   unpublishSingleTypeAction,
   discardSingleTypeDraftAction,
 } from "@/actions/single-types"
-
-// Field Renderers
-import { TextField } from "@/components/content/field-renderers/text-field"
-import { TextareaField } from "@/components/content/field-renderers/textarea-field"
-import { NumberField } from "@/components/content/field-renderers/number-field"
-import { DateTimeField } from "@/components/content/field-renderers/datetime-field"
-import { BooleanField } from "@/components/content/field-renderers/boolean-field"
-import { DateField } from "@/components/content/field-renderers/date-field"
-import { SelectField } from "@/components/content/field-renderers/select-field"
-import { MediaField } from "@/components/content/field-renderers/media-field"
-import { MediaMultipleField } from "@/components/content/field-renderers/media-multiple-field"
-import { RichTextField } from "@/components/content/field-renderers/rich-text-field"
-import { RelationSelectField } from "@/components/content/field-renderers/relation-select-field"
-import { ComponentField } from "@/components/content/field-renderers/component-field"
-import { TagsField } from "@/components/content/field-renderers/tags-field"
-import { AdvancedField } from "@/components/content/field-renderers/advanced-fields"
-import { SlugField } from "@/components/content/field-renderers/slug-field"
-import { PercentField } from "@/components/content/field-renderers/percent-field"
-import { IconField } from "@/components/content/field-renderers/icon-field"
-import { SeoField } from "@/components/content/field-renderers/seo-field"
-import { CodeField } from "@/components/content/field-renderers/code-field"
-import { ValidationField } from "@/components/content/field-renderers/validation-fields"
-import { ButtonField } from "@/components/content/field-renderers/button-field"
-import { CurrencyField } from "@/components/content/field-renderers/currency-field"
-import { DateRangeField } from "@/components/content/field-renderers/date-range-field"
-import { DocumentTemplateField } from "@/components/content/field-renderers/document-template-field"
-import { DynamicZoneField } from "@/components/content/field-renderers/dynamic-zone-field"
-import { MarkdownField } from "@/components/content/field-renderers/markdown-field"
-import { MultiSelectField } from "@/components/content/field-renderers/multiselect-field"
-import { PasswordField } from "@/components/content/field-renderers/password-field"
-import { PhoneField } from "@/components/content/field-renderers/phone-field"
-import { RatingField } from "@/components/content/field-renderers/rating-field"
-import { UrlField } from "@/components/content/field-renderers/url-field"
+import { DynamicFieldRenderer } from "@/components/content/dynamic-field-renderer"
 import { isFieldVisible } from "@/lib/field-visibility"
-import { AIAssistantDialog } from "@/components/content/ai-assistant-dialog"
-import { aiFormContext, applyAiFieldValue, applyAiSuggestions, isAiFieldEmpty, normalizeAiFieldValue, smartFillFields, type AiFieldValue } from "@/lib/content/field-ai"
+import { aiFormContext, applyAiSuggestions, isAiFieldEmpty, normalizeAiFieldValue, smartFillFields, type AiFieldValue } from "@/lib/content/field-ai"
 import { buildPlaceholderValues } from "@/lib/content/placeholder-values"
 
 interface Field {
@@ -133,6 +98,7 @@ export default function CMSSingleTypeDetailPage() {
   const initializedLocaleRef = useRef(false)
   const [generatingLocale, setGeneratingLocale] = useState(false)
   const [formData, setFormData] = useState<Record<string, unknown>>({})
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [savedFormData, setSavedFormData] = useState<Record<string, unknown>>({})
 
   const hasUnsavedChanges = useMemo(() => {
@@ -217,6 +183,7 @@ export default function CMSSingleTypeDetailPage() {
   const handleSave = useCallback(async (publish: boolean = false) => {
     if (!singleType) return
     setSaving(true)
+    setFieldErrors({})
     try {
       const res = await saveSingleTypeDataAction(tenantSlug, singleType.id, formData, publish, "studio", activeLocale)
       if (res.singleType) {
@@ -243,6 +210,13 @@ export default function CMSSingleTypeDetailPage() {
           description: publish ? "Perubahan halaman kini live di API publik" : "Draft perubahan konten berhasil disimpan" 
         })
       } else {
+        if (res.details && typeof res.details === "object") {
+          const nextErrs: Record<string, string> = {}
+          for (const [k, v] of Object.entries(res.details)) {
+            if (v) nextErrs[k] = String(v)
+          }
+          setFieldErrors(nextErrs)
+        }
         const description = Object.values(res.details || {}).join(", ") || res.error || "Terjadi kesalahan saat menyimpan konten"
         toast({ variant: "destructive", title: "Gagal Menyimpan", description })
       }
@@ -397,198 +371,31 @@ export default function CMSSingleTypeDetailPage() {
   const aiForm = { kind: "singleType", slug: singleTypeSlug } as const
   const aiContext = aiFormContext(singleType?.fields || [], formData, aiForm)
 
-  const renderField = (field: Field) => {
-    const value = formData[field.slug]
-    const renderLabelWithAI = () => (
-      <div className="flex items-center justify-between mb-1.5">
-        <Label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-          {field.name}
-          {field.required && <span className="text-destructive font-bold">*</span>}
-        </Label>
-        {canEdit && !saving && singleType && (
-          <AIAssistantDialog
-            tenantSlug={tenantSlug}
-            form={aiForm}
-            field={field}
-            value={value}
-            context={aiContext}
-            onApply={(suggestion) => setFormData((current) => ({
-              ...current, [field.slug]: applyAiFieldValue(field, current[field.slug], suggestion),
-            }))}
-          />
-        )}
-      </div>
-    )
-
-    switch (field.type) {
-      case "text":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<TextField label="" value={value as string || ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-      
-      case "slug": {
-        const targetFieldSlug = typeof field.options?.targetField === "string" ? field.options.targetField : undefined
-        const sourceValue =
-          (targetFieldSlug ? (formData[targetFieldSlug] as string) : undefined) ||
-          (formData.title as string) ||
-          (formData.judul as string) ||
-          (formData.name as string)
-        return (
-          <div className="space-y-1.5">
-            {renderLabelWithAI()}
-            <SlugField
-              label=""
-              value={(value as string) || ""}
-              onChange={(v) => handleFieldChange(field.slug, v)}
-              required={field.required}
-              sourceValue={sourceValue}
-            />
-          </div>
-        )
-      }
-
-      case "textarea":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<TextareaField label="" value={value as string || ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "richText":
-        return (
-          <div className="space-y-1.5">
-            {renderLabelWithAI()}
-            <RichTextField
-              label=""
-              value={(value as string) || ""}
-              onChange={(v) => handleFieldChange(field.slug, v)}
-              required={field.required}
-              disabled={saving || !canEdit}
-              tenantSlug={canEdit ? tenantSlug : undefined}
-              fieldSlug={field.slug}
-              formTarget={aiForm}
-              aiContext={aiContext}
-            />
-          </div>
-        )
-
-      case "markdown":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<MarkdownField value={value as string} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "number":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<NumberField label="" value={(value as number | string | null | undefined) ?? ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "currency":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<CurrencyField value={value as number} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "boolean":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<BooleanField label="" value={value as boolean || false} onChange={v => handleFieldChange(field.slug, v)} /></div>
-
-      case "date":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<DateField label="" value={value as string || ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "dateRange":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<DateRangeField value={value as any} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "datetime":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<DateTimeField label="" value={value as string || ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} type="datetime" /></div>
-
-      case "time":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<DateTimeField label="" value={value as string || ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} type="time" /></div>
-
-      case "email":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<ValidationField value={value as string || ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} type="email" /></div>
-
-      case "uid":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<ValidationField value={value as string || ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} type="uid" /></div>
-
-      case "select":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<SelectField label="" options={field.options?.choices || []} value={value as string || ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "multiselect":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<MultiSelectField value={Array.isArray(value) ? value : []} options={field.options?.choices || []} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "tags":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<TagsField value={Array.isArray(value) ? value : []} onChange={v => handleFieldChange(field.slug, v)} /></div>
-
-      case "media":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<MediaField label="" value={value as any} onChange={v => handleFieldChange(field.slug, v)} tenantSlug={tenantSlug} type="image" /></div>
-
-      case "file":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<MediaField label="" value={value as any} onChange={v => handleFieldChange(field.slug, v)} tenantSlug={tenantSlug} type="file" /></div>
-
-      case "mediaMultiple":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<MediaMultipleField label="" value={Array.isArray(value) ? value : []} onChange={v => handleFieldChange(field.slug, v)} tenantSlug={tenantSlug} /></div>
-
-      case "relation":
-        let relOpts: any = {}
-        try { relOpts = typeof field.options === 'string' ? JSON.parse(field.options) : field.options } catch { relOpts = {} }
-        return (
-          <div className="space-y-1.5">
-            {renderLabelWithAI()}
-            <RelationSelectField
-              label=""
-              tenantSlug={tenantSlug}
-              targetSlug={field.relationSlug || relOpts?.targetSlug || relOpts?.targetContentType || ""}
-              targetModel={relOpts?.targetModel}
-              multiple={relOpts?.relationType === "manyToMany" || relOpts?.relationType === "oneToMany" || relOpts?.multiple === true}
-              value={value as any}
-              onChange={v => handleFieldChange(field.slug, v)}
-              relationType={relOpts?.relationType}
-            />
-          </div>
-        )
-
-      case "json":
-      case "color":
-      case "location":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<AdvancedField type={field.type as any} value={value} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "percent":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<PercentField value={value as any} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "rating":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<RatingField value={value as number} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "url":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<UrlField value={value as string} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "phone":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<PhoneField value={value as string} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "password":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<PasswordField value={value as string} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "icon":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<IconField value={value as string} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "seo":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<SeoField value={value as any} onChange={v => handleFieldChange(field.slug, v)} required={field.required} tenantSlug={tenantSlug} /></div>
-
-      case "code":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<CodeField value={value as any} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "button":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<ButtonField value={value as any} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
-
-      case "repeater":
-        return <DynamicZoneField allowAi={canEdit && !saving} label={field.name} allowedComponents={field.options?.allowedComponents || []} value={value as any} onChange={v => handleFieldChange(field.slug, v)} tenantSlug={tenantSlug} />
-
-      case "document_template":
-        return (
-          <DocumentTemplateField
-            field={field}
-            value={value}
-            onChange={v => handleFieldChange(field.slug, v)}
-            tenantSlug={tenantSlug}
-            allFields={singleType?.fields}
-            entryData={formData}
-          />
-        )
-
-      case "component":
-        let compOpts: any = {}
-        try { compOpts = typeof field.options === 'string' ? JSON.parse(field.options) : field.options } catch { compOpts = {} }
-        return <div className="space-y-1.5">{renderLabelWithAI()}<ComponentField allowAi={canEdit && !saving} label={null} tenantSlug={tenantSlug} componentSlug={compOpts?.componentSlug} value={value} onChange={v => handleFieldChange(field.slug, v)} repeatable={compOpts?.repeatable} /></div>
-      
-      default:
-        return <div className="space-y-1.5"><Label className="text-xs font-semibold text-foreground">{field.name}</Label><Input value={value as string || ""} onChange={e => handleFieldChange(field.slug, e.target.value)} className="rounded-xl h-9 text-xs" /></div>
-    }
-  }
+  const renderField = (field: Field) => (
+    <DynamicFieldRenderer
+      field={field}
+      value={formData[field.slug]}
+      onChange={(v) => {
+        handleFieldChange(field.slug, v)
+        if (fieldErrors[field.slug]) {
+          setFieldErrors((prev) => {
+            const next = { ...prev }
+            delete next[field.slug]
+            return next
+          })
+        }
+      }}
+      formData={formData}
+      allFields={singleType?.fields || []}
+      tenantSlug={tenantSlug}
+      isEditMode
+      disabled={saving || !canEdit}
+      error={fieldErrors[field.slug]}
+      canUseAi={canEdit && !saving && Boolean(singleType)}
+      aiForm={aiForm}
+      aiContext={aiContext}
+    />
+  )
 
   if (loading) return (
     <div className="min-h-[80vh] flex items-center justify-center">

@@ -73,7 +73,7 @@ export function MediaField({ value, onChange, type = "image", label, required, d
                   role={type === "image" ? "status" : undefined}
                   className="text-[9px] font-bold uppercase tracking-wider bg-primary/10 text-primary border-primary/20 rounded-full"
                 >
-                  {type === "image" ? "Gambar dipilih" : "Attachment File"}
+                  {type === "image" ? "Gambar dipilih" : "Berkas Terlampir"}
                 </Badge>
                 {safeUrl && (
                   <a

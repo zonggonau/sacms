@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils"
 interface SEOAnalyzerPanelProps {
   data: Record<string, any>
   fields: any[]
+  domain?: string
   onGenerateSeoWithAi?: () => void
   generatingSeo?: boolean
 }
@@ -27,6 +28,7 @@ interface SEOAnalyzerPanelProps {
 export function SEOAnalyzerPanel({
   data,
   fields,
+  domain,
   onGenerateSeoWithAi,
   generatingSeo = false,
 }: SEOAnalyzerPanelProps) {
@@ -85,7 +87,7 @@ export function SEOAnalyzerPanel({
       <div className="p-3 rounded-xl border border-border/70 bg-background space-y-1">
         <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
           <Globe className="h-3 w-3 text-primary" />
-          <span className="truncate font-mono">example.com/{analysis.serpPreview.slug}</span>
+          <span className="truncate font-mono">{domain || "website-anda.id"}/{analysis.serpPreview.slug}</span>
         </div>
         <p className="text-xs font-bold text-blue-600 dark:text-blue-400 truncate">
           {analysis.serpPreview.title}

@@ -95,10 +95,12 @@ export function DocumentTemplateField({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-sm font-bold text-foreground">Template Word (.docx)</span>
+                <span className="text-xs font-bold text-foreground truncate max-w-[240px] sm:max-w-sm">
+                  {templateFileName}
+                </span>
                 {templateUrl ? (
                   <Badge variant="outline" className="text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20">
-                    DOCX MERGE READY
+                    Siap Generate (.docx)
                   </Badge>
                 ) : (
                   <Badge variant="outline" className="text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20">
@@ -106,8 +108,8 @@ export function DocumentTemplateField({
                   </Badge>
                 )}
               </div>
-              <p className="text-xs text-muted-foreground mt-0.5 truncate max-w-[280px] sm:max-w-md">
-                {templateFileName}
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                Templat dokumen Microsoft Word otomatis terisi dari data entri
               </p>
             </div>
           </div>
