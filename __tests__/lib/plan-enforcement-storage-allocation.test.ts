@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { db } from "@/lib/database"
-import { getOwnerStorageAllocationPlan } from "@/lib/plan-enforcement"
+import { db, getTenantDb } from "@/lib/database"
+import { getOwnerPooledStorageUsedBytes, getOwnerStorageAllocationPlan } from "@/lib/plan-enforcement"
 
 vi.mock("@/lib/database", () => {
   const mockDb = {
@@ -87,5 +87,34 @@ describe("getOwnerStorageAllocationPlan", () => {
     const afterC = await getOwnerStorageAllocationPlan("owner1", 10 * GB)
     expect(afterC.get("B")).toEqual({ allocatedBytes: 1.5 * GB, isExplicit: false })
     expect(afterC.get("C")).toEqual({ allocatedBytes: 1.5 * GB, isExplicit: false })
+  })
+})
+
+describe("getOwnerPooledStorageUsedBytes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("sums healthy workspaces even when one owned workspace's dedicated DB is unavailable", async () => {
+    ;(db.tenantMember.findMany as any).mockResolvedValue([
+      { tenantId: "healthy-a" },
+      { tenantId: "offline-b" },
+      { tenantId: "healthy-c" },
+    ])
+    vi.mocked(getTenantDb).mockImplementation(async (tenantId: string) => {
+      if (tenantId === "offline-b") {
+        throw new Error("Workspace database is temporarily unavailable. Try again shortly.")
+      }
+      const size = tenantId === "healthy-a" ? 1_000 : 2_500
+      return {
+        media: {
+          aggregate: vi.fn().mockResolvedValue({ _sum: { size, variantBytes: 250 } }),
+        },
+      } as any
+    })
+
+    const total = await getOwnerPooledStorageUsedBytes("owner1")
+
+    expect(total).toBe(4_000)
   })
 })

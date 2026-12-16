@@ -175,9 +175,18 @@ export default async function WorkspaceSelectionPage({ searchParams }: { searchP
     let storageUsedBytes: number | null = null
     let storageLimitBytes: number | null = null
     if (enterprise && !isGlobalWorkspace) {
-      const quota = await getStorageQuota(t.id)
-      storageUsedBytes = quota.usedBytes
-      storageLimitBytes = quota.limitBytes
+      try {
+        const quota = await getStorageQuota(t.id)
+        storageUsedBytes = quota.usedBytes
+        storageLimitBytes = quota.limitBytes
+      } catch (err) {
+        // One unreachable dedicated/BYODB workspace must not take down the entire
+        // /dashboard workspace selector — leave its storage badge empty until the DB recovers.
+        console.warn(
+          `[dashboard] Storage quota unavailable for tenant ${t.id}:`,
+          err instanceof Error ? err.message : err
+        )
+      }
     }
 
     // An enterprise-plan tenant is never gated by a regular subscription's

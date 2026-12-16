@@ -49,19 +49,27 @@ export async function GET() {
 
   const workspaces = await Promise.all(
     ownedMemberships.map(async ({ tenant }) => {
-      const quota = await getStorageQuota(tenant.id)
-      const slice = plan
-        ? plan.get(tenant.id) ?? { allocatedBytes: 0, isExplicit: false }
-        : await getOwnerFlatStorageAllocation(ownerId, tenant.id)
+      const [quota, slice] = await Promise.all([
+        getStorageQuota(tenant.id).catch((err) => {
+          console.warn(
+            `[storage-allocations] Storage quota unavailable for tenant ${tenant.id}:`,
+            err instanceof Error ? err.message : err
+          )
+          return null
+        }),
+        plan
+          ? Promise.resolve(plan.get(tenant.id) ?? { allocatedBytes: 0, isExplicit: false })
+          : getOwnerFlatStorageAllocation(ownerId, tenant.id),
+      ])
       return {
         tenantId: tenant.id,
         name: tenant.name,
         slug: tenant.slug,
         allocatedBytes: slice.allocatedBytes,
         isExplicit: slice.isExplicit,
-        usedBytes: quota.usedBytes,
-        addonBytes: quota.addonBytes,
-        effectiveLimitBytes: quota.limitBytes ?? slice.allocatedBytes,
+        usedBytes: quota?.usedBytes ?? 0,
+        addonBytes: quota?.addonBytes ?? 0,
+        effectiveLimitBytes: quota?.limitBytes ?? slice.allocatedBytes,
       }
     })
   )

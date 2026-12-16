@@ -114,7 +114,19 @@ export async function getOwnerStorageLicense(ownerId: string): Promise<{ license
 /** Total storage used across every workspace this owner owns — the shared pool's usage. */
 export async function getOwnerPooledStorageUsedBytes(ownerId: string): Promise<number> {
   const ownedTenants = await db.tenantMember.findMany({ where: { userId: ownerId, role: "owner" }, select: { tenantId: true } })
-  const perTenantBytes = await Promise.all(ownedTenants.map((t) => getStorageUsedBytes(t.tenantId)))
+  const perTenantBytes = await Promise.all(
+    ownedTenants.map((t) =>
+      getStorageUsedBytes(t.tenantId).catch((err) => {
+        // An offline dedicated/BYODB workspace shouldn't break pooled storage reads
+        // for healthy sibling workspaces or /api/user/license/status.
+        console.warn(
+          `[plan-enforcement] Storage usage unavailable for tenant ${t.tenantId}:`,
+          err instanceof Error ? err.message : err
+        )
+        return 0
+      })
+    )
+  )
   return perTenantBytes.reduce((sum, bytes) => sum + bytes, 0)
 }
 
