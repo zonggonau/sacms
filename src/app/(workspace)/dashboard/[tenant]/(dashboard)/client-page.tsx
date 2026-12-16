@@ -371,7 +371,8 @@ export default function TenantDashboardClient({
           { label: "Media Storage", current: 0, limit: 104857600, unit: "bytes" },
           { label: "Team Members", current: 1, limit: 3, unit: "users" }
         ]).map((item) => {
-          const percentage = Math.min(100, (item.current / item.limit) * 100)
+          const isUnlimited = item.limit <= 0 || (item.unit === 'bytes' ? item.limit >= 999999 * 1024 * 1024 : item.limit >= 999999)
+          const percentage = isUnlimited ? 0 : Math.min(100, (item.current / item.limit) * 100)
           const formatValue = (val: number, unit: string) => {
             if (unit === "bytes") {
               const mb = val / (1024 * 1024)
@@ -386,7 +387,7 @@ export default function TenantDashboardClient({
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-foreground">{item.label}</span>
                   <span className="text-[11px] font-semibold text-muted-foreground font-mono">
-                    {formatValue(item.current, item.unit)} / {(item.unit === 'bytes' ? item.limit >= 999999 * 1024 * 1024 : item.limit >= 999999) ? "Unlimited" : formatValue(item.limit, item.unit)}
+                    {formatValue(item.current, item.unit)} / {isUnlimited ? "Unlimited" : formatValue(item.limit, item.unit)}
                   </span>
                 </div>
                 <div className="h-1.5 w-full bg-muted rounded-full overflow-hidden">
@@ -473,7 +474,7 @@ export default function TenantDashboardClient({
                   const pct = (numCount / totalEntries) * 100
                   const colors: Record<string, string> = {
                     draft: "bg-muted-foreground/60", in_review: "bg-amber-400", approved: "bg-blue-400",
-                    scheduled: "bg-purple-400", published: "bg-emerald-500", archived: "bg-orange-400",
+                    scheduled: "bg-purple-400", published: "bg-emerald-500", archived: "bg-orange-400", rejected: "bg-destructive",
                   }
                   return <div key={key} className={cn("h-full transition-all", colors[key])} style={{ width: `${pct}%` }} />
                 })}
@@ -565,7 +566,9 @@ export default function TenantDashboardClient({
                               </div>
                               <div className="min-w-0">
                                 <p className="text-xs font-bold text-foreground truncate group-hover:text-primary transition-colors">{ct.name}</p>
-                                <p className="text-[11px] text-muted-foreground mt-0.5 font-mono">{ct._count?.entries ?? 0} entri &middot; {ct.fields?.length ?? 0} field</p>
+                                <p className="text-[11px] text-muted-foreground mt-0.5 font-mono">
+                                  {(ct as any).entryCount ?? ct._count?.entries ?? 0} entri &middot; {ct.fields?.length ?? 0} field
+                                </p>
                               </div>
                             </div>
                             <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-all shrink-0" />

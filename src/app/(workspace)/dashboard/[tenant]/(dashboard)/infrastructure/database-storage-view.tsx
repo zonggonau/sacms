@@ -33,6 +33,8 @@ import {
   XCircle,
   Lock,
   AlertTriangle,
+  Eye,
+  EyeOff,
 } from "lucide-react"
 import Link from "next/link"
 import { toast } from "sonner"
@@ -60,22 +62,10 @@ export function DatabaseStorageView({
   const [isEnterpriseWorkspace, setIsEnterpriseWorkspace] = useState(false)
 
   useEffect(() => {
-    if (tenantSlug && session?.user) {
-      checkEnterpriseModeAction(tenantSlug).then(setIsEnterpriseWorkspace).catch(() => {})
-    }
-  }, [tenantSlug, session])
-
-  useEffect(() => {
     if (authStatus === "unauthenticated") {
       router.push("/auth/login")
     }
   }, [authStatus, router])
-
-  useEffect(() => {
-    if (tenantSlug && session?.user) {
-      setLoading(false)
-    }
-  }, [tenantSlug, session])
 
   const [storageAddons, setStorageAddons] = useState<
     { id: string; bytes: number; startsAt: string; expiresAt: string; renewed: boolean }[]
@@ -134,6 +124,7 @@ export function DatabaseStorageView({
   // owner's account plan.
   const [workspaceEligible, setWorkspaceEligible] = useState(false)
   const [tenantDbUrl, setTenantDbUrl] = useState("")
+  const [revealTenantDbUrl, setRevealTenantDbUrl] = useState(false)
   const [tenantEndpoint, setTenantEndpoint] = useState("")
   const [tenantAccessKey, setTenantAccessKey] = useState("")
   const [tenantSecretKey, setTenantSecretKey] = useState("")
@@ -147,24 +138,37 @@ export function DatabaseStorageView({
 
   useEffect(() => {
     if (!tenantSlug || !session?.user) return
-    fetch(`/api/tenant/${tenantSlug}/infrastructure`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!data) return
-        setIsCustomDbConfigured(!!data.isCustomDbConfigured)
-        setIsCustomStorageConfigured(!!data.isCustomStorageConfigured)
-        setOwnerHasInfraConfigured(!!data.ownerHasInfraConfigured)
-        setUseOwnerInfra(data.useOwnerInfra !== false)
-        setWorkspaceEligible(!!data.workspaceEligibleForByoInfra)
-        setTenantDbUrl(data.tenantDatabaseUrl || "")
-        if (data.tenantStorageConfig) {
-          setTenantEndpoint(data.tenantStorageConfig.endpoint || "")
-          setTenantAccessKey(data.tenantStorageConfig.accessKey || "")
-          setTenantSecretKey(data.tenantStorageConfig.secretKey || "")
-          setTenantBucket(data.tenantStorageConfig.bucket || "")
+    let cancelled = false
+    Promise.all([
+      checkEnterpriseModeAction(tenantSlug).catch(() => false),
+      fetch(`/api/tenant/${tenantSlug}/infrastructure`)
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+    ])
+      .then(([ent, data]) => {
+        if (cancelled) return
+        setIsEnterpriseWorkspace(Boolean(ent))
+        if (data) {
+          setIsCustomDbConfigured(!!data.isCustomDbConfigured)
+          setIsCustomStorageConfigured(!!data.isCustomStorageConfigured)
+          setOwnerHasInfraConfigured(!!data.ownerHasInfraConfigured)
+          setUseOwnerInfra(data.useOwnerInfra !== false)
+          setWorkspaceEligible(!!data.workspaceEligibleForByoInfra)
+          setTenantDbUrl(data.tenantDatabaseUrl || "")
+          if (data.tenantStorageConfig) {
+            setTenantEndpoint(data.tenantStorageConfig.endpoint || "")
+            setTenantAccessKey(data.tenantStorageConfig.accessKey || "")
+            setTenantSecretKey(data.tenantStorageConfig.secretKey || "")
+            setTenantBucket(data.tenantStorageConfig.bucket || "")
+          }
         }
       })
-      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [tenantSlug, session])
 
   const saveTenantDbUrl = async (value: string | null) => {
@@ -350,11 +354,12 @@ export function DatabaseStorageView({
   // workspaces whose own BYO card below is locked or empty.
   const CONFIRM_PHRASE = "GUNAKAN SERVER SENDIRI"
   const [confirmSwitchOpen, setConfirmSwitchOpen] = useState(false)
+  const [confirmSwitchOffOpen, setConfirmSwitchOffOpen] = useState(false)
   const [confirmPhraseInput, setConfirmPhraseInput] = useState("")
 
   const handleSwitchChange = (next: boolean) => {
     if (!next) {
-      handleToggleOwnerInfra(false)
+      setConfirmSwitchOffOpen(true)
       return
     }
     setConfirmPhraseInput("")
@@ -364,6 +369,11 @@ export function DatabaseStorageView({
   const handleConfirmSwitchOn = () => {
     setConfirmSwitchOpen(false)
     handleToggleOwnerInfra(true)
+  }
+
+  const handleConfirmSwitchOff = () => {
+    setConfirmSwitchOffOpen(false)
+    handleToggleOwnerInfra(false)
   }
 
   if (loading) {
@@ -590,18 +600,32 @@ export function DatabaseStorageView({
                 <>
                   {/* Database */}
                   <div className="space-y-2">
-                    <Label className="text-xs font-bold">URL Database PostgreSQL</Label>
-                    <Input
-                      type="text"
-                      placeholder="postgresql://user:password@host:5432/dbname"
-                      value={tenantDbUrl}
-                      onChange={(e) => {
-                        setTenantDbUrl(e.target.value)
-                        setTenantDbTestResult({ status: "idle" })
-                      }}
-                      className="font-mono text-xs"
-                      disabled={savingTenantDb || testingTenantDb}
-                    />
+                    <Label htmlFor="tenant-db-url" className="text-xs font-bold">URL Database PostgreSQL</Label>
+                    <div className="relative">
+                      <Input
+                        id="tenant-db-url"
+                        type={revealTenantDbUrl ? "text" : "password"}
+                        autoComplete="off"
+                        placeholder="postgresql://user:password@host:5432/dbname"
+                        value={tenantDbUrl}
+                        onChange={(e) => {
+                          setTenantDbUrl(e.target.value)
+                          setTenantDbTestResult({ status: "idle" })
+                        }}
+                        className="font-mono text-xs pr-9"
+                        disabled={savingTenantDb || testingTenantDb}
+                      />
+                      {tenantDbUrl && tenantDbUrl !== MASK && (
+                        <button
+                          type="button"
+                          onClick={() => setRevealTenantDbUrl((v) => !v)}
+                          aria-label={revealTenantDbUrl ? "Sembunyikan URL database" : "Tampilkan URL database"}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-1 rounded-md cursor-pointer"
+                        >
+                          {revealTenantDbUrl ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      )}
+                    </div>
                     <TenantTestResultBadge result={tenantDbTestResult} />
                     <div className="flex justify-end gap-2">
                       <Button variant="outline" size="sm" onClick={() => setConfirmDeleteTarget("database")} disabled={savingTenantDb || tenantDbUrl === ""}>
@@ -736,6 +760,34 @@ export function DatabaseStorageView({
                 }}
               >
                 Ya, Hapus Konfigurasi
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Confirm Switch OFF Owner BYO Infra Dialog */}
+        <Dialog open={confirmSwitchOffOpen} onOpenChange={setConfirmSwitchOffOpen}>
+          <DialogContent className="rounded-2xl border border-border bg-card sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-amber-600 dark:text-amber-400 flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4" />
+                Alihkan ke Server Terkelola SaCMS?
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground">
+                Workspace ini akan berhenti membaca dari server BYODB/BYOS milik akun Anda dan kembali ke infrastruktur default SaCMS. Data di server eksternal Anda tidak dihapus, tetapi konten yang tampil bisa berbeda bila belum disinkronkan.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="gap-2 sm:gap-0">
+              <Button variant="outline" size="sm" className="text-xs rounded-xl" onClick={() => setConfirmSwitchOffOpen(false)}>
+                Batal
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                className="text-xs font-bold rounded-xl"
+                onClick={handleConfirmSwitchOff}
+              >
+                Ya, Kembali ke SaCMS
               </Button>
             </DialogFooter>
           </DialogContent>

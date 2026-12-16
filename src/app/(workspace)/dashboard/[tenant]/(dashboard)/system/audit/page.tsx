@@ -326,9 +326,11 @@ export default function TenantAuditLogsPage() {
                         </TableCell>
                         <TableCell className="text-right pr-6 py-3">
                           <Button 
+                            type="button"
                             variant="ghost" 
                             size="icon" 
-                            className="h-7 w-7 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100 transition-all" 
+                            aria-label={`Lihat detail log ${log.action}`}
+                            className="h-7 w-7 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-all" 
                             onClick={() => setSelectedLog(log)}
                           >
                             <Eye className="h-3.5 w-3.5" />
@@ -370,24 +372,24 @@ export default function TenantAuditLogsPage() {
         </div>
 
         <Dialog open={!!selectedLog} onOpenChange={() => setSelectedLog(null)}>
-          <DialogContent className="sm:max-w-[620px] rounded-2xl border border-border/80 bg-card text-foreground shadow-xl p-0 overflow-hidden">
-            <div className="bg-muted/20 p-5 border-b border-border/60 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center">
+          <DialogContent className="sm:max-w-[620px] max-h-[90vh] flex flex-col rounded-2xl border border-border/80 bg-card text-foreground shadow-xl p-0 overflow-hidden">
+            <div className="bg-muted/20 p-5 pr-12 border-b border-border/60 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
                   <Terminal className="h-4 w-4 text-primary" />
                 </div>
-                <div>
-                  <DialogTitle className="text-base font-bold text-foreground">{selectedLog?.action.replace('.', ' ')}</DialogTitle>
+                <div className="min-w-0">
+                  <DialogTitle className="text-base font-bold text-foreground truncate">{selectedLog?.action.replace('.', ' ')}</DialogTitle>
                   <DialogDescription className="text-muted-foreground text-xs">Detail Log Aktivitas</DialogDescription>
                 </div>
               </div>
-              <Button variant="outline" size="sm" className="h-8 rounded-xl bg-card hover:bg-muted text-xs font-bold shadow-xs border-border/80" onClick={handleCopyJson}>
+              <Button type="button" variant="outline" size="sm" className="h-8 rounded-xl bg-card hover:bg-muted text-xs font-bold shadow-xs border-border/80 shrink-0" onClick={handleCopyJson}>
                 {copied ? <Check className="h-3.5 w-3.5 text-primary" /> : <Copy className="h-3.5 w-3.5 mr-1.5" />}
                 {copied ? "Disalin" : "Salin JSON"}
               </Button>
             </div>
             
-            <div className="p-5 space-y-5 bg-card text-foreground">
+            <div className="p-5 space-y-5 bg-card text-foreground overflow-y-auto flex-1 min-h-0">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="p-3.5 rounded-xl bg-muted/20 border border-border/60 space-y-1">
                   <div className="flex items-center gap-1.5 text-muted-foreground">

@@ -36,6 +36,7 @@ import { Badge } from "@/components/ui/badge"
 import { toast } from "@/hooks/use-toast"
 
 import { deleteComponentAction } from "@/actions/components"
+import { SchemaLockBanner } from "@/components/developer/schema-lock-banner"
 import { useRouter } from "next/navigation"
 
 interface Component {
@@ -54,9 +55,10 @@ interface ComponentsClientProps {
   tenantSlug: string
   limit?: number
   current?: number
+  schemaFinalized?: boolean
 }
 
-export function ComponentsClient({ initialComponents, tenantSlug, limit = 3, current = 0 }: ComponentsClientProps) {
+export function ComponentsClient({ initialComponents, tenantSlug, limit = 3, current = 0, schemaFinalized = false }: ComponentsClientProps) {
   const router = useRouter()
   const [searchQuery, setSearchQuery] = useState("")
   const [isDeleting, setIsDeleting] = useState(false)
@@ -123,10 +125,10 @@ export function ComponentsClient({ initialComponents, tenantSlug, limit = 3, cur
             <div className="flex items-center gap-3">
               <Button 
                 className="h-9 px-4 text-xs font-bold rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs transition-all"
-                disabled={isLimitReached}
-                asChild={!isLimitReached}
+                disabled={isLimitReached || schemaFinalized}
+                asChild={!isLimitReached && !schemaFinalized}
               >
-                {isLimitReached ? (
+                {isLimitReached || schemaFinalized ? (
                   <span>
                     <Plus className="mr-1.5 h-4 w-4" /> Buat Komponen
                   </span>
@@ -138,6 +140,8 @@ export function ComponentsClient({ initialComponents, tenantSlug, limit = 3, cur
               </Button>
             </div>
           </div>
+
+          <SchemaLockBanner tenantSlug={tenantSlug} isSchemaFinalized={schemaFinalized} entityLabel="Komponen" />
 
           {/* Stats Bar */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

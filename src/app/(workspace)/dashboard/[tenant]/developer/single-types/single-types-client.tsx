@@ -42,6 +42,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { deleteSingleTypeAction, saveSingleTypeDataAction, unpublishSingleTypeAction } from "@/actions/single-types"
+import { SchemaLockBanner } from "@/components/developer/schema-lock-banner"
 
 interface SingleType {
   id: string
@@ -61,9 +62,10 @@ interface SingleTypesClientProps {
   tenantSlug: string
   limit?: number
   current?: number
+  schemaFinalized?: boolean
 }
 
-export function SingleTypesClient({ initialSingleTypes, tenantSlug, limit = 3, current = 0 }: SingleTypesClientProps) {
+export function SingleTypesClient({ initialSingleTypes, tenantSlug, limit = 3, current = 0, schemaFinalized = false }: SingleTypesClientProps) {
   const { data: session } = useSession()
   const router = useRouter()
   const { toast } = useToast()
@@ -179,12 +181,14 @@ export function SingleTypesClient({ initialSingleTypes, tenantSlug, limit = 3, c
               <Button 
                 className="h-9 px-4 text-xs font-bold rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs transition-all"
                 onClick={() => router.push(`/dashboard/${tenantSlug}/developer/single-types/new`)}
-                disabled={isLimitReached}
+                disabled={isLimitReached || schemaFinalized}
               >
                 <Plus className="mr-1.5 h-4 w-4" /> Single Type Baru
               </Button>
             </div>
           </div>
+
+          <SchemaLockBanner tenantSlug={tenantSlug} isSchemaFinalized={schemaFinalized} entityLabel="Single Type" />
 
           {/* Stats Bar */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

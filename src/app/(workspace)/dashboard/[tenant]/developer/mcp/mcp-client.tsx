@@ -796,7 +796,7 @@ export function MCPDashboardClient({
               </p>
             </div>
 
-            <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
               {PLATFORMS.map((p) => {
                 const isActive = activePlatform === p.id
                 return (
@@ -1006,35 +1006,57 @@ export function MCPDashboardClient({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {filteredTools.map((tool) => (
-                  <Card key={tool.name} className="rounded-2xl border-border/80 shadow-xs bg-card p-4 space-y-2 hover:border-primary/40 transition-colors">
-                    <div className="flex items-center justify-between gap-2">
-                      <code className="text-xs font-bold text-primary font-mono bg-primary/10 px-2 py-0.5 rounded-lg border border-primary/20 truncate">
-                        {tool.name}
-                      </code>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <Badge variant="outline" className="text-[9px] font-mono uppercase rounded-md">
-                          {tool.scope}
-                        </Badge>
+              {filteredTools.length === 0 ? (
+                <Card className="rounded-2xl border-dashed border-border/80 bg-muted/20 p-10 text-center space-y-2">
+                  <Search className="h-7 w-7 mx-auto text-muted-foreground/40" />
+                  <p className="text-xs font-bold text-foreground">Tidak ada tool MCP yang cocok</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Coba kata kunci lain atau ubah kategori filter yang aktif.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setCatalogSearch("")
+                      setCatalogCategory("all")
+                    }}
+                    className="h-8 text-xs rounded-xl mt-1"
+                  >
+                    Reset Filter
+                  </Button>
+                </Card>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {filteredTools.map((tool) => (
+                    <Card key={tool.name} className="rounded-2xl border-border/80 shadow-xs bg-card p-4 space-y-2 hover:border-primary/40 transition-colors">
+                      <div className="flex items-center justify-between gap-2">
+                        <code className="text-xs font-bold text-primary font-mono bg-primary/10 px-2 py-0.5 rounded-lg border border-primary/20 truncate">
+                          {tool.name}
+                        </code>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Badge variant="outline" className="text-[9px] font-mono uppercase rounded-md">
+                            {tool.scope}
+                          </Badge>
+                        </div>
                       </div>
-                    </div>
-                    <p className="text-xs text-muted-foreground leading-relaxed line-clamp-3">
-                      {tool.summary}
-                    </p>
-                    {tool.args && tool.args.length > 0 && (
-                      <div className="pt-1 flex items-center gap-1 flex-wrap">
-                        <span className="text-[10px] text-muted-foreground font-semibold">Args:</span>
-                        {tool.args.map((param) => (
-                          <span key={param} className="text-[10px] font-mono bg-muted px-1.5 py-0.5 rounded text-foreground">
-                            {param}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </Card>
-                ))}
-              </div>
+                      <p className="text-xs text-muted-foreground leading-relaxed line-clamp-3">
+                        {tool.summary}
+                      </p>
+                      {tool.args && tool.args.length > 0 && (
+                        <div className="pt-1 flex items-center gap-1 flex-wrap">
+                          <span className="text-[10px] text-muted-foreground font-semibold">Args:</span>
+                          {tool.args.map((param) => (
+                            <span key={param} className="text-[10px] font-mono bg-muted px-1.5 py-0.5 rounded text-foreground">
+                              {param}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </Card>
+                  ))}
+                </div>
+              )}
             </TabsContent>
 
             {/* TAB 2: Resources & Prompts */}

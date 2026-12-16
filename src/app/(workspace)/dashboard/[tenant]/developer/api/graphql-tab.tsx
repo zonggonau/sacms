@@ -39,8 +39,8 @@ export function GraphQLTab({ tenantSlug, selectedToken }: GraphQLTabProps) {
               </div>
               <p className="text-[11px] text-muted-foreground mt-0.5">
                 {selectedToken?.trim()
-                  ? "Header Authorization sudah otomatis terisi di panel Headers Sandbox bawah, dari token yang dipakai di tab REST Explorer."
-                  : <>Belum ada token dipilih di tab REST Explorer — tambahkan header <code className="bg-muted px-1 py-0.5 rounded font-mono text-[10px] text-foreground font-semibold">Authorization: Bearer &lt;TOKEN&gt;</code> manual di panel Headers Sandbox bawah.</>}
+                  ? "Header Authorization sudah otomatis diteruskan dari token aktif di tab REST Explorer."
+                  : <>Belum ada token aktif — buat atau tempel token di tab REST Explorer agar header <code className="bg-muted px-1 py-0.5 rounded font-mono text-[10px] text-foreground font-semibold">Authorization: Bearer &lt;TOKEN&gt;</code> otomatis disertakan.</>}
               </p>
             </div>
           </div>
@@ -53,7 +53,7 @@ export function GraphQLTab({ tenantSlug, selectedToken }: GraphQLTabProps) {
         </CardContent>
       </Card>
 
-      <div className="h-[650px] border border-border/80 rounded-2xl overflow-hidden bg-background shadow-xs" style={{ isolation: "isolate" }}>
+      <div className="min-h-[560px] lg:h-[650px] border border-border/80 rounded-2xl overflow-auto bg-background shadow-xs" style={{ isolation: "isolate" }}>
         <GraphiQLWrapper endpoint={endpoint} headers={headers} />
       </div>
     </div>

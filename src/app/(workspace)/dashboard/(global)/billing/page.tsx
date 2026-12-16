@@ -23,8 +23,9 @@ export default async function BillingPage() {
       accountPlans = plans.map(p => {
         const monthlyPrice = p.price
         const yearlyPrice = p.yearlyPrice ?? monthlyPrice * 10
+        const effectiveMonthly = Math.round(yearlyPrice / 12)
         const displayYearlyPrice = formatRupiah(yearlyPrice)
-        const displayMonthlyPrice = formatRupiah(monthlyPrice)
+        const displayMonthlyPrice = formatRupiah(effectiveMonthly)
 
         return {
           id: p.slug,
@@ -34,7 +35,7 @@ export default async function BillingPage() {
           price: displayYearlyPrice,
           priceAmount: yearlyPrice,
           monthlyPrice: displayMonthlyPrice,
-          monthlyPriceAmount: monthlyPrice,
+          monthlyPriceAmount: effectiveMonthly,
           yearlyPrice: displayYearlyPrice,
           yearlyPriceAmount: yearlyPrice,
           features: Array.isArray(p.features) ? p.features : [],
@@ -66,8 +67,8 @@ export default async function BillingPage() {
         workspaces: "3",
         price: "Rp 390.000",
         priceAmount: 390000,
-        monthlyPrice: "Rp 49.000",
-        monthlyPriceAmount: 49000,
+        monthlyPrice: "Rp 32.500",
+        monthlyPriceAmount: 32500,
         yearlyPrice: "Rp 390.000",
         yearlyPriceAmount: 390000,
         features: ["Hingga 3 Workspace Aktif", "Multi-Project Management UMKM", "Akses REST & GraphQL API", "Dukungan Email Prioritas"],
@@ -80,8 +81,8 @@ export default async function BillingPage() {
         workspaces: "5",
         price: "Rp 990.000",
         priceAmount: 990000,
-        monthlyPrice: "Rp 129.000",
-        monthlyPriceAmount: 129000,
+        monthlyPrice: "Rp 82.500",
+        monthlyPriceAmount: 82500,
         yearlyPrice: "Rp 990.000",
         yearlyPriceAmount: 990000,
         features: ["Hingga 5 Workspace Aktif", "Kolaborasi Multi-Tim & RBAC", "Custom Domain Routing", "Audit Log & Security Center", "Dukungan Prioritas 24/7"],
@@ -94,8 +95,8 @@ export default async function BillingPage() {
         workspaces: "10",
         price: "Rp 2.490.000",
         priceAmount: 2490000,
-        monthlyPrice: "Rp 299.000",
-        monthlyPriceAmount: 299000,
+        monthlyPrice: "Rp 207.500",
+        monthlyPriceAmount: 207500,
         yearlyPrice: "Rp 2.490.000",
         yearlyPriceAmount: 2490000,
         features: ["Hingga 10 Workspace Aktif", "Multi-Tenant Enterprise Hub", "Dedicated White-Label Branding", "Custom Role & Fine-Grained Permissions", "Dedicated Account Manager & SLA 99.9%"],

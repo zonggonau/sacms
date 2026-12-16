@@ -95,6 +95,7 @@ function InfrastructureShell() {
   const [accessKey, setAccessKey] = useState("")
   const [secretKey, setSecretKey] = useState("")
   const [bucket, setBucket] = useState("")
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<"database" | "storage" | null>(null)
 
   // Server VPS & Provisioning state
   const [server, setServer] = useState<ServerNodeData | null>(null)
@@ -509,7 +510,7 @@ function InfrastructureShell() {
         </div>
       </div>
 
-      <main className="flex-1 w-full max-w-5xl mx-auto p-4 md:p-6 lg:p-8 space-y-6">
+      <div className="flex-1 w-full max-w-5xl mx-auto p-4 md:p-6 lg:p-8 space-y-6">
         {loading ? (
           <div className="space-y-3">
             <Skeleton className="h-10 w-full max-w-md rounded-xl" />
@@ -804,7 +805,7 @@ function InfrastructureShell() {
                   <TestResultBadge result={dbTestResult} />
 
                   <div className="flex justify-end gap-2">
-                    <Button variant="outline" size="sm" onClick={() => saveDatabaseUrl(null)} disabled={savingDb || dbUrl === ""}>
+                    <Button variant="outline" size="sm" onClick={() => setConfirmDeleteTarget("database")} disabled={savingDb || dbUrl === ""}>
                       <Trash2 className="h-3.5 w-3.5 mr-1.5" />
                       Hapus
                     </Button>
@@ -883,7 +884,7 @@ function InfrastructureShell() {
                   <TestResultBadge result={storageTestResult} />
 
                   <div className="flex justify-end gap-2">
-                    <Button variant="outline" size="sm" onClick={() => saveStorageConfig(null)} disabled={savingStorage || !endpoint}>
+                    <Button variant="outline" size="sm" onClick={() => setConfirmDeleteTarget("storage")} disabled={savingStorage || !endpoint}>
                       <Trash2 className="h-3.5 w-3.5 mr-1.5" />
                       Hapus
                     </Button>
@@ -907,7 +908,7 @@ function InfrastructureShell() {
             </div>
           </>
         )}
-      </main>
+      </div>
 
       {/* Modal Konfirmasi Putuskan Server VPS */}
       <ConfirmDialog
@@ -919,6 +920,27 @@ function InfrastructureShell() {
         cancelLabel="Batal"
         variant="destructive"
         onConfirm={executeDisconnectServer}
+      />
+
+      {/* Modal Konfirmasi Hapus Konfigurasi BYODB / BYOS */}
+      <ConfirmDialog
+        open={confirmDeleteTarget !== null}
+        onOpenChange={(open) => { if (!open) setConfirmDeleteTarget(null) }}
+        title={confirmDeleteTarget === "database" ? "Hapus Database Sendiri (BYODB)?" : "Hapus Storage Sendiri (BYOS)?"}
+        description={
+          confirmDeleteTarget === "database"
+            ? "Seluruh workspace yang memakai database akun Anda akan kembali ke pool SaCMS. Data di server eksternal tidak dihapus, tetapi tidak akan dibaca lagi."
+            : "Seluruh workspace yang memakai storage akun Anda akan kembali ke storage default SaCMS."
+        }
+        confirmLabel="Ya, Hapus Konfigurasi"
+        cancelLabel="Batal"
+        variant="destructive"
+        onConfirm={async () => {
+          const target = confirmDeleteTarget
+          setConfirmDeleteTarget(null)
+          if (target === "database") await saveDatabaseUrl(null)
+          else if (target === "storage") await saveStorageConfig(null)
+        }}
       />
     </div>
   )

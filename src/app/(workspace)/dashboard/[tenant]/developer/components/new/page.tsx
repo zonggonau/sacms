@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth/next"
 import { authOptions } from "@/lib/auth"
 import { redirect } from "next/navigation"
 import { getTenantAccess } from "@/lib/tenant-access"
+import { isSchemaFinalized } from "@/lib/schema-lock"
 import NewComponentClient from "./new-component-client"
 
 export default async function NewComponentPage({
@@ -22,14 +23,17 @@ export default async function NewComponentPage({
     redirect("/dashboard")
   }
 
-  const { enforcePlanLimit } = await import("@/lib/plan-enforcement")
+  const [{ enforcePlanLimit }, schemaFinalized] = await Promise.all([
+    import("@/lib/plan-enforcement"),
+    isSchemaFinalized(access.tenantId),
+  ])
   const enforcement = await enforcePlanLimit(access.tenantId, "content_types", session.user.id)
   if (!enforcement.allowed) {
     redirect(`/dashboard/${tenantSlug}/developer/components`)
   }
 
   return (
-    <NewComponentClient tenantSlug={tenantSlug} />
+    <NewComponentClient tenantSlug={tenantSlug} schemaFinalized={schemaFinalized} />
   )
 }
 

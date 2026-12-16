@@ -366,6 +366,7 @@ export default function CheckoutPage() {
               <Button 
                 variant="outline" 
                 size="icon" 
+                aria-label="Kembali ke Katalog Paket"
                 onClick={() => router.push(`/dashboard/${tenantSlug}/subscriptions${isAiPack ? '?tab=ai-plans' : ''}`)} 
                 className="rounded-xl h-9 w-9 border-border/80"
               >
@@ -403,7 +404,7 @@ export default function CheckoutPage() {
                   }`}
                 >
                   <span>Tahunan</span>
-                  <span className="text-[9px] bg-emerald-500 text-white px-1.5 py-0.2 rounded-full font-extrabold uppercase">
+                  <span className="text-[9px] bg-emerald-700 text-white dark:bg-emerald-500 dark:text-black px-1.5 py-0.2 rounded-full font-extrabold uppercase">
                     Hemat 17%
                   </span>
                 </button>
@@ -575,13 +576,19 @@ export default function CheckoutPage() {
                   
                   <Separator />
                   
+                  {proration?.isDowngrade && proration?.isActive && (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                      <strong>Downgrade belum tersedia:</strong> Paket langganan Anda saat ini masih aktif ({proration.currentPlan}). Anda dapat beralih ke paket lebih rendah setelah periode aktif berakhir.
+                    </div>
+                  )}
+
                   <Button 
                     className="w-full h-11 bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-sm rounded-xl shadow-xs"
                     onClick={handleCheckout}
                     disabled={loading || (proration?.isDowngrade && proration?.isActive)}
                   >
                     {loading ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-white" />
+                      <Loader2 className="h-4 w-4 animate-spin text-primary-foreground" />
                     ) : (
                       <><CreditCard className="mr-2 h-4 w-4" /> BAYAR SEKARANG</>
                     )}

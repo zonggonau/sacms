@@ -428,7 +428,11 @@ export function WorkspaceManager({
             <CardContent className="space-y-2">
               <Search className="h-8 w-8 text-muted-foreground mx-auto opacity-40" />
               <p className="text-sm font-semibold text-foreground">Workspace tidak ditemukan</p>
-              <p className="text-xs text-muted-foreground">Tidak ada workspace yang cocok dengan "{pagination.q}"</p>
+              <p className="text-xs text-muted-foreground">
+                {pagination.q
+                  ? `Tidak ada workspace yang cocok dengan "${pagination.q}"`
+                  : "Belum ada workspace pada filter ini."}
+              </p>
             </CardContent>
           </Card>
         ) : viewMode === "grid" ? (
@@ -496,7 +500,12 @@ export function WorkspaceManager({
                       {!tenant.isGlobalWorkspace && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg shrink-0 text-muted-foreground hover:text-foreground">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Menu kelola ${tenant.name}`}
+                              className="h-8 w-8 rounded-lg shrink-0 text-muted-foreground hover:text-foreground"
+                            >
                               <MoreVertical className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>
@@ -592,7 +601,7 @@ export function WorkspaceManager({
                       className={cn(
                         "w-full h-8 text-xs font-bold rounded-xl transition-all shadow-xs",
                         isTenantExpired
-                          ? "bg-amber-500 hover:bg-amber-600 text-white dark:text-black shadow-amber-500/20"
+                          ? "bg-amber-600 hover:bg-amber-700 text-white dark:bg-amber-500 dark:hover:bg-amber-400 dark:text-black shadow-amber-500/20"
                           : isOwnerOrAdmin 
                             ? "bg-secondary text-secondary-foreground hover:bg-primary hover:text-primary-foreground" 
                             : "bg-primary text-primary-foreground hover:bg-primary/90"

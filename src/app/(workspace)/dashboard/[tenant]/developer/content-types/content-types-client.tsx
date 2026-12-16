@@ -48,6 +48,7 @@ import { deleteContentTypeAction } from "@/actions/content-types"
 import { getContentTypeGroupsAction, assignContentTypeToGroupAction } from "@/actions/content-type-groups"
 import { buildGroupTree, flattenGroupTreeForSelect, type FlatContentTypeGroup } from "@/lib/content-type-groups"
 import { ContentTypeGroupManagerDialog } from "@/components/developer/content-type-group-manager-dialog"
+import { SchemaLockBanner } from "@/components/developer/schema-lock-banner"
 
 const UNGROUPED = "__ungrouped__"
 
@@ -69,9 +70,10 @@ interface ContentTypesClientProps {
   limit?: number
   current?: number
   canManageGroups?: boolean
+  schemaFinalized?: boolean
 }
 
-export function ContentTypesClient({ initialContentTypes, tenantSlug, limit = 3, current = 0, canManageGroups = false }: ContentTypesClientProps) {
+export function ContentTypesClient({ initialContentTypes, tenantSlug, limit = 3, current = 0, canManageGroups = false, schemaFinalized = false }: ContentTypesClientProps) {
   const router = useRouter()
   const { toast } = useToast()
   const [isPending, startTransition] = useTransition()
@@ -185,6 +187,7 @@ export function ContentTypesClient({ initialContentTypes, tenantSlug, limit = 3,
                   variant="outline"
                   className="h-9 px-3.5 text-xs font-bold rounded-xl border-border/80 text-foreground hover:bg-muted shadow-xs transition-all flex items-center gap-1.5"
                   onClick={() => setGroupManagerOpen(true)}
+                  disabled={schemaFinalized}
                   title="Kelola grup untuk mengelompokkan koleksi di sidebar CMS"
                 >
                   <FolderTree className="h-3.5 w-3.5" />
@@ -195,12 +198,14 @@ export function ContentTypesClient({ initialContentTypes, tenantSlug, limit = 3,
               <Button
                 className="h-9 px-4 text-xs font-bold rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs transition-all"
                 onClick={() => router.push(`/dashboard/${tenantSlug}/developer/content-types/new`)}
-                disabled={isLimitReached}
+                disabled={isLimitReached || schemaFinalized}
               >
                 <Plus className="mr-1.5 h-4 w-4" /> Skema Baru
               </Button>
             </div>
           </div>
+
+          <SchemaLockBanner tenantSlug={tenantSlug} isSchemaFinalized={schemaFinalized} entityLabel="Content Type" />
 
           {/* Schema Stats */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

@@ -145,7 +145,13 @@ export function GlobalSidebar({ isEnterpriseMode, session, brandName, canUseByoI
               <p className="text-[10px] text-muted-foreground truncate">{session?.user?.email}</p>
             </div>
           </button>
-          <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg shrink-0 hover:bg-muted" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={theme === "dark" ? "Ubah ke mode terang" : "Ubah ke mode gelap"}
+            className="h-7 w-7 rounded-lg shrink-0 hover:bg-muted"
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          >
             {mounted ? (
               theme === "dark" ? <Sun className="h-3.5 w-3.5 text-amber-500" /> : <Moon className="h-3.5 w-3.5 text-primary" />
             ) : (
@@ -171,7 +177,8 @@ export function GlobalSidebar({ isEnterpriseMode, session, brandName, canUseByoI
       <Button
         variant="ghost"
         size="icon"
-        className="fixed top-3 left-3 z-50 md:hidden h-10 w-10 bg-card/90 backdrop-blur border border-border shadow-xs rounded-xl"
+        aria-label={mobileOpen ? "Tutup menu navigasi" : "Buka menu navigasi"}
+        className="fixed top-3 left-3 z-40 md:hidden h-10 w-10 bg-card/90 backdrop-blur border border-border shadow-xs rounded-xl"
         onClick={() => setMobileOpen(!mobileOpen)}
       >
         {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}

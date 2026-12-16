@@ -781,24 +781,24 @@ function ApiExplorerContent() {
 
                 <CardContent className="p-4 space-y-3">
                   <Tabs defaultValue="filters" className="w-full">
-                    <TabsList className="bg-muted/40 border border-border/60 p-0.5 rounded-xl grid grid-cols-4 h-8">
-                      <TabsTrigger value="filters" className="rounded-lg text-[10px] font-bold py-1">
+                    <TabsList className="bg-muted/40 border border-border/60 p-0.5 rounded-xl flex overflow-x-auto sm:grid sm:grid-cols-4 h-auto gap-0.5">
+                      <TabsTrigger value="filters" className="rounded-lg text-[10px] font-bold py-1.5 px-2.5 whitespace-nowrap shrink-0">
                         Filters
                       </TabsTrigger>
-                      <TabsTrigger value="pagination" className="rounded-lg text-[10px] font-bold py-1">
+                      <TabsTrigger value="pagination" className="rounded-lg text-[10px] font-bold py-1.5 px-2.5 whitespace-nowrap shrink-0">
                         Paging & Search
                       </TabsTrigger>
-                      <TabsTrigger value="sort" className="rounded-lg text-[10px] font-bold py-1">
+                      <TabsTrigger value="sort" className="rounded-lg text-[10px] font-bold py-1.5 px-2.5 whitespace-nowrap shrink-0">
                         Sort & Fields
                       </TabsTrigger>
-                      <TabsTrigger value="relations" className="rounded-lg text-[10px] font-bold py-1">
+                      <TabsTrigger value="relations" className="rounded-lg text-[10px] font-bold py-1.5 px-2.5 whitespace-nowrap shrink-0">
                         Populate & i18n
                       </TabsTrigger>
                     </TabsList>
 
                     {/* TAB 1: FILTERS */}
                     <TabsContent value="filters" className="space-y-2 pt-2">
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                         {[
                           { op: "$eq", label: "Sama dengan", sample: "filters[title][$eq]=Tutorial" },
                           { op: "$ne", label: "Tidak sama", sample: "filters[status][$ne]=ARCHIVED" },
@@ -811,25 +811,27 @@ function ApiExplorerContent() {
                           { op: "$null", label: "Bernilai NULL", sample: "filters[cover][$null]=true" },
                           { op: "$notNull", label: "Tidak NULL", sample: "filters[cover][$notNull]=true" },
                         ].map((item, idx) => (
-                          <div 
+                          <button
                             key={idx}
+                            type="button"
                             onClick={() => appendQueryParam(item.sample, "Parameter Ditambahkan")}
-                            className="p-2 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group flex flex-col justify-between"
+                            className="w-full text-left p-2 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
-                            <div className="flex items-center justify-between">
+                            <div className="flex items-center justify-between w-full">
                               <code className="text-[10px] font-mono font-bold text-primary group-hover:underline">
                                 {item.op}
                               </code>
                               <span className="text-[9px] text-muted-foreground group-hover:text-primary font-bold">+ Sisip</span>
                             </div>
                             <p className="text-[10px] text-muted-foreground line-clamp-1 mt-0.5">{item.label}</p>
-                          </div>
+                          </button>
                         ))}
                       </div>
 
-                      <div 
+                      <button
+                        type="button"
                         onClick={() => appendQueryParam("filters[$or][0][category][$eq]=news&filters[$or][1][price][$lt]=10000", "Filter OR Ditambahkan")}
-                        className="p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group text-[11px]"
+                        className="w-full text-left p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group text-[11px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <div className="flex items-center justify-between font-mono text-[10px]">
                           <span className="font-bold text-primary">Logika OR ($or):</span>
@@ -838,7 +840,7 @@ function ApiExplorerContent() {
                         <code className="text-[10px] font-mono text-muted-foreground group-hover:text-foreground block truncate mt-0.5">
                           filters[$or][0][category][$eq]=news&filters[$or][1][price][$lt]=10000
                         </code>
-                      </div>
+                      </button>
                     </TabsContent>
 
                     {/* TAB 2: PAGINATION & SEARCH */}
@@ -848,10 +850,11 @@ function ApiExplorerContent() {
                         { title: "Pagination Format Terstruktur", code: "pagination[page]=1&pagination[pageSize]=25", desc: "Format nested, kompatibel dengan ekosistem headless CMS populer" },
                         { title: "Full-Text Search (FTS)", code: "search=kata_kunci", desc: "Pencarian full-text cepat di seluruh konten" },
                       ].map((item, idx) => (
-                        <div
+                        <button
                           key={idx}
+                          type="button"
                           onClick={() => appendQueryParam(item.code)}
-                          className="p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group"
+                          className="w-full text-left p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-bold text-foreground">{item.title}</span>
@@ -859,7 +862,7 @@ function ApiExplorerContent() {
                           </div>
                           <code className="text-[11px] font-mono text-primary block mt-0.5">{item.code}</code>
                           <p className="text-[10px] text-muted-foreground mt-0.5">{item.desc}</p>
-                        </div>
+                        </button>
                       ))}
                     </TabsContent>
 
@@ -870,10 +873,11 @@ function ApiExplorerContent() {
                         { title: "Sort Dynamic Field (Asc)", code: "sort=price:asc", desc: "Urutkan berdasarkan field data JSON (misal harga terendah)" },
                         { title: "Field Selection", code: "fields=title,slug,price", desc: "Hanya ambil kolom tertentu untuk menghemat payload data" },
                       ].map((item, idx) => (
-                        <div
+                        <button
                           key={idx}
+                          type="button"
                           onClick={() => appendQueryParam(item.code)}
-                          className="p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group"
+                          className="w-full text-left p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-bold text-foreground">{item.title}</span>
@@ -881,7 +885,7 @@ function ApiExplorerContent() {
                           </div>
                           <code className="text-[11px] font-mono text-primary block mt-0.5">{item.code}</code>
                           <p className="text-[10px] text-muted-foreground mt-0.5">{item.desc}</p>
-                        </div>
+                        </button>
                       ))}
                     </TabsContent>
 
@@ -892,10 +896,11 @@ function ApiExplorerContent() {
                         { title: "Populate Relasi Spesifik", code: "populate=author,category", desc: "Ekspansi relasi tertentu saja" },
                         { title: "Filter Status (Full Access)", code: "status=DRAFT", desc: "Hanya untuk token full-access untuk melihat draft" },
                       ].map((item, idx) => (
-                        <div
+                        <button
                           key={idx}
+                          type="button"
                           onClick={() => appendQueryParam(item.code)}
-                          className="p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group"
+                          className="w-full text-left p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-bold text-foreground">{item.title}</span>
@@ -903,7 +908,7 @@ function ApiExplorerContent() {
                           </div>
                           <code className="text-[11px] font-mono text-primary block mt-0.5">{item.code}</code>
                           <p className="text-[10px] text-muted-foreground mt-0.5">{item.desc}</p>
-                        </div>
+                        </button>
                       ))}
                     </TabsContent>
 

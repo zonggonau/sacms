@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, useMemo } from "react"
+import { cn } from "@/lib/utils"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -277,4 +278,109 @@ export function ComponentFieldConfig({
   )
 }
 
-import { cn } from "@/lib/utils"
+interface RepeaterFieldConfigProps {
+  tenantSlug?: string
+  allowedComponents: string[]
+  onAllowedComponentsChange: (slugs: string[]) => void
+  excludeSlug?: string
+  disabled?: boolean
+  customComponents?: ComponentItem[]
+}
+
+export function RepeaterFieldConfig({
+  tenantSlug,
+  allowedComponents,
+  onAllowedComponentsChange,
+  excludeSlug,
+  disabled,
+  customComponents,
+}: RepeaterFieldConfigProps) {
+  const [components, setComponents] = useState<ComponentItem[]>(customComponents || [])
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    if (customComponents) {
+      setComponents(customComponents)
+      setLoading(false)
+      return
+    }
+
+    setLoading(true)
+    const fetchComponents = tenantSlug
+      ? getComponentsAction(tenantSlug).then((r) => r.components || [])
+      : getAdminComponentsAction().then((r) => r.components || [])
+
+    fetchComponents
+      .then((data) => setComponents(Array.isArray(data) ? data : []))
+      .catch(console.error)
+      .finally(() => setLoading(false))
+  }, [tenantSlug, customComponents])
+
+  const filtered = useMemo(() => {
+    const list = excludeSlug
+      ? components.filter((c) => c.slug !== excludeSlug)
+      : components
+    const seen = new Set<string>()
+    return list.filter((item) => {
+      if (seen.has(item.slug)) return false
+      seen.add(item.slug)
+      return true
+    })
+  }, [components, excludeSlug])
+
+  const toggleSlug = (slug: string) => {
+    if (disabled) return
+    if (allowedComponents.includes(slug)) {
+      onAllowedComponentsChange(allowedComponents.filter((s) => s !== slug))
+    } else {
+      onAllowedComponentsChange([...allowedComponents, slug])
+    }
+  }
+
+  return (
+    <div className="space-y-3 border border-border/80 rounded-xl p-3.5 bg-muted/20 shadow-xs">
+      <div>
+        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+          Konfigurasi Dynamic Zone / Repeater
+        </p>
+        <p className="text-[11px] text-muted-foreground mt-0.5">
+          Pilih komponen yang diizinkan untuk disusun secara dinamis di field ini. Kosongkan jika semua komponen diizinkan.
+        </p>
+      </div>
+
+      {loading ? (
+        <p className="text-xs text-muted-foreground">Memuat daftar komponen…</p>
+      ) : filtered.length === 0 ? (
+        <p className="text-xs text-muted-foreground italic">
+          Belum ada komponen tersedia. Buat komponen terlebih dahulu di menu Components.
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
+          {filtered.map((c) => {
+            const checked = allowedComponents.includes(c.slug)
+            const id = `repeater-comp-${c.slug}`
+            return (
+              <div
+                key={c.id || c.slug}
+                className={cn(
+                  "flex items-center space-x-2 rounded-lg border px-2.5 py-2 text-xs transition-colors",
+                  checked ? "border-primary/50 bg-primary/5" : "border-border/70 bg-background/70"
+                )}
+              >
+                <Checkbox
+                  id={id}
+                  checked={checked}
+                  onCheckedChange={() => toggleSlug(c.slug)}
+                  disabled={disabled}
+                />
+                <Label htmlFor={id} className="cursor-pointer text-xs font-medium truncate flex-1">
+                  {c.name} <span className="text-muted-foreground font-mono text-[10px]">({c.slug})</span>
+                </Label>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}

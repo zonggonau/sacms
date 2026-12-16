@@ -101,7 +101,9 @@ export default function TenantSettingsPage() {
 
   // Tenant settings state
   const [tenantId, setTenantId] = useState("")
+  const [canonicalSlug, setCanonicalSlug] = useState(tenantSlug)
   const [name, setName] = useState("")
+  const backupImportRef = useRef<HTMLInputElement>(null)
   const [description, setDescription] = useState("")
   const [plan, setPlan] = useState("free")
   const [tenantStatus, setTenantStatus] = useState("active")
@@ -163,6 +165,9 @@ export default function TenantSettingsPage() {
           const data = await settingsRes.json()
           const settings = data.settings || {}
           setTenantId(settings.id || "")
+          if (typeof settings.slug === "string" && settings.slug.trim()) {
+            setCanonicalSlug(settings.slug.trim())
+          }
           setName(settings.name || "")
           setDescription(settings.description || "")
           setPlan(settings.plan || "free")
@@ -1167,22 +1172,22 @@ export default function TenantSettingsPage() {
                       Ekspor Skema & Konten (.JSON)
                     </Button>
 
-                    <label className="cursor-pointer">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="rounded-xl h-9 text-xs font-bold border-border/80 pointer-events-none"
-                      >
-                        <Upload className="mr-1.5 h-3.5 w-3.5" />
-                        Impor Data Cadangan (.JSON)
-                      </Button>
-                      <input
-                        type="file"
-                        accept=".json"
-                        onChange={handleImport}
-                        className="hidden"
-                      />
-                    </label>
+                    <input
+                      ref={backupImportRef}
+                      type="file"
+                      accept=".json"
+                      onChange={handleImport}
+                      className="hidden"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => backupImportRef.current?.click()}
+                      className="rounded-xl h-9 text-xs font-bold border-border/80 cursor-pointer"
+                    >
+                      <Upload className="mr-1.5 h-3.5 w-3.5" />
+                      Impor Data Cadangan (.JSON)
+                    </Button>
                   </div>
                 </CardContent>
               </Card>
@@ -1198,7 +1203,7 @@ export default function TenantSettingsPage() {
                     Hapus semua entri konten, skema tetap utuh.
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="p-5 flex items-center justify-between">
+                <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <p className="text-xs text-muted-foreground">Tindakan ini permanen dan tidak dapat dibatalkan.</p>
                   <Button
                     variant="outline"
@@ -1206,7 +1211,7 @@ export default function TenantSettingsPage() {
                       setPurgeConfirm("")
                       setShowPurgeDialog(true)
                     }}
-                    className="border-rose-500/40 text-rose-600 hover:bg-rose-500/10 rounded-xl text-xs font-bold h-9"
+                    className="border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 rounded-xl text-xs font-bold h-9 shrink-0 self-start sm:self-auto"
                   >
                     Kosongkan Konten
                   </Button>
@@ -1224,7 +1229,7 @@ export default function TenantSettingsPage() {
                     Hapus seluruh data workspace secara permanen.
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="p-5 pt-0 flex items-center justify-between">
+                <CardContent className="p-5 pt-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <p className="text-xs text-muted-foreground">Tindakan ini tidak dapat diurungkan kembali.</p>
                   <Button
                     variant="destructive"
@@ -1232,7 +1237,7 @@ export default function TenantSettingsPage() {
                       setDeleteConfirm("")
                       setShowDeleteDialog(true)
                     }}
-                    className="rounded-xl text-xs font-bold h-9 bg-rose-600 hover:bg-rose-700 text-white"
+                    className="rounded-xl text-xs font-bold h-9 bg-rose-600 hover:bg-rose-700 text-white shrink-0 self-start sm:self-auto"
                   >
                     Hapus Workspace Ini
                   </Button>
@@ -1353,12 +1358,12 @@ export default function TenantSettingsPage() {
 
               <div className="space-y-3 py-2">
                 <Label className="text-xs font-semibold">
-                  Ketik slug <span className="font-mono font-bold text-foreground">{tenantSlug}</span> untuk mengonfirmasi:
+                  Ketik slug <span className="font-mono font-bold text-foreground">{canonicalSlug}</span> untuk mengonfirmasi:
                 </Label>
                 <Input
                   value={deleteConfirm}
                   onChange={(e) => setDeleteConfirm(e.target.value)}
-                  placeholder={tenantSlug}
+                  placeholder={canonicalSlug}
                   className="rounded-xl text-xs font-mono"
                 />
               </div>
@@ -1374,9 +1379,10 @@ export default function TenantSettingsPage() {
                 <Button
                   variant="destructive"
                   onClick={handleDeleteWorkspace}
-                  disabled={deleteConfirm !== tenantSlug}
+                  disabled={(deleteConfirm !== canonicalSlug && deleteConfirm !== tenantSlug) || deleting}
                   className="rounded-xl text-xs font-bold h-9 bg-rose-600 hover:bg-rose-700"
                 >
+                  {deleting ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
                   Ya, Hapus Permanen
                 </Button>
               </DialogFooter>

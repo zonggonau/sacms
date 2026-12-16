@@ -87,6 +87,7 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
   const [name, setName] = useState("")
   const [url, setUrl] = useState("")
   const [secret, setSecret] = useState("")
+  const [clearSecret, setClearSecret] = useState(false)
   const [selectedEvents, setSelectedEvents] = useState<string[]>([])
   const [enabled, setEnabled] = useState(true)
 
@@ -94,6 +95,7 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
     setName("")
     setUrl("")
     setSecret("")
+    setClearSecret(false)
     setSelectedEvents([])
     setEnabled(true)
     setEditingWebhook(null)
@@ -109,6 +111,7 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
     setName(webhook.name)
     setUrl(webhook.url)
     setSecret("")
+    setClearSecret(false)
     setSelectedEvents(webhook.events)
     setEnabled(webhook.enabled)
     setShowDialog(true)
@@ -153,7 +156,7 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
       const payload: any = {
         name,
         url,
-        secret: secret || undefined,
+        secret: editingWebhook && clearSecret ? "" : (secret || undefined),
         events: selectedEvents,
         enabled,
         hookType: "async",
@@ -408,11 +411,33 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
                     <Input
                       id="secret"
                       type="password"
-                      placeholder="Secret key untuk verifikasi payload HMAC-SHA256"
+                      disabled={clearSecret}
+                      placeholder={
+                        editingWebhook?.hasSecret
+                          ? "Biarkan kosong untuk mempertahankan secret lama, atau isi untuk mengganti"
+                          : "Secret key untuk verifikasi payload HMAC-SHA256"
+                      }
                       value={secret}
                       onChange={(e) => setSecret(e.target.value)}
                       className="rounded-xl h-9 text-xs bg-background border-border/80"
                     />
+                    {editingWebhook?.hasSecret && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <input
+                          id="clear-webhook-secret"
+                          type="checkbox"
+                          checked={clearSecret}
+                          onChange={(e) => {
+                            setClearSecret(e.target.checked)
+                            if (e.target.checked) setSecret("")
+                          }}
+                          className="h-3.5 w-3.5 rounded border-border accent-destructive cursor-pointer"
+                        />
+                        <Label htmlFor="clear-webhook-secret" className="text-[11px] text-destructive cursor-pointer">
+                          Hapus signing secret yang tersimpan
+                        </Label>
+                      </div>
+                    )}
                   </div>
                 </div>
 

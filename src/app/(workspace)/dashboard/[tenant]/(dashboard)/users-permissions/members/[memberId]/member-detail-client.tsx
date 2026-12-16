@@ -19,7 +19,6 @@ import {
   AlertTriangle,
 } from "lucide-react"
 import { PageContainer } from "@/components/ui/page-container"
-import { PageHeader } from "@/components/ui/page-header"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -303,29 +302,32 @@ export function MemberDetailClient({
         </Button>
       </div>
 
-      <PageHeader
-        title={
-          <div className="flex items-center gap-3">
-            <Avatar className="h-10 w-10 border">
-              <AvatarImage src={member.avatar ?? undefined} />
-              <AvatarFallback>{(member.name ?? member.email).slice(0, 2).toUpperCase()}</AvatarFallback>
-            </Avatar>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span>{member.name || member.email}</span>
-                <Badge variant={STATUS_BADGES[member.status]?.variant ?? "outline"} className="text-xs">
-                  {STATUS_BADGES[member.status]?.label ?? member.status}
-                </Badge>
-                <Badge variant="outline" className="text-xs font-mono">
-                  {member.role}
-                </Badge>
-              </div>
-              <p className="text-xs font-normal text-muted-foreground mt-0.5">{member.email}</p>
+      <div className="flex flex-col gap-3 pb-2 border-b border-border/60">
+        <div className="flex items-start gap-3">
+          <Avatar className="h-10 w-10 border shrink-0 mt-0.5">
+            <AvatarImage src={member.avatar ?? undefined} />
+            <AvatarFallback>{(member.name ?? member.email).slice(0, 2).toUpperCase()}</AvatarFallback>
+          </Avatar>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground break-words">
+                {member.name || member.email}
+              </h1>
+              <Badge variant={STATUS_BADGES[member.status]?.variant ?? "outline"} className="text-xs">
+                {STATUS_BADGES[member.status]?.label ?? member.status}
+              </Badge>
+              <Badge variant="outline" className="text-xs font-mono">
+                {member.role}
+              </Badge>
             </div>
+            <p className="text-xs text-muted-foreground mt-0.5 break-all">{member.email}</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Bergabung {new Date(member.createdAt).toLocaleDateString("id-ID", { day: "2-digit", month: "long", year: "numeric" })} &middot; Login terakhir:{" "}
+              {member.lastLoginAt ? new Date(member.lastLoginAt).toLocaleString("id-ID") : "Belum pernah"}
+            </p>
           </div>
-        }
-        description={`Bergabung ${new Date(member.createdAt).toLocaleDateString("id-ID", { day: "2-digit", month: "long", year: "numeric" })} · Login terakhir: ${member.lastLoginAt ? new Date(member.lastLoginAt).toLocaleString("id-ID") : "Belum pernah"}`}
-      />
+        </div>
+      </div>
 
       <ConfirmDialog
         open={confirmRevokeAll}

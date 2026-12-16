@@ -57,8 +57,11 @@ export function WebhookTestDialog({
   const [sending, setSending] = useState(false)
   const [testResult, setTestResult] = useState<any>(null)
 
+  const webhookId = webhook?.id
+  const webhookEventsKey = webhook?.events?.join(",") ?? ""
+
   useEffect(() => {
-    if (!open || !webhook) return
+    if (!open || !webhookId) return
     const supported = new Set([
       "content.created",
       "content.updated",
@@ -68,7 +71,8 @@ export function WebhookTestDialog({
       "media.uploaded",
       "media.deleted",
     ])
-    const defaultEvent = webhook.events.find((e) => supported.has(e)) || "content.created"
+    const eventsList = webhookEventsKey ? webhookEventsKey.split(",") : []
+    const defaultEvent = eventsList.find((e) => supported.has(e)) || "content.created"
     setSelectedEvent(defaultEvent)
     setCustomPayload(
       JSON.stringify(
@@ -90,7 +94,7 @@ export function WebhookTestDialog({
       ),
     )
     setTestResult(null)
-  }, [webhook?.id, open, tenantSlug])
+  }, [webhookId, webhookEventsKey, open, tenantSlug])
 
   // Initialize payload sample when event changes
   const resetPayloadSample = (eventKey: string) => {
@@ -243,11 +247,8 @@ export function WebhookTestDialog({
               <span className="text-[10px] text-muted-foreground">Termasuk header signature HMAC SHA-256</span>
             </div>
             <Textarea
-              value={customPayload || JSON.stringify({
-                event: selectedEvent,
-                timestamp: new Date().toISOString(),
-                data: { id: "test_entry_001", title: "Uji Coba SaCMS Webhook" }
-              }, null, 2)}
+              value={customPayload}
+              placeholder={`{\n  "event": "${selectedEvent}",\n  "data": { "id": "test_entry_001" }\n}`}
               onChange={(e) => setCustomPayload(e.target.value)}
               rows={7}
               className="font-mono text-xs rounded-xl bg-background border-border/80 resize-y"

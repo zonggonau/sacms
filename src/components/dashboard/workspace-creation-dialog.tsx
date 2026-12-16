@@ -463,11 +463,14 @@ export function WorkspaceCreationDialog({
                       const period = addon.isTopup ? "sekali bayar" : useYearlyPrice ? "per tahun" : "per bulan"
 
                       return (
-                        <div
+                        <button
                           key={addon.id}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={isChecked}
                           onClick={() => toggleAddon(addon.id)}
                           className={cn(
-                            "cursor-pointer p-3.5 rounded-xl border transition-all flex items-start gap-2.5 bg-card",
+                            "cursor-pointer p-3.5 rounded-xl border transition-all flex items-start gap-2.5 bg-card text-left w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             isChecked
                               ? "border-primary bg-primary/5 ring-1 ring-primary"
                               : "border-border/80 hover:border-primary/50"
@@ -476,7 +479,7 @@ export function WorkspaceCreationDialog({
                           <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
                             <Sparkles className="h-4 w-4" />
                           </div>
-                          <div className="min-w-0 flex-1">
+                          <div className="min-w-0 flex-1 pr-1">
                             <h5 className="font-bold text-xs text-foreground truncate">{addon.name}</h5>
                             {addon.desc && (
                               <p className="text-[11px] text-muted-foreground line-clamp-1 mt-0.5">{addon.desc}</p>
@@ -485,13 +488,16 @@ export function WorkspaceCreationDialog({
                               {displayPrice === 0 ? "Gratis" : `+${formatRupiah(displayPrice)} ${period}`}
                             </p>
                           </div>
-                          <div className={cn(
-                            "w-4 h-4 rounded-md border flex items-center justify-center shrink-0 mt-0.5",
-                            isChecked ? "bg-primary border-primary text-primary-foreground" : "border-border"
-                          )}>
+                          <div
+                            aria-hidden="true"
+                            className={cn(
+                              "w-4 h-4 rounded-md border flex items-center justify-center shrink-0 mt-0.5",
+                              isChecked ? "bg-primary border-primary text-primary-foreground" : "border-border"
+                            )}
+                          >
                             {isChecked && <Check className="h-2.5 w-2.5" />}
                           </div>
-                        </div>
+                        </button>
                       )
                     })}
                   </div>

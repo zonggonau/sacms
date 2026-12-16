@@ -38,18 +38,22 @@ export function FieldTypeSelector({
   isOpen,
   onOpenChange,
   onSelect,
-  title = "Select a field for your collection type",
-  description = "Choose the type of attribute you want to add."
+  title = "Pilih Tipe Field",
+  description = "Pilih jenis atribut yang ingin ditambahkan ke skema."
 }: FieldTypeSelectorProps) {
   const [search, setSearch] = useState("")
 
   const filteredCategories = useMemo(() => {
-    const s = search.toLowerCase()
+    const s = search.trim().toLowerCase()
     return FIELD_CATEGORIES.map(category => {
+      const catMatch = s.length > 0 && category.toLowerCase().includes(s)
       const types = FIELD_TYPES.filter(ft => 
         ft.category === category && 
-        (ft.label.toLowerCase().includes(s) || 
-         ft.description.toLowerCase().includes(s))
+        (!s ||
+          catMatch ||
+          ft.label.toLowerCase().includes(s) || 
+          ft.description.toLowerCase().includes(s) ||
+          ft.type.toLowerCase().includes(s))
       )
       return { category, types }
     }).filter(c => c.types.length > 0)

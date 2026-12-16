@@ -223,9 +223,12 @@ function CheckoutContent() {
     return null
   }
 
-  const subtotal = interval === "year" 
-    ? (planData.yearlyPrice !== undefined ? planData.yearlyPrice : planData.yearlyPriceAmount || planData.priceAmount * 10) 
-    : (planData.monthlyPriceAmount !== undefined ? planData.monthlyPriceAmount : planData.priceAmount)
+  const isAiCredit = Boolean(planData.isAiCredit)
+  const subtotal = isAiCredit
+    ? (planData.priceAmount ?? planData.monthlyPriceAmount ?? 0)
+    : interval === "year" 
+      ? (planData.yearlyPrice !== undefined ? planData.yearlyPrice : planData.yearlyPriceAmount || planData.priceAmount * 10) 
+      : (planData.monthlyPriceAmount !== undefined ? planData.monthlyPriceAmount : planData.priceAmount)
   const ppn = Math.round(subtotal * 0.11)
   const total = subtotal + ppn
 
@@ -241,6 +244,7 @@ function CheckoutContent() {
             variant="outline" 
             size="icon" 
             asChild 
+            aria-label="Kembali ke Billing"
             className="rounded-xl h-9 w-9 border-border/80 shadow-xs hover:bg-muted"
           >
             <Link href="/dashboard/billing">
@@ -248,37 +252,55 @@ function CheckoutContent() {
             </Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-black tracking-tight text-foreground">Checkout Paket Akun</h1>
-            <p className="text-xs text-muted-foreground mt-0.5">Tinjau rincian langganan dan selesaikan pembayaran.</p>
+            <h1 className="text-2xl font-black tracking-tight text-foreground">
+              {isAiCredit ? "Top Up AI Credits" : "Checkout Paket Akun"}
+            </h1>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {isAiCredit ? "Tinjau rincian paket AI Credits dan selesaikan pembayaran." : "Tinjau rincian langganan dan selesaikan pembayaran."}
+            </p>
           </div>
         </div>
 
         {/* Interval Toggle Switcher */}
-        <div className="flex items-center bg-muted/60 p-1 rounded-xl border border-border/60 w-fit">
-          <button
-            type="button"
-            onClick={() => setInterval("month")}
-            className={`px-3 py-1 text-xs font-bold rounded-lg transition-all ${
-              interval === "month"
-                ? "bg-background text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            Bulanan
-          </button>
-          <button
-            type="button"
-            onClick={() => setInterval("year")}
-            className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-lg transition-all ${
-              interval === "year"
-                ? "bg-primary text-primary-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <span>Tahunan</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20 text-white font-black">Hemat</span>
-          </button>
-        </div>
+        {!isAiCredit ? (
+          <div className="flex items-center bg-muted/60 p-1 rounded-xl border border-border/60 w-fit">
+            <button
+              type="button"
+              onClick={() => setInterval("month")}
+              className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                interval === "month"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Bulanan
+            </button>
+            <button
+              type="button"
+              onClick={() => setInterval("year")}
+              className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                interval === "year"
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <span>Tahunan</span>
+              <span
+                className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
+                  interval === "year"
+                    ? "bg-primary-foreground/20 text-primary-foreground"
+                    : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                }`}
+              >
+                Hemat
+              </span>
+            </button>
+          </div>
+        ) : (
+          <Badge className="bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-bold px-3 py-1 rounded-xl">
+            Sekali Beli &bull; Saldo Tidak Hangus
+          </Badge>
+        )}
       </div>
       
       {/* 2-Column Responsive Grid matching other checkout pages */}
@@ -298,27 +320,29 @@ function CheckoutContent() {
                   </CardDescription>
                 </div>
                 <Badge className="bg-primary/10 text-primary border border-primary/20 text-xs font-bold px-2.5 py-1 rounded-lg">
-                  {interval === "year" ? "Billing Tahunan" : "Billing Bulanan"}
+                  {isAiCredit ? "Top Up Sekali Bayar" : interval === "year" ? "Billing Tahunan" : "Billing Bulanan"}
                 </Badge>
               </div>
             </CardHeader>
             <CardContent className="p-6 space-y-6">
               
               {/* Workspace Allowance Highlight */}
-              <div className="p-4 rounded-xl bg-primary/[0.03] border border-primary/15 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
-                    <Layers className="h-5 w-5" />
+              {!isAiCredit && (
+                <div className="p-4 rounded-xl bg-primary/[0.03] border border-primary/15 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
+                      <Layers className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-foreground">Batas Kuota Workspace</p>
+                      <p className="text-[11px] text-muted-foreground">Workspace mandiri yang dapat aktif bersamaan</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-xs font-bold text-foreground">Batas Kuota Workspace</p>
-                    <p className="text-[11px] text-muted-foreground">Workspace mandiri yang dapat aktif bersamaan</p>
-                  </div>
+                  <Badge variant="secondary" className="font-mono font-bold text-xs px-2.5 py-1">
+                    {planData.workspaces || planData.max_workspaces || 3} Workspace
+                  </Badge>
                 </div>
-                <Badge variant="secondary" className="font-mono font-bold text-xs px-2.5 py-1">
-                  {planData.workspaces || planData.max_workspaces || 3} Workspace
-                </Badge>
-              </div>
+              )}
 
               {/* Features Checklist */}
               {features.length > 0 && (
@@ -338,7 +362,7 @@ function CheckoutContent() {
               {/* Cost Breakdown */}
               <div className="space-y-3 pt-4 border-t border-border/60">
                 <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>Harga Langganan ({interval === "year" ? "1 Tahun" : "1 Bulan"})</span>
+                  <span>{isAiCredit ? "Harga Paket Top Up" : `Harga Langganan (${interval === "year" ? "1 Tahun" : "1 Bulan"})`}</span>
                   <span className="text-foreground font-semibold">
                     {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(subtotal)}
                   </span>

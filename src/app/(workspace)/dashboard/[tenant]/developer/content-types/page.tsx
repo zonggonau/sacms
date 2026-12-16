@@ -6,6 +6,7 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { isWorkspaceAdmin } from "@/lib/rbac/staff"
+import { isSchemaFinalized } from "@/lib/schema-lock"
 
 export default async function ContentTypesPage({ params }: { params: Promise<{ tenant: string }> }) {
   const { tenant } = await params
@@ -30,10 +31,15 @@ export default async function ContentTypesPage({ params }: { params: Promise<{ t
   // Get plan limit for content types
   let maxLimit = 3
   let currentUsageCount = 0
+  let schemaFinalized = false
   if (access) {
-    const enforcement = await enforcePlanLimit(access.tenantId, "content_types")
+    const [enforcement, locked] = await Promise.all([
+      enforcePlanLimit(access.tenantId, "content_types"),
+      isSchemaFinalized(access.tenantId),
+    ])
     maxLimit = enforcement.max
     currentUsageCount = enforcement.current
+    schemaFinalized = locked
   }
 
   const initialContentTypes = (contentTypesData.contentTypes || []).map(c => ({
@@ -49,6 +55,7 @@ export default async function ContentTypesPage({ params }: { params: Promise<{ t
       limit={maxLimit}
       current={currentUsageCount}
       canManageGroups={!!access && isWorkspaceAdmin(access.role)}
+      schemaFinalized={schemaFinalized}
     />
   )
 }

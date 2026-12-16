@@ -41,6 +41,8 @@ import {
 import Link from "next/link"
 import { FieldTypeSelector } from "@/components/cms/field-type-selector"
 import { FieldConfigModal, Field } from "@/components/cms/field-config-modal"
+import { SchemaLockBanner } from "@/components/developer/schema-lock-banner"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 import { cn } from "@/lib/utils"
 import { toast } from "@/hooks/use-toast"
 import { FIELD_TYPES } from "@/lib/field-types"
@@ -71,6 +73,7 @@ interface Component {
   slug: string
   description: string | null
   category: string | null
+  isGlobal?: boolean
   fields: Field[]
 }
 
@@ -78,11 +81,13 @@ interface Component {
 function SortableFieldItem({
   field,
   onEdit,
-  onDelete
+  onDelete,
+  disabled = false,
 }: {
   field: Field,
   onEdit: (f: Field) => void,
-  onDelete: (id: string) => void
+  onDelete: (field: Field) => void,
+  disabled?: boolean,
 }) {
   const {
     attributes,
@@ -91,7 +96,7 @@ function SortableFieldItem({
     transform,
     transition,
     isDragging
-  } = useSortable({ id: field.id })
+  } = useSortable({ id: field.id, disabled })
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -110,9 +115,12 @@ function SortableFieldItem({
       className="group bg-card text-card-foreground border border-border/80 rounded-xl p-3.5 flex items-center gap-3.5 hover:border-primary/60 transition-all shadow-xs"
     >
       <div
-        {...attributes}
-        {...listeners}
-        className="cursor-grab active:cursor-grabbing p-1 hover:bg-muted rounded-lg text-muted-foreground/30 group-hover:text-muted-foreground transition-colors"
+        {...(disabled ? {} : attributes)}
+        {...(disabled ? {} : listeners)}
+        className={cn(
+          "p-1 rounded-lg text-muted-foreground/30 transition-colors",
+          disabled ? "opacity-30 cursor-not-allowed" : "cursor-grab active:cursor-grabbing hover:bg-muted group-hover:text-muted-foreground"
+        )}
       >
         <GripVertical className="h-4 w-4" />
       </div>
@@ -124,7 +132,7 @@ function SortableFieldItem({
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
           <span className="font-bold text-xs truncate text-foreground">{field.name}</span>
-          {field.required && <Badge variant="outline" className="text-[8px] h-3.5 border-rose-500/20 text-rose-600 bg-rose-500/10 font-bold rounded-full">WAJIB</Badge>}
+          {field.required && <Badge variant="outline" className="text-[8px] h-3.5 border-rose-500/20 text-rose-600 dark:text-rose-400 bg-rose-500/10 font-bold rounded-full">WAJIB</Badge>}
         </div>
         <div className="flex items-center gap-2 text-[10px] text-muted-foreground font-mono mt-0.5">
           <span className="uppercase">{field.type}</span>
@@ -133,11 +141,11 @@ function SortableFieldItem({
         </div>
       </div>
 
-      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-        <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground" onClick={() => onEdit(field)}>
+      <div className="flex items-center gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-within:opacity-100 transition-opacity">
+        <Button type="button" variant="ghost" size="icon" disabled={disabled} aria-label={`Edit field ${field.name}`} className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground" onClick={() => onEdit(field)}>
           <Settings2 className="h-3.5 w-3.5" />
         </Button>
-        <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg text-destructive hover:bg-destructive/10" onClick={() => onDelete(field.id)}>
+        <Button type="button" variant="ghost" size="icon" disabled={disabled} aria-label={`Hapus field ${field.name}`} className="h-7 w-7 rounded-lg text-destructive hover:bg-destructive/10" onClick={() => onDelete(field)}>
           <Trash2 className="h-3.5 w-3.5" />
         </Button>
       </div>
@@ -150,14 +158,19 @@ export default function EditComponentClient({
   componentSlug,
   initialComponent,
   initialFields,
+  schemaFinalized = false,
 }: {
   tenantSlug: string
   componentSlug: string
   initialComponent: Component | null
   initialFields: Field[]
+  schemaFinalized?: boolean
 }) {
-  const { data: session, status } = useSession()
+  const { status } = useSession()
   const router = useRouter()
+  const { confirm, dialog: confirmDialog } = useConfirm()
+  const isGlobalReadOnly = Boolean(initialComponent?.isGlobal)
+  const isReadOnly = schemaFinalized || isGlobalReadOnly
   
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -226,25 +239,47 @@ export default function EditComponentClient({
     setIsConfigModalOpen(true)
   }
 
-  const saveFieldConfig = () => {
-    if (!editingField?.name || !editingField?.slug) {
+  const saveFieldConfig = (fieldOverride?: Field) => {
+    const target = fieldOverride ?? editingField
+    if (!target?.name || !target?.slug) {
       toast({ variant: "destructive", title: "Data Kurang", description: "Nama dan Slug wajib diisi" })
       return
     }
 
-    const exists = fields.find(f => f.id === editingField.id)
+    const exists = fields.find(f => f.id === target.id)
     if (exists) {
-      setFields(fields.map(f => f.id === editingField.id ? editingField : f))
+      setFields(fields.map(f => f.id === target.id ? target : f))
     } else {
-      setFields([...fields, editingField])
+      setFields([...fields, target])
     }
 
     setIsConfigModalOpen(false)
     setEditingField(null)
   }
 
-  const removeField = (id: string) => {
-    setFields(fields.filter(f => f.id !== id))
+  const saveBatchFields = (newFields: Field[]) => {
+    setFields(prev => {
+      const updated = [...prev]
+      for (const nf of newFields) {
+        const idx = updated.findIndex(f => f.id === nf.id || f.slug === nf.slug)
+        if (idx >= 0) updated[idx] = nf
+        else updated.push(nf)
+      }
+      return updated
+    })
+    setIsConfigModalOpen(false)
+    setEditingField(null)
+  }
+
+  const removeField = async (field: Field) => {
+    const ok = await confirm({
+      title: `Hapus field "${field.name}"?`,
+      description: "Field ini akan dihapus dari daftar atribut komponen setelah Anda menyimpan perubahan.",
+      confirmLabel: "Hapus Field",
+      variant: "destructive",
+    })
+    if (!ok) return
+    setFields((prev) => prev.filter(f => f.id !== field.id))
   }
 
   const serializeFieldOptions = (field: Field) => serializeSchemaFieldOptions(field)
@@ -318,7 +353,7 @@ export default function EditComponentClient({
                 <p className="text-muted-foreground text-xs">{name} &middot; <span className="font-mono">/{slug}</span></p>
               </div>
             </div>
-            <Button onClick={handleUpdateSchema} disabled={saving} className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold px-4 h-8 text-xs rounded-xl shadow-xs">
+            <Button onClick={handleUpdateSchema} disabled={saving || isReadOnly} className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold px-4 h-8 text-xs rounded-xl shadow-xs">
               {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
               Simpan Perubahan
             </Button>
@@ -326,7 +361,13 @@ export default function EditComponentClient({
         </div>
 
         {/* Main Content */}
-        <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto flex-1">
+        <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto flex-1 space-y-5">
+          <SchemaLockBanner
+            tenantSlug={tenantSlug}
+            isSchemaFinalized={schemaFinalized}
+            isGlobalReadOnly={isGlobalReadOnly}
+            entityLabel="Komponen"
+          />
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-1 space-y-6">
               <Card className="bg-card text-card-foreground border border-border/80 shadow-xs rounded-2xl overflow-hidden">
@@ -336,7 +377,7 @@ export default function EditComponentClient({
                 <CardContent className="p-5 space-y-4">
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-foreground">Nama Tampilan *</Label>
-                    <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Tombol CTA" className="bg-background border-border/80 rounded-xl h-9 text-xs" />
+                    <Input value={name} disabled={isReadOnly} onChange={(e) => setName(e.target.value)} placeholder="Contoh: Tombol CTA" className="bg-background border-border/80 rounded-xl h-9 text-xs" />
                   </div>
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-foreground">API Slug</Label>
@@ -344,11 +385,11 @@ export default function EditComponentClient({
                   </div>
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-foreground">Kategori</Label>
-                    <Input value={category || ""} onChange={(e) => setCategory(e.target.value)} placeholder="Contoh: SEO, Konten, UI" className="bg-background border-border/80 rounded-xl h-9 text-xs" />
+                    <Input value={category || ""} disabled={isReadOnly} onChange={(e) => setCategory(e.target.value)} placeholder="Contoh: SEO, Konten, UI" className="bg-background border-border/80 rounded-xl h-9 text-xs" />
                   </div>
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-foreground">Deskripsi</Label>
-                    <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Kegunaan grup atribut ini..." rows={3} className="bg-background border-border/80 rounded-xl text-xs resize-none" />
+                    <Textarea value={description} disabled={isReadOnly} onChange={(e) => setDescription(e.target.value)} placeholder="Kegunaan grup atribut ini..." rows={3} className="bg-background border-border/80 rounded-xl text-xs resize-none" />
                   </div>
                 </CardContent>
               </Card>
@@ -359,7 +400,7 @@ export default function EditComponentClient({
                 <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
                   <Layers className="h-3.5 w-3.5 text-primary" /> Daftar Atribut ({fields.length})
                 </h2>
-                <Button variant="outline" size="sm" onClick={() => setIsTypeSelectorOpen(true)} className="rounded-xl font-bold bg-card border-border/80 h-8 text-xs text-primary hover:bg-primary hover:text-primary-foreground transition-all shadow-xs">
+                <Button variant="outline" size="sm" disabled={isReadOnly} onClick={() => setIsTypeSelectorOpen(true)} className="rounded-xl font-bold bg-card border-border/80 h-8 text-xs text-primary hover:bg-primary hover:text-primary-foreground transition-all shadow-xs">
                   <Plus className="mr-1.5 h-3.5 w-3.5" /> Tambah Field
                 </Button>
               </div>
@@ -381,6 +422,7 @@ export default function EditComponentClient({
                         field={field}
                         onEdit={editField}
                         onDelete={removeField}
+                        disabled={isReadOnly}
                       />
                     ))}
                   </div>
@@ -391,10 +433,14 @@ export default function EditComponentClient({
         </div>
       </div>
 
+      {confirmDialog}
+
       <FieldTypeSelector
         isOpen={isTypeSelectorOpen}
         onOpenChange={setIsTypeSelectorOpen}
         onSelect={selectType}
+        title="Pilih Tipe Field untuk Komponen"
+        description="Pilih jenis atribut data yang ingin ditambahkan ke Komponen ini."
       />
 
       <FieldConfigModal
@@ -405,7 +451,9 @@ export default function EditComponentClient({
         fields={fields}
         tenantSlug={tenantSlug}
         context="component"
+        modelSlug={slug}
         onSave={saveFieldConfig}
+        onSaveBatch={saveBatchFields}
       />
     </div>
   )

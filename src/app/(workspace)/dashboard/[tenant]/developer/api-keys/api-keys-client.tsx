@@ -424,35 +424,35 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
                     </div>
                     <div className="space-y-2">
                       <Label className="text-xs font-semibold text-foreground">Izin Hak Akses</Label>
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         {[
                           { id: "read", label: "Read (Baca)", desc: "GET" },
                           { id: "write", label: "Write (Tulis)", desc: "POST / PUT" },
                           { id: "delete", label: "Delete (Hapus)", desc: "DELETE" }
                         ].map((perm) => (
-                          <div 
-                            key={perm.id} 
-                            className="flex items-center gap-2 p-2.5 rounded-xl border border-border/80 bg-muted/20 hover:bg-muted/40 cursor-pointer"
-                            onClick={() => {
-                              if (newTokenPermissions.includes(perm.id)) {
-                                if (newTokenPermissions.length > 1) {
-                                  setNewTokenPermissions(newTokenPermissions.filter(p => p !== perm.id))
-                                }
-                              } else {
-                                setNewTokenPermissions([...newTokenPermissions, perm.id])
-                              }
-                            }}
+                          <label
+                            key={perm.id}
+                            htmlFor={`create-perm-${perm.id}`}
+                            className="flex items-center gap-2 p-2.5 rounded-xl border border-border/80 bg-muted/20 hover:bg-muted/40 cursor-pointer focus-within:ring-2 focus-within:ring-ring"
                           >
                             <Checkbox
-                              id={perm.id}
+                              id={`create-perm-${perm.id}`}
                               checked={newTokenPermissions.includes(perm.id)}
-                              className="pointer-events-none"
+                              onCheckedChange={(checked) => {
+                                if (!checked) {
+                                  if (newTokenPermissions.length > 1) {
+                                    setNewTokenPermissions(newTokenPermissions.filter(p => p !== perm.id))
+                                  }
+                                } else if (!newTokenPermissions.includes(perm.id)) {
+                                  setNewTokenPermissions([...newTokenPermissions, perm.id])
+                                }
+                              }}
                             />
                             <div className="text-xs">
                               <p className="font-bold text-foreground">{perm.label}</p>
                               <p className="text-[10px] text-muted-foreground">{perm.desc}</p>
                             </div>
-                          </div>
+                          </label>
                         ))}
                       </div>
                     </div>
@@ -694,6 +694,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
                                           <Button
                                             variant="ghost"
                                             size="icon"
+                                            aria-label={`Salin API Key ${apiKey.name}`}
                                             onClick={() => canCopy && handleCopy(createdPlainToken!, "API Key", apiKey.id)}
                                             disabled={!canCopy}
                                             className={cn(
@@ -712,6 +713,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
                                 <Button
                                   variant="ghost"
                                   size="icon"
+                                  aria-label={`Putar kunci API ${apiKey.name}`}
                                   onClick={() => handleRotateToken(apiKey)}
                                   className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
                                   disabled={isPending}
@@ -722,6 +724,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
                                 <Button
                                   variant="ghost"
                                   size="icon"
+                                  aria-label={`Edit izin API key ${apiKey.name}`}
                                   onClick={() => handleOpenEditPermissions(apiKey)}
                                   className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
                                   disabled={isPending}
@@ -732,6 +735,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
                                 <Button
                                   variant="ghost"
                                   size="icon"
+                                  aria-label={`Hapus API key ${apiKey.name}`}
                                   onClick={() => handleDeleteToken(apiKey.id)}
                                   className="h-7 w-7 rounded-lg text-destructive hover:bg-destructive/10"
                                   disabled={isPending}
@@ -874,35 +878,35 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
               <div className="space-y-4 py-2">
                 <div className="space-y-2">
                   <Label className="text-xs font-semibold text-foreground">Izin Hak Akses</Label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {[
                       { id: "read", label: "Read (Baca)", desc: "GET" },
                       { id: "write", label: "Write (Tulis)", desc: "POST / PUT" },
                       { id: "delete", label: "Delete (Hapus)", desc: "DELETE" }
                     ].map((perm) => (
-                      <div
+                      <label
                         key={perm.id}
-                        className="flex items-center gap-2 p-2.5 rounded-xl border border-border/80 bg-muted/20 hover:bg-muted/40 cursor-pointer"
-                        onClick={() => {
-                          if (editPermissions.includes(perm.id)) {
-                            if (editPermissions.length > 1) {
-                              setEditPermissions(editPermissions.filter(p => p !== perm.id))
-                            }
-                          } else {
-                            setEditPermissions([...editPermissions, perm.id])
-                          }
-                        }}
+                        htmlFor={`edit-${perm.id}`}
+                        className="flex items-center gap-2 p-2.5 rounded-xl border border-border/80 bg-muted/20 hover:bg-muted/40 cursor-pointer focus-within:ring-2 focus-within:ring-ring"
                       >
                         <Checkbox
                           id={`edit-${perm.id}`}
                           checked={editPermissions.includes(perm.id)}
-                          className="pointer-events-none"
+                          onCheckedChange={(checked) => {
+                            if (!checked) {
+                              if (editPermissions.length > 1) {
+                                setEditPermissions(editPermissions.filter(p => p !== perm.id))
+                              }
+                            } else if (!editPermissions.includes(perm.id)) {
+                              setEditPermissions([...editPermissions, perm.id])
+                            }
+                          }}
                         />
                         <div className="text-xs">
                           <p className="font-bold text-foreground">{perm.label}</p>
                           <p className="text-[10px] text-muted-foreground">{perm.desc}</p>
                         </div>
-                      </div>
+                      </label>
                     ))}
                   </div>
                 </div>
@@ -922,22 +926,16 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
           {/* Token Created Success Dialog */}
           <Dialog
             open={showTokenDialog}
-            onOpenChange={(open) => {
-              setShowTokenDialog(open)
-              if (!open) {
-                setCreatedPlainToken(null)
-                setRevealedTokenId(null)
-              }
-            }}
+            onOpenChange={setShowTokenDialog}
           >
             <DialogContent className="sm:max-w-md rounded-2xl border-border/80 bg-card">
               <DialogHeader>
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center mb-1">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-1">
                   <ShieldCheck className="h-5 w-5" />
                 </div>
                 <DialogTitle className="text-base font-bold text-foreground">API Key Anda Siap Dipakai</DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground">
-                  Salin kunci ini sekarang — hanya ditampilkan sekali.
+                  Salin kunci ini sekarang — token tetap bisa disalin dari tabel selama sesi halaman ini belum dimuat ulang.
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-3 py-3">
@@ -965,11 +963,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, i
               </div>
               <DialogFooter>
                 <Button
-                  onClick={() => {
-                    setShowTokenDialog(false)
-                    setCreatedPlainToken(null)
-                    setRevealedTokenId(null)
-                  }}
+                  onClick={() => setShowTokenDialog(false)}
                   className="w-full rounded-xl text-xs font-bold h-9"
                 >
                   Selesai &amp; Tutup

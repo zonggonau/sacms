@@ -104,6 +104,11 @@ export default async function TenantDashboardLayout({
   const isExpired = isSuspended || (!enterprise && (
     subscription?.currentPeriodEnd ? new Date() > subscription.currentPeriodEnd : false
   ));
+  const lockReason = isSuspended
+    ? "suspended"
+    : subscription?.status === "trialing" || tenantData?.plan === "trial" || tenantData?.plan === "free"
+      ? "trial_expired"
+      : "subscription_expired"
 
   const hasDedicatedInfra = Boolean(
     tenantData?.databaseUrl ||
@@ -123,7 +128,7 @@ export default async function TenantDashboardLayout({
         />
       }
       subscriptionGate={
-        <SubscriptionGate isExpired={isExpired} tenantId={access.tenantId}>
+        <SubscriptionGate isExpired={isExpired} lockReason={lockReason} tenantId={access.tenantId}>
           {children}
         </SubscriptionGate>
       }

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useTransition } from "react"
+import { useCallback, useEffect, useState, useTransition } from "react"
 import {
   Dialog,
   DialogContent,
@@ -65,7 +65,7 @@ export function ContentTypeGroupManagerDialog({ open, onOpenChange, tenantSlug, 
   const [addingChildTo, setAddingChildTo] = useState<string | null>(null)
   const [newChildName, setNewChildName] = useState("")
 
-  const load = () => {
+  const load = useCallback(() => {
     setLoading(true)
     getContentTypeGroupsAction(tenantSlug).then((res) => {
       setLoading(false)
@@ -75,11 +75,11 @@ export function ContentTypeGroupManagerDialog({ open, onOpenChange, tenantSlug, 
       }
       setFlatGroups(res.groups)
     })
-  }
+  }, [tenantSlug, toast])
 
   useEffect(() => {
     if (open) load()
-  }, [open, tenantSlug])
+  }, [open, load])
 
   const tree = buildGroupTree(flatGroups)
 
@@ -198,10 +198,24 @@ export function ContentTypeGroupManagerDialog({ open, onOpenChange, tenantSlug, 
                 onKeyDown={(e) => e.key === "Enter" && handleRename(node.id)}
                 className="h-7 text-xs flex-1"
               />
-              <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => handleRename(node.id)} disabled={isPending}>
-                <Check className="h-3.5 w-3.5 text-emerald-600" />
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label="Simpan nama grup"
+                className="h-6 w-6"
+                onClick={() => handleRename(node.id)}
+                disabled={isPending}
+              >
+                <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
               </Button>
-              <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setEditingId(null)} disabled={isPending}>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label="Batal ubah nama"
+                className="h-6 w-6"
+                onClick={() => setEditingId(null)}
+                disabled={isPending}
+              >
                 <X className="h-3.5 w-3.5" />
               </Button>
             </>
@@ -210,16 +224,33 @@ export function ContentTypeGroupManagerDialog({ open, onOpenChange, tenantSlug, 
               <span className="text-xs font-semibold flex-1 truncate">{node.name}</span>
               <span className="text-[10px] text-muted-foreground mr-1">Level {level}</span>
 
-              <Button size="icon" variant="ghost" className="h-6 w-6 opacity-0 group-hover:opacity-100" title="Pindah urutan naik" onClick={() => handleMove(node, siblings, -1)} disabled={isPending}>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={`Pindah ${node.name} naik`}
+                className="h-6 w-6 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity"
+                title="Pindah urutan naik"
+                onClick={() => handleMove(node, siblings, -1)}
+                disabled={isPending}
+              >
                 <ChevronUp className="h-3.5 w-3.5" />
               </Button>
-              <Button size="icon" variant="ghost" className="h-6 w-6 opacity-0 group-hover:opacity-100" title="Pindah urutan turun" onClick={() => handleMove(node, siblings, 1)} disabled={isPending}>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={`Pindah ${node.name} turun`}
+                className="h-6 w-6 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity"
+                title="Pindah urutan turun"
+                onClick={() => handleMove(node, siblings, 1)}
+                disabled={isPending}
+              >
                 <ChevronDown className="h-3.5 w-3.5" />
               </Button>
               <Button
                 size="icon"
                 variant="ghost"
-                className="h-6 w-6 opacity-0 group-hover:opacity-100"
+                aria-label={`Ubah nama grup ${node.name}`}
+                className="h-6 w-6 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity"
                 title="Ubah nama"
                 onClick={() => { setEditingId(node.id); setEditingName(node.name) }}
                 disabled={isPending}
@@ -229,7 +260,14 @@ export function ContentTypeGroupManagerDialog({ open, onOpenChange, tenantSlug, 
 
               <Popover>
                 <PopoverTrigger asChild>
-                  <Button size="icon" variant="ghost" className="h-6 w-6 opacity-0 group-hover:opacity-100" title="Pindah ke grup lain" disabled={isPending}>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={`Pindah grup ${node.name}`}
+                    className="h-6 w-6 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity"
+                    title="Pindah ke grup lain"
+                    disabled={isPending}
+                  >
                     <FolderInput className="h-3.5 w-3.5" />
                   </Button>
                 </PopoverTrigger>
@@ -252,10 +290,11 @@ export function ContentTypeGroupManagerDialog({ open, onOpenChange, tenantSlug, 
                   {/* span, not the Button — Button's disabled:pointer-events-none
                       would block hover once level >= MAX_LEVEL, the exact
                       state this tooltip explains. */}
-                  <span tabIndex={0} className="inline-flex opacity-0 group-hover:opacity-100">
+                  <span tabIndex={0} className="inline-flex opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity">
                     <Button
                       size="icon"
                       variant="ghost"
+                      aria-label={`Tambah subgrup di ${node.name}`}
                       className="h-6 w-6"
                       disabled={level >= MAX_LEVEL || isPending}
                       onClick={() => { setAddingChildTo(node.id); setNewChildName("") }}
@@ -269,7 +308,8 @@ export function ContentTypeGroupManagerDialog({ open, onOpenChange, tenantSlug, 
               <Button
                 size="icon"
                 variant="ghost"
-                className="h-6 w-6 opacity-0 group-hover:opacity-100 text-destructive hover:text-destructive"
+                aria-label={`Hapus grup ${node.name}`}
+                className="h-6 w-6 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity text-destructive hover:text-destructive"
                 title="Hapus grup"
                 onClick={() => handleDelete(node)}
                 disabled={isPending}

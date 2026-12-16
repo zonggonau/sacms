@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -70,30 +70,32 @@ export function WebsiteTemplatesTab({ tenantSlug, currentRole, isWorkspaceEmpty,
   const [isResetting, setIsResetting] = useState(false)
   const [confirmApplyTemplate, setConfirmApplyTemplate] = useState<WebsiteTemplateItem | null>(null)
 
-  const fetchTemplates = () => {
-    setIsLoading(true)
+  const fetchTemplates = useCallback((silent = false) => {
+    if (!silent) setIsLoading(true)
     fetch(`/api/tenant/${tenantSlug}/website-templates`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data?.templates) setTemplates(data.templates)
-        setPendingTemplateId(data?.pendingTemplateId ?? null)
-        setAppliedTemplateId(data?.appliedTemplateId ?? null)
+        if (data) {
+          setPendingTemplateId(data?.pendingTemplateId ?? null)
+          setAppliedTemplateId(data?.appliedTemplateId ?? null)
+        }
       })
       .catch(() => {})
-      .finally(() => setIsLoading(false))
-  }
+      .finally(() => {
+        if (!silent) setIsLoading(false)
+      })
+  }, [tenantSlug])
 
   useEffect(() => {
-    const onFocus = () => fetchTemplates()
+    const onFocus = () => fetchTemplates(true)
     window.addEventListener("focus", onFocus)
     return () => window.removeEventListener("focus", onFocus)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tenantSlug])
+  }, [fetchTemplates])
 
   useEffect(() => {
-    fetchTemplates()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tenantSlug])
+    fetchTemplates(false)
+  }, [fetchTemplates])
 
   const handlePurchase = async (template: WebsiteTemplateItem) => {
     setPurchasingId(template.id)
@@ -173,10 +175,11 @@ export function WebsiteTemplatesTab({ tenantSlug, currentRole, isWorkspaceEmpty,
     return t.name.toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q)
   }
 
-  const SearchBox = () => (
-    <div className="relative w-[200px] shrink-0">
+  const searchBoxEl = (
+    <div className="relative w-full sm:w-[200px] shrink-0">
       <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
       <Input
+        aria-label="Cari website template"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         placeholder="Cari template..."
@@ -193,9 +196,9 @@ export function WebsiteTemplatesTab({ tenantSlug, currentRole, isWorkspaceEmpty,
     )
   }
 
-  const SchemaFilterSelect = () => (
+  const schemaFilterEl = (
     <Select value={schemaFilter} onValueChange={setSchemaFilter}>
-      <SelectTrigger className="h-8 w-[200px] text-xs rounded-xl">
+      <SelectTrigger className="h-8 w-full sm:w-[200px] text-xs rounded-xl">
         <Filter className="h-3 w-3 text-muted-foreground" />
         <SelectValue placeholder="Semua Schema Template" />
       </SelectTrigger>
@@ -278,7 +281,7 @@ export function WebsiteTemplatesTab({ tenantSlug, currentRole, isWorkspaceEmpty,
       <Badge variant="outline" className="text-[10px] font-bold">{formatRupiah(t.price)}</Badge>
     ) : null
 
-  const ResetBanner = () => (
+  const resetBannerEl = (
     <Card className="rounded-2xl border-amber-500/30 bg-amber-500/5 shadow-xs">
       <CardContent className="p-4 flex items-start gap-3">
         <AlertTriangle className="h-4.5 w-4.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
@@ -305,7 +308,7 @@ export function WebsiteTemplatesTab({ tenantSlug, currentRole, isWorkspaceEmpty,
   // Shown to a non-owner (admin/editor/...) instead of the banner above —
   // explains WHY they can't proceed, without offering the destructive
   // action itself at all.
-  const OwnerOnlyResetNotice = () => (
+  const ownerOnlyResetNoticeEl = (
     <Card className="rounded-2xl border-border/70 bg-muted/20 shadow-xs">
       <CardContent className="p-4 flex items-start gap-3">
         <AlertTriangle className="h-4.5 w-4.5 text-muted-foreground shrink-0 mt-0.5" />
@@ -324,7 +327,7 @@ export function WebsiteTemplatesTab({ tenantSlug, currentRole, isWorkspaceEmpty,
   if (published.length === 0) {
     return (
       <div className="space-y-3">
-        {!isWorkspaceEmpty && (isOwner ? <ResetBanner /> : <OwnerOnlyResetNotice />)}
+        {!isWorkspaceEmpty && (isOwner ? resetBannerEl : ownerOnlyResetNoticeEl)}
         <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
           <LayoutTemplate className="h-6 w-6 opacity-50" />
           <p className="text-xs">Belum ada Website Template tersedia.</p>
@@ -342,7 +345,7 @@ export function WebsiteTemplatesTab({ tenantSlug, currentRole, isWorkspaceEmpty,
     )
   }
 
-  const ViewToggle = () => (
+  const viewToggleEl = (
     <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl border border-border/60 bg-muted/30 shrink-0">
       <Button
         type="button"
@@ -371,7 +374,7 @@ export function WebsiteTemplatesTab({ tenantSlug, currentRole, isWorkspaceEmpty,
         <p className="text-[11px] text-muted-foreground">
           Template berharga dibeli sekali dan berlaku seumur hidup untuk workspace ini. Template tanpa harga gratis untuk semua plan.</p>
       )}
-      {!isWorkspaceEmpty && (isOwner ? <ResetBanner /> : <OwnerOnlyResetNotice />)}
+      {!isWorkspaceEmpty && (isOwner ? resetBannerEl : ownerOnlyResetNoticeEl)}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="min-w-0">
           <p className="text-sm font-bold text-foreground">Galeri Website Template ({visibleTemplates.length})</p>
@@ -379,10 +382,10 @@ export function WebsiteTemplatesTab({ tenantSlug, currentRole, isWorkspaceEmpty,
             Frontend siap pakai dari tim SaCMS — buka demonya di tab baru, lalu <strong>Terapkan</strong> kalau sudah sesuai.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <SearchBox />
-          {schemaOptions.length > 0 && <SchemaFilterSelect />}
-          <ViewToggle />
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          {searchBoxEl}
+          {schemaOptions.length > 0 && schemaFilterEl}
+          {viewToggleEl}
         </div>
       </div>
 

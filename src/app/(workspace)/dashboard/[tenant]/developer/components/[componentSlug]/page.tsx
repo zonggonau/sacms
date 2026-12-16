@@ -3,6 +3,8 @@ import { authOptions } from "@/lib/auth"
 import { redirect } from "next/navigation"
 import EditComponentClient from "./edit/edit-component-client"
 import { getComponentBySlugAction } from "@/actions/components"
+import { getTenantAccess } from "@/lib/tenant-access"
+import { isSchemaFinalized } from "@/lib/schema-lock"
 
 export default async function ComponentDetailPage({
   params,
@@ -67,12 +69,16 @@ export default async function ComponentDetailPage({
     redirect(`/dashboard/${tenantSlug}/developer/components`)
   }
 
+  const access = await getTenantAccess(session, tenantSlug)
+  const schemaFinalized = access ? await isSchemaFinalized(access.tenantId) : false
+
   return (
     <EditComponentClient
       tenantSlug={tenantSlug}
       componentSlug={componentSlug}
       initialComponent={initialComponent}
       initialFields={initialFields}
+      schemaFinalized={schemaFinalized}
     />
   )
 }

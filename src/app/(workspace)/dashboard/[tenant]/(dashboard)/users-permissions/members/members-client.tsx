@@ -774,6 +774,8 @@ export function MembersClient({
   const [bulkRole, setBulkRole] = useState("authenticated")
   const [bulkBusy, setBulkBusy] = useState(false)
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false)
+  const [confirmBulkSuspend, setConfirmBulkSuspend] = useState(false)
+  const [pendingSuspendMember, setPendingSuspendMember] = useState<Member | null>(null)
 
   const isFirstRender = useRef(true)
   const isFirstSearch = useRef(true)
@@ -1038,6 +1040,30 @@ export function MembersClient({
         onConfirm={() => runBulkAction("delete")}
       />
 
+      <ConfirmDialog
+        open={confirmBulkSuspend}
+        onOpenChange={setConfirmBulkSuspend}
+        title={`Tangguhkan ${selectedIds.length} pengguna terpilih?`}
+        description="Pengguna yang ditangguhkan akan langsung kehilangan akses login hingga diaktifkan kembali."
+        confirmLabel="Tangguhkan Terpilih"
+        variant="destructive"
+        onConfirm={() => runBulkAction("suspend")}
+      />
+
+      <ConfirmDialog
+        open={pendingSuspendMember !== null}
+        onOpenChange={(open) => !open && setPendingSuspendMember(null)}
+        title={`Tangguhkan akun ${pendingSuspendMember?.email ?? ""}?`}
+        description="Pengguna tidak akan dapat login ke aplikasi sampai akun diaktifkan kembali."
+        confirmLabel="Tangguhkan Akun"
+        variant="destructive"
+        onConfirm={async () => {
+          const target = pendingSuspendMember
+          setPendingSuspendMember(null)
+          if (target) await handleSuspendToggle(target)
+        }}
+      />
+
       {/* KPI Summary Cards */}
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
         <button
@@ -1198,7 +1224,7 @@ export function MembersClient({
               variant="outline"
               size="sm"
               disabled={bulkBusy}
-              onClick={() => runBulkAction("suspend")}
+              onClick={() => setConfirmBulkSuspend(true)}
               className="h-8 text-xs"
             >
               Tangguhkan
@@ -1317,7 +1343,12 @@ export function MembersClient({
                     <TableCell>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-8 w-8">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Menu aksi ${member.email}`}
+                            className="h-8 w-8"
+                          >
                             <MoreHorizontal className="h-4 w-4" />
                           </Button>
                         </DropdownMenuTrigger>
@@ -1341,7 +1372,15 @@ export function MembersClient({
                             </>
                           )}
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem onClick={() => handleSuspendToggle(member)}>
+                          <DropdownMenuItem
+                            onClick={() => {
+                              if (member.status === "active") {
+                                setPendingSuspendMember(member)
+                              } else {
+                                handleSuspendToggle(member)
+                              }
+                            }}
+                          >
                             {member.status === "active" ? "Tangguhkan Akun" : "Aktifkan Kembali"}
                           </DropdownMenuItem>
                           <DropdownMenuItem className="text-destructive" onClick={() => setPendingDelete(member.id)}>

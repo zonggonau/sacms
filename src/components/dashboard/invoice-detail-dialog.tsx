@@ -4,10 +4,8 @@ import { useState } from "react"
 import { 
   Dialog, 
   DialogContent, 
-  DialogHeader, 
   DialogTitle, 
   DialogDescription,
-  DialogFooter
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -15,21 +13,14 @@ import {
   Download, 
   CreditCard, 
   RefreshCw, 
-  CheckCircle2, 
-  Clock, 
   XCircle, 
-  Building2, 
   Calendar, 
   Receipt,
-  FileText,
   Copy,
   Check,
   ShieldCheck,
-  Zap,
-  Loader2,
-  ExternalLink
 } from "lucide-react"
-import { generateInvoicePDF, InvoiceData } from "@/lib/pdf-generator"
+import { generateInvoicePDF } from "@/lib/pdf-generator"
 import { toast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 import { copyToClipboard } from "@/lib/clipboard"
@@ -97,25 +88,46 @@ export function InvoiceDetailDialog({
     minute: "2-digit"
   })
 
-  // Detect plan or service item name — purchasedLabel is resolved
-  // server-side from the transaction's rawResponse (see
-  // resolvePurchaseLabel), not from subscription.plan, so an addon/storage
-  // purchase shows its real name instead of a generic subscription label,
-  // and so this doesn't drift from what a given historical order actually
-  // bought after a later plan change.
-  let serviceName = invoice.purchasedLabel ? `${invoice.purchasedLabel} — Langganan Tahunan` : "Langganan Paket SaCMS Cloud"
+  const isAiCredits = invoice.rawResponse?.type === "ai_credits" || invoice.orderId.startsWith("AIC-") || invoice.orderId.startsWith("ADD-")
+  const isTemplateOrder = invoice.orderId.startsWith("TPL-") || invoice.rawResponse?.type === "website_template"
+  const isDomainOrder = invoice.orderId.startsWith("DOM-") || invoice.rawResponse?.type === "domain"
+  const billingCycleText =
+    invoice.rawResponse?.billingCycle === "monthly" || invoice.rawResponse?.billingInterval === "month"
+      ? "Langganan Bulanan"
+      : invoice.rawResponse?.billingCycle === "yearly" || invoice.rawResponse?.billingInterval === "year"
+        ? "Langganan Tahunan"
+        : null
+
+  let serviceName = invoice.purchasedLabel
+    ? billingCycleText && !isAiCredits && !isTemplateOrder && !isDomainOrder
+      ? `${invoice.purchasedLabel} — ${billingCycleText}`
+      : invoice.purchasedLabel
+    : "Layanan SaCMS Cloud"
+
   if (!invoice.purchasedLabel) {
     if (invoice.orderId.startsWith("ACC-")) {
       const rawPlan = invoice.subscription?.plan || "Starter"
-      serviceName = `Paket Akun SaaS (${rawPlan.charAt(0).toUpperCase() + rawPlan.slice(1)}) — Langganan Tahunan`
+      serviceName = `Paket Akun SaaS (${rawPlan.charAt(0).toUpperCase() + rawPlan.slice(1)})${billingCycleText ? ` — ${billingCycleText}` : ""}`
     } else if (invoice.orderId.startsWith("SUB-")) {
       const wsName = invoice.subscription?.tenant?.name || "Workspace"
       const rawPlan = invoice.subscription?.plan || "Pro"
-      serviceName = `Workspace ${wsName} (${rawPlan.toUpperCase()}) — Langganan Tahunan`
-    } else if (invoice.rawResponse?.type === "ai_credits") {
-      serviceName = `${invoice.rawResponse.credits || "Booster"} AI Frontend Credits Pack`
+      serviceName = `Workspace ${wsName} (${rawPlan.toUpperCase()})${billingCycleText ? ` — ${billingCycleText}` : ""}`
+    } else if (isAiCredits) {
+      serviceName = `${invoice.rawResponse?.credits || "Booster"} AI Credits Pack`
+    } else if (isTemplateOrder) {
+      serviceName = "Pembelian Lisensi Website Template (Sekali Bayar)"
+    } else if (isDomainOrder) {
+      serviceName = "Registrasi / Perpanjangan Custom Domain"
     }
   }
+
+  const serviceDescription = isAiCredits
+    ? "Paket tambahan kredit AI untuk penulisan konten, Smart Fill, dan AI Schema Generator."
+    : isTemplateOrder
+      ? "Lisensi Website Template siap pakai beserta skema CMS untuk workspace SaCMS."
+      : isDomainOrder
+        ? "Layanan registrasi dan konfigurasi DNS custom domain untuk situs web workspace."
+        : "Layanan Headless CMS Multi-Tenant, API First Engine, Database, dan Media Storage."
 
   // PDF-only split of the same data: the catalog name on its own (bold,
   // primary) plus optional short context underneath — never one long
@@ -183,9 +195,13 @@ export function InvoiceDetailDialog({
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="font-black text-lg text-foreground tracking-tight">INVOICE</h3>
+                  <DialogTitle className="font-black text-lg text-foreground tracking-tight">INVOICE</DialogTitle>
+                  <DialogDescription className="sr-only">
+                    Rincian invoice dan status pembayaran untuk pesanan {invoice.orderId}.
+                  </DialogDescription>
                   <button 
                     type="button" 
+                    aria-label="Salin Order ID"
                     onClick={handleCopyOrderId}
                     className="inline-flex items-center gap-1 text-xs font-mono font-bold text-muted-foreground hover:text-foreground bg-muted/80 px-2 py-0.5 rounded-md transition-colors"
                     title="Salin Order ID"
@@ -267,7 +283,7 @@ export function InvoiceDetailDialog({
               <div className="space-y-1 pr-4">
                 <p className="font-bold text-foreground text-xs sm:text-sm">{serviceName}</p>
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Layanan Headless CMS Multi-Tenant, API First Engine, Dedicated Database, dan Media Storage.
+                  {serviceDescription}
                 </p>
               </div>
               <div className="text-right shrink-0">

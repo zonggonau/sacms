@@ -123,7 +123,10 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
   const [unreadSupportCount, setUnreadSupportCount] = useState(0)
 
   const handleSwitchWorkspace = async (targetTenantId?: string) => {
-    if (targetTenantId && targetTenantId === tenantId) {
+    const isSame = Boolean(
+      targetTenantId && (targetTenantId === tenantId || targetTenantId === currentTenant?.id || targetTenantId === currentTenant?.slug)
+    )
+    if (isSame) {
       setWorkspaceSwitcherOpen(false)
       setMobileOpen(false)
       return
@@ -298,7 +301,7 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
         ] : []),
       ],
     },
-  ].filter(section => section.items.length > 0), [s, isAdmin, isEditor, isEnterpriseMode, isExpired, userRole, effectiveHasDedicatedInfra])
+  ].filter(section => section.items.length > 0), [isAdmin, isEditor, isExpired, userRole, effectiveHasDedicatedInfra])
 
   const handleSignOut = async () => {
     await signOut({ callbackUrl: "/" })
@@ -317,8 +320,8 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
           className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 cursor-pointer"
         >
           <div className={cn(
-            "w-8 h-8 shrink-0 flex items-center justify-center text-white text-xs font-bold",
-            isExpired ? "bg-amber-500" : "bg-gradient-to-br from-emerald-500 to-teal-600"
+            "w-8 h-8 rounded-lg shrink-0 flex items-center justify-center text-white text-xs font-bold",
+            isExpired ? "bg-amber-600" : "bg-gradient-to-br from-emerald-500 to-teal-600"
           )}>
             {isExpired ? <Lock className="h-4 w-4" /> : (currentTenant?.name || "W")[0].toUpperCase()}
           </div>
@@ -343,24 +346,27 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
         {/* Workspace Switcher */}
         {workspaceSwitcherOpen && (
           <div className="border-t px-2 py-2 space-y-0.5 max-h-64 overflow-y-auto bg-muted/20">
-            {liveTenants.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => handleSwitchWorkspace(t.id)}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs transition-colors text-left cursor-pointer",
-                  t.id === tenantId
-                    ? "bg-primary/10 text-primary font-bold"
-                    : "hover:bg-muted/60 text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <div className="w-5 h-5 rounded-lg bg-primary/10 flex items-center justify-center text-[10px] font-bold text-primary shrink-0">
-                  {t.name[0].toUpperCase()}
-                </div>
-                <span className="truncate">{t.name}</span>
-                {t.id === tenantId && <ChevronRight className="ml-auto h-3 w-3 text-primary" />}
-              </button>
-            ))}
+            {liveTenants.map((t) => {
+              const isCurrent = t.id === tenantId || t.slug === tenantId
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => handleSwitchWorkspace(t.id)}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs transition-colors text-left cursor-pointer",
+                    isCurrent
+                      ? "bg-primary/10 text-primary font-bold"
+                      : "hover:bg-muted/60 text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <div className="w-5 h-5 rounded-lg bg-primary/10 flex items-center justify-center text-[10px] font-bold text-primary shrink-0">
+                    {t.name[0].toUpperCase()}
+                  </div>
+                  <span className="truncate">{t.name}</span>
+                  {isCurrent && <ChevronRight className="ml-auto h-3 w-3 text-primary" />}
+                </button>
+              )
+            })}
             
             <div className="pt-1.5 mt-1.5 border-t">
               <button
@@ -530,7 +536,13 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
               <p className="text-[10px] text-muted-foreground truncate">{session?.user?.email}</p>
             </div>
           </button>
-          <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg shrink-0 hover:bg-muted" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={theme === "dark" ? "Ubah ke mode terang" : "Ubah ke mode gelap"}
+            className="h-7 w-7 rounded-lg shrink-0 hover:bg-muted"
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          >
             {mounted ? (
               theme === "dark" ? <Sun className="h-3.5 w-3.5 text-amber-500" /> : <Moon className="h-3.5 w-3.5 text-primary" />
             ) : (
@@ -556,7 +568,8 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
       <Button
         variant="ghost"
         size="icon"
-        className="fixed top-3 left-3 z-50 md:hidden h-10 w-10 bg-background/80 backdrop-blur border shadow-xs rounded-xl"
+        aria-label={mobileOpen ? "Tutup menu workspace" : "Buka menu workspace"}
+        className="fixed top-3 left-3 z-40 md:hidden h-10 w-10 bg-background/80 backdrop-blur border shadow-xs rounded-xl"
         onClick={() => setMobileOpen(!mobileOpen)}
       >
         {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}

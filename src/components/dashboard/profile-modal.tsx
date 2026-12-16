@@ -20,6 +20,7 @@ import {
   Sparkles, Camera, Trash2, Upload, CheckCircle2, Copy, Check, Lock
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 import { copyToClipboard } from "@/lib/clipboard"
 import { updateProfileAction } from "@/actions/profile"
 
@@ -32,7 +33,9 @@ interface ProfileModalProps {
 export function ProfileModal({ open, onOpenChange, userRole }: ProfileModalProps) {
   const { data: session, update } = useSession()
   const { toast } = useToast()
+  const { confirm, dialog: confirmDialog } = useConfirm()
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const wasOpenRef = useRef(false)
   
   const [isPending, startTransition] = useTransition()
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false)
@@ -44,16 +47,18 @@ export function ProfileModal({ open, onOpenChange, userRole }: ProfileModalProps
   const [confirmPassword, setConfirmPassword] = useState("")
   const [currentPassword, setCurrentPassword] = useState("")
 
-  // Keep state synchronized when session loads or dialog opens
+  // Only reset form fields when the dialog transitions from closed -> open (prevents avatar upload from wiping typed passwords)
   React.useEffect(() => {
-    if (open && session?.user) {
+    const opening = open && !wasOpenRef.current
+    wasOpenRef.current = open
+    if (opening && session?.user) {
       setName(session.user.name || "")
       setImageUrl(session.user.image || null)
       setPassword("")
       setConfirmPassword("")
       setCurrentPassword("")
     }
-  }, [open, session?.user?.name, session?.user?.image])
+  }, [open, session])
 
   const email = session?.user?.email || ""
   const userId = session?.user?.id || ""
@@ -130,6 +135,13 @@ export function ProfileModal({ open, onOpenChange, userRole }: ProfileModalProps
   }
 
   const handleRemovePhoto = async () => {
+    const ok = await confirm({
+      title: "Hapus foto profil?",
+      description: "Foto profil Anda akan dikembalikan ke inisial nama default.",
+      confirmLabel: "Hapus Foto",
+      variant: "destructive",
+    })
+    if (!ok) return
     setIsUploadingPhoto(true)
     try {
       const res = await fetch("/api/user/avatar", {
@@ -221,6 +233,8 @@ export function ProfileModal({ open, onOpenChange, userRole }: ProfileModalProps
   }
 
   return (
+    <>
+    {confirmDialog}
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[520px] p-0 overflow-hidden border border-border bg-card shadow-2xl rounded-2xl flex flex-col max-h-[90vh]">
         <DialogHeader className="sr-only">
@@ -247,10 +261,11 @@ export function ProfileModal({ open, onOpenChange, userRole }: ProfileModalProps
 
               <button
                 type="button"
+                aria-label="Ganti foto profil"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isUploadingPhoto}
                 title="Ganti Foto Profil"
-                className="absolute inset-0 rounded-2xl bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity cursor-pointer disabled:opacity-50"
+                className="absolute inset-0 rounded-2xl bg-black/50 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 flex items-center justify-center text-white transition-opacity cursor-pointer disabled:opacity-50"
               >
                 {isUploadingPhoto ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
@@ -483,5 +498,6 @@ export function ProfileModal({ open, onOpenChange, userRole }: ProfileModalProps
         </form>
       </DialogContent>
     </Dialog>
+    </>
   )
 }

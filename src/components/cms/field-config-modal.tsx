@@ -21,11 +21,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { FIELD_TYPES } from "@/lib/field-types"
-import { RelationFieldConfig, ComponentFieldConfig } from "@/components/content/relation-field-config"
+import { RelationFieldConfig, ComponentFieldConfig, RepeaterFieldConfig } from "@/components/content/relation-field-config"
 import { DocxTemplateWizard } from "@/components/cms/docx-template-wizard"
 import { toast } from "@/hooks/use-toast"
-import { Loader2, FileText, CheckCircle2, X, Sparkles, Eye, EyeOff } from "lucide-react"
-import { useState } from "react"
+import { Eye, EyeOff } from "lucide-react"
 import { aiFieldOptions, getFieldAiMode, supportsFieldAi } from "@/lib/content/field-ai"
 
 export interface Field {
@@ -56,7 +55,7 @@ interface FieldConfigModalProps {
   tenantSlug: string
   context: "contentType" | "singleType" | "component"
   modelSlug?: string
-  onSave: () => void
+  onSave: (fieldOverride?: Field) => void
   onSaveBatch?: (newFields: Field[]) => void
   templateComponents?: any[]
   templateContentTypes?: any[]
@@ -97,6 +96,49 @@ export function FieldConfigModal({
   const Icon = fieldTypeInfo?.icon
 
   const isDocxTemplate = editingField?.type === "document_template"
+
+  const handleValidateAndSave = () => {
+    if (!editingField) return
+    const trimmedName = (editingField.name || "").trim()
+    const trimmedSlug = (editingField.slug || "").trim()
+    if (!trimmedName || !trimmedSlug) {
+      toast({
+        variant: "destructive",
+        title: "Nama & Slug Wajib Diisi",
+        description: "Lengkapi Nama Field dan API Slug sebelum menyimpan.",
+      })
+      return
+    }
+    const isDuplicateSlug = fields.some(
+      (f) => f.id !== editingField.id && f.slug.trim().toLowerCase() === trimmedSlug.toLowerCase(),
+    )
+    if (isDuplicateSlug) {
+      toast({
+        variant: "destructive",
+        title: "Slug Field Duplikat",
+        description: `Slug "${trimmedSlug}" sudah digunakan oleh field lain pada skema ini.`,
+      })
+      return
+    }
+    if (editingField.type === "select" || editingField.type === "multiselect") {
+      const choices = Array.isArray(editingField.options)
+        ? editingField.options
+        : Array.isArray(editingField.options?.choices)
+          ? editingField.options.choices
+          : typeof editingField.options === "string"
+            ? editingField.options.split(",").map((s) => s.trim()).filter(Boolean)
+            : []
+      if (choices.length === 0) {
+        toast({
+          variant: "destructive",
+          title: "Opsi Pilihan Masih Kosong",
+          description: "Tambahkan minimal satu opsi pilihan (pisahkan dengan koma).",
+        })
+        return
+      }
+    }
+    onSave()
+  }
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
@@ -178,7 +220,7 @@ export function FieldConfigModal({
                     onSaveBatch([mainTemplateField, ...generatedFields])
                   } else {
                     setEditingField(mainTemplateField)
-                    onSave()
+                    onSave(mainTemplateField)
                   }
 
                   toast({
@@ -247,8 +289,37 @@ export function FieldConfigModal({
                   tenantSlug={tenantSlug}
                   componentSlug={editingField.componentSlug || ""}
                   repeatable={editingField.repeatable || false}
+                  excludeSlug={context === "component" ? modelSlug : undefined}
                   onComponentSlugChange={(v) => setEditingField(prev => prev ? ({ ...prev, componentSlug: v }) : null)}
                   onRepeatableChange={(v) => setEditingField(prev => prev ? ({ ...prev, repeatable: v }) : null)}
+                  customComponents={templateComponents}
+                />
+              </div>
+            )}
+
+            {editingField?.type === "repeater" && tenantSlug && (
+              <div className="p-3.5 bg-muted/30 border border-border/60 rounded-xl">
+                <RepeaterFieldConfig
+                  tenantSlug={tenantSlug}
+                  excludeSlug={context === "component" ? modelSlug : undefined}
+                  allowedComponents={
+                    Array.isArray(editingField.options?.allowedComponents)
+                      ? editingField.options.allowedComponents
+                      : []
+                  }
+                  onAllowedComponentsChange={(slugs) =>
+                    setEditingField((prev) => {
+                      if (!prev) return null
+                      const currentOpts =
+                        typeof prev.options === "object" && prev.options !== null && !Array.isArray(prev.options)
+                          ? { ...prev.options }
+                          : {}
+                      return {
+                        ...prev,
+                        options: { ...currentOpts, allowedComponents: slugs },
+                      }
+                    })
+                  }
                   customComponents={templateComponents}
                 />
               </div>
@@ -268,8 +339,21 @@ export function FieldConfigModal({
                   <div className="space-y-1.5">
                     <Label className="text-xs font-semibold text-foreground">Sumber Field</Label>
                     <Select 
-                      value={editingField.sourceField || ""} 
-                      onValueChange={v => setEditingField(prev => prev ? ({ ...prev, sourceField: v }) : null)}
+                      value={editingField.sourceField || editingField.options?.targetField || editingField.options?.sourceField || ""} 
+                      onValueChange={v =>
+                        setEditingField(prev => {
+                          if (!prev) return null
+                          const currentOpts =
+                            typeof prev.options === "object" && prev.options !== null && !Array.isArray(prev.options)
+                              ? { ...prev.options }
+                              : {}
+                          return {
+                            ...prev,
+                            sourceField: v,
+                            options: { ...currentOpts, targetField: v, sourceField: v },
+                          }
+                        })
+                      }
                     >
                       <SelectTrigger className="bg-background border border-input h-9 rounded-xl text-xs">
                         <SelectValue placeholder="Pilih field sumber" />
@@ -382,7 +466,7 @@ export function FieldConfigModal({
                         </p>
                       )}
                       {showIf?.targetFieldSlug && (
-                        <div className="grid grid-cols-3 gap-2 pl-6">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pl-6">
                           <Select value={showIf.targetFieldSlug} onValueChange={(v) => updateShowIf({ targetFieldSlug: v })}>
                             <SelectTrigger className="bg-background border border-input h-9 rounded-xl text-xs col-span-1">
                               <SelectValue placeholder="Field" />
@@ -442,7 +526,7 @@ export function FieldConfigModal({
             <Button variant="ghost" onClick={() => onOpenChange(false)} className="rounded-xl font-semibold text-xs h-8">
               Batal
             </Button>
-            <Button onClick={onSave} className="rounded-xl font-bold text-xs px-5 h-8 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs">
+            <Button onClick={handleValidateAndSave} className="rounded-xl font-bold text-xs px-5 h-8 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs">
               {fields.some(f => f.id === (editingField?.id || "")) ? "Simpan Perubahan" : "Tambahkan Field"}
             </Button>
           </DialogFooter>

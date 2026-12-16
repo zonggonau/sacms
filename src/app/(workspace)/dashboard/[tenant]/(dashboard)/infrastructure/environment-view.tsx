@@ -59,6 +59,7 @@ export function EnvironmentView({
   const [systemVars, setSystemVars] = useState<{ key: string; note: string }[]>([])
   const [vars, setVars] = useState<CustomVarRow[]>([])
   const [reveal, setReveal] = useState<Record<string, boolean>>({})
+  const [editingSecret, setEditingSecret] = useState<Record<string, boolean>>({})
   const [dirty, setDirty] = useState(false)
   const [needsRedeploy, setNeedsRedeploy] = useState(false)
 
@@ -86,6 +87,8 @@ export function EnvironmentView({
           }),
         )
         setVars(rows)
+        setReveal({})
+        setEditingSecret({})
         onCountChange?.(rows.length)
         setDirty(false)
       } else {
@@ -227,6 +230,7 @@ export function EnvironmentView({
         )
         setVars(rows)
         setReveal({})
+        setEditingSecret({})
         onCountChange?.(rows.length)
         setDirty(false)
         setNeedsRedeploy(true)
@@ -343,11 +347,12 @@ export function EnvironmentView({
           )}
           {vars.map((v) => {
             const isPublic = v.key.startsWith("NEXT_PUBLIC_")
-            const isMaskedStored = !isPublic && v.value === ENV_SECRET_MASK
+            const isMaskedStored = !isPublic && v.value === ENV_SECRET_MASK && !editingSecret[v.id]
             return (
               <div key={v.id} className="flex flex-col sm:flex-row sm:items-center gap-2">
                 <div className="flex items-center gap-1.5 sm:w-2/5">
                   <Input
+                    aria-label="Nama variabel environment"
                     value={v.key}
                     onChange={(e) => update(v.id, { key: e.target.value.toUpperCase() })}
                     placeholder="NAMA_VARIABEL"
@@ -375,31 +380,64 @@ export function EnvironmentView({
                   )}
                 </div>
                 <div className="flex items-center gap-2 flex-1">
-                  <div className="relative flex-1">
-                    <Input
-                      value={v.value}
-                      type={isPublic || reveal[v.id] ? "text" : "password"}
-                      onFocus={() => {
-                        if (isMaskedStored) update(v.id, { value: "" })
-                      }}
-                      onChange={(e) => update(v.id, { value: e.target.value })}
-                      placeholder={isMaskedStored ? "Tersimpan aman (klik untuk ganti)" : "value"}
-                      className="h-9 text-xs rounded-lg font-mono pr-9"
-                    />
-                    {!isPublic && !isMaskedStored && (
-                      <button
+                  {isMaskedStored ? (
+                    <div className="flex items-center justify-between gap-2 flex-1 h-9 px-3 rounded-lg border border-border/80 bg-muted/30">
+                      <span className="text-xs font-mono text-muted-foreground tracking-widest">
+                        {ENV_SECRET_MASK} <span className="font-sans tracking-normal text-[11px] ml-1">(tersimpan aman)</span>
+                      </span>
+                      <Button
                         type="button"
-                        onClick={() => setReveal((r) => ({ ...r, [v.id]: !r[v.id] }))}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                        title={reveal[v.id] ? "Sembunyikan" : "Tampilkan"}
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setEditingSecret((prev) => ({ ...prev, [v.id]: true }))
+                          setVars((prev) => prev.map((row) => (row.id === v.id ? { ...row, value: "" } : row)))
+                        }}
+                        className="h-6 px-2 text-[11px] font-semibold text-primary hover:bg-primary/10 rounded-md cursor-pointer"
                       >
-                        {reveal[v.id] ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                      </button>
-                    )}
-                  </div>
+                        Ubah
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="relative flex-1">
+                      <Input
+                        aria-label={`Nilai variabel ${v.key || "baru"}`}
+                        value={v.value}
+                        type={isPublic || reveal[v.id] ? "text" : "password"}
+                        onBlur={() => {
+                          if (!isPublic && editingSecret[v.id] && v.value === "" && v.hasValue) {
+                            setEditingSecret((prev) => {
+                              const next = { ...prev }
+                              delete next[v.id]
+                              return next
+                            })
+                            setVars((prev) =>
+                              prev.map((row) => (row.id === v.id ? { ...row, value: ENV_SECRET_MASK } : row)),
+                            )
+                          }
+                        }}
+                        onChange={(e) => update(v.id, { value: e.target.value })}
+                        placeholder="Masukkan nilai..."
+                        className="h-9 text-xs rounded-lg font-mono pr-9"
+                      />
+                      {!isPublic && (
+                        <button
+                          type="button"
+                          aria-label={reveal[v.id] ? "Sembunyikan nilai" : "Tampilkan nilai"}
+                          onClick={() => setReveal((r) => ({ ...r, [v.id]: !r[v.id] }))}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                          title={reveal[v.id] ? "Sembunyikan" : "Tampilkan"}
+                        >
+                          {reveal[v.id] ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <Button
+                    type="button"
                     variant="outline"
                     size="icon"
+                    aria-label={`Hapus variabel ${v.key || ""}`}
                     className="h-9 w-9 rounded-lg shrink-0 cursor-pointer"
                     onClick={() => removeRow(v.id)}
                     title="Hapus variabel"

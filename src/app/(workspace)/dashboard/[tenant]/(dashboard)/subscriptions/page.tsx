@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useMemo } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { useSession } from "next-auth/react"
@@ -132,7 +132,6 @@ export default function TenantSubscriptionsPage() {
   const [isEnterpriseMode, setIsEnterpriseMode] = useState(false)
   const [globalTenantId, setGlobalTenantId] = useState<string | null>(null)
 
-  const tenants = useMemo(() => session?.user?.tenants || [], [session?.user?.id])
   const [liveTenants, setLiveTenants] = useState<any[]>([])
 
   useEffect(() => {
@@ -188,7 +187,7 @@ export default function TenantSubscriptionsPage() {
     await fetchBillingData()
   }
 
-  const fetchBillingData = async () => {
+  const fetchBillingData = useCallback(async () => {
     if (!tenantSlug) return
     try {
       const [subRes, invRes, plansRes, usageRes] = await Promise.all([
@@ -229,11 +228,11 @@ export default function TenantSubscriptionsPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [tenantSlug])
 
   useEffect(() => {
-    if (session?.user?.id) fetchBillingData()
-  }, [tenantSlug, session?.user?.id])
+    if (session?.user?.id) void fetchBillingData()
+  }, [session?.user?.id, fetchBillingData])
 
   // Enterprise workspaces have no "Paket Langganan" tab (see the tab bar
   // below) — if nothing in the URL asked for a specific tab, land on
@@ -244,7 +243,7 @@ export default function TenantSubscriptionsPage() {
     if (isEnterpriseMode && !tabParam && activeSection === 'plans') {
       setActiveSection('storage')
     }
-  }, [isEnterpriseMode])
+  }, [isEnterpriseMode, tabParam, activeSection])
 
   const formatPrice = (amount: number) => {
     return new Intl.NumberFormat("id-ID", {
@@ -571,9 +570,9 @@ export default function TenantSubscriptionsPage() {
                             <span className="text-2xl font-black text-foreground">{formatPrice(displayPrice)}</span>
                             <span className="text-xs font-semibold text-muted-foreground">/tahun</span>
                           </div>
-                          {plan.price > 0 && (
+                          {displayPrice > 0 && (
                             <p className="text-[10px] text-muted-foreground font-medium mt-0.5">
-                              Setara {formatPrice(plan.price)}/bln (Tagihan Tahunan)
+                              Setara {formatPrice(Math.round(displayPrice / 12))}/bln (Tagihan Tahunan)
                             </p>
                           )}
                         </div>

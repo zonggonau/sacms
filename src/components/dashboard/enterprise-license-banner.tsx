@@ -1,22 +1,21 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { useCallback, useEffect, useState } from "react"
+import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 import {
-  Shield,
   ShieldCheck,
   ShieldAlert,
   KeyRound,
   Loader2,
   Check,
   ExternalLink,
-  RefreshCw,
   ChevronDown,
   ChevronUp,
   Pencil,
@@ -90,7 +89,7 @@ export function EnterpriseLicenseBanner({
 
   const apiBase = scope === "user" ? "/api/user/license" : null
 
-  const fetchStatus = async () => {
+  const fetchStatus = useCallback(async () => {
     try {
       let url: string
       if (apiBase) {
@@ -120,11 +119,11 @@ export function EnterpriseLicenseBanner({
     } finally {
       setLoading(false)
     }
-  }
+  }, [apiBase, tenantId, params.tenant])
 
   useEffect(() => {
-    fetchStatus()
-  }, [])
+    void fetchStatus()
+  }, [fetchStatus])
 
   const handleActivate = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -179,12 +178,12 @@ export function EnterpriseLicenseBanner({
             </div>
             
             <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-              <a href="mailto:admin@sacms.cloud?subject=Permintaan%20Lisensi%20Enterprise%20SaCMS">
-                <Button variant="outline" size="sm" className="h-8 text-xs font-semibold rounded-xl border-border">
+              <Button variant="outline" size="sm" asChild className="h-8 text-xs font-semibold rounded-xl border-border">
+                <a href="mailto:admin@sacms.cloud?subject=Permintaan%20Lisensi%20Enterprise%20SaCMS">
                   <ExternalLink className="w-3 h-3 mr-1.5" />
                   Hubungi Admin
-                </Button>
-              </a>
+                </a>
+              </Button>
               {!hideActivateButton && (
                 !showActivate ? (
                   <Button variant="default" size="sm" onClick={() => setShowActivate(true)} className="h-8 text-xs font-semibold rounded-xl bg-primary text-primary-foreground">
@@ -234,30 +233,30 @@ export function EnterpriseLicenseBanner({
 
   return (
     <Card className={cn(
-      "border-2",
-      isExpired ? "border-red-500/30" : isExpiring ? "border-yellow-500/30" : "border-green-500/30"
+      "border-2 rounded-2xl",
+      isExpired ? "border-red-500/30" : isExpiring ? "border-amber-500/30" : "border-emerald-500/30"
     )}>
       <CardContent className="p-4 sm:p-6">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className={cn(
               "w-10 h-10 rounded-full flex items-center justify-center shrink-0",
-              isExpired ? "bg-red-500/10" : isExpiring ? "bg-yellow-500/10" : "bg-green-500/10"
+              isExpired ? "bg-red-500/10" : isExpiring ? "bg-amber-500/10" : "bg-emerald-500/10"
             )}>
-              {isExpired ? <ShieldAlert className="w-5 h-5 text-red-500" /> :
-               isExpiring ? <ShieldAlert className="w-5 h-5 text-yellow-500" /> :
-               <ShieldCheck className="w-5 h-5 text-green-500" />}
+              {isExpired ? <ShieldAlert className="w-5 h-5 text-red-600 dark:text-red-400" /> :
+               isExpiring ? <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400" /> :
+               <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />}
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className={cn(
                   "text-xs font-bold",
-                  isExpired ? "text-red-500" : isExpiring ? "text-yellow-500" : "text-green-500"
+                  isExpired ? "text-red-600 dark:text-red-400" : isExpiring ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"
                 )}>
-                  {isInGrace ? `License Expired — ${license.graceDaysRemaining ?? 0} days left before lockout` :
-                   isLockedOut ? "License Expired — Access Locked" :
-                   isExpiring ? `Expiring in ${daysRemaining} days` :
-                   `Enterprise License — ${daysRemaining} days remaining`}
+                  {isInGrace ? `Lisensi Kadaluarsa — ${license.graceDaysRemaining ?? 0} hari sebelum akses terkunci` :
+                   isLockedOut ? "Lisensi Kadaluarsa — Akses Terkunci" :
+                   isExpiring ? `Berakhir dalam ${daysRemaining} hari` :
+                   `Lisensi Enterprise — ${daysRemaining} hari tersisa`}
                 </span>
                 <Badge variant="secondary" className="text-[10px] uppercase font-bold">
                   {license.type}
@@ -266,7 +265,7 @@ export function EnterpriseLicenseBanner({
               <p className="text-sm font-bold mt-0.5">{license.customerName}</p>
               {license.expiresAt && (
                 <p className="text-[11px] text-muted-foreground mt-0.5 font-medium">
-                  Activated until: {new Date(license.expiresAt).toLocaleDateString("id-ID", {
+                  Aktif hingga: {new Date(license.expiresAt).toLocaleDateString("id-ID", {
                     day: "numeric",
                     month: "long",
                     year: "numeric"
@@ -276,9 +275,11 @@ export function EnterpriseLicenseBanner({
             </div>
           </div>
           {(isExpiring || isInGrace) && (
-            <a href="mailto:support@sacms.cloud?subject=License%20Renewal">
-              <Button size="sm">Renew License</Button>
-            </a>
+            <Button size="sm" asChild className="rounded-xl text-xs font-bold">
+              <a href="mailto:support@sacms.cloud?subject=Perpanjangan%20Lisensi%20Enterprise">
+                Perpanjang Lisensi
+              </a>
+            </Button>
           )}
         </div>
         {!isExpired && (
@@ -301,14 +302,14 @@ export function EnterpriseLicenseBanner({
                 </span>
                 <span className={cn(
                   "text-[11px] font-mono font-bold",
-                  storageFull ? "text-red-500" : storageWarning ? "text-yellow-500" : "text-muted-foreground"
+                  storageFull ? "text-red-600 dark:text-red-400" : storageWarning ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"
                 )}>
                   {formatBytesGb(license.storageUsedBytes)} / {formatBytesGb(license.storageLimitBytes)}
                 </span>
               </div>
               <Progress
                 value={Math.min(storagePct, 100)}
-                className={cn("h-1.5", storageFull ? "[&>div]:bg-red-500" : storageWarning ? "[&>div]:bg-yellow-500" : undefined)}
+                className={cn("h-1.5", storageFull ? "[&>div]:bg-red-500" : storageWarning ? "[&>div]:bg-amber-500" : undefined)}
               />
               {storageWarning && (
                 <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
@@ -317,12 +318,12 @@ export function EnterpriseLicenseBanner({
                       ? "Kuota storage gabungan sudah penuh — upload baru di semua workspace Anda bisa ditolak."
                       : "Kuota storage gabungan hampir penuh."}
                   </p>
-                  <a href="mailto:admin@sacms.cloud?subject=Permintaan%20Upgrade%20Storage%20Enterprise">
-                    <Button variant="outline" size="sm" className="h-7 text-[11px] font-semibold rounded-xl border-border">
+                  <Button variant="outline" size="sm" asChild className="h-7 text-[11px] font-semibold rounded-xl border-border">
+                    <a href="mailto:admin@sacms.cloud?subject=Permintaan%20Upgrade%20Storage%20Enterprise">
                       <ExternalLink className="w-3 h-3 mr-1.5" />
                       Upgrade Storage
-                    </Button>
-                  </a>
+                    </a>
+                  </Button>
                 </div>
               )}
             </div>
@@ -347,14 +348,14 @@ export function EnterpriseLicenseBanner({
                 </span>
                 <span className={cn(
                   "text-[11px] font-mono font-bold",
-                  creditsFull ? "text-red-500" : creditsWarning ? "text-yellow-500" : "text-muted-foreground"
+                  creditsFull ? "text-red-600 dark:text-red-400" : creditsWarning ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"
                 )}>
                   {license.aiCreditsUsed.toLocaleString("id-ID")} / {license.aiCredits.toLocaleString("id-ID")}
                 </span>
               </div>
               <Progress
                 value={Math.min(creditPct, 100)}
-                className={cn("h-1.5", creditsFull ? "[&>div]:bg-red-500" : creditsWarning ? "[&>div]:bg-yellow-500" : undefined)}
+                className={cn("h-1.5", creditsFull ? "[&>div]:bg-red-500" : creditsWarning ? "[&>div]:bg-amber-500" : undefined)}
               />
               {creditsWarning && (
                 <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
@@ -363,12 +364,12 @@ export function EnterpriseLicenseBanner({
                       ? "AI credits lisensi Anda sudah habis — berlangganan lagi untuk melanjutkan generate AI."
                       : "AI credits lisensi Anda hampir habis."}
                   </p>
-                  <a href="mailto:admin@sacms.cloud?subject=Perpanjangan%20AI%20Credits%20Enterprise">
-                    <Button variant="outline" size="sm" className="h-7 text-[11px] font-semibold rounded-xl border-border">
+                  <Button variant="outline" size="sm" asChild className="h-7 text-[11px] font-semibold rounded-xl border-border">
+                    <a href="mailto:admin@sacms.cloud?subject=Perpanjangan%20AI%20Credits%20Enterprise">
                       <ExternalLink className="w-3 h-3 mr-1.5" />
                       Berlangganan Lagi
-                    </Button>
-                  </a>
+                    </a>
+                  </Button>
                 </div>
               )}
             </div>
@@ -411,6 +412,7 @@ interface StorageAllocationResponse {
  */
 export function StorageAllocationSection() {
   const { toast } = useToast()
+  const { confirm, dialog: confirmDialog } = useConfirm()
   const [expanded, setExpanded] = useState(false)
   const [loading, setLoading] = useState(false)
   const [data, setData] = useState<StorageAllocationResponse | null>(null)
@@ -464,10 +466,16 @@ export function StorageAllocationSection() {
     }
   }
 
-  const handleReset = async (tenantId: string) => {
-    setSavingTenantId(tenantId)
+  const handleReset = async (workspace: StorageAllocationWorkspace) => {
+    const ok = await confirm({
+      title: `Kembalikan alokasi storage "${workspace.name}" ke otomatis?`,
+      description: "Batas manual akan dihapus dan workspace ini akan berbagi sisa kuota gabungan secara otomatis.",
+      confirmLabel: "Reset ke Otomatis",
+    })
+    if (!ok) return
+    setSavingTenantId(workspace.tenantId)
     try {
-      const res = await fetch(`/api/user/storage-allocations/${tenantId}`, { method: "DELETE" })
+      const res = await fetch(`/api/user/storage-allocations/${workspace.tenantId}`, { method: "DELETE" })
       if (res.ok) {
         toast({ title: "Dikembalikan ke Otomatis", description: "Workspace ini kini mendapat bagian rata dari sisa kuota." })
         await fetchAllocations()
@@ -483,6 +491,7 @@ export function StorageAllocationSection() {
 
   return (
     <div>
+      {confirmDialog}
       <button
         type="button"
         onClick={handleExpand}
@@ -565,11 +574,14 @@ export function StorageAllocationSection() {
                           </Button>
                           {w.isExplicit && (
                             <Button
+                              type="button"
                               size="sm"
                               variant="ghost"
+                              aria-label={`Kembalikan alokasi ${w.name} ke otomatis`}
+                              title="Kembalikan ke alokasi otomatis"
                               className="h-7 px-2 text-[11px] rounded-lg"
                               disabled={isSaving}
-                              onClick={() => handleReset(w.tenantId)}
+                              onClick={() => void handleReset(w)}
                             >
                               {isSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
                             </Button>

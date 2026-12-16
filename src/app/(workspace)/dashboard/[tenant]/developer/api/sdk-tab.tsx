@@ -68,7 +68,7 @@ export function SdkTab({ tenantSlug }: SdkTabProps) {
           <Button
             variant="ghost"
             size="sm"
-            className="absolute top-3 right-3 h-7 text-[11px] font-bold text-neutral-400 hover:text-white bg-neutral-900/80 hover:bg-neutral-800 border border-neutral-700/60 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity"
+            className="absolute top-3 right-3 h-7 text-[11px] font-bold text-neutral-300 hover:text-white bg-neutral-900/80 hover:bg-neutral-800 border border-neutral-700/60 rounded-lg opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
             onClick={() => handleCopy(code, id)}
           >
             {copiedBlock === id ? <Check className="h-3 w-3 mr-1 text-emerald-400" /> : <Copy className="h-3 w-3 mr-1" />}
@@ -125,6 +125,7 @@ export function SdkTab({ tenantSlug }: SdkTabProps) {
               <Button
                 variant="ghost"
                 size="sm"
+                aria-label="Salin API Base URL"
                 onClick={() => handleCopy(`${origin}/api/public/${tenantSlug}`, "banner-url")}
                 className="h-8 rounded-xl text-xs font-bold"
               >
@@ -142,6 +143,7 @@ export function SdkTab({ tenantSlug }: SdkTabProps) {
               <Button
                 variant="ghost"
                 size="sm"
+                aria-label="Salin Workspace Tenant Slug"
                 onClick={() => handleCopy(tenantSlug, "banner-slug")}
                 className="h-8 rounded-xl text-xs font-bold"
               >

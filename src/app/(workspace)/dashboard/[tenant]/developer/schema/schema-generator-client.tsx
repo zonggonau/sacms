@@ -5,16 +5,17 @@ import { useRouter } from "next/navigation"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { useToast } from "@/hooks/use-toast"
 import {
   Sparkles, Maximize2, Plug, Database, Loader2, X,
-  Lock, LockOpen, RotateCcw,
+  Lock, LockOpen, RotateCcw, AlertTriangle, RefreshCw,
 } from "lucide-react"
 import { SchemaStep } from "./schema-step"
 import { SchemaDiagram, type SchemaExport } from "@/components/ai-builder/schema-diagram"
-import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 
 interface SchemaGeneratorClientProps {
   tenantSlug: string
@@ -47,6 +48,7 @@ export function SchemaGeneratorClient({
   const [showFullscreenDiagram, setShowFullscreenDiagram] = useState(false)
   const [schema, setSchema] = useState<SchemaExport>(EMPTY_SCHEMA)
   const [schemaLoaded, setSchemaLoaded] = useState(false)
+  const [schemaError, setSchemaError] = useState<string | null>(null)
 
   // Draft/Final lock — enforced server-side on every dashboard-facing
   // schema mutation (content-types/single-types/components actions +
@@ -56,6 +58,7 @@ export function SchemaGeneratorClient({
   const [isTogglingLock, setIsTogglingLock] = useState(false)
 
   const [confirmResetOpen, setConfirmResetOpen] = useState(false)
+  const [resetConfirmText, setResetConfirmText] = useState("")
   const [isResetting, setIsResetting] = useState(false)
 
   // Reset = delete every Content Type, Single Type and Component this
@@ -87,6 +90,7 @@ export function SchemaGeneratorClient({
 
   useEffect(() => {
     let cancelled = false
+    setSchemaError(null)
     fetch(`/api/tenant/${tenantSlug}/ai-builder/export-schema`)
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Gagal memuat skema"))))
       .then((data: SchemaExport) => {
@@ -95,7 +99,12 @@ export function SchemaGeneratorClient({
           setSchemaLoaded(true)
         }
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!cancelled) {
+          setSchemaError(err instanceof Error ? err.message : "Gagal memuat diagram skema.")
+          setSchemaLoaded(true)
+        }
+      })
     return () => {
       cancelled = true
     }
@@ -158,14 +167,17 @@ export function SchemaGeneratorClient({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* ── App-shell header ── */}
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3">
-        <Database className="size-4 shrink-0 text-primary" />
-        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">
-          SaCMS AI Schema Generator
-          <Badge variant="outline" className="ml-2 bg-primary/10 text-primary border-primary/20 text-[10px] font-bold px-2 py-0.5 rounded-full align-middle">
-            Beta
-          </Badge>
-        </h1>
+      <header className="flex min-h-12 flex-wrap shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <Database className="size-4 shrink-0 text-primary" />
+          <h1 className="min-w-0 truncate text-sm font-medium">
+            SaCMS AI Schema Generator
+            <Badge variant="outline" className="ml-2 bg-primary/10 text-primary border-primary/20 text-[10px] font-bold px-2 py-0.5 rounded-full align-middle">
+              Beta
+            </Badge>
+          </h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
         <>
             <Badge
               variant="outline"
@@ -205,7 +217,10 @@ export function SchemaGeneratorClient({
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => setConfirmResetOpen(true)}
+                    onClick={() => {
+                      setResetConfirmText("")
+                      setConfirmResetOpen(true)
+                    }}
                     className="h-8 gap-1.5 text-xs font-bold text-destructive border-destructive/40 hover:bg-destructive/10"
                   >
                     <RotateCcw className="size-3.5" />
@@ -238,17 +253,67 @@ export function SchemaGeneratorClient({
           </TooltipTrigger>
           {finalized && <TooltipContent>Kembalikan schema ke Draft dulu untuk pakai AI Schema Generator</TooltipContent>}
         </Tooltip>
+        </div>
       </header>
 
-      <ConfirmDialog
+      <Dialog
         open={confirmResetOpen}
-        onOpenChange={setConfirmResetOpen}
-        title="Reset schema workspace ini?"
-        description="Semua Content Type, Single Type, dan Component beserta isinya (fields dan content entries) akan dihapus permanen, lalu schema starter default dimuat ulang. Tidak bisa dibatalkan."
-        confirmLabel={isResetting ? "Mereset..." : "Hapus & Reset"}
-        variant="destructive"
-        onConfirm={handleResetSchema}
-      />
+        onOpenChange={(open) => {
+          setConfirmResetOpen(open)
+          if (!open) setResetConfirmText("")
+        }}
+      >
+        <DialogContent className="rounded-2xl border border-border bg-card sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-destructive flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4" />
+              Reset schema workspace ini?
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground leading-relaxed">
+              Semua Content Type, Single Type, dan Component beserta isinya (fields dan content entries) akan dihapus permanen, lalu schema starter default dimuat ulang. Tindakan ini tidak dapat dibatalkan.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="confirm-reset-schema" className="text-xs font-semibold text-foreground">
+              Ketik <code className="font-mono font-bold text-destructive px-1 py-0.5 rounded bg-destructive/10">RESET</code> untuk melanjutkan
+            </Label>
+            <Input
+              id="confirm-reset-schema"
+              value={resetConfirmText}
+              onChange={(e) => setResetConfirmText(e.target.value)}
+              placeholder="RESET"
+              autoComplete="off"
+              className="font-mono text-xs h-9 rounded-xl"
+            />
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-xl text-xs font-semibold"
+              onClick={() => setConfirmResetOpen(false)}
+              disabled={isResetting}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="rounded-xl text-xs font-bold"
+              disabled={isResetting || resetConfirmText.trim().toUpperCase() !== "RESET"}
+              onClick={handleResetSchema}
+            >
+              {isResetting ? (
+                <>
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> Mereset...
+                </>
+              ) : (
+                "Hapus & Reset"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Full-width tabbed workspace ── */}
       <div className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
@@ -267,7 +332,33 @@ export function SchemaGeneratorClient({
             </Button>
           </div>
           <div className="flex-1 min-h-[480px] rounded-2xl border border-border/80 bg-muted/10 overflow-hidden">
-            <SchemaDiagram data={schema} height="100%" />
+            {!schemaLoaded ? (
+              <div className="flex h-full min-h-[480px] flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                <span>Memuat diagram skema...</span>
+              </div>
+            ) : schemaError ? (
+              <div className="flex h-full min-h-[480px] flex-col items-center justify-center gap-3 p-6 text-center">
+                <AlertTriangle className="h-7 w-7 text-destructive" />
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-foreground">Gagal Memuat Diagram Schema</p>
+                  <p className="text-[11px] text-muted-foreground max-w-sm">{schemaError}</p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-xs rounded-xl"
+                  onClick={() => {
+                    setSchemaLoaded(false)
+                    setRefreshKey((k) => k + 1)
+                  }}
+                >
+                  <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Coba Lagi
+                </Button>
+              </div>
+            ) : (
+              <SchemaDiagram data={schema} height="100%" />
+            )}
           </div>
         </div>
       </div>

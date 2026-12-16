@@ -109,8 +109,10 @@ function InfrastructureShell() {
       checkEnterpriseModeAction(tenantSlug).catch(() => false),
       fetch(`/api/tenant/${tenantSlug}/environment`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch(`/api/tenant/${tenantSlug}/infrastructure`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`/api/tenant/${tenantSlug}/ai-builder/deploy`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`/api/tenant/${tenantSlug}/white-label/domain`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ])
-      .then(([isEnterpriseWorkspace, envData, infraData]) => {
+      .then(([isEnterpriseWorkspace, envData, infraData, deployData, domainData]) => {
         const envKeys = Array.isArray(envData?.customVars) ? envData.customVars.length : 0
         const dbLabel = infraData?.isCustomDbConfigured
           ? isEnterpriseWorkspace
@@ -120,13 +122,30 @@ function InfrastructureShell() {
             ? "Dedicated Enterprise"
             : "Database Bersama (Shared)"
 
+        const activeVercelUrl = deployData?.vercelDeploymentUrl || domainData?.vercelDeployment?.url || null
+        const hasProduction = Boolean(activeVercelUrl && deployData?.hasProduction)
+        const hasSource = Boolean(deployData?.sourceRevision)
+        const domainsCount = Array.isArray(domainData?.domains) ? domainData.domains.length : undefined
+
         setTelemetry((prev) => ({
           ...prev,
           databaseType: dbLabel,
           envCount: envKeys,
+          hostingState: hasProduction ? "live" : hasSource ? "staged" : "idle",
+          hostingStatus: hasProduction
+            ? "Live di SaCMS Cloud"
+            : hasSource
+              ? "Siap Deploy Production"
+              : "Belum Di-deploy",
+          ...(domainsCount !== undefined ? { domainsCount } : {}),
         }))
       })
-      .catch(() => {})
+      .catch(() => {
+        setTelemetry((prev) => ({
+          ...prev,
+          hostingStatus: prev.hostingStatus === "Memuat status..." ? "Belum Di-deploy" : prev.hostingStatus,
+        }))
+      })
   }, [tenantSlug])
 
   const handleHostingTelemetrySync = useCallback(
