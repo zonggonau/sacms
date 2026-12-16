@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
+import { useTheme } from "next-themes"
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -203,6 +204,7 @@ interface SchemaDiagramProps {
 }
 
 function SchemaDiagramInner({ tenantSlug, refreshKey, data }: SchemaDiagramProps) {
+  const { resolvedTheme } = useTheme()
   const [schema, setSchema] = useState<SchemaExport | null>(data ?? null)
   const [isLoading, setIsLoading] = useState(!data)
   const [error, setError] = useState<string | null>(null)
@@ -307,6 +309,7 @@ function SchemaDiagramInner({ tenantSlug, refreshKey, data }: SchemaDiagramProps
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         nodeTypes={nodeTypes}
+        colorMode={resolvedTheme === "dark" ? "dark" : "light"}
         fitView
         fitViewOptions={{ padding: 0.2 }}
         minZoom={0.1}

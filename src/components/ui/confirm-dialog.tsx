@@ -13,7 +13,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { buttonVariants } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 /**
@@ -48,8 +47,8 @@ function ConfirmDialog({
   onOpenChange,
   title,
   description,
-  confirmLabel = "Confirm",
-  cancelLabel = "Cancel",
+  confirmLabel = "Konfirmasi",
+  cancelLabel = "Batal",
   variant = "default",
   onConfirm,
 }: ConfirmDialogProps) {
@@ -101,7 +100,7 @@ function ConfirmDialog({
             className={cn(
               "gap-1.5",
               variant === "destructive" &&
-                buttonVariants({ variant: "destructive" }),
+                "bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive/30",
             )}
           >
             {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
@@ -120,7 +119,7 @@ function ConfirmDialog({
  *   ...
  *   if (!(await confirm({ title: "Delete?", variant: "destructive" }))) return
  *
- * Render `<confirm.dialog />` once in the component tree.
+ * Render `{confirm.dialog}` once in the component tree.
  */
 type ConfirmOptions = Omit<
   ConfirmDialogProps,
@@ -134,7 +133,10 @@ function useConfirm() {
 
   const confirm = React.useCallback((options: ConfirmOptions) => {
     return new Promise<boolean>((resolve) => {
-      setState({ ...options, resolve })
+      setState((prev) => {
+        if (prev) prev.resolve(false)
+        return { ...options, resolve }
+      })
     })
   }, [])
 

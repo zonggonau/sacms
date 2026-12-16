@@ -56,24 +56,24 @@
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
 
-  /* Orange brand primary with crisp white text */
-  --primary: oklch(0.646 0.222 41.116);
+  /* Brand orange tuned to pass WCAG AA (>= 4.5:1) against white text & white surfaces */
+  --primary: oklch(0.553 0.215 39);
   --primary-foreground: oklch(0.985 0 0);
 
   /* shadcn Default Neutral surfaces & hover accents */
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --muted-foreground: oklch(0.495 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
 
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(0.55 0.235 27.325);
   --destructive-foreground: oklch(0.985 0 0);
 
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
-  --ring: oklch(0.646 0.222 41.116);
+  --ring: oklch(0.553 0.215 39);
 
   /* Status tokens (monochrome + orange semantic balance) */
   --status-published: oklch(0.627 0.194 149.214);
@@ -92,12 +92,12 @@
   /* Sidebar (shadcn default light) */
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.646 0.222 41.116);
+  --sidebar-primary: oklch(0.553 0.215 39);
   --sidebar-primary-foreground: oklch(0.985 0 0);
   --sidebar-accent: oklch(0.97 0 0);
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.646 0.222 41.116);
+  --sidebar-ring: oklch(0.553 0.215 39);
 }
 
 .dark {
@@ -109,8 +109,8 @@
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
 
-  /* Orange brand primary with crisp white text */
-  --primary: oklch(0.646 0.222 41.116);
+  /* Orange brand primary with WCAG AA crisp white text */
+  --primary: oklch(0.605 0.215 40);
   --primary-foreground: oklch(0.985 0 0);
 
   /* shadcn Default Neutral Dark surfaces & hover accents */
@@ -121,12 +121,12 @@
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
 
-  --destructive: oklch(0.704 0.191 22.216);
+  --destructive: oklch(0.577 0.22 25);
   --destructive-foreground: oklch(0.985 0 0);
 
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.646 0.222 41.116);
+  --ring: oklch(0.605 0.215 40);
 
   /* Status tokens */
   --status-published: oklch(0.696 0.17 162.48);
@@ -173,7 +173,7 @@
 
 @keyframes marquee {
   0% { transform: translateX(0%); }
-  100% { transform: translateX(-100%); }
+  100% { transform: translateX(-50%); }
 }
 
 .animate-marquee {
@@ -203,6 +203,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   .animate-marquee {
     animation: none;
   }
@@ -212,28 +215,136 @@
   }
 }
 
-/* Center all containers */
-.container {
-  width: 100%;
-  margin-left: auto;
-  margin-right: auto;
-  padding-left: 1rem;
-  padding-right: 1rem;
-  max-width: 80rem;
-}
-
-@media (min-width: 640px) {
+/* Layered container so Tailwind v4 utility classes (px-*, max-w-*) can cleanly override it */
+@layer components {
   .container {
-    padding-left: 2rem;
-    padding-right: 2rem;
+    width: 100%;
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 1rem;
+    padding-right: 1rem;
+    max-width: 80rem;
+  }
+
+  @media (min-width: 640px) {
+    .container {
+      padding-left: 2rem;
+      padding-right: 2rem;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .container {
+      padding-left: 4rem;
+      padding-right: 4rem;
+    }
   }
 }
 
-@media (min-width: 1024px) {
-  .container {
-    padding-left: 4rem;
-    padding-right: 4rem;
-  }
+/* Dark-mode theme overrides for Quill Snow (RichTextEditor) */
+.dark .ql-toolbar.ql-snow,
+.dark .ql-container.ql-snow {
+  border-color: var(--border);
+  color: var(--foreground);
+}
+.dark .ql-toolbar.ql-snow {
+  background-color: color-mix(in oklch, var(--muted) 45%, transparent);
+}
+.dark .ql-snow .ql-stroke {
+  stroke: var(--foreground);
+}
+.dark .ql-snow .ql-fill,
+.dark .ql-snow .ql-stroke.ql-fill {
+  fill: var(--foreground);
+}
+.dark .ql-snow .ql-picker {
+  color: var(--foreground);
+}
+.dark .ql-snow .ql-picker-options {
+  background-color: var(--popover);
+  border-color: var(--border);
+  color: var(--popover-foreground);
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+}
+.dark .ql-snow .ql-picker-item:hover,
+.dark .ql-snow .ql-picker-label:hover,
+.dark .ql-snow button:hover .ql-stroke,
+.dark .ql-snow button.ql-active .ql-stroke {
+  color: var(--primary);
+  stroke: var(--primary);
+}
+.dark .ql-snow button:hover .ql-fill,
+.dark .ql-snow button.ql-active .ql-fill {
+  fill: var(--primary);
+}
+.dark .ql-editor.ql-blank::before {
+  color: var(--muted-foreground);
+}
+.dark .ql-snow .ql-tooltip {
+  background-color: var(--popover);
+  border-color: var(--border);
+  color: var(--popover-foreground);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.dark .ql-snow .ql-tooltip input[type="text"] {
+  background-color: var(--background);
+  border-color: var(--border);
+  color: var(--foreground);
+}
+
+/* Dark-mode overrides for Swagger UI */
+.dark .swagger-ui {
+  color: var(--foreground);
+}
+.dark .swagger-ui .info .title,
+.dark .swagger-ui .info p,
+.dark .swagger-ui .info li,
+.dark .swagger-ui .opblock-tag,
+.dark .swagger-ui .opblock .opblock-summary-path,
+.dark .swagger-ui .opblock .opblock-summary-description,
+.dark .swagger-ui .opblock-description-wrapper p,
+.dark .swagger-ui .opblock-title_normal p,
+.dark .swagger-ui .parameter__name,
+.dark .swagger-ui .parameter__type,
+.dark .swagger-ui .response-col_status,
+.dark .swagger-ui .response-col_description,
+.dark .swagger-ui table thead tr th,
+.dark .swagger-ui table thead tr td,
+.dark .swagger-ui .tab li,
+.dark .swagger-ui .model-title,
+.dark .swagger-ui .model,
+.dark .swagger-ui section.models h4,
+.dark .swagger-ui label {
+  color: var(--foreground);
+}
+.dark .swagger-ui .scheme-container,
+.dark .swagger-ui .opblock-section-header,
+.dark .swagger-ui section.models,
+.dark .swagger-ui .model-box {
+  background-color: var(--card);
+  border-color: var(--border);
+}
+.dark .swagger-ui input[type="text"],
+.dark .swagger-ui textarea,
+.dark .swagger-ui select {
+  background-color: var(--background);
+  color: var(--foreground);
+  border-color: var(--border);
+}
+.dark .swagger-ui .btn {
+  color: var(--foreground);
+  border-color: var(--border);
+}
+.dark .swagger-ui svg.arrow {
+  fill: var(--foreground);
+}
+
+/* Dark-mode overrides for Leaflet controls */
+.dark .leaflet-bar a,
+.dark .leaflet-bar a:hover {
+  background-color: var(--card);
+  color: var(--foreground);
+  border-color: var(--border);
 }
 
 /* Sandpack Full-Height Preview Rules */

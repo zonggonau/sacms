@@ -58,9 +58,8 @@ function TabsContent({
   return (
     <TabsPrimitive.Content
       data-slot="tabs-content"
-      forceMount // Always keep in the DOM
       className={cn(
-        "flex-1 outline-none data-[state=inactive]:hidden", // Hide using CSS
+        "flex-1 outline-none data-[state=inactive]:hidden",
         className
       )}
       {...props}
