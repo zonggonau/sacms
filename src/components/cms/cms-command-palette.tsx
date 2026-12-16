@@ -29,6 +29,7 @@ interface CmsCommandPaletteProps {
   contentTypes: SidebarContentType[]
   singleTypes: { id: string; name: string; slug: string }[]
   canManageSchema: boolean
+  canCreateContent?: boolean
 }
 
 export function CmsCommandPalette({
@@ -38,6 +39,7 @@ export function CmsCommandPalette({
   contentTypes,
   singleTypes,
   canManageSchema,
+  canCreateContent = true,
 }: CmsCommandPaletteProps) {
   const router = useRouter()
 
@@ -102,19 +104,23 @@ export function CmsCommandPalette({
               ))}
             </CommandGroup>
 
-            <CommandSeparator />
-            <CommandGroup heading="Buat Entri Baru">
-              {contentTypes.slice(0, 8).map((ct) => (
-                <CommandItem
-                  key={`new-${ct.id}`}
-                  value={`buat tambah baru ${ct.name} ${ct.slug}`}
-                  onSelect={() => go(`/dashboard/${tenantSlug}/cms/content/${ct.slug}/new`)}
-                >
-                  <Plus className="mr-2 h-4 w-4 text-emerald-500" />
-                  <span>Buat {ct.name} Baru</span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
+            {canCreateContent && (
+              <>
+                <CommandSeparator />
+                <CommandGroup heading="Buat Entri Baru">
+                  {contentTypes.map((ct) => (
+                    <CommandItem
+                      key={`new-${ct.id}`}
+                      value={`buat tambah baru ${ct.name} ${ct.slug}`}
+                      onSelect={() => go(`/dashboard/${tenantSlug}/cms/content/${ct.slug}/new`)}
+                    >
+                      <Plus className="mr-2 h-4 w-4 text-emerald-500" />
+                      <span>Buat {ct.name} Baru</span>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </>
+            )}
           </>
         )}
 

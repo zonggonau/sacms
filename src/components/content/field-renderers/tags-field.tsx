@@ -10,23 +10,27 @@ interface TagsFieldProps {
   value: string[] | string | null
   onChange: (value: string[]) => void
   placeholder?: string
+  disabled?: boolean
   className?: string
 }
 
 export function TagsField({
   value,
   onChange,
-  placeholder = "Type and press Enter...",
-  className
+  placeholder = "Ketik tag lalu tekan Enter...",
+  disabled = false,
+  className,
 }: TagsFieldProps) {
   const [inputValue, setInputValues] = useState("")
-  
-  // Ensure value is always an array
-  const tags = Array.isArray(value) 
-    ? value 
-    : (typeof value === 'string' && value.trim() !== "" ? value.split(",").map(t => t.trim()) : [])
+
+  const tags = Array.isArray(value)
+    ? value.map((t) => String(t).trim()).filter(Boolean)
+    : typeof value === "string" && value.trim() !== ""
+      ? value.split(",").map((t) => t.trim()).filter(Boolean)
+      : []
 
   const addTag = (rawInput?: string) => {
+    if (disabled) return
     const source = rawInput ?? inputValue
     const pieces = source
       .split(",")
@@ -54,6 +58,7 @@ export function TagsField({
   }
 
   const removeTag = (index: number) => {
+    if (disabled) return
     const newTags = tags.filter((_, i) => i !== index)
     onChange(newTags)
   }
@@ -69,34 +74,39 @@ export function TagsField({
           onChange={(e) => setInputValues(e.target.value)}
           onKeyDown={handleKeyDown}
           onBlur={() => addTag()}
-          placeholder={tags.length === 0 ? placeholder : "Add more..."}
+          disabled={disabled}
+          placeholder={tags.length === 0 ? placeholder : "Tambah tag lagi..."}
           className="pl-9 h-10 rounded-xl bg-background border border-border/80 focus-visible:ring-primary/20 text-xs font-medium"
         />
       </div>
-      
+
       {tags.length > 0 && (
         <div className="flex flex-wrap gap-2 animate-in fade-in slide-in-from-top-1 duration-300">
           {tags.map((tag, index) => (
-            <Badge 
+            <Badge
               key={`${tag}-${index}`}
               variant="secondary"
               className="pl-2.5 pr-1.5 py-1 h-7 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 border border-primary/20 flex items-center gap-1 group transition-all"
             >
               <span className="text-[11px] font-bold">#{tag}</span>
-              <button
-                type="button"
-                onClick={() => removeTag(index)}
-                className="rounded-full p-0.5 hover:bg-primary/20 text-primary/70 hover:text-primary transition-colors cursor-pointer"
-              >
-                <X className="h-3 w-3" />
-              </button>
+              {!disabled && (
+                <button
+                  type="button"
+                  aria-label={`Hapus tag ${tag}`}
+                  onClick={() => removeTag(index)}
+                  className="rounded-full p-0.5 hover:bg-primary/20 text-primary/70 hover:text-primary transition-colors cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
             </Badge>
           ))}
         </div>
       )}
-      
+
       <p className="text-[10px] text-muted-foreground italic ml-1">
-        Tekan <span className="font-bold bg-muted px-1.5 py-0.5 rounded-md text-foreground">Enter</span> atau <span className="font-bold bg-muted px-1.5 py-0.5 rounded-md text-foreground">Koma</span> untuk menambahkan tag.
+        Tekan <span className="font-bold bg-muted px-1.5 py-0.5 rounded-md text-foreground">Enter</span> atau{" "}
+        <span className="font-bold bg-muted px-1.5 py-0.5 rounded-md text-foreground">Koma</span> untuk menambahkan tag.
       </p>
     </div>
   )

@@ -1,12 +1,11 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { useState, useEffect, useRef } from "react"
+import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
 import { Plus, Trash2, ChevronDown, ChevronUp, ArrowUp, ArrowDown, Loader2 } from "lucide-react"
 import { AIAssistantDialog } from "@/components/content/ai-assistant-dialog"
 import { aiFormContext, applyAiFieldValue, fieldAiActions, visibleAiFields } from "@/lib/content/field-ai"
@@ -82,7 +81,42 @@ export function ComponentField({
 }: ComponentFieldProps) {
   const [definition, setDefinition] = useState<ComponentDefinition | null>(prefetchedDefinition ?? null)
   const [loading, setLoading] = useState(!prefetchedDefinition)
-  const [expandedIndices, setExpandedIndices] = useState<Set<number>>(new Set([0]))
+  const fallbackKeysRef = useRef<WeakMap<object, string>>(new WeakMap())
+  const fallbackSeqRef = useRef(0)
+
+  const getItemKey = (item: any, idx: number): string => {
+    if (item && typeof item === "object") {
+      if (item._uid) return String(item._uid)
+      if (item.id) return String(item.id)
+      let existing = fallbackKeysRef.current.get(item)
+      if (!existing) {
+        existing = `comp_row_${++fallbackSeqRef.current}`
+        fallbackKeysRef.current.set(item, existing)
+      }
+      return existing
+    }
+    return `comp_idx_${idx}`
+  }
+
+  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => {
+    if (Array.isArray(value) && value.length > 0) {
+      const first = value[0]
+      if (first && typeof first === "object") {
+        if (first._uid) return new Set([String(first._uid)])
+        if (first.id) return new Set([String(first.id)])
+      }
+    }
+    return new Set()
+  })
+  const initializedExpandRef = useRef(false)
+
+  useEffect(() => {
+    if (!initializedExpandRef.current && Array.isArray(value) && value.length > 0) {
+      initializedExpandRef.current = true
+      const firstKey = getItemKey(value[0], 0)
+      setExpandedKeys((prev) => (prev.size > 0 ? prev : new Set([firstKey])))
+    }
+  }, [value])
 
   useEffect(() => {
     if (prefetchedDefinition) {
@@ -115,17 +149,25 @@ export function ComponentField({
   }, [tenantSlug, componentSlug, prefetchedDefinition])
 
   const handleAddField = () => {
-    const newItem = { _uid: `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}` }
+    const uid = `item_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+    const newItem = { _uid: uid }
     const newValue = Array.isArray(value) ? [...value, newItem] : [newItem]
     onChange(newValue)
-    setExpandedIndices(new Set(expandedIndices).add(newValue.length - 1))
+    setExpandedKeys((prev) => new Set(prev).add(uid))
   }
 
   const handleRemoveField = (index: number) => {
     if (!Array.isArray(value)) return
+    const removedKey = getItemKey(value[index], index)
     const newValue = [...value]
     newValue.splice(index, 1)
     onChange(newValue)
+    setExpandedKeys((prev) => {
+      if (!prev.has(removedKey)) return prev
+      const next = new Set(prev)
+      next.delete(removedKey)
+      return next
+    })
   }
 
   const handleMoveField = (index: number, direction: -1 | 1) => {
@@ -150,11 +192,13 @@ export function ComponentField({
     }
   }
 
-  const toggleExpand = (index: number) => {
-    const next = new Set(expandedIndices)
-    if (next.has(index)) next.delete(index)
-    else next.add(index)
-    setExpandedIndices(next)
+  const toggleExpand = (itemKey: string) => {
+    setExpandedKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(itemKey)) next.delete(itemKey)
+      else next.add(itemKey)
+      return next
+    })
   }
 
   const renderInnerField = (field: FieldDefinition, data: any, index: number | null) => {
@@ -213,8 +257,20 @@ export function ComponentField({
       }
       case "repeater":
       case "dynamicZone":
-      case "dynamic_zone":
-        return <DynamicZoneField label={null} tenantSlug={tenantSlug} value={fieldValue as any[]} onChange={onFieldChange} allowAi={allowAi} />
+      case "dynamic_zone": {
+        let dzOpts: any = {}
+        try { dzOpts = typeof field.options === 'string' ? JSON.parse(field.options) : field.options } catch { dzOpts = {} }
+        return (
+          <DynamicZoneField
+            label={null}
+            tenantSlug={tenantSlug}
+            allowedComponents={dzOpts?.allowedComponents || []}
+            value={fieldValue as any[]}
+            onChange={onFieldChange}
+            allowAi={allowAi}
+          />
+        )
+      }
       case "relation": {
         let relOpts: any = {}
         try { relOpts = typeof field.options === 'string' ? JSON.parse(field.options) : field.options } catch { relOpts = {} }
@@ -262,8 +318,8 @@ export function ComponentField({
     }
   }
 
-  if (loading) return <div className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> Loading component structure...</div>
-  if (!definition) return <div className="text-xs text-destructive">Error: Component "{componentSlug}" not found.</div>
+  if (loading) return <div className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> Memuat struktur komponen...</div>
+  if (!definition) return <div className="text-xs text-destructive">Komponen &quot;{componentSlug}&quot; tidak ditemukan.</div>
 
   const renderInnerFields = (data: any, index: number | null = null) => {
     const form = { kind: "component", slug: definition.slug } as const
@@ -317,11 +373,23 @@ export function ComponentField({
           renderInnerFields(value)
         ) : (
           <div className="space-y-3">
-            {(Array.isArray(value) ? value : []).map((item, idx, arr) => (
-              <Card key={item?._uid || item?.id || idx} className="border border-border/70 shadow-xs overflow-hidden bg-card rounded-xl">
+            {(Array.isArray(value) ? value : []).map((item, idx, arr) => {
+              const itemKey = getItemKey(item, idx)
+              const isExpanded = expandedKeys.has(itemKey)
+              return (
+              <Card key={itemKey} className="border border-border/70 shadow-xs overflow-hidden bg-card rounded-xl">
                 <div
-                  className="flex items-center justify-between px-4 py-2 bg-muted/20 cursor-pointer hover:bg-muted/40 transition-colors"
-                  onClick={() => toggleExpand(idx)}
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={isExpanded}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault()
+                      toggleExpand(itemKey)
+                    }
+                  }}
+                  className="flex items-center justify-between px-4 py-2 bg-muted/20 cursor-pointer hover:bg-muted/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => toggleExpand(itemKey)}
                 >
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-muted-foreground">
@@ -361,18 +429,26 @@ export function ComponentField({
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
-                    <Button type="button" variant="ghost" size="icon" className="h-7 w-7 rounded-lg cursor-pointer">
-                      {expandedIndices.has(idx) ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={isExpanded ? "Tutup rincian item" : "Buka rincian item"}
+                      className="h-7 w-7 rounded-lg cursor-pointer"
+                      onClick={(e) => { e.stopPropagation(); toggleExpand(itemKey) }}
+                    >
+                      {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                     </Button>
                   </div>
                 </div>
-                {expandedIndices.has(idx) && (
+                {isExpanded && (
                   <CardContent className="pt-4 pb-6">
                     {renderInnerFields(item, idx)}
                   </CardContent>
                 )}
               </Card>
-            ))}
+              )
+            })}
             <Button
               type="button"
               variant="outline"

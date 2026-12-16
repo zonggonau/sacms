@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
-import { Plus, Trash2, Loader2, ListPlus, ArrowUp, ArrowDown } from "lucide-react"
+import { Plus, Trash2, Loader2, ListPlus, ArrowUp, ArrowDown, ChevronDown, ChevronUp } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,6 +31,16 @@ export function DynamicZoneField({
 }: DynamicZoneFieldProps) {
   const [components, setComponents] = useState<ComponentDefinition[]>([])
   const [loading, setLoading] = useState(true)
+  const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(new Set())
+
+  const toggleCollapse = (key: string) => {
+    setCollapsedKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
 
   // Stabilize allowedComponents dependency so inline arrays never cause refetch loops
   const allowedKey = useMemo(
@@ -126,7 +136,7 @@ export function DynamicZoneField({
                   Tambah Komponen
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="center" className="w-56 rounded-xl">
+              <DropdownMenuContent align="center" className="w-56 max-h-72 overflow-y-auto rounded-xl">
                 {components.length === 0 ? (
                   <div className="p-2 text-xs text-muted-foreground text-center">Komponen tidak tersedia</div>
                 ) : (
@@ -149,6 +159,7 @@ export function DynamicZoneField({
               const compDef = components.find((c) => c.slug === item.__component)
               const compName = compDef ? compDef.name : item.__component
               const itemKey = item._uid || item.id || `${item.__component}-${index}`
+              const isCollapsed = collapsedKeys.has(itemKey)
 
               return (
                 <div key={itemKey} className="flex gap-2 items-start relative group">
@@ -176,33 +187,56 @@ export function DynamicZoneField({
                       <ArrowDown className="h-3.5 w-3.5" />
                     </Button>
                   </div>
-                  <div className="flex-1 border border-border/80 rounded-2xl overflow-hidden bg-card shadow-xs relative">
-                    <div className="absolute top-2 right-2 z-10">
-                      <Button
+                  <div className="flex-1 border border-border/80 rounded-2xl overflow-hidden bg-card shadow-xs">
+                    <div className="flex items-center justify-between gap-2 px-4 py-2.5 bg-muted/20 border-b border-border/60">
+                      <button
                         type="button"
-                        variant="destructive"
-                        size="icon"
-                        aria-label={`Hapus komponen ${compName}`}
-                        className="h-7 w-7 rounded-xl opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
-                        onClick={() => handleRemoveComponent(index)}
+                        aria-expanded={!isCollapsed}
+                        onClick={() => toggleCollapse(itemKey)}
+                        className="flex items-center gap-2 text-left min-w-0 flex-1 cursor-pointer"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                        <span className="uppercase text-[10px] tracking-wider font-bold text-primary truncate">
+                          {compName}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground font-mono">#{index + 1}</span>
+                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={isCollapsed ? `Buka komponen ${compName}` : `Lipat komponen ${compName}`}
+                          onClick={() => toggleCollapse(itemKey)}
+                          className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
+                        >
+                          {isCollapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Hapus komponen ${compName}`}
+                          className="h-7 w-7 rounded-lg text-destructive hover:bg-destructive/10 opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+                          onClick={() => handleRemoveComponent(index)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
                     </div>
-                    <ComponentField
-                      tenantSlug={tenantSlug}
-                      componentSlug={item.__component}
-                      prefetchedDefinition={compDef?.fields ? compDef : undefined}
-                      allowAi={allowAi}
-                      value={item}
-                      onChange={(v) => handleItemChange(index, v)}
-                      label={
-                        <div className="flex items-center text-primary">
-                          <span className="uppercase text-[10px] tracking-wider font-bold">{compName}</span>
-                        </div>
-                      }
-                      repeatable={false}
-                    />
+                    {!isCollapsed && (
+                      <div className="p-3">
+                        <ComponentField
+                          tenantSlug={tenantSlug}
+                          componentSlug={item.__component}
+                          prefetchedDefinition={compDef?.fields ? compDef : undefined}
+                          allowAi={allowAi}
+                          value={item}
+                          onChange={(v) => handleItemChange(index, v)}
+                          label={null}
+                          repeatable={false}
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               )
@@ -216,7 +250,7 @@ export function DynamicZoneField({
                     <span className="text-muted-foreground font-semibold text-xs">Tambah ke Dynamic Zone</span>
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="center" className="w-64 rounded-xl">
+                <DropdownMenuContent align="center" className="w-64 max-h-72 overflow-y-auto rounded-xl">
                   {components.length === 0 ? (
                     <div className="p-2 text-xs text-muted-foreground text-center">Komponen tidak tersedia</div>
                   ) : (

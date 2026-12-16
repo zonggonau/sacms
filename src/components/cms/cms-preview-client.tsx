@@ -326,8 +326,8 @@ export function CmsPreviewClient({
               <iframe
                 src={safeLiveUrl}
                 title={`Live Preview ${title}`}
-                className="w-full h-[75vh] bg-white"
-                sandbox="allow-scripts allow-forms allow-popups"
+                className="w-full h-[75vh] bg-background"
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
               />
             </div>
           </div>

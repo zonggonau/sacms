@@ -1,15 +1,14 @@
 "use client"
 
 import * as React from "react"
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { 
   Check, 
   ChevronsUpDown, 
   X, 
   Loader2, 
   AlertCircle,
-  Search,
-  Plus
+  Search
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -55,6 +54,7 @@ interface RelationSelectFieldProps {
   targetSlug: string
   label?: string
   required?: boolean
+  disabled?: boolean
   multiple?: boolean
   placeholder?: string
   /** The configured relation cardinality, if known — drives the badge shown
@@ -73,6 +73,7 @@ export function RelationSelectField({
   targetSlug,
   label,
   required,
+  disabled = false,
   multiple = false,
   placeholder,
   relationType,
@@ -82,31 +83,51 @@ export function RelationSelectField({
   const isSingleTypeTarget = targetModel === "single-type"
   const [open, setOpen] = useState(false)
   const [entries, setEntries] = useState<Entry[]>([])
+  const [entryCache, setEntryCache] = useState<Record<string, Entry>>({})
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState("")
+  const requestSeqRef = useRef(0)
 
   // Normalize value to array for easier internal handling if multiple
   const selectedIds = Array.isArray(value) ? value : value ? [value] : []
   const targetLabel = isMemberTarget ? "Member" : targetSlug
 
+  const mergeIntoCache = useCallback((list: Entry[]) => {
+    if (list.length === 0) return
+    setEntryCache((prev) => {
+      const next = { ...prev }
+      for (const item of list) {
+        next[item.id] = item
+      }
+      return next
+    })
+  }, [])
+
   const fetchEntries = useCallback(async (search: string = "") => {
     if (!tenantSlug) return
     if (!isMemberTarget && !targetSlug) return
+    const seq = ++requestSeqRef.current
     setLoading(true)
     setError(null)
     try {
       if (isMemberTarget) {
         const result = await getMembersAction(tenantSlug, { page: 1, pageSize: 100, search })
+        if (seq !== requestSeqRef.current) return
         if (result.error) throw new Error(result.error)
-        setEntries((result.members || []).map((m: any) => ({ id: m.id, data: m })))
+        const mapped = (result.members || []).map((m: any) => ({ id: m.id, data: m }))
+        setEntries(mapped)
+        mergeIntoCache(mapped)
         return
       }
 
       if (isSingleTypeTarget) {
         const stResult = await getSingleTypeBySlugAction(tenantSlug, targetSlug)
+        if (seq !== requestSeqRef.current) return
         if (stResult.error || !stResult.singleType) throw new Error(stResult.error || "Single type tidak ditemukan")
-        setEntries([{ id: stResult.singleType.id, data: stResult.singleType.data || {} }])
+        const mapped = [{ id: stResult.singleType.id, data: stResult.singleType.data || {} }]
+        setEntries(mapped)
+        mergeIntoCache(mapped)
         return
       }
 
@@ -115,11 +136,15 @@ export function RelationSelectField({
         pageSize: 100,
         search,
       })
+      if (seq !== requestSeqRef.current) return
 
       if (result.error) {
         const stResult = await getSingleTypeBySlugAction(tenantSlug, targetSlug)
+        if (seq !== requestSeqRef.current) return
         if (stResult.error || !stResult.singleType) throw new Error(result.error)
-        setEntries([{ id: stResult.singleType.id, data: stResult.singleType.data || {} }])
+        const mapped = [{ id: stResult.singleType.id, data: stResult.singleType.data || {} }]
+        setEntries(mapped)
+        mergeIntoCache(mapped)
         return
       }
 
@@ -132,13 +157,15 @@ export function RelationSelectField({
       })
 
       setEntries(parsedEntries)
+      mergeIntoCache(parsedEntries)
     } catch (err: any) {
+      if (seq !== requestSeqRef.current) return
       console.warn("Relation fetch warning:", err?.message)
       setError(err?.message || "Gagal memuat data relasi")
     } finally {
-      setLoading(false)
+      if (seq === requestSeqRef.current) setLoading(false)
     }
-  }, [tenantSlug, targetSlug, isMemberTarget, isSingleTypeTarget])
+  }, [tenantSlug, targetSlug, isMemberTarget, isSingleTypeTarget, mergeIntoCache])
 
   useEffect(() => {
     fetchEntries()
@@ -335,7 +362,7 @@ export function RelationSelectField({
         {multiple && selectedIds.length > 0 && (
           <div className="flex flex-wrap gap-2 p-2.5 bg-muted/20 rounded-xl border border-dashed border-border/80">
             {selectedIds.map((id) => {
-              const entry = entries.find((e) => e.id === id)
+              const entry = entries.find((e) => e.id === id) ?? entryCache[id]
               const entryName = entry ? getEntryLabel(entry) : id.substring(0, 8)
               const entrySub = entry ? getEntrySubtitle(entry) : ""
 
@@ -349,27 +376,33 @@ export function RelationSelectField({
                     {entryName}
                     {entrySub && <span className="text-[10px] text-muted-foreground font-normal ml-1">({entrySub})</span>}
                   </span>
-                  <button 
-                    type="button"
-                    onClick={(e) => removeSelected(id, e)}
-                    className="h-4 w-4 rounded-md hover:bg-red-500/10 hover:text-red-500 transition-colors cursor-pointer flex items-center justify-center"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
+                  {!disabled && (
+                    <button 
+                      type="button"
+                      aria-label={`Hapus relasi ${entryName}`}
+                      onClick={(e) => removeSelected(id, e)}
+                      className="h-4 w-4 rounded-md hover:bg-destructive/10 hover:text-destructive transition-colors cursor-pointer flex items-center justify-center"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
                 </Badge>
               )
             })}
           </div>
         )}
 
+        <div className="flex items-center gap-1.5">
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <Button
+              type="button"
               variant="outline"
               role="combobox"
               aria-expanded={open}
+              disabled={disabled}
               className={cn(
-                "w-full justify-between bg-background border-border/80 h-10 rounded-xl font-medium px-3.5 hover:bg-muted/40 transition-all text-xs cursor-pointer",
+                "flex-1 justify-between bg-background border-border/80 h-10 rounded-xl font-medium px-3.5 hover:bg-muted/40 transition-all text-xs cursor-pointer",
                 !multiple && selectedIds.length > 0 && "text-foreground font-bold",
                 selectedIds.length === 0 && "text-muted-foreground font-normal"
               )}
@@ -377,7 +410,7 @@ export function RelationSelectField({
               <div className="flex items-center gap-2 overflow-hidden">
                 {!multiple && selectedIds.length > 0 ? (
                   (() => {
-                    const selectedEntry = entries.find(e => e.id === selectedIds[0])
+                    const selectedEntry = entries.find(e => e.id === selectedIds[0]) ?? entryCache[selectedIds[0]]
                     const label = selectedEntry ? getEntryLabel(selectedEntry) : (loading ? "Memuat..." : selectedIds[0].substring(0, 8))
                     const sub = selectedEntry ? getEntrySubtitle(selectedEntry) : ""
                     return (
@@ -397,9 +430,10 @@ export function RelationSelectField({
               <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="w-[420px] p-0 border border-border bg-popover shadow-xl rounded-2xl overflow-hidden" align="start">
-            <Command className="rounded-2xl border-none">
+          <PopoverContent className="w-[min(420px,calc(100vw-2rem))] p-0 border border-border bg-popover shadow-xl rounded-2xl overflow-hidden" align="start">
+            <Command shouldFilter={false} className="rounded-2xl border-none">
               <CommandInput
+                value={searchTerm}
                 placeholder={`Cari data ${targetLabel}...`}
                 onValueChange={(val) => {
                   setSearchTerm(val)
@@ -410,7 +444,9 @@ export function RelationSelectField({
                 <CommandEmpty className="p-6 text-center">
                   <div className="flex flex-col items-center gap-2">
                     <Search className="h-8 w-8 text-muted-foreground/30" />
-                    <p className="text-xs font-bold text-muted-foreground">Tidak ada entri untuk "{searchTerm}"</p>
+                    <p className="text-xs font-bold text-muted-foreground">
+                      {searchTerm ? `Tidak ada entri untuk "${searchTerm}"` : "Belum ada entri tersedia"}
+                    </p>
                   </div>
                 </CommandEmpty>
                 <CommandGroup className="p-1.5">
@@ -457,17 +493,31 @@ export function RelationSelectField({
                    Koleksi Target: <span className="font-mono">{targetLabel}</span>
                  </p>
                  <Button 
+                   type="button"
                    variant="ghost" 
                    size="sm" 
                    className="h-6 text-[10px] font-bold px-2 rounded-lg cursor-pointer hover:bg-muted"
                    onClick={() => fetchEntries(searchTerm)}
                  >
-                   Refresh Data
+                   Muat Ulang
                  </Button>
               </div>
             </Command>
           </PopoverContent>
         </Popover>
+        {!multiple && selectedIds.length > 0 && !disabled && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Hapus relasi terpilih"
+            onClick={(e) => removeSelected(selectedIds[0], e)}
+            className="h-10 w-10 shrink-0 rounded-xl text-muted-foreground hover:text-destructive"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        )}
+        </div>
       </div>
 
       {error && (

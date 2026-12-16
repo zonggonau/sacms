@@ -1,9 +1,9 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useId, useMemo, useState } from "react"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Phone as PhoneIcon, ChevronDown, CheckCircle2, AlertCircle } from "lucide-react"
+import { Phone as PhoneIcon, CheckCircle2, AlertCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
   Select,
@@ -18,6 +18,7 @@ interface PhoneFieldProps {
   onChange: (value: { code: string; number: string }) => void
   label?: string | React.ReactNode
   required?: boolean
+  disabled?: boolean
   error?: string
 }
 
@@ -46,12 +47,13 @@ export function PhoneField({
   onChange,
   label,
   required = false,
+  disabled = false,
   error,
 }: PhoneFieldProps) {
+  const inputId = useId()
   const parsed = useMemo(() => {
     if (!value) return { code: "+62", number: "" }
     if (typeof value === "string") {
-      // Try to extract country code
       const match = value.match(/^(\+\d{1,4})\s*(.*)$/)
       if (match) return { code: match[1], number: match[2] }
       return { code: "+62", number: value }
@@ -63,34 +65,39 @@ export function PhoneField({
   const isValid = !parsed.number || PHONE_PATTERN.test(parsed.number)
   const showError = touched && parsed.number && !isValid
 
-  const selectedCountry = COUNTRY_CODES.find(c => c.code === parsed.code) || COUNTRY_CODES[0]
+  const matchedCountry = COUNTRY_CODES.find((c) => c.code === parsed.code)
+  const options = matchedCountry
+    ? COUNTRY_CODES
+    : [{ code: parsed.code, country: "INTL", flag: "🌐", label: "Kustom" }, ...COUNTRY_CODES]
 
   return (
     <div className="space-y-2">
-      {label && (
-        typeof label === "string" ? (
-          <Label className={cn(error || showError ? "text-destructive" : "")}>
+      {label &&
+        (typeof label === "string" ? (
+          <Label htmlFor={inputId} className={cn(error || showError ? "text-destructive" : "")}>
             {label}
             {required && <span className="text-destructive ml-1">*</span>}
           </Label>
-        ) : label
-      )}
-      <div className="flex gap-1">
+        ) : (
+          label
+        ))}
+      <div className="flex gap-1.5">
         <Select
           value={parsed.code}
           onValueChange={(code) => onChange({ ...parsed, code })}
+          disabled={disabled}
         >
-          <SelectTrigger className="w-[120px] h-11 shrink-0">
+          <SelectTrigger aria-label="Kode negara" className="w-[116px] h-10 shrink-0 rounded-xl border-border/80 text-xs">
             <SelectValue>
-              <span className="flex items-center gap-1.5 text-sm font-medium">
-                <span>{selectedCountry.flag}</span>
-                <span>{selectedCountry.code}</span>
+              <span className="flex items-center gap-1.5 text-xs font-medium">
+                <span>{matchedCountry?.flag || "🌐"}</span>
+                <span>{parsed.code}</span>
               </span>
             </SelectValue>
           </SelectTrigger>
-          <SelectContent className="max-h-[250px]">
-            {COUNTRY_CODES.map((c) => (
-              <SelectItem key={c.code} value={c.code}>
+          <SelectContent className="max-h-[250px] rounded-xl">
+            {options.map((c) => (
+              <SelectItem key={c.code} value={c.code} className="text-xs">
                 <span className="flex items-center gap-2">
                   <span>{c.flag}</span>
                   <span className="font-medium">{c.code}</span>
@@ -103,19 +110,22 @@ export function PhoneField({
         <div className="relative flex-1">
           <PhoneIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
+            id={inputId}
             type="tel"
             value={parsed.number}
             onChange={(e) => onChange({ ...parsed, number: e.target.value })}
             onBlur={() => setTouched(true)}
             placeholder="812-3456-7890"
             required={required}
+            disabled={disabled}
+            aria-invalid={Boolean(error || showError)}
             className={cn(
-              "pl-9 h-11 font-mono text-sm",
-              showError && "border-destructive focus-visible:ring-destructive"
+              "pl-9 pr-9 h-10 rounded-xl border-border/80 font-mono text-xs",
+              (showError || error) && "border-destructive focus-visible:ring-destructive",
             )}
           />
           {parsed.number && (
-            <div className="absolute right-3 top-1/2 -translate-y-1/2">
+            <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
               {isValid ? (
                 <CheckCircle2 className="h-4 w-4 text-emerald-500" />
               ) : (
@@ -136,7 +146,7 @@ export function PhoneField({
           Format tersimpan: {parsed.code} {parsed.number}
         </p>
       )}
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   )
 }

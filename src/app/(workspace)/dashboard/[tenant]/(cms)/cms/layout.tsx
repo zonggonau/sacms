@@ -174,7 +174,7 @@ export default async function CMSLayout({
   }
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex h-dvh w-full flex-col overflow-hidden md:flex-row">
       <CMSSidebar
         tenantId={tenantSlug}
         contentTypes={availableContentTypes}
@@ -183,7 +183,7 @@ export default async function CMSLayout({
         user={session.user}
         userRole={access.role}
       />
-      <main className="flex-1 overflow-auto bg-muted/10 pt-14 md:pt-0">
+      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-muted/10">
         {dbUnavailable ? (
           <WorkspaceDbUnavailable
             tenantSlug={tenantSlug}

@@ -18,18 +18,29 @@ import {
   Settings,
   Bot,
   Search,
+  Building2,
+  ChevronsUpDown,
+  Check,
 } from "lucide-react"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { useTheme } from "next-themes"
 import { useState, useEffect } from "react"
 import { signOut, useSession } from "next-auth/react"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { NestedSidebarHeader } from "@/components/dashboard/nested-sidebar-header"
 import { MobilePortalMenu } from "@/components/dashboard/mobile-portal-menu"
 import { ProfileModal } from "@/components/dashboard/profile-modal"
 import { buildGroupTree, pruneEmptyGroups, type FlatContentTypeGroup } from "@/lib/content-type-groups"
 import { GroupNode, ContentTypeRow, isPathActive, type SidebarContentType } from "@/components/cms/cms-sidebar-group-node"
 import { CmsCommandPalette } from "@/components/cms/cms-command-palette"
-import { isWorkspaceAdmin } from "@/lib/rbac/staff"
+import { isWorkspaceAdmin, roleHasPermission, PERMISSIONS } from "@/lib/rbac/staff"
 
 interface CMSSidebarProps {
   tenantId: string
@@ -49,6 +60,7 @@ export function CMSSidebar({
   userRole,
 }: CMSSidebarProps) {
   const pathname = usePathname()
+  const router = useRouter()
   const { data: sessionData } = useSession()
   const { resolvedTheme, setTheme } = useTheme()
   const [mounted, setMounted] = useState(false)
@@ -60,9 +72,12 @@ export function CMSSidebar({
     email: sessionData?.user?.email ?? user?.email,
     image: sessionData?.user?.image ?? user?.image,
   }
+  const userTenants = sessionData?.user?.tenants ?? []
+  const currentTenant = userTenants.find((t) => t.slug === tenantId || t.id === tenantId)
 
   const href = (path: string) => `/dashboard/${tenantId}/cms${path}`
   const canGoBack = isWorkspaceAdmin(userRole ?? "")
+  const canCreateContent = roleHasPermission(userRole ?? "", PERMISSIONS.CONTENT_CREATE)
 
   const validGroupIds = new Set(contentTypeGroups.map((g) => g.id))
   const ungroupedContentTypes = contentTypes.filter((ct) => !ct.groupId || !validGroupIds.has(ct.groupId))
@@ -90,6 +105,46 @@ export function CMSSidebar({
     <div className="flex h-full flex-col bg-card border-r border-border shadow-none">
       {/* CMS Header */}
       <NestedSidebarHeader tenantId={tenantId} logoHref={href("")} showBackBtn={canGoBack} portalBadge="Studio" />
+
+      {/* Compact Workspace Switcher for multi-workspace non-admin staff */}
+      {!canGoBack && userTenants.length > 1 && (
+        <div className="px-3 pt-2.5">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Pindah workspace"
+                className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border border-border/80 bg-muted/20 hover:bg-muted/50 text-xs text-foreground transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Building2 className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span className="truncate font-semibold">{currentTenant?.name || tenantId}</span>
+                </span>
+                <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56 rounded-xl border-border bg-card shadow-lg">
+              <DropdownMenuLabel className="text-[10px] uppercase font-bold text-muted-foreground">
+                Pindah Workspace
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {userTenants.map((t) => {
+                const isCurrent = t.slug === tenantId || t.id === tenantId
+                return (
+                  <DropdownMenuItem
+                    key={t.id}
+                    onClick={() => router.push(`/dashboard/${t.slug || t.id}/cms`)}
+                    className="text-xs font-medium rounded-lg cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <span className="truncate">{t.name}</span>
+                    {isCurrent && <Check className="h-3.5 w-3.5 text-primary shrink-0" />}
+                  </DropdownMenuItem>
+                )
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
 
       {/* Quick Jump Command Palette Trigger */}
       <div className="px-3 pt-3 pb-1">
@@ -155,7 +210,7 @@ export function CMSSidebar({
             {contentTypes.length === 0 && groupTree.length === 0 ? (
               <p className="px-3 text-xs text-muted-foreground/60 italic">Belum ada skema</p>
             ) : (
-              <div className={cn("space-y-1", canGoBack && "max-h-64 overflow-y-auto pr-1")}>
+              <div className="space-y-1">
                 {ungroupedContentTypes.map((ct) => (
                   <ContentTypeRow key={ct.id} ct={ct} tenantId={tenantId} pathname={pathname} canGoBack={canGoBack} href={href} />
                 ))}
@@ -202,7 +257,7 @@ export function CMSSidebar({
               </Link>
 
               {singleTypes.length > 0 && (
-                <div className="max-h-64 overflow-y-auto space-y-1 pr-1">
+                <div className="space-y-1">
                   {singleTypes.map((st) => {
                     const active = isPathActive(pathname, href(`/single-types/${st.slug}`))
                     return (
@@ -223,7 +278,7 @@ export function CMSSidebar({
                             <Link
                               href={`/dashboard/${tenantId}/developer/single-types/${st.slug}/edit`}
                               aria-label={`Edit Skema ${st.name}`}
-                              className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-md transition-all opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-primary hover:bg-muted"
+                              className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-md transition-all opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-primary hover:bg-muted"
                               onClick={(e) => e.stopPropagation()}
                             >
                               <Settings className="h-3 w-3" />
@@ -308,11 +363,29 @@ export function CMSSidebar({
 
   return (
     <>
-      <MobilePortalMenu portal="CMS Studio" className="fixed top-3 left-3 z-40 bg-card/80 shadow-xs backdrop-blur">
-        {renderSidebarContent()}
-      </MobilePortalMenu>
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/95 px-3 backdrop-blur md:hidden">
+        <div className="flex items-center gap-2 min-w-0">
+          <MobilePortalMenu portal="CMS Studio" className="h-9 w-9 bg-background shadow-2xs">
+            {renderSidebarContent()}
+          </MobilePortalMenu>
+          <span className="text-xs font-bold text-foreground truncate">
+            {currentTenant?.name || "CMS Studio"}
+          </span>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setIsCommandOpen(true)}
+          className="h-8 gap-1.5 rounded-xl px-2.5 text-xs text-muted-foreground"
+          aria-label="Buka pencarian cepat"
+        >
+          <Search className="h-3.5 w-3.5" />
+          <span>Cari</span>
+        </Button>
+      </header>
 
-      <aside className="hidden md:block w-64 shrink-0 sticky top-0 h-screen">
+      <aside className="hidden md:block w-64 shrink-0 h-full">
         {renderSidebarContent()}
       </aside>
 
@@ -329,6 +402,7 @@ export function CMSSidebar({
         contentTypes={contentTypes}
         singleTypes={singleTypes}
         canManageSchema={canGoBack}
+        canCreateContent={canCreateContent}
       />
     </>
   )

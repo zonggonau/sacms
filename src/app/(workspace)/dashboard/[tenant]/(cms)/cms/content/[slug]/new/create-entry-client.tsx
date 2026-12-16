@@ -169,7 +169,15 @@ export default function CMSCreateEntryClient({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [recoverableDraft, setRecoverableDraft] = useState<{ data: Record<string, unknown>; savedAt: number } | null>(null)
 
-  const hasUnsavedChanges = Object.keys(formData).length > 0
+  const hasUnsavedChanges = useMemo(
+    () =>
+      Object.values(formData).some((v) => {
+        if (v === undefined || v === null || v === "") return false
+        if (Array.isArray(v)) return v.length > 0
+        return true
+      }),
+    [formData],
+  )
 
   useEffect(() => {
     try {
@@ -646,7 +654,7 @@ export default function CMSCreateEntryClient({
         return wrapWithError(
           <>
             {renderLabelWithAI()}
-            <AdvancedField type="json" value={value} onChange={(v) => handleFieldChange(field.slug, v)} label={field.name} required={field.required} />
+            <AdvancedField type="json" value={value} onChange={(v) => handleFieldChange(field.slug, v)} required={field.required} />
           </>,
         )
 
@@ -654,7 +662,7 @@ export default function CMSCreateEntryClient({
         return wrapWithError(
           <>
             {renderLabelWithAI()}
-            <AdvancedField type="color" value={value} onChange={(v) => handleFieldChange(field.slug, v)} label={field.name} required={field.required} />
+            <AdvancedField type="color" value={value} onChange={(v) => handleFieldChange(field.slug, v)} required={field.required} />
           </>,
         )
 
@@ -662,7 +670,7 @@ export default function CMSCreateEntryClient({
         return wrapWithError(
           <>
             {renderLabelWithAI()}
-            <AdvancedField type="location" value={value} onChange={(v) => handleFieldChange(field.slug, v)} label={field.name} required={field.required} />
+            <AdvancedField type="location" value={value} onChange={(v) => handleFieldChange(field.slug, v)} required={field.required} />
           </>,
         )
 
@@ -787,6 +795,7 @@ export default function CMSCreateEntryClient({
               <Button
                 variant="outline"
                 size="icon"
+                aria-label="Kembali ke daftar entri"
                 onClick={async () => {
                   if (hasUnsavedChanges) {
                     const proceed = await confirm({
@@ -839,12 +848,12 @@ export default function CMSCreateEntryClient({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => handleSave("DRAFT")}
+                onClick={() => handleSave(entryStatus)}
                 disabled={saving || isLimitReached}
                 className="rounded-xl h-9 text-xs font-bold border-border/80"
               >
                 {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
-                Simpan Draft
+                {entryStatus === "DRAFT" ? "Simpan Draft" : `Simpan (${statusCfg.label})`}
               </Button>
 
               {canPublish && (

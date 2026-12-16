@@ -55,17 +55,21 @@ export function ContentCalendarView({
   const router = useRouter()
   const [cursor, setCursor] = useState(() => startOfDay(new Date()))
 
-  const entriesByDay = useMemo(() => {
+  const { entriesByDay, undatedCount } = useMemo(() => {
     const map = new Map<string, CalendarEntry[]>()
+    let undated = 0
     for (const entry of entries) {
       const date = getCalendarDate(entry)
-      if (!date || Number.isNaN(date.getTime())) continue
+      if (!date || Number.isNaN(date.getTime())) {
+        undated++
+        continue
+      }
       const key = toLocalDateKey(date)
       const list = map.get(key) || []
       list.push(entry)
       map.set(key, list)
     }
-    return map
+    return { entriesByDay: map, undatedCount: undated }
   }, [entries])
 
   const monthGrid = useMemo(() => {
@@ -156,76 +160,87 @@ export function ContentCalendarView({
         </div>
       </div>
 
-      <div className="grid grid-cols-7 border-b border-border/60 bg-muted/20">
-        {WEEKDAY_LABELS.map((label) => (
-          <div key={label} className="py-2 text-center text-[10px] uppercase font-bold text-muted-foreground">
-            {label}
+      <div className="overflow-x-auto">
+        <div className="min-w-[640px]">
+          <div className="grid grid-cols-7 border-b border-border/60 bg-muted/20">
+            {WEEKDAY_LABELS.map((label) => (
+              <div key={label} className="py-2 text-center text-[10px] uppercase font-bold text-muted-foreground">
+                {label}
+              </div>
+            ))}
           </div>
-        ))}
+
+          <div className="grid grid-cols-7">
+            {monthGrid.map((day, idx) => {
+              const key = toLocalDateKey(day)
+              const dayEntries = entriesByDay.get(key) || []
+              const isCurrentMonth = day.getMonth() === cursor.getMonth()
+              const isToday = day.getTime() === today.getTime()
+
+              return (
+                <div
+                  key={idx}
+                  className={cn(
+                    "min-h-[104px] border-b border-r border-border/60 p-1.5 [&:nth-child(7n)]:border-r-0",
+                    !isCurrentMonth && "bg-muted/10",
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "text-[11px] font-bold mb-1 h-5 w-5 flex items-center justify-center rounded-full",
+                      isToday
+                        ? "bg-primary text-primary-foreground"
+                        : isCurrentMonth
+                          ? "text-foreground"
+                          : "text-muted-foreground/50",
+                    )}
+                  >
+                    {day.getDate()}
+                  </div>
+                  <div className="space-y-1">
+                    {dayEntries.slice(0, 3).map(renderEntryChip)}
+                    {dayEntries.length > 3 && (
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <button
+                            type="button"
+                            className="text-[10px] font-semibold text-primary hover:underline px-1.5 cursor-pointer"
+                          >
+                            +{dayEntries.length - 3} lainnya
+                          </button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-64 p-2.5 rounded-xl space-y-1.5" align="start">
+                          <p className="text-[11px] font-bold text-foreground px-1">
+                            {day.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })} ({dayEntries.length})
+                          </p>
+                          <div className="space-y-1 max-h-56 overflow-y-auto">
+                            {dayEntries.map(renderEntryChip)}
+                          </div>
+                        </PopoverContent>
+                      </Popover>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
       </div>
 
-      <div className="grid grid-cols-7">
-        {monthGrid.map((day, idx) => {
-          const key = toLocalDateKey(day)
-          const dayEntries = entriesByDay.get(key) || []
-          const isCurrentMonth = day.getMonth() === cursor.getMonth()
-          const isToday = day.getTime() === today.getTime()
-
-          return (
-            <div
-              key={idx}
-              className={cn(
-                "min-h-[104px] border-b border-r border-border/60 p-1.5 [&:nth-child(7n)]:border-r-0",
-                !isCurrentMonth && "bg-muted/10",
-              )}
-            >
-              <div
-                className={cn(
-                  "text-[11px] font-bold mb-1 h-5 w-5 flex items-center justify-center rounded-full",
-                  isToday
-                    ? "bg-primary text-primary-foreground"
-                    : isCurrentMonth
-                      ? "text-foreground"
-                      : "text-muted-foreground/50",
-                )}
-              >
-                {day.getDate()}
-              </div>
-              <div className="space-y-1">
-                {dayEntries.slice(0, 3).map(renderEntryChip)}
-                {dayEntries.length > 3 && (
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <button
-                        type="button"
-                        className="text-[10px] font-semibold text-primary hover:underline px-1.5 cursor-pointer"
-                      >
-                        +{dayEntries.length - 3} lainnya
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-64 p-2.5 rounded-xl space-y-1.5" align="start">
-                      <p className="text-[11px] font-bold text-foreground px-1">
-                        {day.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })} ({dayEntries.length})
-                      </p>
-                      <div className="space-y-1 max-h-56 overflow-y-auto">
-                        {dayEntries.map(renderEntryChip)}
-                      </div>
-                    </PopoverContent>
-                  </Popover>
-                )}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-
-      <div className="flex items-center gap-4 px-4 py-2.5 border-t border-border/60 bg-muted/10">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-          <span className="h-2.5 w-2.5 rounded-full bg-purple-500/60" /> Terjadwal
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-t border-border/60 bg-muted/10">
+        <div className="flex items-center gap-4">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+            <span className="h-2.5 w-2.5 rounded-full bg-purple-500/60" /> Terjadwal
+          </div>
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500/60" /> Dipublikasikan
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-          <span className="h-2.5 w-2.5 rounded-full bg-emerald-500/60" /> Dipublikasikan
-        </div>
+        {undatedCount > 0 && (
+          <p className="text-[11px] text-muted-foreground">
+            {undatedCount} entri (Draft/Review tanpa jadwal) tidak ditampilkan di kalender.
+          </p>
+        )}
       </div>
     </Card>
   )

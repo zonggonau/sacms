@@ -15,11 +15,12 @@ export interface MediaFieldProps {
   type?: "image" | "file"
   label?: React.ReactNode
   required?: boolean
+  disabled?: boolean
   error?: string
   tenantSlug?: string
 }
 
-export function MediaField({ value, onChange, type = "image", label, required, error, tenantSlug }: MediaFieldProps) {
+export function MediaField({ value, onChange, type = "image", label, required, disabled = false, error, tenantSlug }: MediaFieldProps) {
   const [showMediaLibrary, setShowMediaLibrary] = useState(false)
   const [failedPreview, setFailedPreview] = useState<string | null>(null)
   const safeUrl = safeHrefOrUndefined(value)
@@ -51,8 +52,8 @@ export function MediaField({ value, onChange, type = "image", label, required, e
                   <ImageIcon className="absolute inset-0 m-auto h-6 w-6 text-muted-foreground" aria-hidden="true" />
                 ) : (
                   <img
-                    key={value}
-                    src={value}
+                    key={safeUrl}
+                    src={safeUrl}
                     alt="Pratinjau gambar yang dipilih"
                     className="w-full h-full object-cover"
                     onError={() => setFailedPreview(value)}
@@ -91,6 +92,7 @@ export function MediaField({ value, onChange, type = "image", label, required, e
               {type === "file" && (
                 <Input
                   value={value}
+                  disabled={disabled}
                   onChange={(e) => onChange(e.target.value)}
                   className="h-8 text-xs font-mono bg-background border-border/80 rounded-lg"
                   placeholder="https://..."
@@ -98,34 +100,37 @@ export function MediaField({ value, onChange, type = "image", label, required, e
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label="Ganti"
-                className="size-8 rounded-lg border-border/80 hover:bg-muted"
-                onClick={() => setShowMediaLibrary(true)}
-              >
-                <RefreshCw aria-hidden="true" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Hapus"
-                className="size-8 rounded-lg text-destructive hover:bg-destructive/10"
-                onClick={handleClear}
-              >
-                <Trash2 aria-hidden="true" />
-              </Button>
-            </div>
+            {!disabled && (
+              <div className="flex shrink-0 items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label="Ganti"
+                  className="size-8 rounded-lg border-border/80 hover:bg-muted"
+                  onClick={() => setShowMediaLibrary(true)}
+                >
+                  <RefreshCw aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Hapus"
+                  className="size-8 rounded-lg text-destructive hover:bg-destructive/10"
+                  onClick={handleClear}
+                >
+                  <Trash2 aria-hidden="true" />
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       ) : (
         <button
           type="button"
-          className="w-full h-28 rounded-2xl border-2 border-dashed border-border/80 hover:border-primary/60 bg-muted/10 hover:bg-primary/5 transition-all flex flex-col items-center justify-center gap-2 group cursor-pointer text-center"
+          disabled={disabled}
+          className="w-full h-28 rounded-2xl border-2 border-dashed border-border/80 hover:border-primary/60 bg-muted/10 hover:bg-primary/5 transition-all flex flex-col items-center justify-center gap-2 group cursor-pointer text-center disabled:opacity-50 disabled:cursor-not-allowed"
           onClick={() => setShowMediaLibrary(true)}
         >
           <div className="w-9 h-9 rounded-xl bg-muted group-hover:bg-primary/10 text-muted-foreground group-hover:text-primary flex items-center justify-center transition-colors">

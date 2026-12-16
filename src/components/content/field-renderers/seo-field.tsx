@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useId, useState } from "react"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
@@ -32,6 +32,7 @@ export function SeoField({
   disabled = false,
   tenantSlug,
 }: SeoFieldProps) {
+  const baseId = useId()
   const [mediaOpen, setMediaOpen] = useState(false)
   const seoData: SeoFieldValue = typeof value === "object" && value !== null
     ? value
@@ -84,29 +85,31 @@ export function SeoField({
       {/* Meta Title */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <Label className="text-xs font-semibold text-foreground">Meta Title</Label>
+          <Label htmlFor={`${baseId}-title`} className="text-xs font-semibold text-foreground">Meta Title</Label>
           <span className={`text-[10px] font-mono ${titleLength > 60 ? "text-amber-500 font-bold" : "text-muted-foreground"}`}>
             {titleLength}/60 karakter
           </span>
         </div>
         <Input
+          id={`${baseId}-title`}
           value={seoData.meta_title || ""}
           onChange={(e) => handleFieldChange("meta_title", e.target.value)}
           placeholder="Judul SEO optimal (maks 60 karakter)..."
           disabled={disabled}
-          className="h-8.5 bg-background border-border/80 rounded-xl text-xs"
+          className="h-9 bg-background border-border/80 rounded-xl text-xs"
         />
       </div>
 
       {/* Meta Description */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <Label className="text-xs font-semibold text-foreground">Meta Description</Label>
+          <Label htmlFor={`${baseId}-desc`} className="text-xs font-semibold text-foreground">Meta Description</Label>
           <span className={`text-[10px] font-mono ${descLength > 160 ? "text-amber-500 font-bold" : "text-muted-foreground"}`}>
             {descLength}/160 karakter
           </span>
         </div>
         <Textarea
+          id={`${baseId}-desc`}
           value={seoData.meta_description || ""}
           onChange={(e) => handleFieldChange("meta_description", e.target.value)}
           placeholder="Deskripsi rangkuman untuk mesin pencari..."
@@ -119,28 +122,30 @@ export function SeoField({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
         {/* Keywords */}
         <div className="space-y-1.5">
-          <Label className="text-xs font-semibold text-foreground">Keywords (Pisahkan Koma)</Label>
+          <Label htmlFor={`${baseId}-keywords`} className="text-xs font-semibold text-foreground">Keywords (Pisahkan Koma)</Label>
           <Input
+            id={`${baseId}-keywords`}
             value={seoData.keywords || ""}
             onChange={(e) => handleFieldChange("keywords", e.target.value)}
             placeholder="cms, headless, react..."
             disabled={disabled}
-            className="h-8.5 bg-background border-border/80 rounded-xl text-xs"
+            className="h-9 bg-background border-border/80 rounded-xl text-xs"
           />
         </div>
 
         {/* OG Image URL + Media Picker */}
         <div className="space-y-1.5">
-          <Label className="text-xs font-semibold text-foreground">Open Graph Image</Label>
+          <Label htmlFor={`${baseId}-og`} className="text-xs font-semibold text-foreground">Open Graph Image</Label>
           <div className="flex items-center gap-1.5">
             <div className="relative flex-1">
               <ImageIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
               <Input
+                id={`${baseId}-og`}
                 value={seoData.og_image || ""}
                 onChange={(e) => handleFieldChange("og_image", e.target.value)}
                 placeholder="https://domain.com/og.jpg"
                 disabled={disabled}
-                className="pl-9 h-8.5 bg-background border-border/80 rounded-xl text-xs"
+                className="pl-9 h-9 bg-background border-border/80 rounded-xl text-xs"
               />
             </div>
             {tenantSlug && !disabled && (
@@ -149,7 +154,7 @@ export function SeoField({
                 variant="outline"
                 size="sm"
                 onClick={() => setMediaOpen(true)}
-                className="h-8.5 px-2.5 rounded-xl text-xs shrink-0 gap-1"
+                className="h-9 px-2.5 rounded-xl text-xs shrink-0 gap-1"
               >
                 <FolderOpen className="h-3.5 w-3.5" /> Pilih
               </Button>
@@ -161,10 +166,11 @@ export function SeoField({
       {/* No Index Toggle */}
       <div className="flex items-center justify-between pt-2 border-t border-border/60">
         <div className="space-y-0.5">
-          <Label className="text-xs font-semibold text-foreground">NoIndex / NoFollow</Label>
+          <Label htmlFor={`${baseId}-noindex`} className="text-xs font-semibold text-foreground">NoIndex / NoFollow</Label>
           <p className="text-[10px] text-muted-foreground">Cegah mesin pencari mengindeks halaman ini</p>
         </div>
         <Switch
+          id={`${baseId}-noindex`}
           checked={!!seoData.no_index}
           onCheckedChange={(checked) => handleFieldChange("no_index", checked)}
           disabled={disabled}

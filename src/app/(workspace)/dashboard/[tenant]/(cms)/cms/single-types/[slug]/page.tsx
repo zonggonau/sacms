@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { isPlatformStaff } from "@/lib/platform-roles"
@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 import { DEFAULT_AI_MODEL } from "@/components/content/ai-model-select"
 import { LocalePicker } from "@/components/cms/locale-picker"
 import { getWorldLocale, WORLD_LOCALES } from "@/lib/world-locales"
@@ -120,6 +121,7 @@ export default function CMSSingleTypeDetailPage() {
   const params = useParams()
   const tenantSlug = params?.tenant as string
   const singleTypeSlug = params?.slug as string
+  const { confirm, dialog: confirmDialog } = useConfirm()
   
   const [singleType, setSingleType] = useState<SingleType | null>(null)
   const [loading, setLoading] = useState(true)
@@ -128,8 +130,22 @@ export default function CMSSingleTypeDetailPage() {
   const [saving, setSaving] = useState(false)
   const [fillingPlaceholders, setFillingPlaceholders] = useState(false)
   const [activeLocale, setActiveLocale] = useState("id")
+  const initializedLocaleRef = useRef(false)
   const [generatingLocale, setGeneratingLocale] = useState(false)
   const [formData, setFormData] = useState<Record<string, unknown>>({})
+  const [savedFormData, setSavedFormData] = useState<Record<string, unknown>>({})
+
+  const hasUnsavedChanges = useMemo(() => {
+    try {
+      return JSON.stringify(formData) !== JSON.stringify(savedFormData)
+    } catch {
+      return formData !== savedFormData
+    }
+  }, [formData, savedFormData])
+
+  const defaultLocaleCode = useMemo(() => {
+    return singleType?.workspaceLocales?.find((l) => l.isDefault)?.code || "id"
+  }, [singleType?.workspaceLocales])
 
   // Halaman Statis is meant to be entered by the owner/admin only — a
   // regular member reaching this URL directly gets bounced back to the CMS
@@ -162,8 +178,17 @@ export default function CMSSingleTypeDetailPage() {
         const result = await getSingleTypeBySlugAction(tenantSlug, singleTypeSlug, "studio", activeLocale)
         if (ignore) return
         if (result.singleType) {
+          const wsDefault = result.singleType.workspaceLocales?.find((l: WorkspaceLocaleItem) => l.isDefault)?.code
+          if (!initializedLocaleRef.current && wsDefault && wsDefault !== activeLocale) {
+            initializedLocaleRef.current = true
+            setActiveLocale(wsDefault)
+            return
+          }
+          initializedLocaleRef.current = true
+          const initialData = (result.singleType.data || {}) as Record<string, unknown>
           setSingleType(result.singleType)
-          setFormData(result.singleType.data)
+          setFormData(initialData)
+          setSavedFormData(initialData)
         } else {
           setSingleType(null)
           setLoadError(true)
@@ -189,7 +214,7 @@ export default function CMSSingleTypeDetailPage() {
     }))
   }
 
-  const handleSave = async (publish: boolean = false) => {
+  const handleSave = useCallback(async (publish: boolean = false) => {
     if (!singleType) return
     setSaving(true)
     try {
@@ -212,6 +237,7 @@ export default function CMSSingleTypeDetailPage() {
           return { ...prev, data, publishedAt, hasPendingDraft, localeStatuses }
         })
         setFormData(data)
+        setSavedFormData(data)
         toast({ 
           title: publish ? `Halaman (${activeLocale.toUpperCase()}) Diterbitkan` : `Draft (${activeLocale.toUpperCase()}) Disimpan`, 
           description: publish ? "Perubahan halaman kini live di API publik" : "Draft perubahan konten berhasil disimpan" 
@@ -226,10 +252,56 @@ export default function CMSSingleTypeDetailPage() {
     } finally {
       setSaving(false)
     }
+  }, [singleType, tenantSlug, formData, activeLocale])
+
+  // Warn before browser refresh/close if there are unsaved changes
+  useEffect(() => {
+    if (!hasUnsavedChanges) return
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ""
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload)
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload)
+  }, [hasUnsavedChanges])
+
+  // Ctrl/Cmd+S shortcut to save draft
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault()
+        if (!saving && singleType) {
+          void handleSave(false)
+        }
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [saving, singleType, handleSave])
+
+  const handleSelectLocale = async (nextLocale: string) => {
+    if (!nextLocale || nextLocale === activeLocale) return
+    if (hasUnsavedChanges) {
+      const proceed = await confirm({
+        title: "Perubahan belum disimpan",
+        description: `Pindah ke bahasa ${nextLocale.toUpperCase()} akan membuang perubahan yang belum disimpan pada bahasa ${activeLocale.toUpperCase()}. Lanjutkan?`,
+        confirmLabel: "Pindah Bahasa",
+        variant: "destructive",
+      })
+      if (!proceed) return
+    }
+    setActiveLocale(nextLocale)
   }
 
   const handleUnpublish = async () => {
     if (!singleType) return
+    const confirmed = await confirm({
+      title: `Tarik publikasi (${activeLocale.toUpperCase()})?`,
+      description: "Halaman versi bahasa ini tidak lagi tampil di API publik hingga Anda menerbitkannya kembali.",
+      confirmLabel: "Tarik Publikasi",
+      variant: "destructive",
+    })
+    if (!confirmed) return
     setSaving(true)
     try {
       const res = await unpublishSingleTypeAction(tenantSlug, singleType.id, activeLocale)
@@ -255,6 +327,13 @@ export default function CMSSingleTypeDetailPage() {
 
   const handleDiscardDraft = async () => {
     if (!singleType) return
+    const confirmed = await confirm({
+      title: "Buang perubahan draft?",
+      description: "Seluruh perubahan draft yang belum terbit akan dihapus dan dikembalikan ke versi terbit terakhir.",
+      confirmLabel: "Buang Draft",
+      variant: "destructive",
+    })
+    if (!confirmed) return
     setSaving(true)
     try {
       const res = await discardSingleTypeDraftAction(tenantSlug, singleType.id, activeLocale)
@@ -265,6 +344,7 @@ export default function CMSSingleTypeDetailPage() {
             : prev,
         )
         setFormData(res.data)
+        setSavedFormData(res.data)
         toast({ title: "Draft Dibuang", description: "Konten dikembalikan ke versi terbit terakhir." })
       } else {
         toast({ variant: "destructive", title: "Gagal Membuang Draft", description: res.error })
@@ -278,16 +358,17 @@ export default function CMSSingleTypeDetailPage() {
   }
 
   const handleGenerateLocaleFromDefault = async () => {
-    if (!singleType || activeLocale === "id" || generatingLocale) return
+    if (!singleType || activeLocale === defaultLocaleCode || generatingLocale) return
     setGeneratingLocale(true)
     try {
+      const sourceMeta = getLocaleMeta(defaultLocaleCode, singleType.workspaceLocales)
       const targetMeta = getLocaleMeta(activeLocale, singleType.workspaceLocales)
       const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/ai/translate-single-type`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           singleTypeSlug: singleType.slug,
-          sourceLocale: "id",
+          sourceLocale: defaultLocaleCode,
           targetLocale: activeLocale,
           targetLanguageName: targetMeta.label,
           model: DEFAULT_AI_MODEL,
@@ -300,7 +381,7 @@ export default function CMSSingleTypeDetailPage() {
       setFormData(data.data)
       toast({
         title: `Locale ${targetMeta.label} (${activeLocale.toUpperCase()}) Dibuat`,
-        description: `${data.translatedCount ?? 0} field teks diterjemahkan dari Indonesia oleh AI. Tinjau hasilnya lalu klik Simpan Draft atau Terbitkan Sekarang.`,
+        description: `${data.translatedCount ?? 0} field teks diterjemahkan dari ${sourceMeta.label} oleh AI. Tinjau hasilnya lalu klik Simpan Draft atau Terbitkan Sekarang.`,
       })
     } catch (err) {
       toast({
@@ -389,7 +470,7 @@ export default function CMSSingleTypeDetailPage() {
         return <div className="space-y-1.5">{renderLabelWithAI()}<MarkdownField value={value as string} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
 
       case "number":
-        return <div className="space-y-1.5">{renderLabelWithAI()}<NumberField label="" value={value as number || 0} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
+        return <div className="space-y-1.5">{renderLabelWithAI()}<NumberField label="" value={(value as number | string | null | undefined) ?? ""} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
 
       case "currency":
         return <div className="space-y-1.5">{renderLabelWithAI()}<CurrencyField value={value as number} onChange={v => handleFieldChange(field.slug, v)} required={field.required} /></div>
@@ -546,79 +627,114 @@ export default function CMSSingleTypeDetailPage() {
   )
 
   return (
-    <div className="p-4 md:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
-      
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => router.push(`/dashboard/${tenantSlug}/cms/single-types`)} className="rounded-xl h-9 w-9">
-            <ArrowLeft className="h-4 w-4 text-foreground" />
-          </Button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-black tracking-tight text-foreground">{singleType.name}</h1>
-              <Badge className={cn("text-[10px] font-bold uppercase px-2.5 py-0.5 shadow-none border rounded-full", singleType.publishedAt ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20" : "bg-muted text-muted-foreground border-border/60")}>
-                {singleType.publishedAt ? "Terbit" : "Draft"}
-              </Badge>
-              {singleType.publishedAt && singleType.hasPendingDraft && <Badge variant="outline">Draft perubahan</Badge>}
-            </div>
-            <p className="text-xs text-muted-foreground mt-0.5">Konten Singleton &middot; /{singleType.slug}</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" asChild className="rounded-xl text-xs font-semibold h-9 gap-1.5">
-            <Link href={`/dashboard/${tenantSlug}/cms/preview/single/${singleType.slug}`}>
-              <Eye className="h-3.5 w-3.5" /> Pratinjau
-            </Link>
-          </Button>
-          {singleType.publishedAt && singleType.hasPendingDraft && canEdit && (
+    <div className="flex flex-1 flex-col w-full">
+      {confirmDialog}
+
+      {/* Sticky Studio Action Bar */}
+      <div className="sticky top-0 z-20 border-b border-border/70 bg-background/90 backdrop-blur-md">
+        <div className="px-4 md:px-6 lg:px-8 py-3 w-full max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleDiscardDraft}
-              disabled={saving}
-              className="rounded-xl text-xs font-semibold h-9 text-amber-600 hover:text-amber-700 hover:bg-amber-500/10 gap-1.5"
-            >
-              <RotateCcw className="h-3.5 w-3.5" /> Buang Draft
-            </Button>
-          )}
-          {singleType.publishedAt && canPublish && (
-            <Button
+              type="button"
               variant="outline"
-              size="sm"
-              onClick={handleUnpublish}
-              disabled={saving}
-              className="rounded-xl text-xs font-semibold h-9 text-destructive hover:bg-destructive/10 gap-1.5"
+              size="icon"
+              aria-label="Kembali ke daftar halaman statis"
+              onClick={async () => {
+                if (hasUnsavedChanges) {
+                  const proceed = await confirm({
+                    title: "Perubahan belum disimpan",
+                    description: "Tinggalkan halaman ini tanpa menyimpan perubahan?",
+                    confirmLabel: "Tinggalkan",
+                  })
+                  if (!proceed) return
+                }
+                router.push(`/dashboard/${tenantSlug}/cms/single-types`)
+              }}
+              className="rounded-xl h-9 w-9 border-border/80 shrink-0"
             >
-              <EyeOff className="h-3.5 w-3.5" /> Tarik Publikasi
+              <ArrowLeft className="h-4 w-4 text-foreground" />
             </Button>
-          )}
-          <Button 
-            variant="outline" 
-            onClick={() => handleSave(false)} 
-            disabled={saving || !canEdit} 
-            className="rounded-xl text-xs font-bold h-9 shadow-xs"
-          >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Save className="h-3.5 w-3.5 mr-1.5" />}
-            Simpan Draft
-          </Button>
-          <Button 
-            onClick={() => handleSave(true)} 
-            disabled={saving || !canPublish} 
-            className="bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl h-9 px-4 font-bold text-xs shadow-xs"
-          >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Send className="h-3.5 w-3.5 mr-1.5" />}
-            Terbitkan Sekarang
-          </Button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-lg lg:text-2xl font-black tracking-tight text-foreground truncate">{singleType.name}</h1>
+                <Badge className={cn("text-[10px] font-bold uppercase px-2.5 py-0.5 shadow-none border rounded-full", singleType.publishedAt ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20" : "bg-muted text-muted-foreground border-border/60")}>
+                  {singleType.publishedAt ? "Terbit" : "Draft"}
+                </Badge>
+                {singleType.publishedAt && singleType.hasPendingDraft && <Badge variant="outline" className="text-[10px]">Draft perubahan</Badge>}
+                {hasUnsavedChanges && (
+                  <Badge variant="outline" className="text-[10px] font-bold border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10">
+                    Belum disimpan
+                  </Badge>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                Konten Singleton &middot; /{singleType.slug} {canEdit && "· Ctrl+S untuk menyimpan"}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" asChild className="rounded-xl text-xs font-semibold h-9 gap-1.5">
+              <Link href={`/dashboard/${tenantSlug}/cms/preview/single/${singleType.slug}?locale=${encodeURIComponent(activeLocale)}`}>
+                <Eye className="h-3.5 w-3.5" /> Pratinjau
+              </Link>
+            </Button>
+            {singleType.publishedAt && singleType.hasPendingDraft && canEdit && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleDiscardDraft}
+                disabled={saving}
+                className="rounded-xl text-xs font-semibold h-9 text-amber-600 dark:text-amber-400 hover:text-amber-700 hover:bg-amber-500/10 gap-1.5"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Buang Draft
+              </Button>
+            )}
+            {singleType.publishedAt && canPublish && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleUnpublish}
+                disabled={saving}
+                className="rounded-xl text-xs font-semibold h-9 text-destructive hover:bg-destructive/10 gap-1.5"
+              >
+                <EyeOff className="h-3.5 w-3.5" /> Tarik Publikasi
+              </Button>
+            )}
+            <Button 
+              type="button"
+              variant="outline" 
+              onClick={() => handleSave(false)} 
+              disabled={saving || !canEdit} 
+              className="rounded-xl text-xs font-bold h-9 shadow-xs"
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Save className="h-3.5 w-3.5 mr-1.5" />}
+              Simpan Draft
+            </Button>
+            <Button 
+              type="button"
+              onClick={() => handleSave(true)} 
+              disabled={saving || !canPublish} 
+              className="bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl h-9 px-4 font-bold text-xs shadow-xs"
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Send className="h-3.5 w-3.5 mr-1.5" />}
+              Terbitkan Sekarang
+            </Button>
+          </div>
         </div>
       </div>
 
+      <div className="p-4 md:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+
       {/* Multi-Locale Switcher & AI Locale Generator Bar */}
       {(() => {
-        const existingCodes = new Set<string>(["id", "en", activeLocale])
+        const existingCodes = new Set<string>([defaultLocaleCode, "id", "en", activeLocale])
         for (const l of singleType.workspaceLocales || []) existingCodes.add(l.code)
         for (const s of singleType.localeStatuses || []) existingCodes.add(s.locale)
         const tabLocales = Array.from(existingCodes)
         const activeMeta = getLocaleMeta(activeLocale, singleType.workspaceLocales)
+        const defaultMeta = getLocaleMeta(defaultLocaleCode, singleType.workspaceLocales)
         const customLabels = Object.fromEntries((singleType.workspaceLocales || []).map((l) => [l.code, l.name]))
 
         return (
@@ -636,7 +752,7 @@ export default function CMSSingleTypeDetailPage() {
                     key={code}
                     type="button"
                     disabled={saving || generatingLocale}
-                    onClick={() => setActiveLocale(code)}
+                    onClick={() => void handleSelectLocale(code)}
                     className={cn(
                       "inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer border",
                       isSelected
@@ -647,7 +763,7 @@ export default function CMSSingleTypeDetailPage() {
                     <span>{meta.flag}</span>
                     <span>{meta.label}</span>
                     <span className="text-[10px] opacity-75 uppercase">({code})</span>
-                    {code === "id" && (
+                    {code === defaultLocaleCode && (
                       <span className={cn("text-[9px] px-1.5 py-0.2 rounded-full font-bold", isSelected ? "bg-primary-foreground/20" : "bg-primary/10 text-primary")}>
                         Default
                       </span>
@@ -669,7 +785,7 @@ export default function CMSSingleTypeDetailPage() {
 
               <LocalePicker
                 value=""
-                onValueChange={(code) => setActiveLocale(code)}
+                onValueChange={(code) => void handleSelectLocale(code)}
                 excludeCodes={existingCodes}
                 customLabels={customLabels}
                 disabled={saving || generatingLocale}
@@ -678,7 +794,7 @@ export default function CMSSingleTypeDetailPage() {
               />
             </div>
 
-            {activeLocale !== "id" && canEdit && (
+            {activeLocale !== defaultLocaleCode && canEdit && (
               <Button
                 type="button"
                 variant="outline"
@@ -692,7 +808,7 @@ export default function CMSSingleTypeDetailPage() {
                 ) : (
                   <Languages className="h-3.5 w-3.5" />
                 )}
-                {generatingLocale ? `Menerjemahkan ke ${activeMeta.label}...` : `Generate dari Indonesia → ${activeMeta.label} (AI)`}
+                {generatingLocale ? `Menerjemahkan ke ${activeMeta.label}...` : `Generate dari ${defaultMeta.label} → ${activeMeta.label} (AI)`}
               </Button>
             )}
           </div>
@@ -707,19 +823,21 @@ export default function CMSSingleTypeDetailPage() {
                 <FileText className="h-4 w-4 text-primary" /> Editor Konten Halaman
               </CardTitle>
             </CardHeader>
-            <CardContent className="p-6 space-y-6">
-              {visibleFields.length === 0 ? (
-                <div className="text-center py-12 opacity-40">
-                  <Zap className="h-10 w-10 mx-auto mb-2 text-primary" />
-                  <p className="font-bold text-xs text-foreground">Tidak ada field yang ditampilkan untuk halaman ini</p>
-                </div>
-              ) : (
-                visibleFields.map((field) => (
-                  <div key={field.id} className="space-y-1.5 pb-2">
-                    {renderField(field)}
+            <CardContent className="p-6">
+              <fieldset disabled={saving || !canEdit} className="space-y-6">
+                {visibleFields.length === 0 ? (
+                  <div className="text-center py-12 opacity-40">
+                    <Zap className="h-10 w-10 mx-auto mb-2 text-primary" />
+                    <p className="font-bold text-xs text-foreground">Tidak ada field yang ditampilkan untuk halaman ini</p>
                   </div>
-                ))
-              )}
+                ) : (
+                  visibleFields.map((field) => (
+                    <div key={field.id} className="space-y-1.5 pb-2">
+                      {renderField(field)}
+                    </div>
+                  ))
+                )}
+              </fieldset>
             </CardContent>
           </Card>
         </div>
@@ -847,6 +965,7 @@ export default function CMSSingleTypeDetailPage() {
             </p>
           </div>
         </div>
+      </div>
       </div>
     </div>
   )

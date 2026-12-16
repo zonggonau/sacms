@@ -49,14 +49,17 @@ import {
   Save,
   AlertTriangle,
   Server,
-  HardDrive,
   Eye,
   Folder,
   FolderPlus,
   Sparkles,
+  Copy,
+  X,
 } from "lucide-react"
 import Link from "next/link"
+import { Checkbox } from "@/components/ui/checkbox"
 import { useToast } from "@/hooks/use-toast"
+import { copyToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
 import { isWorkspaceAdmin } from "@/lib/rbac/staff"
 import { isPlatformStaff } from "@/lib/platform-roles"
@@ -103,8 +106,13 @@ export function MediaLibraryView({
   const { toast } = useToast()
 
   const [media, setMedia] = useState<MediaFile[]>([])
-  const [loading, setLoading] = useState(true)
+  const [initialLoading, setInitialLoading] = useState(true)
+  const [isFetchingMedia, setIsFetchingMedia] = useState(false)
+  const [isDragOver, setIsDragOver] = useState(false)
+  const dragDepthRef = useRef(0)
   const [loadError, setLoadError] = useState(false)
+  const [allMediaTotal, setAllMediaTotal] = useState<number | null>(null)
+  const [copiedUrl, setCopiedUrl] = useState(false)
   const [mediaPermissions, setMediaPermissions] = useState({ upload: false, delete: false })
   const uploadInput = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
@@ -162,6 +170,7 @@ export function MediaLibraryView({
 
   const fetchMedia = useCallback(async (signal?: AbortSignal) => {
     if (!tenantSlug) return
+    setIsFetchingMedia(true)
     try {
       const sp = new URLSearchParams({
         page: String(page),
@@ -175,9 +184,13 @@ export function MediaLibraryView({
       if (!res.ok) throw new Error(`Media request failed (${res.status})`)
       const data = await res.json()
       if (signal?.aborted) return
+      const nextTotal = Number(data.meta?.total ?? (data.media?.length || 0))
       setMedia(data.media || [])
       setTotalPages(Math.max(1, Number(data.meta?.totalPages ?? 1)))
-      setTotalItems(Number(data.meta?.total ?? (data.media?.length || 0)))
+      setTotalItems(nextTotal)
+      if (activeFolderId === "all" && !debouncedSearch && mimeFilter === "all") {
+        setAllMediaTotal(nextTotal)
+      }
       setMediaPermissions({ upload: data.permissions?.upload === true, delete: data.permissions?.delete === true })
       setLoadError(false)
     } catch (error) {
@@ -185,7 +198,10 @@ export function MediaLibraryView({
       console.error("Failed to fetch media:", error)
       setLoadError(true)
     } finally {
-      if (!signal?.aborted) setLoading(false)
+      if (!signal?.aborted) {
+        setInitialLoading(false)
+        setIsFetchingMedia(false)
+      }
     }
   }, [tenantSlug, page, debouncedSearch, mimeFilter, activeFolderId])
 
@@ -240,20 +256,29 @@ export function MediaLibraryView({
     }
   }, [tenantSlug, canInspectInfra])
 
+  // Reset workspace-scoped state & load folders + storage usage on tenant/user change
   useEffect(() => {
     if (!session?.user?.id || !tenantSlug) return
     const request = new AbortController()
-    setLoading(true)
+    setInitialLoading(true)
     setMedia([])
+    setAllMediaTotal(null)
     setLoadError(false)
     setMediaPermissions({ upload: false, delete: false })
     setSelectedMedia([])
     setPreviewMedia(null)
-    void fetchMedia(request.signal)
     void fetchFolders(request.signal)
     void fetchStorageUsage(request.signal)
     return () => request.abort()
-  }, [tenantSlug, session?.user?.id, fetchMedia, fetchFolders, fetchStorageUsage])
+  }, [tenantSlug, session?.user?.id, fetchFolders, fetchStorageUsage])
+
+  // Fetch media list whenever filters/search/page change without unmounting the page
+  useEffect(() => {
+    if (!session?.user?.id || !tenantSlug) return
+    const request = new AbortController()
+    void fetchMedia(request.signal)
+    return () => request.abort()
+  }, [tenantSlug, session?.user?.id, fetchMedia])
 
   useEffect(() => {
     if (previewMedia) {
@@ -565,7 +590,7 @@ export function MediaLibraryView({
     return File
   }
 
-  if (status === "loading" || loading) {
+  if (status === "loading" || initialLoading) {
     return (
       <div className="flex-1 min-h-[60vh] flex items-center justify-center flex-col w-full bg-background">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -573,8 +598,77 @@ export function MediaLibraryView({
     )
   }
 
+  const allVisibleSelected =
+    filteredMedia.length > 0 && filteredMedia.every((item) => selectedMedia.some((s) => s.id === item.id))
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      const visibleIds = new Set(filteredMedia.map((m) => m.id))
+      setSelectedMedia((prev) => prev.filter((m) => !visibleIds.has(m.id)))
+    } else {
+      setSelectedMedia((prev) => {
+        const map = new Map(prev.map((m) => [m.id, m]))
+        filteredMedia.forEach((m) => map.set(m.id, m))
+        return Array.from(map.values())
+      })
+    }
+  }
+
+  const handleDragEnter = (e: React.DragEvent) => {
+    if (!mediaPermissions.upload || isLimitReached) return
+    if (!Array.from(e.dataTransfer.types).includes("Files")) return
+    e.preventDefault()
+    dragDepthRef.current += 1
+    setIsDragOver(true)
+  }
+
+  const handleDragOver = (e: React.DragEvent) => {
+    if (!mediaPermissions.upload || isLimitReached) return
+    if (!Array.from(e.dataTransfer.types).includes("Files")) return
+    e.preventDefault()
+  }
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!mediaPermissions.upload || isLimitReached) return
+    e.preventDefault()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) setIsDragOver(false)
+  }
+
+  const handleDrop = (e: React.DragEvent) => {
+    if (!mediaPermissions.upload || isLimitReached) return
+    e.preventDefault()
+    dragDepthRef.current = 0
+    setIsDragOver(false)
+    const dropped = Array.from(e.dataTransfer.files ?? [])
+    if (dropped.length > 0) {
+      void handleFileUpload(dropped)
+    }
+  }
+
   return (
-    <div className="flex flex-1 flex-col w-full">
+    <div
+      className="relative flex flex-1 flex-col w-full"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {isDragOver && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs p-6">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-primary bg-card/95 px-10 py-10 text-center shadow-xl">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+              <Upload className="h-7 w-7" />
+            </div>
+            <p className="text-base font-bold text-foreground">Lepaskan berkas untuk mengunggah</p>
+            <p className="text-xs text-muted-foreground">
+              {activeFolderId !== "all" && activeFolderId !== "root"
+                ? `Akan disimpan ke folder "${folders.find((f) => f.id === activeFolderId)?.name || "terpilih"}"`
+                : "Mendukung gambar, video, dan dokumen"}
+            </p>
+          </div>
+        </div>
+      )}
       <div className="flex-1 bg-background text-foreground flex flex-col w-full">
         <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto space-y-6">
         
@@ -584,7 +678,7 @@ export function MediaLibraryView({
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-2xl font-black tracking-tight text-foreground">{title}</h1>
               <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 text-[10px] font-bold">
-                {media.length} Aset
+                {totalItems} Aset
               </Badge>
               {storageProvider && (
                 <Badge variant="outline" className={cn(
@@ -609,18 +703,24 @@ export function MediaLibraryView({
             </p>
           </div>
           <div className="flex items-center gap-2.5">
-            <div className="flex items-center bg-card border border-border/80 rounded-xl p-0.5 shadow-xs">
+            <div className="flex items-center bg-card border border-border/80 rounded-xl p-0.5 shadow-xs" role="group" aria-label="Mode tampilan media">
               <Button
+                type="button"
                 variant={viewMode === "grid" ? "secondary" : "ghost"}
                 size="icon"
+                aria-label="Tampilan Grid"
+                aria-pressed={viewMode === "grid"}
                 onClick={() => setViewMode("grid")}
                 className="h-8 w-8 rounded-lg cursor-pointer"
               >
                 <Grid className="h-3.5 w-3.5" />
               </Button>
               <Button
+                type="button"
                 variant={viewMode === "list" ? "secondary" : "ghost"}
                 size="icon"
+                aria-label="Tampilan Daftar"
+                aria-pressed={viewMode === "list"}
                 onClick={() => setViewMode("list")}
                 className="h-8 w-8 rounded-lg cursor-pointer"
               >
@@ -681,7 +781,7 @@ export function MediaLibraryView({
             }}
             className="h-7 rounded-lg text-[11px] font-semibold gap-1.5"
           >
-            <Folder className="h-3 w-3" /> Semua ({activeFolderId === "all" ? totalItems : media.length})
+            <Folder className="h-3 w-3" /> Semua ({allMediaTotal ?? totalItems})
           </Button>
           <Button
             type="button"
@@ -693,7 +793,7 @@ export function MediaLibraryView({
             }}
             className="h-7 rounded-lg text-[11px] font-semibold"
           >
-            Tanpa Folder ({media.filter((m) => !m.folderId).length})
+            Tanpa Folder{activeFolderId === "root" ? ` (${totalItems})` : ""}
           </Button>
           {folders.map((folder) => (
             <Button
@@ -742,13 +842,28 @@ export function MediaLibraryView({
         {/* Search & Filter Bar */}
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+            {isFetchingMedia ? (
+              <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-primary animate-spin" />
+            ) : (
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+            )}
             <Input
+              aria-label="Cari aset media"
               placeholder="Cari aset berdasarkan nama, alt-text, atau caption..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-9 h-9 bg-card border-border/80 rounded-xl text-xs"
+              className="pl-9 pr-8 h-9 bg-card border-border/80 rounded-xl text-xs"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                aria-label="Hapus pencarian"
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
           </div>
           <div className="flex bg-muted/40 p-1 rounded-xl border border-border/80 h-9 items-center gap-1">
             {["all", "image/", "video/", "application/"].map((filter) => {
@@ -830,7 +945,7 @@ export function MediaLibraryView({
             </CardContent>
           </Card>
         ) : viewMode === "grid" ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+          <div className={cn("grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4 transition-opacity", isFetchingMedia && "opacity-60")}>
             {filteredMedia.map((item) => {
               const isSelected = selectedMedia.find((m) => m.id === item.id)
               const isImage = item.mimeType.startsWith("image/")
@@ -838,7 +953,16 @@ export function MediaLibraryView({
               return (
                 <div
                   key={item.id}
-                  className={`group relative aspect-square border border-border/80 rounded-2xl overflow-hidden cursor-pointer transition-all bg-card shadow-xs hover:shadow-md ${
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Lihat detail ${item.originalName || item.name}`}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault()
+                      setPreviewMedia(item)
+                    }
+                  }}
+                  className={`group relative aspect-square border border-border/80 rounded-2xl overflow-hidden cursor-pointer transition-all bg-card shadow-xs hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     isSelected ? "ring-2 ring-primary shadow-md" : ""
                   }`}
                   onClick={() => setPreviewMedia(item)}
@@ -856,10 +980,11 @@ export function MediaLibraryView({
                     </div>
                   )}
                   
-                  {/* Hover Overlay */}
-                  <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2 p-2">
+                  {/* Touch & Focus Accessible Overlay */}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity flex flex-col items-center justify-end md:justify-center gap-2 p-2">
                     {mediaPermissions.delete && <div className="flex gap-1.5">
                       <Button
+                        type="button"
                         variant="secondary"
                         size="icon"
                         className="h-7 w-7 rounded-full cursor-pointer"
@@ -870,6 +995,7 @@ export function MediaLibraryView({
                         {isSelected ? <Check className="h-3.5 w-3.5 text-primary" /> : <ImageIcon className="h-3.5 w-3.5" />}
                       </Button>
                       <Button
+                        type="button"
                         variant="secondary"
                         size="icon"
                         className="h-7 w-7 rounded-full hover:text-destructive cursor-pointer"
@@ -896,10 +1022,20 @@ export function MediaLibraryView({
             })}
           </div>
         ) : (
-          <Card className="border border-border/80 shadow-xs rounded-2xl overflow-hidden bg-card">
+          <Card className={cn("border border-border/80 shadow-xs rounded-2xl overflow-hidden bg-card transition-opacity", isFetchingMedia && "opacity-60")}>
+            <div className="overflow-x-auto">
             <Table>
               <TableHeader className="bg-muted/30">
                 <TableRow className="border-b border-border/60">
+                  {mediaPermissions.delete && (
+                    <TableHead className="w-10 pl-4">
+                      <Checkbox
+                        aria-label="Pilih semua media di halaman ini"
+                        checked={allVisibleSelected}
+                        onCheckedChange={() => toggleSelectAllVisible()}
+                      />
+                    </TableHead>
+                  )}
                   <TableHead className="w-12"></TableHead>
                   <TableHead className="font-bold text-xs uppercase">Nama File</TableHead>
                   <TableHead className="font-bold text-xs uppercase">Format</TableHead>
@@ -909,8 +1045,19 @@ export function MediaLibraryView({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredMedia.map((item) => (
-                  <TableRow key={item.id} className="hover:bg-muted/20 cursor-pointer border-b border-border/40" onClick={() => setPreviewMedia(item)}>
+                {filteredMedia.map((item) => {
+                  const isSelected = selectedMedia.some((m) => m.id === item.id)
+                  return (
+                  <TableRow key={item.id} className={cn("hover:bg-muted/20 cursor-pointer border-b border-border/40", isSelected && "bg-primary/5")} onClick={() => setPreviewMedia(item)}>
+                    {mediaPermissions.delete && (
+                      <TableCell className="pl-4" onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          aria-label={`Pilih ${item.originalName || item.name}`}
+                          checked={isSelected}
+                          onCheckedChange={() => toggleSelect(item)}
+                        />
+                      </TableCell>
+                    )}
                     <TableCell className="py-2.5">
                       <div className="w-9 h-9 rounded-xl bg-muted flex items-center justify-center overflow-hidden border border-border/60">
                         {item.mimeType.startsWith("image/") ? (
@@ -927,8 +1074,10 @@ export function MediaLibraryView({
                     <TableCell className="text-right px-4">
                       <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                         <Button 
+                          type="button"
                           variant="ghost" 
                           size="icon" 
+                          aria-label={`Lihat detail ${item.originalName || item.name}`}
                           className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
                           onClick={() => setPreviewMedia(item)}
                           title="Lihat Detail"
@@ -936,8 +1085,10 @@ export function MediaLibraryView({
                           <Eye className="h-3.5 w-3.5" />
                         </Button>
                         {mediaPermissions.delete && <Button
+                          type="button"
                           variant="ghost" 
                           size="icon" 
+                          aria-label={`Hapus ${item.originalName || item.name}`}
                           className="h-7 w-7 rounded-lg text-destructive hover:bg-destructive/10 cursor-pointer"
                           onClick={() => setDeleteItem({ id: item.id, name: item.originalName || item.name })}
                           title="Hapus Media"
@@ -947,9 +1098,11 @@ export function MediaLibraryView({
                       </div>
                     </TableCell>
                   </TableRow>
-                ))}
+                  )
+                })}
               </TableBody>
             </Table>
+            </div>
           </Card>
         )}
 
@@ -964,7 +1117,7 @@ export function MediaLibraryView({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={page <= 1 || loading}
+                disabled={page <= 1 || isFetchingMedia}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 className="h-8 rounded-xl text-xs"
               >
@@ -974,7 +1127,7 @@ export function MediaLibraryView({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={page >= totalPages || loading}
+                disabled={page >= totalPages || isFetchingMedia}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 className="h-8 rounded-xl text-xs"
               >
@@ -1150,14 +1303,31 @@ export function MediaLibraryView({
                     Simpan Perubahan
                   </Button>}
                   <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="flex-1 h-8 text-xs font-bold rounded-xl cursor-pointer"
+                      onClick={async () => {
+                        if (!previewMedia?.url) return
+                        await copyToClipboard(previewMedia.url)
+                        setCopiedUrl(true)
+                        toast({ title: "URL Disalin", description: "Tautan aset media disalin ke clipboard." })
+                        setTimeout(() => setCopiedUrl(false), 1800)
+                      }}
+                    >
+                      {copiedUrl ? <Check className="h-3.5 w-3.5 mr-1.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5 mr-1.5" />}
+                      {copiedUrl ? "Disalin" : "Salin URL"}
+                    </Button>
                     <Button variant="outline" className="flex-1 h-8 text-xs font-bold rounded-xl cursor-pointer" asChild>
                       <a href={previewMedia?.url} download target="_blank" rel="noreferrer">
                         <Download className="h-3.5 w-3.5 mr-1.5" /> Unduh
                       </a>
                     </Button>
                     {mediaPermissions.delete && <Button
+                      type="button"
                       variant="outline" 
                       size="icon" 
+                      aria-label="Hapus media ini"
                       className="h-8 w-8 shrink-0 text-destructive hover:bg-destructive/10 rounded-xl cursor-pointer" 
                       onClick={() => previewMedia && setDeleteItem({ id: previewMedia.id, name: previewMedia.originalName || previewMedia.name })}
                       title="Hapus Media"

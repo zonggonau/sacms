@@ -32,6 +32,7 @@ export function NestedSidebarHeader({
             <TooltipTrigger asChild>
               <Link
                 href={actualBackHref}
+                aria-label={backTooltip}
                 className="text-muted-foreground hover:text-foreground hover:bg-muted p-1.5 transition-all rounded-lg border border-border/60 flex items-center justify-center shrink-0"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />

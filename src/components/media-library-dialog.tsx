@@ -1,14 +1,31 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { useState, useEffect, useRef, useCallback } from "react"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
-import { Upload, Link, Image as ImageIcon, FileText, Loader2, Search, Info } from "lucide-react"
+import {
+  Upload,
+  Link,
+  Image as ImageIcon,
+  FileText,
+  Loader2,
+  Search,
+  Info,
+  AlertCircle,
+  RefreshCw,
+} from "lucide-react"
 import { toast } from "sonner"
 import { isSafeHref } from "@/lib/safe-href"
+import { cn } from "@/lib/utils"
 
 interface MediaItem {
   id: string
@@ -24,7 +41,7 @@ interface MediaLibraryDialogProps {
   onOpenChange: (open: boolean) => void
   onSelect: (media: { url: string; name: string; type: "image" | "file" }) => void
   mediaType?: "image" | "file" | "both"
-  tenantSlug?: string // Added tenantSlug prop
+  tenantSlug?: string
 }
 
 export function MediaLibraryDialog({
@@ -34,33 +51,26 @@ export function MediaLibraryDialog({
   mediaType = "both",
   tenantSlug,
 }: MediaLibraryDialogProps) {
-  // There is no global media LIBRARY backend — Media.tenantId is a required
-  // FK to a real Tenant row (no tenantId: null support, unlike the
-  // landing-page content tables), and the "SaCMS Global" tenant that could
-  // once anchor it was retired, so there's nothing to list past uploads
-  // against. Without a tenantSlug (global/admin usage, e.g. /admin/cms),
-  // "Library" stays hidden; "Upload New" still works — it goes to
-  // /api/admin/media/upload, which uploads straight to platform storage
-  // and hands back a URL with no DB row (see uploadGlobalMedia in r2.ts).
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [activeTab, setActiveTab] = useState<"library" | "upload" | "url">(tenantSlug ? "library" : "upload")
   const [libraryItems, setLibraryItems] = useState<MediaItem[]>([])
   const [loading, setLoading] = useState(false)
+  const [fetchError, setFetchError] = useState<string | null>(null)
   const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [isDragging, setIsDragging] = useState(false)
   const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const [imageUrl, setImageUrl] = useState("")
   const [searchQuery, setSearchQuery] = useState("")
 
-  // Reset tab & search when dialog opens
   useEffect(() => {
     if (open) {
       setActiveTab(tenantSlug ? "library" : "upload")
       setSearchQuery("")
+      setFetchError(null)
     }
   }, [open, tenantSlug])
 
-  // Manage object URL lifecycle cleanly (prevents memory leak on re-render)
   useEffect(() => {
     if (!uploadFile || !uploadFile.type.startsWith("image/")) {
       setPreviewObjectUrl(null)
@@ -76,32 +86,24 @@ export function MediaLibraryDialog({
     onOpenChange(false)
   }
 
-  // Fetch library items
-  useEffect(() => {
-    if (open && activeTab === "library" && tenantSlug) {
-      fetchLibraryItems()
-    }
-  }, [open, activeTab, tenantSlug])
-
-  const fetchLibraryItems = async () => {
+  const fetchLibraryItems = useCallback(async () => {
     if (!tenantSlug) return
     setLoading(true)
+    setFetchError(null)
     try {
-      const response = await fetch(`/api/tenant/${tenantSlug}/media`)
+      const response = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/media`)
       if (!response.ok) {
-        let errorMessage = "Failed to fetch media"
+        let errorMessage = "Gagal memuat daftar media"
         try {
           const errorData = await response.json()
           errorMessage = errorData.error || errorMessage
-        } catch (e) {
+        } catch {
           errorMessage = `HTTP ${response.status}: ${response.statusText}`
         }
         throw new Error(errorMessage)
       }
-      
+
       const data = await response.json()
-      
-      // Normalize data from different endpoints
       const rawMedia = data.media || []
       const normalizedMedia: MediaItem[] = rawMedia.map((m: any) => ({
         id: m.id,
@@ -111,14 +113,21 @@ export function MediaLibraryDialog({
         mimeType: m.mimeType,
         createdAt: m.createdAt,
       }))
-      
+
       setLibraryItems(normalizedMedia)
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error fetching media:", error)
+      setFetchError(error?.message || "Gagal memuat pustaka media.")
     } finally {
       setLoading(false)
     }
-  }
+  }, [tenantSlug])
+
+  useEffect(() => {
+    if (open && activeTab === "library" && tenantSlug) {
+      void fetchLibraryItems()
+    }
+  }, [open, activeTab, tenantSlug, fetchLibraryItems])
 
   const handleUpload = async () => {
     if (!uploadFile) return
@@ -126,22 +135,20 @@ export function MediaLibraryDialog({
     setUploading(true)
     try {
       const formData = new FormData()
-      formData.append("files", uploadFile) // Use "files" key to match tenant API
+      formData.append("files", uploadFile)
 
-      const endpoint = tenantSlug ? `/api/tenant/${tenantSlug}/media` : "/api/admin/media/upload"
+      const endpoint = tenantSlug ? `/api/tenant/${encodeURIComponent(tenantSlug)}/media` : "/api/admin/media/upload"
       const response = await fetch(endpoint, {
         method: "POST",
         body: formData,
       })
 
       if (!response.ok) {
-        const errorData = await response.json()
-        throw new Error(errorData.error || "Upload failed")
+        const errorData = await response.json().catch(() => ({}))
+        throw new Error(errorData.error || "Unggah berkas gagal")
       }
 
       const data = await response.json()
-      // Tenant API returns { media: Media[] }; the global admin API
-      // returns the upload result directly (no Media row to wrap).
       const uploadedFile = tenantSlug ? data.media[0] : data
 
       selectMedia({
@@ -149,11 +156,11 @@ export function MediaLibraryDialog({
         name: uploadedFile.originalName || uploadedFile.name,
         type: uploadFile.type.startsWith("image/") ? "image" : "file",
       })
-      
+
       setUploadFile(null)
     } catch (error: any) {
       console.error("Error uploading:", error)
-      toast.error(error.message || "Failed to upload file")
+      toast.error(error?.message || "Gagal mengunggah berkas")
     } finally {
       setUploading(false)
     }
@@ -168,7 +175,7 @@ export function MediaLibraryDialog({
     }
     selectMedia({
       url,
-      name: url.split("/").pop() || "External URL",
+      name: url.split("/").pop() || "URL Eksternal",
       type: mediaType === "file" ? "file" : "image",
     })
     setImageUrl("")
@@ -186,45 +193,56 @@ export function MediaLibraryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="lg:max-w-6xl w-[90vw] h-[90vh] flex flex-col p-0 overflow-hidden rounded-2xl border-border/80 shadow-2xl">
-        <DialogHeader className="p-6 bg-muted/20 border-b">
-          <DialogTitle className="text-xl font-black uppercase tracking-tight flex items-center gap-2">
-            <ImageIcon className="h-5 w-5 text-orange-500" />
-            Media Library {tenantSlug && <span className="text-muted-foreground font-medium lowercase">({tenantSlug})</span>}
+      <DialogContent className="lg:max-w-5xl w-[92vw] h-[88vh] flex flex-col p-0 overflow-hidden rounded-2xl border-border/80 shadow-2xl bg-card">
+        <DialogHeader className="p-5 pb-4 bg-muted/20 border-b border-border/70">
+          <DialogTitle className="text-lg font-bold tracking-tight flex items-center gap-2">
+            <ImageIcon className="h-5 w-5 text-primary" />
+            Pustaka Media{" "}
+            {tenantSlug && (
+              <span className="text-xs text-muted-foreground font-mono font-normal">({tenantSlug})</span>
+            )}
           </DialogTitle>
+          <DialogDescription className="sr-only">
+            Pilih media dari pustaka, unggah berkas baru, atau masukkan tautan URL eksternal.
+          </DialogDescription>
         </DialogHeader>
 
-        <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="flex-1 flex flex-col min-h-0">
-          <div className="px-6 pt-4 border-b bg-card">
-            <TabsList className="bg-muted/50 p-1 rounded-none border border-border">
+        <Tabs
+          value={activeTab}
+          onValueChange={(v) => setActiveTab(v as "library" | "upload" | "url")}
+          className="flex-1 flex flex-col min-h-0"
+        >
+          <div className="px-5 pt-3 pb-3 border-b border-border/60 bg-card">
+            <TabsList className="bg-muted/50 p-1 rounded-xl border border-border/60">
               {tenantSlug && (
-                <TabsTrigger value="library" className="rounded-none data-[state=active]:bg-background data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-none">
-                  <ImageIcon className="h-4 w-4 mr-2" />
-                  Library
+                <TabsTrigger value="library" className="rounded-lg text-xs font-semibold">
+                  <ImageIcon className="h-3.5 w-3.5 mr-1.5" />
+                  Pustaka
                 </TabsTrigger>
               )}
-              <TabsTrigger value="upload" className="rounded-none data-[state=active]:bg-background data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-none">
-                <Upload className="h-4 w-4 mr-2" />
-                Upload New
+              <TabsTrigger value="upload" className="rounded-lg text-xs font-semibold">
+                <Upload className="h-3.5 w-3.5 mr-1.5" />
+                Unggah Baru
               </TabsTrigger>
-              <TabsTrigger value="url" className="rounded-none data-[state=active]:bg-background data-[state=active]:border data-[state=active]:border-border data-[state=active]:shadow-none">
-                <Link className="h-4 w-4 mr-2" />
-                From URL
+              <TabsTrigger value="url" className="rounded-lg text-xs font-semibold">
+                <Link className="h-3.5 w-3.5 mr-1.5" />
+                Dari URL
               </TabsTrigger>
             </TabsList>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-6 min-h-0">
+          <div className="flex-1 overflow-y-auto p-5 min-h-0">
             {/* Library Tab */}
             <TabsContent value="library" className="mt-0 outline-none h-full">
               <div className="space-y-4 h-full flex flex-col">
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
-                    placeholder="Search assets by filename..."
+                    aria-label="Cari aset berdasarkan nama berkas"
+                    placeholder="Cari aset berdasarkan nama berkas..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-10 h-10 bg-muted/30 border border-border rounded-none"
+                    className="pl-10 h-10 bg-muted/30 border-border/80 rounded-xl text-xs"
                   />
                 </div>
 
@@ -232,43 +250,65 @@ export function MediaLibraryDialog({
                   <div className="flex-1 flex items-center justify-center py-20">
                     <div className="flex flex-col items-center gap-2 text-muted-foreground">
                       <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                      <p className="text-xs font-bold uppercase tracking-widest">Indexing assets...</p>
+                      <p className="text-xs font-semibold">Memuat daftar aset...</p>
+                    </div>
+                  </div>
+                ) : fetchError ? (
+                  <div className="flex-1 flex items-center justify-center py-16">
+                    <div role="alert" className="text-center space-y-3 max-w-xs">
+                      <div className="w-12 h-12 rounded-2xl bg-destructive/10 text-destructive flex items-center justify-center mx-auto">
+                        <AlertCircle className="h-6 w-6" />
+                      </div>
+                      <p className="text-xs font-semibold text-foreground">{fetchError}</p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void fetchLibraryItems()}
+                        className="rounded-xl text-xs font-bold gap-1.5"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" /> Coba Lagi
+                      </Button>
                     </div>
                   </div>
                 ) : filteredItems.length === 0 ? (
                   <div className="flex-1 flex items-center justify-center py-20">
                     <div className="text-center">
-                      <div className="w-16 h-16 rounded-none bg-muted border border-border flex items-center justify-center mx-auto mb-4">
-                        <ImageIcon className="h-8 w-8 text-muted-foreground opacity-20" />
+                      <div className="w-14 h-14 rounded-2xl bg-muted/60 border border-border/60 flex items-center justify-center mx-auto mb-3">
+                        <ImageIcon className="h-7 w-7 text-muted-foreground/40" />
                       </div>
-                      <p className="font-bold text-muted-foreground">No assets found</p>
-                      <p className="text-xs text-muted-foreground/60 mt-1">Try a different keyword or upload new file</p>
+                      <p className="font-bold text-sm text-foreground">Tidak ada aset ditemukan</p>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Coba kata kunci lain atau unggah berkas baru.
+                      </p>
                     </div>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
                     {filteredItems.map((item) => (
                       <button
                         key={item.id}
                         type="button"
-                        aria-label={item.name}
-                        className="group relative aspect-square rounded-none border border-border overflow-hidden cursor-pointer hover:border-orange-500 focus-visible:ring-2 focus-visible:ring-primary transition-all bg-muted/20"
+                        aria-label={`Pilih ${item.name}`}
+                        className="group relative aspect-square rounded-xl border border-border/80 overflow-hidden cursor-pointer hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-all bg-muted/20"
                         onClick={() => selectMedia(item)}
                       >
                         {item.type === "image" ? (
                           <img
                             src={item.url}
                             alt={item.name}
-                            className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                         ) : (
-                          <span className="w-full h-full flex flex-col items-center justify-center">
-                            <FileText className="h-10 w-10 text-muted-foreground/40" />
-                            <span className="text-[10px] font-bold uppercase mt-2 text-muted-foreground/60">{item.mimeType?.split('/')[1]}</span>
+                          <span className="w-full h-full flex flex-col items-center justify-center p-2">
+                            <FileText className="h-9 w-9 text-muted-foreground/50" />
+                            <span className="text-[10px] font-bold uppercase mt-2 text-muted-foreground">
+                              {item.mimeType?.split("/")[1] || "FILE"}
+                            </span>
                           </span>
                         )}
-                        <span className="absolute inset-0 bg-orange-500/10 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-end p-2">
-                          <span className="text-[9px] font-bold text-white bg-black/60 px-1.5 py-0.5 rounded-none backdrop-blur-sm truncate w-full">
+                        <span className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100 transition-opacity flex items-end p-2">
+                          <span className="text-[10px] font-semibold text-white truncate w-full text-left">
                             {item.name}
                           </span>
                         </span>
@@ -281,10 +321,35 @@ export function MediaLibraryDialog({
 
             {/* Upload Tab */}
             <TabsContent value="upload" className="mt-0 outline-none">
-              <div className="space-y-6">
+              <div className="space-y-5">
                 <div
-                  className="border-2 border-dashed rounded-none p-12 text-center hover:bg-muted/30 transition-all cursor-pointer border-border hover:border-orange-500 group"
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Pilih atau seret berkas untuk diunggah"
+                  className={cn(
+                    "border-2 border-dashed rounded-2xl p-10 text-center transition-all cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    isDragging
+                      ? "border-primary bg-primary/5"
+                      : "border-border hover:border-primary/60 hover:bg-muted/30",
+                  )}
                   onClick={() => fileInputRef.current?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault()
+                      fileInputRef.current?.click()
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault()
+                    setIsDragging(true)
+                  }}
+                  onDragLeave={() => setIsDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    setIsDragging(false)
+                    const file = e.dataTransfer.files?.[0]
+                    if (file) setUploadFile(file)
+                  }}
                 >
                   <input
                     ref={fileInputRef}
@@ -296,7 +361,7 @@ export function MediaLibraryDialog({
                   {uploadFile ? (
                     <div className="space-y-4">
                       {isUploadedImage && previewObjectUrl ? (
-                        <div className="relative w-48 h-48 mx-auto rounded-none border border-border overflow-hidden shadow-none">
+                        <div className="relative w-44 h-44 mx-auto rounded-xl border border-border overflow-hidden">
                           <img
                             src={previewObjectUrl}
                             alt={uploadFile.name}
@@ -304,31 +369,42 @@ export function MediaLibraryDialog({
                           />
                         </div>
                       ) : (
-                        <div className="w-20 h-20 bg-muted border border-border rounded-none flex items-center justify-center mx-auto">
-                          <FileText className="h-10 w-10 text-orange-500" />
+                        <div className="w-16 h-16 bg-muted border border-border rounded-2xl flex items-center justify-center mx-auto">
+                          <FileText className="h-8 w-8 text-primary" />
                         </div>
                       )}
                       <div>
                         <p className="font-bold text-sm truncate max-w-[300px] mx-auto">{uploadFile.name}</p>
-                        <p className="text-[10px] font-black uppercase text-muted-foreground mt-1">
-                          {(uploadFile.size / 1024).toFixed(1)} KB &middot; {uploadFile.type}
+                        <p className="text-[11px] font-medium text-muted-foreground mt-1">
+                          {(uploadFile.size / 1024).toFixed(1)} KB &middot; {uploadFile.type || "berkas"}
                         </p>
                       </div>
-                      <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setUploadFile(null) }} className="text-xs text-destructive">
-                        Remove and choose another
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setUploadFile(null)
+                        }}
+                        className="text-xs text-destructive hover:bg-destructive/10 rounded-xl"
+                      >
+                        Hapus dan pilih berkas lain
                       </Button>
                     </div>
                   ) : (
-                    <div className="space-y-4">
-                      <div className="w-16 h-16 rounded-none bg-orange-500/10 border border-orange-500/20 flex items-center justify-center mx-auto group-hover:scale-105 transition-transform">
-                        <Upload className="h-8 w-8 text-orange-500" />
+                    <div className="space-y-3">
+                      <div className="w-14 h-14 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center mx-auto group-hover:scale-105 transition-transform">
+                        <Upload className="h-7 w-7 text-primary" />
                       </div>
                       <div className="space-y-1">
-                        <p className="font-bold">Select files from your device</p>
+                        <p className="font-bold text-sm text-foreground">
+                          Seret berkas ke sini atau klik untuk memilih
+                        </p>
                         <p className="text-xs text-muted-foreground">
                           {mediaType === "image"
-                            ? "PNG, JPG, WEBP or GIF (Max 10MB)"
-                            : "Images or documents (Max 10MB)"}
+                            ? "Format PNG, JPG, WEBP, atau GIF (maks. 10MB)"
+                            : "Gambar atau dokumen (maks. 10MB)"}
                         </p>
                       </div>
                     </div>
@@ -336,49 +412,74 @@ export function MediaLibraryDialog({
                 </div>
 
                 <Button
+                  type="button"
                   onClick={handleUpload}
                   disabled={!uploadFile || uploading}
-                  className="w-full h-11 bg-foreground text-background hover:bg-orange-500 hover:text-white border border-foreground font-bold uppercase tracking-wider rounded-none shadow-none"
+                  className="w-full h-10 bg-primary text-primary-foreground hover:bg-primary/90 font-bold text-xs rounded-xl shadow-xs"
                 >
-                  {uploading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Uploading...</> : "Start Upload"}
+                  {uploading ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Mengunggah...
+                    </>
+                  ) : (
+                    "Mulai Unggah"
+                  )}
                 </Button>
               </div>
             </TabsContent>
 
             {/* URL Tab */}
             <TabsContent value="url" className="mt-0 outline-none">
-              <div className="space-y-6">
+              <div className="space-y-5">
                 <div className="space-y-2">
-                  <Label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Remote Image URL</Label>
+                  <Label htmlFor="media-remote-url" className="text-xs font-bold text-foreground">
+                    URL Media Eksternal
+                  </Label>
                   <Input
+                    id="media-remote-url"
                     placeholder="https://images.unsplash.com/photo-..."
                     value={imageUrl}
                     onChange={(e) => setImageUrl(e.target.value)}
-                    className="h-11 bg-muted/30 border border-border rounded-none"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault()
+                        handleUrlSubmit()
+                      }
+                    }}
+                    className="h-10 bg-muted/30 border-border/80 rounded-xl text-xs"
                   />
                 </div>
 
                 <Button
+                  type="button"
                   onClick={handleUrlSubmit}
                   disabled={!imageUrl.trim()}
-                  className="w-full h-11 bg-foreground text-background hover:bg-orange-500 hover:text-white border border-foreground font-bold uppercase tracking-wider rounded-none"
+                  className="w-full h-10 bg-primary text-primary-foreground hover:bg-primary/90 font-bold text-xs rounded-xl shadow-xs"
                 >
-                  Import from URL
+                  Gunakan URL Ini
                 </Button>
 
-                <div className="p-4 bg-orange-500/5 border border-orange-500/20 rounded-none flex gap-3 text-orange-600 shadow-none">
-                  <Info className="h-5 w-5 shrink-0" />
-                  <p className="text-[11px] leading-relaxed">
-                    Importing from a URL will link the asset directly from its source. Ensure you have the appropriate permissions to use external media.
+                <div className="p-4 bg-primary/5 border border-primary/20 rounded-xl flex gap-3 text-foreground">
+                  <Info className="h-4 w-4 shrink-0 text-primary mt-0.5" />
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    Mengimpor dari URL akan menautkan media langsung dari sumber aslinya. Pastikan Anda memiliki izin yang sesuai untuk menggunakan media eksternal.
                   </p>
                 </div>
               </div>
             </TabsContent>
           </div>
         </Tabs>
-        
-        <div className="p-4 bg-muted/30 border-t flex justify-end gap-2">
-          <Button variant="ghost" className="rounded-none border border-border hover:bg-muted font-bold text-xs" onClick={() => onOpenChange(false)}>Cancel</Button>
+
+        <div className="p-3.5 bg-muted/20 border-t border-border/60 flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="rounded-xl text-xs font-bold"
+            onClick={() => onOpenChange(false)}
+          >
+            Batal
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

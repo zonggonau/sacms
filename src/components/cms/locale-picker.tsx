@@ -1,15 +1,18 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { Globe } from "lucide-react"
-import { Input } from "@/components/ui/input"
+import { Check, ChevronsUpDown, Globe } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { cn } from "@/lib/utils"
 import { WORLD_LOCALES, getWorldLocale, type WorldLocale } from "@/lib/world-locales"
 
 interface LocalePickerProps {
@@ -20,6 +23,7 @@ interface LocalePickerProps {
   excludeCodes?: Set<string>
   customLabels?: Record<string, string>
   triggerClassName?: string
+  id?: string
 }
 
 export function LocalePicker({
@@ -30,7 +34,9 @@ export function LocalePicker({
   excludeCodes,
   customLabels,
   triggerClassName,
+  id,
 }: LocalePickerProps) {
+  const [open, setOpen] = useState(false)
   const [search, setSearch] = useState("")
 
   const options = useMemo<WorldLocale[]>(() => {
@@ -54,57 +60,105 @@ export function LocalePicker({
   const selected = value ? getWorldLocale(value) : null
 
   return (
-    <Select
-      value={value}
-      onValueChange={(next) => {
-        if (next) {
-          onValueChange(next)
-          setSearch("")
-        }
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen)
+        if (!nextOpen) setSearch("")
       }}
-      disabled={disabled}
     >
-      <SelectTrigger className={triggerClassName || "h-9 w-full rounded-xl text-xs bg-muted/20 border-border/80"}>
-        <SelectValue placeholder={placeholder}>
-          {selected ? (
-            <span className="inline-flex items-center gap-1.5 truncate">
-              <span>{selected.flag}</span>
-              <span className="font-semibold truncate">{customLabels?.[selected.code] || selected.name}</span>
-              <span className="text-[10px] text-muted-foreground uppercase">({selected.code})</span>
-            </span>
-          ) : (
-            placeholder
+      <PopoverTrigger asChild>
+        <Button
+          id={id}
+          type="button"
+          variant="outline"
+          role="combobox"
+          aria-expanded={open}
+          aria-label="Pilih bahasa"
+          disabled={disabled}
+          className={cn(
+            "h-9 w-full justify-between rounded-xl text-xs bg-muted/20 border-border/80 px-3 font-normal",
+            triggerClassName,
           )}
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent className="rounded-xl border-border bg-card max-h-80 w-72">
-        <div className="p-1.5 sticky top-0 bg-card z-10 border-b border-border/60 space-y-1">
-          <Input
+        >
+          <span className="inline-flex items-center gap-1.5 truncate">
+            {selected ? (
+              <>
+                <span>{selected.flag}</span>
+                <span className="font-semibold truncate">
+                  {customLabels?.[selected.code] || selected.name}
+                </span>
+                <span className="text-[10px] text-muted-foreground uppercase">
+                  ({selected.code})
+                </span>
+              </>
+            ) : (
+              <span className="text-muted-foreground">{placeholder}</span>
+            )}
+          </span>
+          <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-[min(20rem,calc(100vw-2rem))] rounded-xl border-border bg-card p-0 shadow-lg"
+      >
+        <Command shouldFilter={false}>
+          <CommandInput
             placeholder={`Cari dari ${WORLD_LOCALES.length} bahasa (id, en, ja, ar...)`}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => e.stopPropagation()}
-            className="h-7 text-xs rounded-lg"
+            onValueChange={setSearch}
+            className="h-9 text-xs"
           />
-          <p className="text-[10px] text-muted-foreground px-1 flex items-center gap-1">
-            <Globe className="h-3 w-3" /> {options.length} bahasa tersedia
-          </p>
-        </div>
-        {options.length === 0 ? (
-          <div className="py-4 text-center text-xs text-muted-foreground">Bahasa tidak ditemukan</div>
-        ) : (
-          options.map((opt) => (
-            <SelectItem key={opt.code} value={opt.code} className="text-xs rounded-lg">
-              <span className="mr-1.5">{opt.flag}</span>
-              <span className="font-semibold">{customLabels?.[opt.code] || opt.name}</span>
-              {opt.nativeName !== opt.name && (
-                <span className="text-muted-foreground ml-1">· {opt.nativeName}</span>
-              )}
-              <span className="text-muted-foreground ml-1 uppercase text-[10px]">({opt.code})</span>
-            </SelectItem>
-          ))
-        )}
-      </SelectContent>
-    </Select>
+          <div className="border-b border-border/60 px-3 py-1.5 text-[10px] text-muted-foreground flex items-center gap-1">
+            <Globe className="h-3 w-3 shrink-0" />
+            <span>{options.length} bahasa tersedia</span>
+          </div>
+          <CommandList className="max-h-64">
+            <CommandEmpty className="py-6 text-center text-xs text-muted-foreground">
+              Bahasa tidak ditemukan.
+            </CommandEmpty>
+            <CommandGroup>
+              {options.map((opt) => {
+                const isSelected = value === opt.code
+                return (
+                  <CommandItem
+                    key={opt.code}
+                    value={opt.code}
+                    onSelect={() => {
+                      onValueChange(opt.code)
+                      setSearch("")
+                      setOpen(false)
+                    }}
+                    className="text-xs rounded-lg cursor-pointer flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center min-w-0 truncate">
+                      <span className="mr-1.5 shrink-0">{opt.flag}</span>
+                      <span className="font-semibold truncate">
+                        {customLabels?.[opt.code] || opt.name}
+                      </span>
+                      {opt.nativeName !== opt.name && (
+                        <span className="text-muted-foreground ml-1 truncate">
+                          · {opt.nativeName}
+                        </span>
+                      )}
+                      <span className="text-muted-foreground ml-1 uppercase text-[10px] shrink-0">
+                        ({opt.code})
+                      </span>
+                    </span>
+                    <Check
+                      className={cn(
+                        "h-3.5 w-3.5 shrink-0 text-primary",
+                        isSelected ? "opacity-100" : "opacity-0",
+                      )}
+                    />
+                  </CommandItem>
+                )
+              })}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   )
 }

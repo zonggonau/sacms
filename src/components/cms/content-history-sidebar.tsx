@@ -23,6 +23,8 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 
+import { useIsMobile } from "@/hooks/use-mobile"
+
 interface Version {
   id: string
   version: number
@@ -39,6 +41,7 @@ interface ContentHistorySidebarProps {
   contentTypeSlug: string
   entryId: string
   currentData?: any
+  canRestore?: boolean
   onRestoreSuccess: (data: any, entry: { updatedAt: string; status: string; scheduledAt: string | null }) => void
 }
 
@@ -47,9 +50,11 @@ export function ContentHistorySidebar({
   contentTypeSlug,
   entryId,
   currentData = {},
+  canRestore = true,
   onRestoreSuccess
 }: ContentHistorySidebarProps) {
   const { resolvedTheme } = useTheme()
+  const isMobile = useIsMobile()
   const { confirm, dialog: confirmDialog } = useConfirm()
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -161,7 +166,7 @@ export function ContentHistorySidebar({
           className="h-9 px-3.5 rounded-xl text-xs font-bold border-border/80 hover:bg-muted transition-all text-muted-foreground hover:text-foreground cursor-pointer gap-1.5 shadow-xs"
         >
           <History className="h-3.5 w-3.5 text-primary" />
-          History
+          Riwayat
         </Button>
       </DialogTrigger>
 
@@ -214,11 +219,11 @@ export function ContentHistorySidebar({
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    <div className="rounded-xl border border-border/80 overflow-hidden bg-background">
+                    <div className="rounded-xl border border-border/80 overflow-x-auto bg-background">
                       <ReactDiffViewer 
                         oldValue={JSON.stringify(diffData || {}, null, 2)} 
                         newValue={JSON.stringify(currentData || {}, null, 2)} 
-                        splitView={true}
+                        splitView={!isMobile}
                         leftTitle={`Versi Arsip`}
                         rightTitle={`Data Saat Ini`}
                         useDarkTheme={resolvedTheme === "dark"}
@@ -232,14 +237,16 @@ export function ContentHistorySidebar({
                       >
                         Tutup Diff
                       </Button>
-                      <Button 
-                        onClick={() => handleRestore(diffVersionId)}
-                        disabled={!!restoring}
-                        className="bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl h-9 px-4 text-xs font-bold shadow-xs cursor-pointer gap-1.5"
-                      >
-                        {restoring === diffVersionId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
-                        Pulihkan Versi Ini
-                      </Button>
+                      {canRestore && (
+                        <Button 
+                          onClick={() => handleRestore(diffVersionId)}
+                          disabled={!!restoring}
+                          className="bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl h-9 px-4 text-xs font-bold shadow-xs cursor-pointer gap-1.5"
+                        >
+                          {restoring === diffVersionId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                          Pulihkan Versi Ini
+                        </Button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -309,20 +316,22 @@ export function ContentHistorySidebar({
                             <FileText className="h-3 w-3 text-primary" />
                             Bandingkan
                           </Button>
-                          <Button 
-                            size="sm" 
-                            variant="secondary" 
-                            disabled={!!restoring}
-                            onClick={() => handleRestore(v.id)}
-                            className="h-8 rounded-xl text-xs font-semibold hover:bg-primary/10 hover:text-primary transition-all cursor-pointer gap-1"
-                          >
-                            {restoring === v.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <RotateCcw className="h-3 w-3" />
-                            )}
-                            Pulihkan
-                          </Button>
+                          {canRestore && (
+                            <Button 
+                              size="sm" 
+                              variant="secondary" 
+                              disabled={!!restoring}
+                              onClick={() => handleRestore(v.id)}
+                              className="h-8 rounded-xl text-xs font-semibold hover:bg-primary/10 hover:text-primary transition-all cursor-pointer gap-1"
+                            >
+                              {restoring === v.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <RotateCcw className="h-3 w-3" />
+                              )}
+                              Pulihkan
+                            </Button>
+                          )}
                         </div>
                       )}
                     </div>

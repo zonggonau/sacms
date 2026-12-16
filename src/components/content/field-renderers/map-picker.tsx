@@ -67,6 +67,8 @@ export default function MapPicker({ value, onChange }: MapPickerProps) {
           ? prev
           : new L.LatLng(value.lat!, value.lng!),
       )
+    } else if (value?.lat === undefined && value?.lng === undefined) {
+      setPosition(null)
     }
   }, [value?.lat, value?.lng])
 
@@ -103,6 +105,7 @@ export default function MapPicker({ value, onChange }: MapPickerProps) {
     <div className="space-y-2 border p-2 rounded-xl bg-muted/30">
       <div className="flex gap-2">
         <Input
+          aria-label="Cari lokasi di peta"
           placeholder="Cari lokasi (contoh: Jakarta)"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}

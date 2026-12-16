@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { Loader2, Sparkles, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -44,6 +44,8 @@ function describe(value: unknown, field: AiField) {
 }
 
 export function AISmartFill({ tenantSlug, form, contentTypeName, schema, currentValues, onApply, defaultModel }: AISmartFillProps) {
+  const baseId = useId()
+  const abortRef = useRef<AbortController | null>(null)
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [prompt, setPrompt] = useState("")
@@ -66,8 +68,16 @@ export function AISmartFill({ tenantSlug, form, contentTypeName, schema, current
   const canGenerate = candidates.length > 0 && (!!prompt.trim() || Object.keys(context).length > 0)
   const proposed = eligible.filter((field) => suggestions?.[field.slug] != null)
 
+  function cancelGeneration() {
+    abortRef.current?.abort()
+    abortRef.current = null
+    setLoading(false)
+  }
+
   function changeOpen(next: boolean) {
-    if (loading) return
+    if (!next && loading) {
+      cancelGeneration()
+    }
     setOpen(next)
     if (!next) {
       setPrompt("")
@@ -80,6 +90,9 @@ export function AISmartFill({ tenantSlug, form, contentTypeName, schema, current
 
   async function generate() {
     if (loading || !canGenerate) return
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
     setLoading(true)
     setSuggestions(null)
     setSelected([])
@@ -88,6 +101,7 @@ export function AISmartFill({ tenantSlug, form, contentTypeName, schema, current
       const response = await fetch("/api/tenant/" + encodeURIComponent(tenantSlug) + "/ai/smart-fill", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           form,
           fieldSlugs: candidates.map((field) => field.slug),
@@ -96,7 +110,8 @@ export function AISmartFill({ tenantSlug, form, contentTypeName, schema, current
           model,
         }),
       })
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
+      if (controller.signal.aborted) return
       if (!response.ok || !data.content) throw new Error(data.error || "Smart Fill gagal.")
       const result = Object.fromEntries(candidates.flatMap((field) => {
         const suggestion = normalizeAiFieldValue(field, data.content[field.slug])
@@ -106,9 +121,13 @@ export function AISmartFill({ tenantSlug, form, contentTypeName, schema, current
       setSuggestions(result)
       setSelected(candidates.filter((field) => field.slug in result && !overwrite(field)).map((field) => field.slug))
     } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return
       setError(err instanceof Error ? err.message : "Smart Fill gagal.")
     } finally {
-      setLoading(false)
+      if (abortRef.current === controller) {
+        abortRef.current = null
+        setLoading(false)
+      }
     }
   }
 
@@ -151,12 +170,12 @@ export function AISmartFill({ tenantSlug, form, contentTypeName, schema, current
 
           {/* Scrollable Body */}
           <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
-            <AiModelSelect id="smart-fill-model" value={model} onValueChange={setModel} disabled={loading} />
+            <AiModelSelect id={`${baseId}-model`} value={model} onValueChange={setModel} disabled={loading} />
 
             <div className="space-y-1.5">
-              <Label htmlFor="smart-fill-brief" className="text-xs font-bold">Informasi sumber</Label>
+              <Label htmlFor={`${baseId}-brief`} className="text-xs font-bold">Informasi sumber</Label>
               <Textarea
-                id="smart-fill-brief"
+                id={`${baseId}-brief`}
                 rows={4}
                 maxLength={4000}
                 disabled={loading}
@@ -169,12 +188,12 @@ export function AISmartFill({ tenantSlug, form, contentTypeName, schema, current
 
             <div className="flex items-center gap-2">
               <Checkbox
-                id="smart-fill-include-filled"
+                id={`${baseId}-include-filled`}
                 checked={includeFilled}
                 disabled={loading}
                 onCheckedChange={(value) => { setIncludeFilled(value === true); setSuggestions(null); setSelected([]) }}
               />
-              <Label htmlFor="smart-fill-include-filled" className="text-xs cursor-pointer">
+              <Label htmlFor={`${baseId}-include-filled`} className="text-xs cursor-pointer">
                 Sertakan field yang sudah berisi
               </Label>
             </div>
@@ -231,9 +250,15 @@ export function AISmartFill({ tenantSlug, form, contentTypeName, schema, current
 
           {/* Footer */}
           <div className="shrink-0 border-t border-border/60 bg-muted/20 px-5 py-3 flex flex-wrap items-center justify-end gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => changeOpen(false)} className="rounded-xl text-xs">
-              Batal
-            </Button>
+            {loading ? (
+              <Button type="button" variant="outline" size="sm" onClick={cancelGeneration} className="rounded-xl text-xs">
+                Batalkan
+              </Button>
+            ) : (
+              <Button type="button" variant="outline" size="sm" onClick={() => changeOpen(false)} className="rounded-xl text-xs">
+                Batal
+              </Button>
+            )}
             <Button type="button" variant="outline" size="sm" disabled={!canGenerate || loading} onClick={generate} className="rounded-xl text-xs font-bold gap-1.5">
               {loading && <Loader2 className="size-3.5 animate-spin" />}
               {suggestions ? "Buat ulang" : "Pratinjau hasil"}

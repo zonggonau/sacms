@@ -1,16 +1,19 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import { Cpu } from "lucide-react"
-import { Input } from "@/components/ui/input"
+import { useEffect, useId, useMemo, useState } from "react"
+import { Check, ChevronsUpDown, Cpu } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { cn } from "@/lib/utils"
 
 export interface AiModelOption {
   value: string
@@ -56,12 +59,15 @@ interface AiModelSelectProps {
 }
 
 export function AiModelSelect({
-  id = "ai-model-select",
+  id,
   value,
   onValueChange,
   disabled = false,
   compact = false,
 }: AiModelSelectProps) {
+  const autoId = useId()
+  const triggerId = id || autoId
+  const [open, setOpen] = useState(false)
   const [models, setModels] = useState<AiModelOption[]>(cachedCatalog || FALLBACK_MODELS)
   const [loadingModels, setLoadingModels] = useState(!cachedCatalog)
   const [search, setSearch] = useState("")
@@ -90,42 +96,100 @@ export function AiModelSelect({
     )
   }, [models, search])
 
+  const selectedModel = models.find((m) => m.value === value)
+
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <Label htmlFor={id} className={compact ? "text-[11px] font-bold flex items-center gap-1" : "text-xs font-bold flex items-center gap-1.5"}>
+        <Label
+          htmlFor={triggerId}
+          className={
+            compact
+              ? "text-[11px] font-bold flex items-center gap-1"
+              : "text-xs font-bold flex items-center gap-1.5"
+          }
+        >
           <Cpu className="h-3.5 w-3.5 text-primary" /> Model AI
         </Label>
         <span className="text-[10px] text-muted-foreground">
           {loadingModels ? "Memuat..." : `${models.length} model`}
         </span>
       </div>
-      <Select value={value} onValueChange={onValueChange} disabled={disabled}>
-        <SelectTrigger id={id} className={compact ? "h-8 w-full rounded-xl text-[11px] bg-background border-border/80" : "h-9 w-full rounded-xl text-xs bg-muted/20 border-border/80"}>
-          <SelectValue placeholder="Pilih model AI" />
-        </SelectTrigger>
-        <SelectContent className="rounded-xl border-border bg-card max-h-80">
-          <div className="p-1.5 sticky top-0 bg-card z-10 border-b border-border/60">
-            <Input
+      <Popover
+        open={open}
+        onOpenChange={(nextOpen) => {
+          setOpen(nextOpen)
+          if (!nextOpen) setSearch("")
+        }}
+      >
+        <PopoverTrigger asChild>
+          <Button
+            id={triggerId}
+            type="button"
+            variant="outline"
+            role="combobox"
+            aria-expanded={open}
+            disabled={disabled}
+            className={cn(
+              "w-full justify-between rounded-xl border-border/80 px-3 font-normal",
+              compact
+                ? "h-8 text-[11px] bg-background"
+                : "h-9 text-xs bg-muted/20",
+            )}
+          >
+            <span className="truncate font-semibold text-foreground">
+              {selectedModel ? selectedModel.label : value || "Pilih model AI"}
+            </span>
+            <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-50" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          className="w-(--radix-popover-trigger-width) min-w-[260px] rounded-xl border-border bg-card p-0 shadow-lg"
+        >
+          <Command shouldFilter={false}>
+            <CommandInput
               placeholder="Cari model (gemini, gpt, claude...)"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.stopPropagation()}
-              className="h-7 text-xs rounded-lg"
+              onValueChange={setSearch}
+              className="h-9 text-xs"
             />
-          </div>
-          {filteredModels.length === 0 ? (
-            <div className="py-4 text-center text-xs text-muted-foreground">Model tidak ditemukan</div>
-          ) : (
-            filteredModels.map((opt) => (
-              <SelectItem key={opt.value} value={opt.value} className="text-xs rounded-lg">
-                <span className="font-semibold">{opt.label}</span>
-                <span className="text-muted-foreground ml-1.5">({opt.value})</span>
-              </SelectItem>
-            ))
-          )}
-        </SelectContent>
-      </Select>
+            <CommandList className="max-h-64">
+              <CommandEmpty className="py-5 text-center text-xs text-muted-foreground">
+                Model tidak ditemukan.
+              </CommandEmpty>
+              <CommandGroup>
+                {filteredModels.map((opt) => {
+                  const isSelected = value === opt.value
+                  return (
+                    <CommandItem
+                      key={opt.value}
+                      value={opt.value}
+                      onSelect={() => {
+                        onValueChange(opt.value)
+                        setSearch("")
+                        setOpen(false)
+                      }}
+                      className="text-xs rounded-lg cursor-pointer flex items-center justify-between gap-2"
+                    >
+                      <span className="truncate">
+                        <span className="font-semibold">{opt.label}</span>
+                        <span className="text-muted-foreground ml-1.5 text-[11px]">({opt.value})</span>
+                      </span>
+                      <Check
+                        className={cn(
+                          "h-3.5 w-3.5 shrink-0 text-primary",
+                          isSelected ? "opacity-100" : "opacity-0",
+                        )}
+                      />
+                    </CommandItem>
+                  )
+                })}
+              </CommandGroup>
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
     </div>
   )
 }

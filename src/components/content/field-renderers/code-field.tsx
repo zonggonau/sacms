@@ -68,7 +68,7 @@ export function CodeField({
   }
 
   return (
-    <div className="rounded-2xl border border-border/80 overflow-hidden bg-muted/20 shadow-xs">
+    <div className="rounded-2xl border border-border/80 overflow-hidden bg-muted/20 shadow-xs focus-within:ring-2 focus-within:ring-ring focus-within:border-primary/60 transition-shadow">
       {/* Code Editor Toolbar */}
       <div className="flex items-center justify-between px-3.5 py-2 bg-muted/40 border-b border-border/60">
         <div className="flex items-center gap-2">

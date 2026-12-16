@@ -54,7 +54,7 @@ export function ContentTypeRow({ ct, ...props }: RowProps & { ct: SidebarContent
               href={`/dashboard/${tenantId}/developer/content-types/edit/${ct.slug}`}
               aria-label={`Edit Skema ${ct.name}`}
               className={cn(
-                "absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition-all opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                "absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md transition-all opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100",
                 active
                   ? "text-primary-foreground/80 hover:text-primary-foreground hover:bg-primary-foreground/20"
                   : "text-muted-foreground hover:text-primary hover:bg-muted"

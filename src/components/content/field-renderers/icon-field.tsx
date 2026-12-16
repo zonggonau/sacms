@@ -3,11 +3,11 @@
 import { useState, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Badge } from "@/components/ui/badge"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -134,6 +134,7 @@ export function IconField({
             type="button"
             variant="ghost"
             size="icon"
+            aria-label="Hapus ikon"
             onClick={() => onChange("")}
             className="h-8 w-8 rounded-lg text-muted-foreground hover:text-destructive"
           >
@@ -147,6 +148,9 @@ export function IconField({
         <DialogContent className="max-w-md p-0 overflow-hidden rounded-2xl border-border/80 shadow-xl bg-card">
           <DialogHeader className="p-4 bg-card border-b border-border/60 pr-12">
             <DialogTitle className="text-sm font-bold text-foreground">Pilih Ikon Visual</DialogTitle>
+            <DialogDescription className="sr-only">
+              Cari dan pilih ikon visual untuk field ini.
+            </DialogDescription>
             <div className="relative mt-2">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
               <Input

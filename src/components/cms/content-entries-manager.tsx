@@ -87,6 +87,10 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: any }>
 const TRASH_RESTORE_WINDOW_DAYS = 30
 const ENTRIES_PAGE_SIZE = 100
 const EMPTY_RELATION_LABELS: Record<string, RelationLabelItem> = {}
+const BULK_EDITABLE_TYPES = new Set([
+  "text", "textarea", "richText", "markdown", "number", "currency", "percent",
+  "date", "datetime", "time", "select", "boolean", "email", "url", "phone", "uid", "rating", "color",
+])
 
 function entryPageForCount(count: number) {
   return Math.max(1, Math.ceil(count / ENTRIES_PAGE_SIZE))
@@ -204,7 +208,10 @@ export function ContentEntriesManager({
     dateBefore: localDateBoundary(dateTo, 1),
   }), [debouncedSearch, searchTargetField, statusFilter, sortBy, sortOrder, authorFilter, dateField, dateFrom, dateTo])
 
+  const [isTrashView, setIsTrashView] = useState(false)
+
   useEffect(() => {
+    if (isTrashView) return
     const request = { cancelled: false }
     activeQuery.current = request
     const useInitial = !query.search && !query.statuses && !query.authorId && !query.dateFrom &&
@@ -244,7 +251,7 @@ export function ContentEntriesManager({
     }
 
     return () => { request.cancelled = true }
-  }, [query, tenantSlug, contentTypeSlug, initialEntries, initialRelationLabels, initialHasMore, searchAttempt])
+  }, [query, tenantSlug, contentTypeSlug, initialEntries, initialRelationLabels, initialHasMore, searchAttempt, isTrashView])
 
   const toggleSort = (column: "createdAt" | "updatedAt" | "status") => {
     if (sortBy === column) {
@@ -565,10 +572,6 @@ export function ContentEntriesManager({
   const [isBulkAiEnriching, setIsBulkAiEnriching] = useState(false)
   const [bulkAiProgress, setBulkAiProgress] = useState<{ done: number; total: number } | null>(null)
 
-  const BULK_EDITABLE_TYPES = new Set([
-    "text", "textarea", "richText", "markdown", "number", "currency", "percent",
-    "date", "datetime", "time", "select", "boolean", "email", "url", "phone", "uid", "rating", "color",
-  ])
   const bulkEditableFields = useMemo(
     () => (contentType?.fields || []).filter((f: any) => BULK_EDITABLE_TYPES.has(f.type)),
     [contentType]
@@ -700,15 +703,27 @@ export function ContentEntriesManager({
 
   const handleBulkAction = async (action: "publish" | "draft" | "delete") => {
     if (selectedIds.length === 0) return
-    if (
-      action === "delete" &&
-      !(await confirm({
-        title: `Hapus ${selectedIds.length} entri terpilih?`,
-        description: `Entri akan dipindahkan ke Sampah dan masih bisa dipulihkan selama ${TRASH_RESTORE_WINDOW_DAYS} hari.`,
-        confirmLabel: "Hapus entri",
-        variant: "destructive",
-      }))
-    ) {
+    const confirmConfig =
+      action === "delete"
+        ? {
+            title: `Hapus ${selectedIds.length} entri terpilih?`,
+            description: `Entri akan dipindahkan ke Sampah dan masih bisa dipulihkan selama ${TRASH_RESTORE_WINDOW_DAYS} hari.`,
+            confirmLabel: "Hapus entri",
+            variant: "destructive" as const,
+          }
+        : action === "publish"
+          ? {
+              title: `Publikasikan ${selectedIds.length} entri terpilih?`,
+              description: "Entri yang dipilih akan segera tayang ke API publik dan website Anda.",
+              confirmLabel: "Publikasikan",
+            }
+          : {
+              title: `Kembalikan ${selectedIds.length} entri ke Draft?`,
+              description: "Entri yang sebelumnya tayang tidak lagi muncul di API publik.",
+              confirmLabel: "Jadikan Draft",
+            }
+
+    if (!(await confirm(confirmConfig))) {
       return
     }
 
@@ -721,7 +736,7 @@ export function ContentEntriesManager({
       } else {
         toast({ variant: "destructive", title: "Aksi Gagal", description: res.error })
       }
-    } catch (error) {
+    } catch {
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal memproses aksi massal" })
     }
   }
@@ -779,7 +794,6 @@ export function ContentEntriesManager({
   // this toggles a separate view fetching those trashed rows via the same
   // getEntriesAction, just with trashed: true, so Restore/Delete Forever has
   // somewhere to live without duplicating the pagination/search plumbing.
-  const [isTrashView, setIsTrashView] = useState(false)
   const [trashedEntries, setTrashedEntries] = useState<any[]>([])
   const [isLoadingTrash, setIsLoadingTrash] = useState(false)
   const [restoringEntryId, setRestoringEntryId] = useState<string | null>(null)
@@ -861,12 +875,13 @@ export function ContentEntriesManager({
     try {
       const res = await updateContentEntryStatusAction(tenantSlug, contentTypeSlug, entryId, newStatus)
       if ("entry" in res && res.entry) {
-        toast({ title: "Status Diperbarui", description: `Entri dipindahkan ke status ${newStatus}` })
+        const statusLabel = STATUS_CONFIG[newStatus]?.label || newStatus
+        toast({ title: "Status Diperbarui", description: `Entri dipindahkan ke status ${statusLabel}` })
         router.refresh()
       } else {
         toast({ variant: "destructive", title: "Gagal Mengubah Status", description: "error" in res ? (res as any).error : "Gagal mengubah status" })
       }
-    } catch (error) {
+    } catch {
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal memperbarui status entri" })
     }
   }
@@ -889,6 +904,7 @@ export function ContentEntriesManager({
   const canEditEntry =
     roleHasPermission(userRole, PERMISSIONS.CONTENT_UPDATE) ||
     roleHasPermission(userRole, PERMISSIONS.CONTENT_UPDATE_OWN)
+  const canPublishEntry = roleHasPermission(userRole, PERMISSIONS.CONTENT_PUBLISH)
   const canDeleteEntry =
     roleHasPermission(userRole, PERMISSIONS.CONTENT_DELETE) ||
     roleHasPermission(userRole, PERMISSIONS.CONTENT_DELETE_OWN)
@@ -1026,6 +1042,7 @@ export function ContentEntriesManager({
               <Button 
                 variant="outline" 
                 size="icon" 
+                aria-label="Kembali ke dashboard CMS"
                 className="h-9 w-9 rounded-xl border-border/80 hover:bg-muted shrink-0" 
                 onClick={() => router.push(navBasePath)}
               >
@@ -1073,407 +1090,481 @@ export function ContentEntriesManager({
           )}
 
           {/* Search, Targeted Search, Filter & Toolbar Bar */}
-          <Card className="rounded-2xl border-border/80 shadow-xs bg-card p-3">
-            <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-              
-              {/* Left Toolbar: Targeted Search & Status Filter */}
-              <div className="flex flex-wrap items-center gap-2 flex-1 max-w-2xl">
-                
-                {/* Search Target Selector */}
-                <DropdownMenu>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="outline"
-                          size="icon"
-                          className="h-9 w-9 rounded-xl border-border/80 shrink-0 bg-muted/20 hover:bg-muted/40"
-                        >
-                          <ListFilter className="h-3.5 w-3.5 text-primary" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      Cari di: {searchOptions.find(o => o.value === searchTargetField)?.label || "Semua Kolom"}
-                    </TooltipContent>
-                  </Tooltip>
-                  <DropdownMenuContent align="start" className="w-56 max-h-[300px] overflow-y-auto rounded-xl border-border bg-card shadow-lg">
-                    <DropdownMenuLabel className="text-[10px] uppercase font-bold text-muted-foreground">Target Field Pencarian</DropdownMenuLabel>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuRadioGroup value={searchTargetField} onValueChange={setSearchTargetField}>
-                      {searchOptions.map((opt) => (
-                        <DropdownMenuRadioItem key={opt.value} value={opt.value} className="text-xs font-medium cursor-pointer rounded-lg">
-                          {opt.label}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-
-                {/* Search Input */}
-                <div className="relative flex-1 min-w-[200px]">
-                  {isServerSearching ? (
-                    <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground animate-spin" />
-                  ) : (
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                  )}
-                  <Input
-                    placeholder={`Cari ${searchTargetField === 'all' ? 'semua data' : searchOptions.find(o => o.value === searchTargetField)?.label || 'data'}...`}
-                    value={searchQuery}
-                    onChange={e => setSearchQuery(e.target.value)}
-                    className="pl-9 pr-8 h-9 bg-muted/30 border-border/80 rounded-xl text-xs"
-                  />
-                  {searchQuery && (
-                    <button 
-                      type="button" 
-                      onClick={() => setSearchQuery("")}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  )}
+          {isTrashView ? (
+            <Card className="rounded-2xl border-border/80 shadow-xs bg-card p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                    <Trash2 className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-foreground">Tampilan Sampah</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {trashedEntries.length} entri terhapus tersedia untuk dipulihkan
+                    </p>
+                  </div>
                 </div>
-
-                {/* Status Filter */}
-                <DropdownMenu>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="outline" size="icon" className="h-9 w-9 rounded-xl border-border/80 shrink-0 relative">
-                          <Filter className="h-3.5 w-3.5" />
-                          <Badge variant="secondary" className="absolute -top-1.5 -right-1.5 h-4 min-w-4 px-1 text-[9px] font-bold rounded-full flex items-center justify-center">
-                            {statusFilter.length}
-                          </Badge>
-                        </Button>
-                      </DropdownMenuTrigger>
-                    </TooltipTrigger>
-                    <TooltipContent>Status ({statusFilter.length})</TooltipContent>
-                  </Tooltip>
-                  <DropdownMenuContent align="end" className="w-48 rounded-xl border-border bg-card shadow-xs">
-                    {CONTENT_STATUSES.map(s => (
-                      <DropdownMenuCheckboxItem
-                        key={s}
-                        checked={statusFilter.includes(s)}
-                        onCheckedChange={(checked) => {
-                          setStatusFilter(prev => checked ? [...prev, s] : prev.filter(i => i !== s))
-                        }}
-                        className="text-xs font-medium rounded-lg"
-                      >
-                        {STATUS_CONFIG[s].label}
-                      </DropdownMenuCheckboxItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-
-                {/* Author Filter */}
-                {authors.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={loadTrashedEntries}
+                    disabled={isLoadingTrash}
+                    className="h-8 rounded-xl text-xs font-semibold gap-1.5"
+                  >
+                    {isLoadingTrash ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                    Muat Ulang
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    onClick={handleToggleTrashView}
+                    className="h-8 rounded-xl text-xs font-bold gap-1.5"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" /> Kembali ke Entri Aktif
+                  </Button>
+                </div>
+              </div>
+            </Card>
+          ) : (
+            <Card className="rounded-2xl border-border/80 shadow-xs bg-card p-3">
+              <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+                
+                {/* Left Toolbar: Targeted Search & Status Filter */}
+                <div className="flex flex-wrap items-center gap-2 flex-1 max-w-2xl">
+                  
+                  {/* Search Target Selector */}
                   <DropdownMenu>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <DropdownMenuTrigger asChild>
-                          <Button variant={authorFilter ? "default" : "outline"} size="icon" className="h-9 w-9 rounded-xl shrink-0">
-                            <User className="h-3.5 w-3.5" />
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            aria-label="Pilih target field pencarian"
+                            className="h-9 w-9 rounded-xl border-border/80 shrink-0 bg-muted/20 hover:bg-muted/40"
+                          >
+                            <ListFilter className="h-3.5 w-3.5 text-primary" />
                           </Button>
                         </DropdownMenuTrigger>
                       </TooltipTrigger>
                       <TooltipContent>
-                        {authorFilter
-                          ? `Penulis: ${authors.find(a => a.id === authorFilter)?.name || authors.find(a => a.id === authorFilter)?.email || "Penulis"}`
-                          : "Semua Penulis"}
+                        Cari di: {searchOptions.find(o => o.value === searchTargetField)?.label || "Semua Kolom"}
                       </TooltipContent>
                     </Tooltip>
-                    <DropdownMenuContent align="end" className="w-56 max-h-[300px] overflow-y-auto rounded-xl border-border bg-card shadow-xs">
-                      <DropdownMenuLabel className="text-[10px] uppercase font-bold text-muted-foreground">Filter Berdasarkan Penulis</DropdownMenuLabel>
+                    <DropdownMenuContent align="start" className="w-56 max-h-[300px] overflow-y-auto rounded-xl border-border bg-card shadow-lg">
+                      <DropdownMenuLabel className="text-[10px] uppercase font-bold text-muted-foreground">Target Field Pencarian</DropdownMenuLabel>
                       <DropdownMenuSeparator />
-                      <DropdownMenuRadioGroup value={authorFilter} onValueChange={setAuthorFilter}>
-                        <DropdownMenuRadioItem value="" className="text-xs font-medium cursor-pointer rounded-lg">
-                          Semua Penulis
-                        </DropdownMenuRadioItem>
-                        {authors.map((a) => (
-                          <DropdownMenuRadioItem key={a.id} value={a.id} className="text-xs font-medium cursor-pointer rounded-lg">
-                            {a.name || a.email}
+                      <DropdownMenuRadioGroup value={searchTargetField} onValueChange={setSearchTargetField}>
+                        {searchOptions.map((opt) => (
+                          <DropdownMenuRadioItem key={opt.value} value={opt.value} className="text-xs font-medium cursor-pointer rounded-lg">
+                            {opt.label}
                           </DropdownMenuRadioItem>
                         ))}
                       </DropdownMenuRadioGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                )}
 
-                {/* Date Range Filter */}
-                <Popover>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <PopoverTrigger asChild>
-                        <Button variant={hasDateFilter ? "default" : "outline"} size="icon" className="h-9 w-9 rounded-xl shrink-0">
-                          <CalendarRange className="h-3.5 w-3.5" />
-                        </Button>
-                      </PopoverTrigger>
-                    </TooltipTrigger>
-                    <TooltipContent>Tanggal{hasDateFilter ? " (aktif)" : ""}</TooltipContent>
-                  </Tooltip>
-                  <PopoverContent align="end" className="w-72 rounded-xl p-3 space-y-3">
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] uppercase font-bold text-muted-foreground">Berdasarkan</label>
-                      <UiSelect value={dateField} onValueChange={(v) => setDateField(v as "createdAt" | "publishedAt")}>
-                        <UiSelectTrigger className="h-8 text-xs rounded-lg">
-                          <UiSelectValue />
-                        </UiSelectTrigger>
-                        <UiSelectContent>
-                          <UiSelectItem value="createdAt" className="text-xs">Tanggal Dibuat</UiSelectItem>
-                          <UiSelectItem value="publishedAt" className="text-xs">Tanggal Dipublikasikan</UiSelectItem>
-                        </UiSelectContent>
-                      </UiSelect>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="space-y-1.5">
-                        <label className="text-[10px] uppercase font-bold text-muted-foreground">Dari</label>
-                        <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="h-8 text-xs rounded-lg" />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-[10px] uppercase font-bold text-muted-foreground">Sampai</label>
-                        <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="h-8 text-xs rounded-lg" />
-                      </div>
-                    </div>
-                    {hasDateFilter && (
-                      <Button
+                  {/* Search Input */}
+                  <div className="relative flex-1 min-w-[200px]">
+                    {isServerSearching ? (
+                      <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground animate-spin" />
+                    ) : (
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                    )}
+                    <Input
+                      aria-label="Cari entri konten"
+                      placeholder={`Cari ${searchTargetField === 'all' ? 'semua data' : searchOptions.find(o => o.value === searchTargetField)?.label || 'data'}...`}
+                      value={searchQuery}
+                      onChange={e => setSearchQuery(e.target.value)}
+                      className="pl-9 pr-8 h-9 bg-muted/30 border-border/80 rounded-xl text-xs"
+                    />
+                    {searchQuery && (
+                      <button 
                         type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 text-xs font-bold w-full rounded-lg"
-                        onClick={() => { setDateFrom(""); setDateTo("") }}
+                        aria-label="Hapus pencarian"
+                        onClick={() => setSearchQuery("")}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
                       >
-                        <X className="h-3 w-3 mr-1" /> Reset Filter Tanggal
-                      </Button>
-                    )}
-                  </PopoverContent>
-                </Popover>
-              </div>
-
-              {/* Right Toolbar: Column Configurator, View Switcher & Bulk Actions */}
-              <div className="flex items-center gap-2 shrink-0">
-                {/* Bulk Actions (When Items Selected & user has write permission) */}
-                {selectedIds.length > 0 && canEditEntry && !isTrashView && (
-                  <div className="flex flex-wrap items-center gap-1.5 p-1 px-2.5 bg-muted/60 rounded-xl border border-border/80 animate-in fade-in">
-                    <span className="text-[11px] font-bold text-foreground mr-1.5">
-                      {selectedIds.length} Terpilih
-                    </span>
-                    <Button 
-                      size="sm" 
-                      variant="ghost" 
-                      className="h-7 text-xs font-bold rounded-lg" 
-                      onClick={() => handleBulkAction('publish')}
-                    >
-                      <CheckCircle2 className="h-3 w-3 mr-1 text-emerald-500" /> Publish
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 text-xs font-bold rounded-lg"
-                      onClick={() => handleBulkAction('draft')}
-                    >
-                      <FileText className="h-3 w-3 mr-1 text-muted-foreground" /> Draft
-                    </Button>
-                    {bulkEditableFields.length > 0 && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 text-xs font-bold rounded-lg"
-                        onClick={() => setIsBulkEditOpen(true)}
-                        title="Ubah nilai satu field di semua entri terpilih"
-                      >
-                        <Edit className="h-3 w-3 mr-1 text-primary" /> Edit Field
-                      </Button>
-                    )}
-                    {canUseAiEnrich && aiEnrichableFields.length > 0 && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={isBulkAiEnriching}
-                        className="h-7 text-xs font-bold text-primary hover:bg-primary/10 rounded-lg"
-                        onClick={handleBulkAiEnrich}
-                        title="Lengkapi field SEO & teks kosong menggunakan AI"
-                      >
-                        {isBulkAiEnriching ? (
-                          <Loader2 className="h-3 w-3 mr-1 animate-spin" />
-                        ) : (
-                          <Sparkles className="h-3 w-3 mr-1" />
-                        )}
-                        {bulkAiProgress ? `AI (${bulkAiProgress.done}/${bulkAiProgress.total})` : "Perkaya AI"}
-                      </Button>
-                    )}
-                    {canDeleteEntry && (
-                      <>
-                        <Separator orientation="vertical" className="h-4 bg-border" />
-                        <Button 
-                          size="sm" 
-                          variant="ghost" 
-                          className="h-7 text-xs font-bold text-red-600 hover:bg-red-500/10 rounded-lg" 
-                          onClick={() => handleBulkAction('delete')}
-                        >
-                          <Trash2 className="h-3 w-3 mr-1" /> Hapus
-                        </Button>
-                      </>
+                        <X className="h-3 w-3" />
+                      </button>
                     )}
                   </div>
-                )}
 
-                {/* Trash toggle */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant={isTrashView ? "default" : "outline"}
-                      size="icon"
-                      onClick={handleToggleTrashView}
-                      className="h-9 w-9 rounded-xl shrink-0"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Sampah</TooltipContent>
-                </Tooltip>
+                  {/* Status Filter */}
+                  <DropdownMenu>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="outline" size="icon" aria-label={`Filter status (${statusFilter.length} aktif)`} className="h-9 w-9 rounded-xl border-border/80 shrink-0 relative">
+                            <Filter className="h-3.5 w-3.5" />
+                            <Badge variant="secondary" className="absolute -top-1.5 -right-1.5 h-4 min-w-4 px-1 text-[9px] font-bold rounded-full flex items-center justify-center">
+                              {statusFilter.length}
+                            </Badge>
+                          </Button>
+                        </DropdownMenuTrigger>
+                      </TooltipTrigger>
+                      <TooltipContent>Status ({statusFilter.length})</TooltipContent>
+                    </Tooltip>
+                    <DropdownMenuContent align="end" className="w-48 rounded-xl border-border bg-card shadow-xs">
+                      {CONTENT_STATUSES.map(s => (
+                        <DropdownMenuCheckboxItem
+                          key={s}
+                          checked={statusFilter.includes(s)}
+                          onCheckedChange={(checked) => {
+                            setStatusFilter(prev => checked ? [...prev, s] : prev.filter(i => i !== s))
+                          }}
+                          className="text-xs font-medium rounded-lg"
+                        >
+                          {STATUS_CONFIG[s].label}
+                        </DropdownMenuCheckboxItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
 
-                {/* Export entries as JSON */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      onClick={handleExportEntries}
-                      disabled={isExportingEntries}
-                      className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40"
-                    >
-                      {isExportingEntries ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 text-primary" />}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Ekspor Data (JSON)</TooltipContent>
-                </Tooltip>
+                  {/* Author Filter */}
+                  {authors.length > 0 && (
+                    <DropdownMenu>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant={authorFilter ? "default" : "outline"} size="icon" aria-label="Filter berdasarkan penulis" className="h-9 w-9 rounded-xl shrink-0">
+                              <User className="h-3.5 w-3.5" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          {authorFilter
+                            ? `Penulis: ${authors.find(a => a.id === authorFilter)?.name || authors.find(a => a.id === authorFilter)?.email || "Penulis"}`
+                            : "Semua Penulis"}
+                        </TooltipContent>
+                      </Tooltip>
+                      <DropdownMenuContent align="end" className="w-56 max-h-[300px] overflow-y-auto rounded-xl border-border bg-card shadow-xs">
+                        <DropdownMenuLabel className="text-[10px] uppercase font-bold text-muted-foreground">Filter Berdasarkan Penulis</DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuRadioGroup value={authorFilter} onValueChange={setAuthorFilter}>
+                          <DropdownMenuRadioItem value="" className="text-xs font-medium cursor-pointer rounded-lg">
+                            Semua Penulis
+                          </DropdownMenuRadioItem>
+                          {authors.map((a) => (
+                            <DropdownMenuRadioItem key={a.id} value={a.id} className="text-xs font-medium cursor-pointer rounded-lg">
+                              {a.name || a.email}
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
 
-                {/* Export entries as CSV (flattened report view, not for re-import) */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      onClick={handleExportEntriesCsv}
-                      disabled={isExportingCsv}
-                      className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40"
-                    >
-                      {isExportingCsv ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5 text-primary" />}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Ekspor Data (CSV)</TooltipContent>
-                </Tooltip>
+                  {/* Date Range Filter */}
+                  <Popover>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <PopoverTrigger asChild>
+                          <Button variant={hasDateFilter ? "default" : "outline"} size="icon" aria-label="Filter berdasarkan tanggal" className="h-9 w-9 rounded-xl shrink-0">
+                            <CalendarRange className="h-3.5 w-3.5" />
+                          </Button>
+                        </PopoverTrigger>
+                      </TooltipTrigger>
+                      <TooltipContent>Tanggal{hasDateFilter ? " (aktif)" : ""}</TooltipContent>
+                    </Tooltip>
+                    <PopoverContent align="end" className="w-72 rounded-xl p-3 space-y-3">
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] uppercase font-bold text-muted-foreground">Berdasarkan</label>
+                        <UiSelect value={dateField} onValueChange={(v) => setDateField(v as "createdAt" | "publishedAt")}>
+                          <UiSelectTrigger className="h-8 text-xs rounded-lg">
+                            <UiSelectValue />
+                          </UiSelectTrigger>
+                          <UiSelectContent>
+                            <UiSelectItem value="createdAt" className="text-xs">Tanggal Dibuat</UiSelectItem>
+                            <UiSelectItem value="publishedAt" className="text-xs">Tanggal Dipublikasikan</UiSelectItem>
+                          </UiSelectContent>
+                        </UiSelect>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] uppercase font-bold text-muted-foreground">Dari</label>
+                          <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="h-8 text-xs rounded-lg" />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] uppercase font-bold text-muted-foreground">Sampai</label>
+                          <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="h-8 text-xs rounded-lg" />
+                        </div>
+                      </div>
+                      {hasDateFilter && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-xs font-bold w-full rounded-lg"
+                          onClick={() => { setDateFrom(""); setDateTo("") }}
+                        >
+                          <X className="h-3 w-3 mr-1" /> Reset Filter Tanggal
+                        </Button>
+                      )}
+                    </PopoverContent>
+                  </Popover>
+                </div>
 
-                {/* Import entries from JSON */}
-                {canCreateEntry && (
-                  <>
-                    <input
-                      ref={importFileInputRef}
-                      type="file"
-                      accept="application/json"
-                      className="hidden"
-                      onChange={handleImportFileSelected}
-                    />
+                {/* Right Toolbar: Trash, Export/Import, Column Configurator & View Switcher */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {/* Trash toggle */}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        aria-label="Buka sampah entri"
+                        onClick={handleToggleTrashView}
+                        className="h-9 w-9 rounded-xl shrink-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Sampah</TooltipContent>
+                  </Tooltip>
+
+                  {/* Export entries as JSON */}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        aria-label="Ekspor data sebagai JSON"
+                        onClick={handleExportEntries}
+                        disabled={isExportingEntries}
+                        className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40"
+                      >
+                        {isExportingEntries ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 text-primary" />}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Ekspor Data (JSON)</TooltipContent>
+                  </Tooltip>
+
+                  {/* Export entries as CSV (flattened report view, not for re-import) */}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        aria-label="Ekspor data sebagai CSV"
+                        onClick={handleExportEntriesCsv}
+                        disabled={isExportingCsv}
+                        className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40"
+                      >
+                        {isExportingCsv ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5 text-primary" />}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Ekspor Data (CSV)</TooltipContent>
+                  </Tooltip>
+
+                  {/* Import entries from JSON */}
+                  {canCreateEntry && (
+                    <>
+                      <input
+                        ref={importFileInputRef}
+                        type="file"
+                        accept="application/json"
+                        className="hidden"
+                        onChange={handleImportFileSelected}
+                      />
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            aria-label="Impor data dari JSON"
+                            onClick={() => importFileInputRef.current?.click()}
+                            disabled={isImportingEntries}
+                            className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40"
+                          >
+                            {isImportingEntries ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5 text-primary rotate-180" />}
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Impor Data (JSON)</TooltipContent>
+                      </Tooltip>
+                    </>
+                  )}
+
+                  {/* Column Visibility Manager Button */}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        aria-label={`Atur kolom tabel (${visibleColumns.length} aktif)`}
+                        onClick={() => setIsColumnModalOpen(true)}
+                        className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40 relative"
+                      >
+                        <Columns className="h-3.5 w-3.5 text-primary" />
+                        <Badge variant="secondary" className="absolute -top-1.5 -right-1.5 h-4 min-w-4 px-1 text-[9px] font-bold rounded-full flex items-center justify-center">
+                          {visibleColumns.length}
+                        </Badge>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Atur Kolom ({visibleColumns.length})</TooltipContent>
+                  </Tooltip>
+
+                  {/* View Mode Switcher (Table vs Kanban vs Calendar) */}
+                  <div className="flex items-center p-1 bg-muted/40 rounded-xl border border-border/80 shadow-xs gap-1" role="group" aria-label="Mode tampilan">
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="ghost"
                           size="icon"
-                          onClick={() => importFileInputRef.current?.click()}
-                          disabled={isImportingEntries}
-                          className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40"
+                          aria-label="Tampilan Tabel"
+                          aria-pressed={viewMode === "table"}
+                          className={cn(
+                            "h-7 w-7 rounded-lg transition-all border-none",
+                            viewMode === "table" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                          )}
+                          onClick={() => handleViewModeChange("table")}
                         >
-                          {isImportingEntries ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5 text-primary rotate-180" />}
+                          <Table2 className="h-3.5 w-3.5" />
                         </Button>
                       </TooltipTrigger>
-                      <TooltipContent>Impor Data (JSON)</TooltipContent>
+                      <TooltipContent>Tampilan Tabel</TooltipContent>
                     </Tooltip>
-                  </>
-                )}
 
-                {/* Column Visibility Manager Button */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Tampilan Kanban"
+                          aria-pressed={viewMode === "kanban"}
+                          className={cn(
+                            "h-7 w-7 rounded-lg transition-all border-none",
+                            viewMode === "kanban" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                          )}
+                          onClick={() => handleViewModeChange("kanban")}
+                        >
+                          <Kanban className="h-3.5 w-3.5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Tampilan Kanban</TooltipContent>
+                    </Tooltip>
+
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Tampilan Kalender"
+                          aria-pressed={viewMode === "calendar"}
+                          className={cn(
+                            "h-7 w-7 rounded-lg transition-all border-none",
+                            viewMode === "calendar" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                          )}
+                          onClick={() => handleViewModeChange("calendar")}
+                        >
+                          <CalendarRange className="h-3.5 w-3.5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Tampilan Kalender</TooltipContent>
+                    </Tooltip>
+                  </div>
+                </div>
+
+              </div>
+            </Card>
+          )}
+
+          {/* Dedicated Contextual Bulk Actions Bar */}
+          {selectedIds.length > 0 && canEditEntry && !isTrashView && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-primary/5 rounded-2xl border border-primary/25 shadow-xs animate-in fade-in">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-bold text-foreground mr-2">
+                  {selectedIds.length} Entri Terpilih
+                </span>
+                {canPublishEntry && (
+                  <>
                     <Button
                       type="button"
+                      size="sm"
                       variant="outline"
-                      size="icon"
-                      onClick={() => setIsColumnModalOpen(true)}
-                      className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40 relative"
+                      className="h-7 text-xs font-bold rounded-lg bg-background"
+                      onClick={() => handleBulkAction("publish")}
                     >
-                      <Columns className="h-3.5 w-3.5 text-primary" />
-                      <Badge variant="secondary" className="absolute -top-1.5 -right-1.5 h-4 min-w-4 px-1 text-[9px] font-bold rounded-full flex items-center justify-center">
-                        {visibleColumns.length}
-                      </Badge>
+                      <CheckCircle2 className="h-3 w-3 mr-1 text-emerald-500" /> Publikasikan
                     </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Atur Kolom ({visibleColumns.length})</TooltipContent>
-                </Tooltip>
-
-                {/* View Mode Switcher (Table vs Kanban vs Calendar) */}
-                <div className="flex items-center p-1 bg-muted/40 rounded-xl border border-border/80 shadow-xs gap-1">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className={cn(
-                          "h-7 w-7 rounded-lg transition-all border-none",
-                          viewMode === "table" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                        )}
-                        onClick={() => handleViewModeChange("table")}
-                      >
-                        <Table2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Tampilan Tabel</TooltipContent>
-                  </Tooltip>
-
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className={cn(
-                          "h-7 w-7 rounded-lg transition-all border-none",
-                          viewMode === "kanban" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                        )}
-                        onClick={() => handleViewModeChange("kanban")}
-                      >
-                        <Kanban className="h-3.5 w-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Tampilan Kanban</TooltipContent>
-                  </Tooltip>
-
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className={cn(
-                          "h-7 w-7 rounded-lg transition-all border-none",
-                          viewMode === "calendar" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                        )}
-                        onClick={() => handleViewModeChange("calendar")}
-                      >
-                        <CalendarRange className="h-3.5 w-3.5" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Tampilan Kalender</TooltipContent>
-                  </Tooltip>
-                </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs font-bold rounded-lg bg-background"
+                      onClick={() => handleBulkAction("draft")}
+                    >
+                      <FileText className="h-3 w-3 mr-1 text-muted-foreground" /> Draft
+                    </Button>
+                  </>
+                )}
+                {bulkEditableFields.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs font-bold rounded-lg bg-background"
+                    onClick={() => setIsBulkEditOpen(true)}
+                    title="Ubah nilai satu field di semua entri terpilih"
+                  >
+                    <Edit className="h-3 w-3 mr-1 text-primary" /> Edit Field
+                  </Button>
+                )}
+                {canUseAiEnrich && aiEnrichableFields.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isBulkAiEnriching}
+                    className="h-7 text-xs font-bold text-primary border-primary/30 bg-background hover:bg-primary/10 rounded-lg"
+                    onClick={handleBulkAiEnrich}
+                    title="Lengkapi field SEO & teks kosong menggunakan AI"
+                  >
+                    {isBulkAiEnriching ? (
+                      <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3 w-3 mr-1" />
+                    )}
+                    {bulkAiProgress ? `AI (${bulkAiProgress.done}/${bulkAiProgress.total})` : "Perkaya AI"}
+                  </Button>
+                )}
+                {canDeleteEntry && (
+                  <>
+                    <Separator orientation="vertical" className="h-4 bg-border mx-0.5" />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs font-bold text-destructive hover:bg-destructive/10 hover:text-destructive rounded-lg"
+                      onClick={() => handleBulkAction("delete")}
+                    >
+                      <Trash2 className="h-3 w-3 mr-1" /> Hapus
+                    </Button>
+                  </>
+                )}
               </div>
-
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setSelectedIds([])}
+                className="h-7 text-xs text-muted-foreground hover:text-foreground rounded-lg"
+              >
+                <X className="h-3 w-3 mr-1" /> Batal Pilih
+              </Button>
             </div>
-          </Card>
+          )}
 
           {isTrashView ? (
             <TrashPanel
@@ -1527,7 +1618,12 @@ export function ContentEntriesManager({
                 <TableHeader className="bg-muted/20 border-b border-border/60">
                   <TableRow className="hover:bg-transparent">
                     <TableHead className="w-[40px] pl-5">
-                      <button onClick={handleToggleSelectAll} className="focus:outline-none cursor-pointer flex items-center justify-center">
+                      <button
+                        type="button"
+                        aria-label="Pilih semua entri"
+                        onClick={handleToggleSelectAll}
+                        className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer flex items-center justify-center"
+                      >
                         {selectedIds.length === filteredEntries.length && filteredEntries.length > 0 ? (
                           <CheckSquare className="h-4 w-4 text-primary" />
                         ) : (
@@ -1619,11 +1715,16 @@ export function ContentEntriesManager({
                           )}
                         >
                           <TableCell className="pl-5">
-                            <button onClick={() => handleToggleSelect(entry.id)} className="focus:outline-none cursor-pointer flex items-center justify-center">
+                            <button
+                              type="button"
+                              aria-label={`Pilih entri ${extractEntryLabel(data, entry.id)}`}
+                              onClick={() => handleToggleSelect(entry.id)}
+                              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer flex items-center justify-center"
+                            >
                               {selectedIds.includes(entry.id) ? (
                                 <CheckSquare className="h-4 w-4 text-primary" />
                               ) : (
-                                <Square className="h-4 w-4 text-muted-foreground opacity-40 group-hover:opacity-100" />
+                                <Square className="h-4 w-4 text-muted-foreground opacity-60 group-hover:opacity-100" />
                               )}
                             </button>
                           </TableCell>
@@ -1852,6 +1953,7 @@ export function ContentEntriesManager({
                               <Button 
                                 variant="ghost" 
                                 size="icon" 
+                                aria-label="Edit entri"
                                 className="h-8 w-8 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground"
                                 onClick={() => router.push(`${navBasePath}/content/${contentTypeSlug}/edit/${entry.id}`)}
                                 title="Edit Entri"
@@ -1861,7 +1963,7 @@ export function ContentEntriesManager({
 
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
-                                  <Button variant="ghost" size="icon" className="h-8 w-8 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground">
+                                  <Button variant="ghost" size="icon" aria-label="Menu aksi entri" className="h-8 w-8 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground">
                                     <MoreHorizontal className="h-3.5 w-3.5" />
                                   </Button>
                                 </DropdownMenuTrigger>

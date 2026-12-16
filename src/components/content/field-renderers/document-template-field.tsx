@@ -1,11 +1,11 @@
 "use client"
 
 import React, { useState } from "react"
-import { FileText, Download, Copy, Check, Info, FileUp, ExternalLink } from "lucide-react"
+import { FileText, Download, Copy, Check, Info, ExternalLink } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { toast } from "@/hooks/use-toast"
 import { copyToClipboard } from "@/lib/clipboard"
 import { safeHrefOrUndefined } from "@/lib/safe-href"
@@ -96,9 +96,15 @@ export function DocumentTemplateField({
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-bold text-foreground">Template Word (.docx)</span>
-                <Badge variant="outline" className="text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20">
-                  DOCX MERGE READY
-                </Badge>
+                {templateUrl ? (
+                  <Badge variant="outline" className="text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20">
+                    DOCX MERGE READY
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className="text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20">
+                    Belum ada template
+                  </Badge>
+                )}
               </div>
               <p className="text-xs text-muted-foreground mt-0.5 truncate max-w-[280px] sm:max-w-md">
                 {templateFileName}
@@ -148,27 +154,25 @@ export function DocumentTemplateField({
           {availablePlaceholders.length > 0 ? (
             <div className="flex flex-wrap gap-1.5 pt-1">
               {availablePlaceholders.map((item) => (
-                <TooltipProvider key={item.slug}>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyTag(item.tag)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-semibold bg-muted/60 hover:bg-primary/10 hover:text-primary hover:border-primary/30 border border-border/80 transition-all cursor-pointer group"
-                      >
-                        <span>{item.tag}</span>
-                        {copiedKey === item.tag ? (
-                          <Check className="h-3 w-3 text-emerald-500" />
-                        ) : (
-                          <Copy className="h-3 w-3 text-muted-foreground group-hover:text-primary transition-colors opacity-70" />
-                        )}
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top" className="text-xs">
-                      Klik untuk menyalin placeholder untuk field <strong>{item.name}</strong> ({item.type})
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
+                <Tooltip key={item.slug}>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyTag(item.tag)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-semibold bg-muted/60 hover:bg-primary/10 hover:text-primary hover:border-primary/30 border border-border/80 transition-all cursor-pointer group"
+                    >
+                      <span>{item.tag}</span>
+                      {copiedKey === item.tag ? (
+                        <Check className="h-3 w-3 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-3 w-3 text-muted-foreground group-hover:text-primary transition-colors opacity-70" />
+                      )}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" className="text-xs">
+                    Klik untuk menyalin placeholder untuk field <strong>{item.name}</strong> ({item.type})
+                  </TooltipContent>
+                </Tooltip>
               ))}
             </div>
           ) : (

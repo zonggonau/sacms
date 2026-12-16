@@ -9,6 +9,7 @@ import {
   useSensors,
   PointerSensor,
   TouchSensor,
+  KeyboardSensor,
   useDraggable,
   useDroppable,
   DragStartEvent,
@@ -121,6 +122,14 @@ export const KANBAN_COLUMNS: {
   },
 ]
 
+const STATUS_LABELS: Record<string, string> = Object.fromEntries(
+  KANBAN_COLUMNS.map((c) => [c.id, c.label]),
+)
+
+function statusLabelOf(status: string): string {
+  return STATUS_LABELS[status] || status
+}
+
 import { extractEntryLabel } from "@/lib/relation-labels"
 
 function extractCardTitle(entry: any): string {
@@ -209,7 +218,8 @@ export function ContentKanbanBoard({
         delay: 200,
         tolerance: 5,
       },
-    })
+    }),
+    useSensor(KeyboardSensor),
   )
 
   const handleDragStart = (event: DragStartEvent) => {
@@ -250,7 +260,7 @@ export function ContentKanbanBoard({
       if (!allowed.includes(targetStatus)) {
         toast({
           title: "Transisi Tidak Diizinkan",
-          description: `Peran '${userRole}' tidak diizinkan memindahkan status dari '${currentEntry.status}' langsung ke '${targetStatus}'.`,
+          description: `Peran '${userRole}' tidak diizinkan memindahkan status dari '${statusLabelOf(currentEntry.status)}' langsung ke '${statusLabelOf(targetStatus)}'.`,
           variant: "destructive",
         })
         return
@@ -281,7 +291,7 @@ export function ContentKanbanBoard({
       } else {
         toast({
           title: "Status Diperbarui",
-          description: `Entri berhasil dipindahkan ke '${targetStatus}'.`,
+          description: `Entri berhasil dipindahkan ke '${statusLabelOf(targetStatus)}'.`,
         })
         if (onStatusChange) onStatusChange(activeEntryId, targetStatus)
       }
@@ -354,7 +364,7 @@ export function ContentKanbanBoard({
                   toast({ title: "Gagal", description: (res as any)?.error || "Gagal mengubah status", variant: "destructive" })
                 } else {
                   setEntries((prev) => prev.map((e) => (e.id === entryId ? { ...e, status: newStatus } : e)))
-                  toast({ title: "Status Berubah", description: `Dipindahkan ke ${newStatus}` })
+                  toast({ title: "Status Berubah", description: `Dipindahkan ke ${statusLabelOf(newStatus)}` })
                   if (onStatusChange) onStatusChange(entryId, newStatus)
                 }
               }}
@@ -441,6 +451,7 @@ function KanbanColumnDroppable({
           <Button
             variant="ghost"
             size="icon"
+            aria-label="Tambah entri draft baru"
             className="h-6 w-6 rounded-lg hover:bg-muted/80 text-muted-foreground hover:text-foreground"
             onClick={() => router.push(`${navBasePath}/content/${contentTypeSlug}/new`)}
             title="Tambah Entri Draft Baru"
@@ -595,7 +606,7 @@ function KanbanCardItem({
             <div className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-1" onClick={(e) => e.stopPropagation()}>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" className="h-6 w-6 rounded-md hover:bg-muted text-muted-foreground">
+                  <Button variant="ghost" size="icon" aria-label={`Aksi untuk ${title}`} className="h-6 w-6 rounded-md hover:bg-muted text-muted-foreground">
                     <MoreHorizontal className="h-3.5 w-3.5" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -623,7 +634,7 @@ function KanbanCardItem({
                       </DropdownMenuLabel>
                       {availableTransitions.map((targetSt) => (
                         <DropdownMenuItem key={targetSt} onClick={() => onDirectStatusChange(entry.id, targetSt)}>
-                          <ChevronRight className="h-3 w-3 mr-1 text-muted-foreground" /> {targetSt}
+                          <ChevronRight className="h-3 w-3 mr-1 text-muted-foreground" /> {statusLabelOf(targetSt)}
                         </DropdownMenuItem>
                       ))}
                     </>

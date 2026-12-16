@@ -29,13 +29,16 @@ function parseJsonRecord(raw: unknown): Record<string, unknown> {
 
 export default async function ContentPreview({
   params,
+  searchParams,
 }: {
   params: Promise<{ tenant: string; kind: string; id: string }>
+  searchParams: Promise<{ locale?: string }>
 }) {
   const session = await getServerSession(authOptions)
   if (!session?.user) redirect("/auth/login")
 
-  const { tenant, kind, id } = await params
+  const [{ tenant, kind, id }, sp] = await Promise.all([params, searchParams])
+  const requestedLocale = typeof sp?.locale === "string" && sp.locale.trim() ? sp.locale.trim() : undefined
   const access = await getTenantAccess(session, tenant)
   if (!access || !(await checkPermission(tenant, PERMISSIONS.CONTENT_READ)).allowed) notFound()
 
@@ -134,26 +137,36 @@ export default async function ContentPreview({
     }
 
     if (kind === "single") {
-      const assignment = await tenantDb.tenantSingleTypeAssignment.findFirst({
-        where: {
-          tenantId: access.tenantId,
-          enabled: true,
-          singleType: { slug: id, draftTemplateId: null, showInCms: true },
-        },
-        select: {
-          data: true,
-          draftData: true,
-          publishedAt: true,
-          updatedAt: true,
-          singleType: {
-            select: {
-              name: true,
-              slug: true,
-              schemaFields: { orderBy: { order: "asc" } },
-            },
+      const assignmentSelect = {
+        locale: true,
+        data: true,
+        draftData: true,
+        publishedAt: true,
+        updatedAt: true,
+        singleType: {
+          select: {
+            name: true,
+            slug: true,
+            schemaFields: { orderBy: { order: "asc" as const } },
           },
         },
-      })
+      }
+      const baseWhere = {
+        tenantId: access.tenantId,
+        enabled: true,
+        singleType: { slug: id, draftTemplateId: null, showInCms: true },
+      }
+      const assignment =
+        (requestedLocale
+          ? await tenantDb.tenantSingleTypeAssignment.findFirst({
+              where: { ...baseWhere, locale: requestedLocale },
+              select: assignmentSelect,
+            })
+          : null) ??
+        (await tenantDb.tenantSingleTypeAssignment.findFirst({
+          where: baseWhere,
+          select: assignmentSelect,
+        }))
       if (!assignment) notFound()
 
       const schemaFields = parseSchemaFieldOptions(assignment.singleType.schemaFields)
@@ -171,7 +184,7 @@ export default async function ContentPreview({
       return (
         <CmsPreviewClient
           title={`Pratinjau ${assignment.singleType.name}`}
-          subtitle={`Halaman Statis: ${assignment.singleType.slug}`}
+          subtitle={`Halaman Statis: ${assignment.singleType.slug}${assignment.locale ? ` · Bahasa: ${assignment.locale.toUpperCase()}` : ""}`}
           status={assignment.publishedAt ? "PUBLISHED" : "DRAFT"}
           updatedAt={assignment.updatedAt.toISOString()}
           editHref={`/dashboard/${tenantSlug}/cms/single-types/${assignment.singleType.slug}`}

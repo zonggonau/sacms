@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useId, useRef, useState } from "react"
 import { Loader2, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -27,6 +27,8 @@ const actionLabels: Record<FieldAiAction, string> = {
 
 
 export function AIAssistantDialog({ tenantSlug, form, field, value, context, onApply }: AIAssistantDialogProps) {
+  const baseId = useId()
+  const abortRef = useRef<AbortController | null>(null)
   const actions = fieldAiActions(field, form)
   const isSeo = field.type === "seo"
   const polishOnly = getFieldAiMode(field, form) === "polish"
@@ -49,8 +51,16 @@ export function AIAssistantDialog({ tenantSlug, form, field, value, context, onA
     : action === "seo" ? (polishOnly ? hasValue : hasContext || hasValue || !!prompt.trim())
       : hasValue
 
+  function cancelGeneration() {
+    abortRef.current?.abort()
+    abortRef.current = null
+    setLoading(false)
+  }
+
   function changeOpen(next: boolean) {
-    if (loading) return
+    if (!next && loading) {
+      cancelGeneration()
+    }
     setOpen(next)
     if (!next) {
       setPrompt("")
@@ -62,6 +72,9 @@ export function AIAssistantDialog({ tenantSlug, form, field, value, context, onA
 
   async function generate() {
     if (loading || !canGenerate) return
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
     setLoading(true)
     setError("")
     setSuggestions([])
@@ -76,12 +89,14 @@ export function AIAssistantDialog({ tenantSlug, form, field, value, context, onA
       const response = await fetch("/api/tenant/" + encodeURIComponent(tenantSlug) + "/ai/content-assist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           form, fieldSlug: field.slug, action, prompt, model,
           content, context: polishOnly ? {} : context,
         }),
       })
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
+      if (controller.signal.aborted) return
       if (!response.ok || !Array.isArray(data.suggestions)) throw new Error(data.error || "AI Assist gagal.")
       const nextSuggestions = data.suggestions.flatMap((item: unknown) => {
         const suggestion = normalizeAiFieldValue(field, item)
@@ -91,9 +106,13 @@ export function AIAssistantDialog({ tenantSlug, form, field, value, context, onA
       setSelected(0)
       setSuggestions(nextSuggestions)
     } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return
       setError(err instanceof Error ? err.message : "AI Assist gagal.")
     } finally {
-      setLoading(false)
+      if (abortRef.current === controller) {
+        abortRef.current = null
+        setLoading(false)
+      }
     }
   }
 
@@ -112,18 +131,18 @@ export function AIAssistantDialog({ tenantSlug, form, field, value, context, onA
           <DialogDescription>Tinjau saran AI sebelum menerapkannya ke field.</DialogDescription>
         </DialogHeader>
 
-        <AiModelSelect id={"field-ai-model-" + field.slug} value={model} onValueChange={setModel} disabled={loading} />
+        <AiModelSelect id={`${baseId}-model`} value={model} onValueChange={setModel} disabled={loading} />
 
         {actions.length > 1 && (
           <div className="space-y-1.5">
-            <Label htmlFor="field-ai-action">Aksi AI</Label>
+            <Label htmlFor={`${baseId}-action`}>Aksi AI</Label>
             <Select value={action} disabled={loading} onValueChange={(next: FieldAiAction) => {
               setAction(next)
               setPrompt("")
               setSuggestions([])
               setError("")
             }}>
-              <SelectTrigger id="field-ai-action" className="w-full"><SelectValue /></SelectTrigger>
+              <SelectTrigger id={`${baseId}-action`} className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {actions.map((item) => <SelectItem key={item} value={item}>
                   {item === "generate" && field.type === "text" ? "Buat alternatif judul" : actionLabels[item]}
@@ -135,8 +154,8 @@ export function AIAssistantDialog({ tenantSlug, form, field, value, context, onA
 
         {(action === "generate" || (action === "seo" && !polishOnly)) && (
           <div className="space-y-1.5">
-            <Label htmlFor="field-ai-source">Informasi sumber</Label>
-            <Textarea id="field-ai-source" value={prompt} onChange={(event) => {
+            <Label htmlFor={`${baseId}-source`}>Informasi sumber</Label>
+            <Textarea id={`${baseId}-source`} value={prompt} onChange={(event) => {
               setPrompt(event.target.value)
               setSuggestions([])
               setError("")
@@ -169,7 +188,11 @@ export function AIAssistantDialog({ tenantSlug, form, field, value, context, onA
         )}
 
         <DialogFooter>
-          <Button type="button" variant="outline" disabled={loading} onClick={() => changeOpen(false)}>Batal</Button>
+          {loading ? (
+            <Button type="button" variant="outline" onClick={cancelGeneration}>Batalkan</Button>
+          ) : (
+            <Button type="button" variant="outline" onClick={() => changeOpen(false)}>Batal</Button>
+          )}
           <Button type="button" variant="outline" disabled={!canGenerate || loading} onClick={generate}>
             {loading && <Loader2 className="size-4 animate-spin" />}
             {actionLabel}

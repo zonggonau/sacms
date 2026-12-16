@@ -209,6 +209,7 @@ export default function CMSEditEntryClient({
   const [savedData, setSavedData] = useState(() => readEntryData(initialEntry.data))
   const [formData, setFormData] = useState(savedData)
   const [entryStatus, setEntryStatus] = useState(initialEntry.status)
+  const [savedLocale, setSavedLocale] = useState<string>((initialEntry as any).locale || "id")
   const [entryLocale, setEntryLocale] = useState<string>((initialEntry as any).locale || "id")
   const [scheduledAt, setScheduledAt] = useState<Date | undefined>(() =>
     initialEntry.scheduledAt ? new Date(initialEntry.scheduledAt) : undefined,
@@ -220,7 +221,10 @@ export default function CMSEditEntryClient({
   const persistedStatus = savedEntry?.status ?? "DRAFT"
   const savedSchedule = savedEntry?.scheduledAt ? new Date(savedEntry.scheduledAt).getTime() : undefined
   const hasUnsavedChanges =
-    formData !== savedData || entryStatus !== persistedStatus || scheduledAt?.getTime() !== savedSchedule
+    formData !== savedData ||
+    entryStatus !== persistedStatus ||
+    entryLocale !== savedLocale ||
+    scheduledAt?.getTime() !== savedSchedule
   const livePreview = previewLink(previewUrl)
 
   const tenantMembership = session?.user?.tenants?.find(
@@ -254,6 +258,11 @@ export default function CMSEditEntryClient({
       setSavedData(data)
       setFormData(data)
       setEntryStatus(entry?.status ?? "DRAFT")
+      const nextLocale = (entry as any)?.locale
+      if (typeof nextLocale === "string" && nextLocale) {
+        setSavedLocale(nextLocale)
+        setEntryLocale(nextLocale)
+      }
       setScheduledAt(entry?.scheduledAt ? new Date(entry.scheduledAt) : undefined)
       setFieldErrors({})
       setConflictDetected(false)
@@ -766,7 +775,7 @@ export default function CMSEditEntryClient({
         return wrapWithError(
           <>
             {renderLabelWithAI()}
-            <AdvancedField type="json" value={value} onChange={(v) => handleFieldChange(field.slug, v)} label={field.name} required={field.required} />
+            <AdvancedField type="json" value={value} onChange={(v) => handleFieldChange(field.slug, v)} required={field.required} />
           </>,
         )
 
@@ -774,7 +783,7 @@ export default function CMSEditEntryClient({
         return wrapWithError(
           <>
             {renderLabelWithAI()}
-            <AdvancedField type="color" value={value} onChange={(v) => handleFieldChange(field.slug, v)} label={field.name} required={field.required} />
+            <AdvancedField type="color" value={value} onChange={(v) => handleFieldChange(field.slug, v)} required={field.required} />
           </>,
         )
 
@@ -782,7 +791,7 @@ export default function CMSEditEntryClient({
         return wrapWithError(
           <>
             {renderLabelWithAI()}
-            <AdvancedField type="location" value={value} onChange={(v) => handleFieldChange(field.slug, v)} label={field.name} required={field.required} />
+            <AdvancedField type="location" value={value} onChange={(v) => handleFieldChange(field.slug, v)} required={field.required} />
           </>,
         )
 
@@ -908,6 +917,7 @@ export default function CMSEditEntryClient({
               <Button
                 variant="outline"
                 size="icon"
+                aria-label="Kembali ke daftar entri"
                 onClick={async () => {
                   if (hasUnsavedChanges) {
                     const proceed = await confirm({
@@ -1211,6 +1221,7 @@ export default function CMSEditEntryClient({
                         contentTypeSlug={contentTypeSlug}
                         entryId={savedEntry.id}
                         currentData={formData}
+                        canRestore={canEditEntry}
                         onRestoreSuccess={(data, entry) => applyEntry({ ...savedEntry, ...entry }, readEntryData(data))}
                       />
                     </div>
