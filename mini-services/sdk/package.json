@@ -1,9 +1,82 @@
 {
   "name": "@sacms/sdk",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "TypeScript SDK for SaCMS headless CMS",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./next": {
+      "types": "./dist/next/index.d.ts",
+      "default": "./dist/next/index.js"
+    },
+    "./next/env": {
+      "types": "./dist/next/env.d.ts",
+      "default": "./dist/next/env.js"
+    },
+    "./next/server": {
+      "types": "./dist/next/server.d.ts",
+      "default": "./dist/next/server.js"
+    },
+    "./next/cache": {
+      "types": "./dist/next/cache.d.ts",
+      "default": "./dist/next/cache.js"
+    },
+    "./next/content": {
+      "types": "./dist/next/content.d.ts",
+      "default": "./dist/next/content.js"
+    },
+    "./next/links": {
+      "types": "./dist/next/links.d.ts",
+      "default": "./dist/next/links.js"
+    },
+    "./next/sanitize": {
+      "types": "./dist/next/sanitize.d.ts",
+      "default": "./dist/next/sanitize.js"
+    },
+    "./next/render": {
+      "types": "./dist/next/render.d.ts",
+      "default": "./dist/next/render.js"
+    },
+    "./next/markdown": {
+      "types": "./dist/next/markdown.d.ts",
+      "default": "./dist/next/markdown.js"
+    },
+    "./next/site": {
+      "types": "./dist/next/site.d.ts",
+      "default": "./dist/next/site.js"
+    },
+    "./next/seo": {
+      "types": "./dist/next/seo.d.ts",
+      "default": "./dist/next/seo.js"
+    },
+    "./next/theme": {
+      "types": "./dist/next/theme/index.d.ts",
+      "default": "./dist/next/theme/index.js"
+    },
+    "./next/revalidate": {
+      "types": "./dist/next/revalidate.d.ts",
+      "default": "./dist/next/revalidate.js"
+    },
+    "./package.json": "./package.json",
+    "./dist/*": "./dist/*"
+  },
+  "typesVersions": {
+    "*": {
+      "next": [
+        "dist/next/index.d.ts"
+      ],
+      "next/theme": [
+        "dist/next/theme/index.d.ts"
+      ],
+      "next/*": [
+        "dist/next/*"
+      ]
+    }
+  },
   "bin": {
     "sacms-gen": "dist/cli.js"
   },
@@ -28,8 +101,42 @@
   ],
   "license": "MIT",
   "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/sanitize-html": "^2.16.2",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
     "rimraf": "^5.0.0",
+    "sanitize-html": "^2.19.0",
+    "server-only": "^0.0.1",
     "typescript": "^5.5.0",
     "vitest": "^2.1.9"
+  },
+  "peerDependencies": {
+    "next": ">=16.0.0",
+    "react": ">=19.0.0",
+    "react-markdown": ">=9.0.0",
+    "sanitize-html": ">=2.13.0",
+    "server-only": ">=0.0.1"
+  },
+  "peerDependenciesMeta": {
+    "next": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-markdown": {
+      "optional": true
+    },
+    "sanitize-html": {
+      "optional": true
+    },
+    "server-only": {
+      "optional": true
+    }
   }
 }

@@ -1,0 +1,24 @@
+import { sanitizeRichText, plainText } from "./sanitize"
+import { jsonLdString } from "./links"
+
+// Unstyled render helpers for CMS values. Styling is the template's job:
+// pass className. These are the only places a template needs
+// dangerouslySetInnerHTML for CMS data.
+
+/** richText (HTML from the SaCMS editor), sanitized before it reaches the page. */
+export function RichText({ html, className }: { html: unknown; className?: string }) {
+  const clean = typeof html === "string" && html ? sanitizeRichText(html) : ""
+  if (!clean) return null
+  return <div className={className ?? "cms-rich-text"} dangerouslySetInnerHTML={{ __html: clean }} />
+}
+
+/** <script type="application/ld+json">, with "<" escaped so CMS text cannot close it. */
+export function JsonLd({ data }: { data: unknown }) {
+  if (!data) return null
+  return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(data) }} />
+}
+
+/** True when a field has visible text (an HTML value like "<p></p>" does not). */
+export function hasText(value: unknown): boolean {
+  return plainText(value) !== ""
+}

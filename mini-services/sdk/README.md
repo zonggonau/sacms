@@ -317,3 +317,57 @@ try {
 
 ## 📄 License
 MIT © [SaCMS Team](https://sacms.cloud)
+
+---
+
+## Next.js layer: `@sacms/sdk/next`
+
+Server helpers for Next.js 16 (App Router) sites built on SaCMS, used by SaCMS catalog Website Templates. The core SDK above stays framework-free: nothing under `@sacms/sdk` itself imports React or Next. The layer lives in subpaths and loads only where you import it.
+
+Install the peers that the subpaths you use need (all optional for core SDK users):
+
+```bash
+npm install @sacms/sdk next react react-dom server-only sanitize-html
+npm install react-markdown   # only for @sacms/sdk/next/markdown
+```
+
+| Subpath | What it gives you |
+| --- | --- |
+| `@sacms/sdk/next/env` | `readEnv()`: reads `SACMS_BASE_URL`, `SACMS_TENANT`, `SACMS_API_TOKEN`, or the names SaCMS injects on deploy (`NEXT_PUBLIC_SACMS_API_URL`, `NEXT_PUBLIC_SACMS_TENANT`, `SACMS_API_KEY`) |
+| `@sacms/sdk/next/server` | `getSacms()`, `getSacmsWriter()`, `getSacmsAdmin()`: server-only clients |
+| `@sacms/sdk/next/content` | `getSingle`, `getSiteSettings`, `getHomepage`, `listEntries`, `getEntry`, `entryPaths`; every read returns `ok`, `empty` or `error` |
+| `@sacms/sdk/next/cache` | `readOptions()`: `no-store` by default, tag `sacms` when `SACMS_CACHE=1` |
+| `@sacms/sdk/next/revalidate` | `createRevalidateHandler()` for the SaCMS webhook (`SACMS_WEBHOOK_SECRET`) |
+| `@sacms/sdk/next/render` | `<RichText>`, `<JsonLd>`, `hasText()`: unstyled and sanitized |
+| `@sacms/sdk/next/markdown` | `<Markdown>`, `<CmsText>` (short fields that may hold HTML or Markdown) |
+| `@sacms/sdk/next/sanitize` | `sanitizeRichText`, `inlineHtml`, `plainText` |
+| `@sacms/sdk/next/links` | `safeHref`, `safeUrl`, `mediaUrl`, `jsonLdString` (safe in client components) |
+| `@sacms/sdk/next/site` | `readSiteSettings`, `siteIdentity`, `resolveSiteUrl`, `siteSeo`, `titleTemplate` |
+| `@sacms/sdk/next/seo` | `siteMetadata`, `siteJsonLd`, `createSitemap`, `createRobots` |
+| `@sacms/sdk/next/theme` | `themeCss`, `brandCss`, `googleFontsHref`: validated CSS from site-settings |
+| `@sacms/sdk/next` | Everything above except `revalidate` and `markdown`, for server files |
+
+```tsx
+// app/destinasi/[slug]/page.tsx
+import { notFound } from "next/navigation"
+import { getEntry } from "@sacms/sdk/next/content"
+import { RichText } from "@sacms/sdk/next/render"
+
+export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
+  const res = await getEntry("destinasi", (await params).slug)
+  if (res.status === "empty") notFound()
+  if (res.status === "error") throw new Error(res.message) // never render an error as empty
+  return <article><h1>{String(res.entry.title)}</h1><RichText html={res.entry.body} className="prose" /></article>
+}
+```
+
+```ts
+// app/sitemap.ts
+export default createSitemap({ collections: ["destinasi"] })
+// app/robots.ts
+export default createRobots()
+// app/api/revalidate/route.ts
+export const POST = createRevalidateHandler()
+```
+
+Rules the layer keeps: tokens stay on the server (`server-only`), richText reaches the page only through `sanitizeRichText`, CMS links go through `safeHref`, and a 404 for a model means "not created in this workspace" (`empty`), while a wrong tenant, a network failure or a 5xx is an `error`.
