@@ -204,35 +204,8 @@ export const DEFAULT_CMS_LANDING_JSON = {
       linkedin: "",
     },
   ],
-  testimonials: [
-    {
-      name: "Raka Pratama",
-      role: "Lead Full-Stack Engineer",
-      company: "Studio Digital Nusantara",
-      content:
-        "Dengan Dual MCP v5.4 dan Live Sandbox SaCMS, tim kami memangkas setup backend & frontend Next.js klien dari 3 minggu menjadi kurang dari sehari, tanpa repot urus VPS terpisah.",
-      avatar_url: "",
-      rating: 5,
-    },
-    {
-      name: "Nadia Kusuma",
-      role: "Head of Digital Operations",
-      company: "Media Daerah Terpadu",
-      content:
-        "Workflow Draft → In Review → Scheduled Publish ditambah dukungan 119 bahasa dan AI Smart Fill membuat tim redaksi kami jauh lebih cepat menerbitkan portal dwibahasa.",
-      avatar_url: "",
-      rating: 5,
-    },
-    {
-      name: "Yusuf Tabuni",
-      role: "IT Infrastructure Lead",
-      company: "Layanan Publik Daerah",
-      content:
-        "Opsi Dedicated PostgreSQL 17 dan MinIO/R2 BYOS memberi kendali penuh atas kedaulatan data instansi, sementara manajemen custom domain dan audit log-nya sangat rapi.",
-      avatar_url: "",
-      rating: 5,
-    },
-  ],
+  // Only real customer quotes, entered at /admin/cms. The section hides when empty.
+  testimonials: [],
   sectors: [
     {
       icon: "Landmark",
@@ -242,7 +215,7 @@ export const DEFAULT_CMS_LANDING_JSON = {
     {
       icon: "Code2",
       label: "Agensi Digital & Software House",
-      desc: "Hemat hingga 80% biaya server klien: kelola puluhan website dari satu dashboard multi-tenant dengan Website Template & Dual MCP.",
+      desc: "Kelola puluhan website dari satu dashboard multi-tenant dengan Website Template & Dual MCP.",
     },
     {
       icon: "ShoppingBag",

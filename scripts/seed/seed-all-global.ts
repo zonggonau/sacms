@@ -235,32 +235,7 @@ const SEED_DATA: Record<string, any> = {
       }
     ],
 
-    testimonials: [
-      {
-        name: "Raka Pratama",
-        role: "Solo Developer",
-        company: "Indie Hacker",
-        content: "Dulu saya harus setup droplet baru tiap kali ada klien web company profile. Sekarang semua masuk ke SaCMS, hemat biaya server 80%!",
-        avatar_url: "https://api.dicebear.com/7.x/avataaars/svg?seed=RakaPratama",
-        rating: 5
-      },
-      {
-        name: "Dewi Lestari",
-        role: "Tech Lead",
-        company: "Digital Agency",
-        content: "Fitur auto-billing via Midtrans sangat membantu kami menagih biaya langganan bulanan ke klien tanpa harus kirim invoice manual lagi.",
-        avatar_url: "https://api.dicebear.com/7.x/avataaars/svg?seed=DewiLestari",
-        rating: 5
-      },
-      { 
-        name: "Budi Santoso", 
-        role: "CTO", 
-        company: "Tech Media Group", 
-        content: "Arsitektur multi-tenant dengan isolasi data tingkat enterprise memberi rasa aman bagi klien enterprise kami.",
-        avatar_url: "https://api.dicebear.com/7.x/avataaars/svg?seed=Budi", 
-        rating: 5 
-      }
-    ],
+    testimonials: [],
 
     sectors: [
       { icon: "Building2", label: "Digital Agency & Software House", desc: "Kelola puluhan website klien dari satu dasbor white-label tanpa pusing biaya server terpisah." },

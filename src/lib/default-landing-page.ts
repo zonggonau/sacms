@@ -176,32 +176,7 @@ export const DEFAULT_LANDING_PAGE_DATA: any = {
       ]
     },
   ],
-  "sacms-testimonials": [
-    {
-      "name": "Raka Pratama",
-      "role": "Solo Developer",
-      "company": "Indie Hacker",
-      "content": "Dulu saya harus setup droplet baru tiap kali ada klien web company profile. Sekarang semua masuk ke SaCMS, hemat biaya server 80%!",
-      "avatar_url": "https://api.dicebear.com/7.x/avataaars/svg?seed=RakaPratama",
-      "rating": 5
-    },
-    {
-      "name": "Dewi Lestari",
-      "role": "Tech Lead",
-      "company": "Digital Agency",
-      "content": "Fitur auto-billing via Midtrans sangat membantu kami menagih biaya langganan bulanan ke klien tanpa harus kirim invoice manual lagi.",
-      "avatar_url": "https://api.dicebear.com/7.x/avataaars/svg?seed=DewiLestari",
-      "rating": 5
-    },
-    {
-      "name": "Budi Santoso",
-      "role": "CTO",
-      "company": "Tech Media Group",
-      "content": "Arsitektur multi-tenant dengan isolasi data PostgreSQL 17 memberi rasa aman bagi klien enterprise kami.",
-      "avatar_url": "https://api.dicebear.com/7.x/avataaars/svg?seed=Budi",
-      "rating": 5
-    }
-  ],
+  "sacms-testimonials": [],
   "sacms-owners": [
     {
       "name": "Cristoper Zonggonau",
