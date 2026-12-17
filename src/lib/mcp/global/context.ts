@@ -636,7 +636,7 @@ export const GLOBAL_RESOURCES = [
     name: "starter-schema",
     uri: "sacms://reference/starter-schema",
     title: "Starter Schema",
-    description: "The schema every new template starts from when `schema` is omitted (starter Content Types, site-settings Single Type, Components) — the base your additions are merged onto by slug.",
+    description: "The schema every new template starts from when `schema` is omitted (default Content Types, site-settings Single Type, Components) — the base your additions are merged onto by slug.",
     mimeType: "application/json",
     read: async () => {
       const composed = await composeTemplateStarterSchema({ groups: [], contentTypes: [], singleTypes: [], components: [] }, [])
@@ -663,7 +663,7 @@ Call \`list_field_types\` first — it has the real options/relationSlug shape p
 Call \`list_website_templates\` before creating a new one, to avoid a near-duplicate.
 
 ## Build schema and frontend together
-Start a new website with \`create_schema_template\` and omit \`schema\`. SaCMS creates a linked demo workspace immediately with the starter Content Types, Single Types (including site-settings), and Components. Open the returned demoWorkspace.cmsPath or call \`get_schema_template\` with includeDemoSchema: true to inspect the workspace itself before writing the frontend.
+Start a new website with \`create_schema_template\` and omit \`schema\`. SaCMS creates a linked demo workspace immediately with the default Content Types, Single Types (including site-settings), and Components. Open the returned demoWorkspace.cmsPath or call \`get_schema_template\` with includeDemoSchema: true to inspect the workspace itself before writing the frontend.
 
 Map the required pages, header, footer, editorial data, and reusable blocks to this schema. Reuse fields and models that fit. Add missing models or fields with \`update_schema_template\` and pass the sourceVersion you inspected as expectedVersion. You may remove Content Types such as kategori, posts or pages if the brief does not need them. Resolve references in retained models before removing their targets. Keep Single Types and Components available by slug.
 

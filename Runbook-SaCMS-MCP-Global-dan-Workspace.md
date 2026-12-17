@@ -116,12 +116,15 @@ Inventaris lengkap dan SOP operasional resmi untuk **SaCMS Global MCP (`v2.1.0` 
 | `start_preview` | Alias `start_website_template_preview` (tersedia di profile `full`). |
 | `get_website_template_preview` | Membaca status sesi, `sourceVersion`, `previewUrl`, dan `accessUrl` tanpa menyalakan Sandbox baru. |
 | `get_preview_url` | Alias `get_website_template_preview` (tersedia di profile `full`). |
-| `list_preview_files` | Mendaftar seluruh file, ukuran byte, dan zona starter lock (`locked` / `mergeable` / `open`) di sesi Sandbox aktif. |
+| `list_preview_files` | Mendaftar seluruh file, ukuran byte, di sesi Sandbox aktif. |
 | `read_preview_file` | Membaca isi satu file dari revisi Sandbox aktif. |
-| `run_preview_command` | Menjalankan perintah allowlist aman di Sandbox: `shadcn_add` (sinkron otomatis ke sesi), `typecheck`, `lint`, `test`, atau `build`. |
+| `run_preview_command` | Menjalankan perintah allowlist aman di Sandbox: `typecheck`, `lint`, `test`, atau `build`. |
 | `apply_preview_changes` | Menulis perubahan file dan menghapus file usang (`deletedFiles`) di Sandbox; otomatis `npm install` + restart Next.js saat `package.json`/`next.config.*` berubah. |
 | `get_preview_logs` | Membaca ekor log dev server (compile/runtime error) dan log instalasi dependensi Sandbox. |
 | `extend_preview` | Memperpanjang masa aktif Sandbox 30 menit ke depan sebelum `expiresAt`. |
+| `capture_preview_screenshot` | Screenshot halaman dari Sandbox aktif (desktop/mobile). Server Global juga bisa `source: "demo"`. |
+| `get_typescript_types` | Tipe TypeScript dan `SaCMSRegistry` dari schema. |
+| `get_frontend_scaffold` | Kerangka minimal (`next` dengan `@sacms/sdk/next`, atau `html`). |
 | `verify_preview_build` | Menjalankan `tsc --noEmit`, HTTP smoke test rute, dan inspeksi DOM/visual (CSS termuat, landmark, jumlah section, raw HTML leak, placeholder, broken image). |
 | `audit_website_quality` | Gerbang kualitas UI/UX & engineering otomatis (Grade A–D, skor 0–100) atas source Sandbox/saved template + branding & cakupan media demo. |
 | `save_preview_changes` | Menyimpan revisi Sandbox ke riwayat sumber Website Template dengan `expectedSourceVersion`. |
@@ -242,12 +245,15 @@ Inventaris lengkap dan SOP operasional resmi untuk **SaCMS Global MCP (`v2.1.0` 
 | `get_site_source` | Membaca snapshot source tersimpan terbaru atau versi tertentu milik workspace. |
 | `start_preview` | Memulai/melanjutkan Sandbox live preview (otomatis bootstrap Next.js 16 + Tailwind v4 + shadcn/ui + OKLCH jika kosong). |
 | `get_preview_url` | Membaca status sesi, `sourceVersion`, `previewUrl`, dan `accessUrl` tanpa menyalakan Sandbox baru. |
-| `list_preview_files` | Mendaftar seluruh file, ukuran byte, dan zona starter lock (`locked` / `mergeable` / `open`) di sesi Sandbox aktif. |
+| `list_preview_files` | Mendaftar seluruh file, ukuran byte, di sesi Sandbox aktif. |
 | `read_preview_file` | Membaca isi satu file dari revisi Sandbox aktif. |
-| `run_preview_command` | Menjalankan perintah allowlist aman di Sandbox: `shadcn_add` (sinkron ke sesi), `typecheck`, `lint`, `test`, atau `build`. |
+| `run_preview_command` | Menjalankan perintah allowlist aman di Sandbox: `typecheck`, `lint`, `test`, atau `build`. |
 | `apply_preview_changes` | Menulis patch file & menghapus file usang (`deletedFiles`) di Sandbox; otomatis `npm install` + restart server bila `package.json`/`next.config.*` berubah. |
 | `get_preview_logs` | Membaca ekor log dev server dan instalasi dependensi Sandbox. |
 | `extend_preview` | Memperpanjang sesi Sandbox 30 menit ke depan sebelum `expiresAt`. |
+| `capture_preview_screenshot` | Screenshot halaman dari Sandbox aktif (desktop/mobile). Server Global juga bisa `source: "demo"`. |
+| `get_typescript_types` | Tipe TypeScript dan `SaCMSRegistry` dari schema. |
+| `get_frontend_scaffold` | Kerangka minimal (`next` dengan `@sacms/sdk/next`, atau `html`). |
 | `verify_preview_build` | Menjalankan `tsc --noEmit`, HTTP smoke test rute, dan inspeksi DOM/visual runtime (`visualClean`, `visualIssues`, broken images, raw HTML leak). |
 | `audit_website_quality` | Gerbang kualitas UI/UX & engineering otomatis (Grade A–D, skor 0–100) atas Sandbox/saved source + `site-settings` & cakupan media. |
 | `save_preview_changes` | Menyimpan revisi Sandbox ke riwayat sumber workspace (`expectedSourceVersion`). |

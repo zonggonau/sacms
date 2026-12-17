@@ -41,7 +41,7 @@ Urutan ini sama dengan isi `get_agent_playbook`, yang dibangkitkan dari [src/lib
 | Konten | `query_content`, `get_content_entry`, `create_content_entry`, `update_content_entry`, `delete_content_entry` |
 | Global Components | `list_global_components`, `get_global_component` |
 | Webhook | `*_webhook`, `test_webhook` |
-| Preview (jalur utama) | `start_preview`, `get_preview_url`, `read_preview_file`, `apply_preview_changes`, `save_preview_changes`, `get_preview_logs`, `extend_preview`, `stop_preview` |
+| Preview (jalur utama) | `start_preview`, `get_preview_url`, `read_preview_file`, `apply_preview_changes`, `save_preview_changes`, `get_preview_logs`, `extend_preview`, `capture_preview_screenshot`, `get_typescript_types`, `get_frontend_scaffold`, `stop_preview` |
 | Build | `start_website_build`, `get_build_run`, `apply_website_template` |
 | Staging (bukan jalur utama) | `deploy_to_sacms`, `deploy_website_patch`, `deploy_site_version`, `rollback_website`, `list_website_versions` |
 | Status dan verifikasi | `get_deployment_status`, `get_deployment_build_logs`, `get_deployment_runtime_logs`, `verify_deployment_url`, `get_operation_status` |

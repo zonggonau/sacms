@@ -23,6 +23,7 @@ const workspaceDir = join(root, "src/lib/mcp/workspace")
 const source = [
   ...readdirSync(workspaceDir).filter((f) => f.endsWith(".ts")).map((f) => join(workspaceDir, f)),
   join(root, "src/lib/infrastructure/mcp-preview.ts"),
+  join(root, "src/lib/mcp/developer-tools.ts"),
 ].map((f) => readFileSync(f, "utf8").replace(/\r\n/g, "\n")).join("\n")
 
 function blockFor(name: string) {

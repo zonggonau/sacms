@@ -1,3 +1,4 @@
+import { SCREENSHOT_INSTALL, SCREENSHOT_SCRIPT, SCREENSHOT_VIEWPORTS } from "./preview-screenshot"
 import { createHash, randomBytes } from "node:crypto"
 import { Sandbox } from "@vercel/sandbox"
 import type { createMcpHandler } from "mcp-handler"
@@ -602,6 +603,43 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
         visualIssues: allVisualIssues,
         visualClean: allVisualIssues.length === 0,
       })
+    },
+  )
+  server.registerTool(
+    "capture_preview_screenshot",
+    {
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      description: "Take a screenshot of a page to check how it looks. Needs an active preview: the browser runs inside its Sandbox. The first call installs the browser and takes longer." + (workspace ? "" : " source: \"demo\" captures the deployed demo instead of the preview."),
+      inputSchema: {
+        ...selector,
+        path: z.string().max(1500).regex(/^\/(?!\/)[^\\#\s]*$/, "Expected a same-site path beginning with /").default("/"),
+        viewport: z.enum(["desktop", "mobile"]).default("desktop"),
+        fullPage: z.boolean().default(false).describe("Capture the whole page, up to 4000px tall."),
+        ...(workspace ? {} : { source: z.enum(["preview", "demo"]).default("preview") }),
+      },
+    },
+    async ({ path = "/", viewport = "desktop", fullPage = false, ...rest }) => {
+      const { source = "preview", ...input } = rest as { source?: "preview" | "demo"; templateId?: string; siteId?: string }
+      const { t, s } = await current(input)
+      const box = await sessionSandbox(s)
+      let base = "http://127.0.0.1:3000"
+      if (source === "demo" && !workspace) {
+        const template = await db.websiteTemplate.findFirst({ where: { id: t.id, deletedAt: null }, select: { demoUrl: true } })
+        if (!template?.demoUrl) throw Error("This template has no deployed demo yet.")
+        base = template.demoUrl.replace(/\/$/, "")
+      }
+      const install = await box.runCommand({ cmd: "sh", args: ["-c", SCREENSHOT_INSTALL] })
+      if (install.exitCode !== 0) throw Error("Could not install the screenshot browser:\n" + (await install.stdout()))
+      const size = SCREENSHOT_VIEWPORTS[viewport as keyof typeof SCREENSHOT_VIEWPORTS]
+      const shot = await box.runCommand({ cmd: "node", args: ["-e", SCREENSHOT_SCRIPT], env: {
+        SHOT_URL: base + path, SHOT_WIDTH: String(size.width), SHOT_HEIGHT: String(size.height), SHOT_FULL: fullPage ? "1" : "0",
+      } })
+      if (shot.exitCode !== 0) throw Error("Screenshot failed: " + (await shot.stderr()).slice(-2000))
+      const { status, height, image } = JSON.parse(await shot.stdout()) as { status: number; height: number; image: string }
+      return { content: [
+        { type: "image" as const, data: image, mimeType: "image/jpeg" },
+        { type: "text" as const, text: JSON.stringify({ path, source, viewport, width: size.width, height, status }) },
+      ] }
     },
   )
   server.registerTool("extend_preview", { annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, description: "Keep an active preview running for another 30 minutes from now. Call it before expiresAt during a long edit session; an expired session with unsaved edits can still be saved, and start_preview resumes it.", inputSchema: selector }, async input => {

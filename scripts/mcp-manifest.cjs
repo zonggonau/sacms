@@ -35,8 +35,9 @@ function buildManifest(root = ROOT) {
   const preview = toolNames(read(FILES.preview))
   const workspacePreview = preview.filter((name) => !GLOBAL_ONLY_PREVIEW.has(name))
   const sharedAgentTeam = toolNames(sourcesIn(root, "src/lib/mcp/agent-team"))
-  const global = [...new Set([...toolNames(read(FILES.global) + sourcesIn(root, "src/lib/mcp/global")), ...preview, ...sharedAgentTeam])].sort()
-  const workspace = [...new Set([...toolNames(read(FILES.workspace) + sourcesIn(root, "src/lib/mcp/workspace")), ...workspacePreview, ...sharedAgentTeam])].sort()
+  const developer = toolNames(read("src/lib/mcp/developer-tools.ts"))
+  const global = [...new Set([...developer, ...toolNames(read(FILES.global) + sourcesIn(root, "src/lib/mcp/global")), ...preview, ...sharedAgentTeam])].sort()
+  const workspace = [...new Set([...developer, ...toolNames(read(FILES.workspace) + sourcesIn(root, "src/lib/mcp/workspace")), ...workspacePreview, ...sharedAgentTeam])].sort()
   return { global, workspace, sharedPreview: workspacePreview }
 }
 

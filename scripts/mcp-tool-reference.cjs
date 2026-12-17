@@ -9,8 +9,8 @@ const ROOT = path.resolve(__dirname, "..")
 const OUT = path.join(ROOT, "docs", "mcp", "tool-reference.md")
 
 const SOURCES = {
-  workspace: { dir: "src/lib/mcp/workspace", extra: ["src/lib/infrastructure/mcp-preview.ts", "src/lib/mcp/agent-team/register-tools.ts"] },
-  global: { dir: "src/lib/mcp/global", extra: ["src/lib/infrastructure/mcp-preview.ts", "src/lib/mcp/agent-team/register-tools.ts"] },
+  workspace: { dir: "src/lib/mcp/workspace", extra: ["src/lib/infrastructure/mcp-preview.ts", "src/lib/mcp/agent-team/register-tools.ts", "src/lib/mcp/developer-tools.ts"] },
+  global: { dir: "src/lib/mcp/global", extra: ["src/lib/infrastructure/mcp-preview.ts", "src/lib/mcp/agent-team/register-tools.ts", "src/lib/mcp/developer-tools.ts"] },
 }
 
 function readSources({ dir, extra }) {

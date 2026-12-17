@@ -437,3 +437,40 @@ describe("ensureDemoTenantForSchemaTemplate", () => {
     expect(updateContentEntry).not.toHaveBeenCalled()
   })
 })
+
+describe("dummyData on a demo that was already seeded with sample text", () => {
+  const fields = [{ slug: "title", name: "Judul", type: "text", options: null }]
+  const template = {
+    ...schemaTemplate,
+    demoTenantId: "demo-1",
+    schema: { contentTypes: [{ slug: "artikel", dummyData: [{ title: "Panen Kopi Nabire" }] }] },
+  }
+  const updateMany = vi.fn()
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    Object.assign(tenantDbMock.contentEntry, { updateMany })
+    tenantFindFirst.mockResolvedValue({ id: "demo-1", slug: "demo-company-profile" })
+    contentTypeFindMany.mockResolvedValue([{ id: "ct", slug: "artikel", schemaFields: fields }])
+    singleTypeFindMany.mockResolvedValue([])
+    createContentEntry.mockResolvedValue({ ok: true, data: { id: "new" } })
+  })
+
+  it("replaces samples nobody has edited", async () => {
+    contentEntryFindMany.mockResolvedValue([1, 2, 3].map((n) => ({ id: `s${n}`, data: { title: `Contoh Judul ${n}` }, deletedAt: null })))
+
+    await ensureDemoTenantForSchemaTemplate(template, { seedMissingContent: true })
+
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { deletedAt: expect.any(Date) } }))
+    expect(createContentEntry.mock.calls[0][2].data.title).toBe("Panen Kopi Nabire")
+  })
+
+  it("leaves content an editor has changed", async () => {
+    contentEntryFindMany.mockResolvedValue([{ id: "s1", data: { title: "Judul asli dari editor" }, deletedAt: null }])
+
+    await ensureDemoTenantForSchemaTemplate(template, { seedMissingContent: true })
+
+    expect(updateMany).not.toHaveBeenCalled()
+    expect(createContentEntry).not.toHaveBeenCalled()
+  })
+})

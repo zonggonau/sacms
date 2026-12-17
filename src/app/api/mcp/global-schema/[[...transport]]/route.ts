@@ -1,3 +1,4 @@
+import { registerGlobalDeveloperTools } from "@/lib/mcp/global/developer-source"
 import { createMcpHandler } from "mcp-handler"
 import { z } from "zod"
 import { registerGlobalPreviews, reportable } from "@/lib/infrastructure/mcp-preview"
@@ -42,6 +43,7 @@ function getGlobalHandler(profile: GlobalMcpProfile) {
     registerGlobalPreviews(server, () => authContext.getStore())
 
     registerGuideTools(server)
+    registerGlobalDeveloperTools(server)
     registerWebsiteTemplateTools(server)
     registerProjectStatusTools(server)
     registerGlobalComponentTools(server)

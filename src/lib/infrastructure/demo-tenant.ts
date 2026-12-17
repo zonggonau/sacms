@@ -153,6 +153,23 @@ async function reserveUniqueTenantSlug(preferred: string, client: Pick<Prisma.Tr
 
 const SAMPLE_ENTRIES_PER_CONTENT_TYPE = 3
 
+// Identity and settings records show on every page, so sample text there reads
+// as a broken site. Without dummyData only their required fields are filled.
+const SETTINGS_SLUGS = new Set(["site-settings", "site-setting", "app-settings", "app-setting"])
+
+/** True while a record still holds exactly the generated sample values, so
+ * nobody has edited it. Dates are ignored (they differ per run), as is the
+ * auto-generated slug. */
+function isUntouchedSample(data: Record<string, unknown>, fields: SampleField[]) {
+  const comparable = fields.filter((field) => !/^date/.test(field.type) && field.type !== "slug")
+  return Array.from({ length: SAMPLE_ENTRIES_PER_CONTENT_TYPE }, (_, index) => buildSampleData(comparable, index)).some((sample) =>
+    Object.keys(sample).length > 0 &&
+    comparable.every((field) => (field.slug in sample ? isDeepStrictEqual(data[field.slug], sample[field.slug]) : isBlankValue(data[field.slug]))),
+  )
+}
+
+const isBlankValue = (value: unknown) => value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0)
+
 export class DemoContentError extends Error {
   constructor(public readonly code: string, message: string, public readonly details?: unknown) {
     super(message)
@@ -457,7 +474,12 @@ export async function seedSampleContent(tenantDb: Awaited<ReturnType<typeof getT
         where: { tenantId, contentTypeId: contentType.id },
         select: { id: true, data: true, deletedAt: true },
       })
-      if (existing.length) {
+      const live = existing.filter((row) => !row.deletedAt)
+      const replaceSamples = !!dummyRows && live.length > 0 && live.every((row) => isUntouchedSample(parseSingleTypeData(row.data), fields))
+      if (replaceSamples) {
+        await tenantDb.contentEntry.updateMany({ where: { tenantId, id: { in: live.map((row) => row.id) } }, data: { deletedAt: new Date() } })
+      } else if (existing.length) {
+        if (dummyRows) warnings.push({ model: contentType.slug, message: "dummyData diabaikan: demo sudah berisi konten yang pernah diubah. Panggil reset_demo_content untuk memakai dummyData." })
         for (const row of existing) {
           if (row.deletedAt) continue
           const key = computeNaturalKey(parseSingleTypeData(row.data))
@@ -528,7 +550,8 @@ export async function seedSampleContent(tenantDb: Awaited<ReturnType<typeof getT
         )
       : undefined
     const key = { tenantId, singleTypeId: singleType.id, locale: "id" }
-    const built = buildEntryData(fields, 0, sanitizedSingleDummy)
+    const settingsWithoutDummy = !sanitizedSingleDummy && SETTINGS_SLUGS.has(singleType.slug)
+    const built = buildEntryData(settingsWithoutDummy ? fields.filter((field) => field.required) : fields, 0, sanitizedSingleDummy)
     if (built.autoFilled.length) {
       warnings.push({ model: singleType.slug, message: `dummyData[0] omits required field(s) ${built.autoFilled.join(", ")} — filled with a generic placeholder.` })
     }
@@ -536,7 +559,12 @@ export async function seedSampleContent(tenantDb: Awaited<ReturnType<typeof getT
     if (preserveExisting) {
       const current = await tenantDb.tenantSingleTypeAssignment.findUnique({ where: { tenantId_singleTypeId_locale: key } })
       if (current) {
-        if (current.publishedAt || current.draftData != null || !current.enabled || Object.keys(parseSingleTypeData(current.data)).length) continue
+        const stored = parseSingleTypeData(current.data)
+        const replaceSample = !!sanitizedSingleDummy && current.draftData == null && current.enabled && isUntouchedSample(stored, fields)
+        if (!replaceSample && (current.publishedAt || current.draftData != null || !current.enabled || Object.keys(stored).length)) {
+          if (sanitizedSingleDummy) warnings.push({ model: singleType.slug, message: "dummyData diabaikan: Single Type ini sudah berisi konten. Panggil reset_demo_content untuk memakai dummyData." })
+          continue
+        }
         await tenantDb.tenantSingleTypeAssignment.updateMany({ where: { id: current.id, updatedAt: current.updatedAt }, data: content })
       } else {
         await tenantDb.tenantSingleTypeAssignment.create({ data: { ...key, ...content } }).catch((error) => {
