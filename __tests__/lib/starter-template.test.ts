@@ -189,3 +189,35 @@ describe("starter lock (zone-based)", () => {
     expect(workspaceLockKey("t1")).not.toBe(templateLockKey("t1"))
   })
 })
+
+describe("starter SDK guard", () => {
+  const manifest = (sdk?: string, extra: object = {}) =>
+    JSON.stringify({ dependencies: sdk ? { "@sacms/sdk": sdk } : {}, ...extra })
+  const lock = { repo: "r", commit: "c", files: {}, sdkVersion: "2.1.0" }
+  const check = (content: string) => starterLockViolations(lock, [{ path: "package.json", content }])
+
+  it("records the version the starter shipped with", () => {
+    const snapshot = { repo: "r", commit: "c", schema: {} as never, files: [{ path: "package.json", content: manifest("2.1.0"), encoding: "utf-8" as const }] }
+    expect(starterLockFor(snapshot).sdkVersion).toBe("2.1.0")
+    expect(starterLockFor({ ...snapshot, files: [{ ...snapshot.files[0], content: manifest() }] }).sdkVersion).toBeUndefined()
+  })
+
+  it.each(["2.1.0", "^2.1.0", "~2.1.4", "2.2.0", "3.0.0"])("accepts %s", (spec) => {
+    expect(check(manifest(spec))).toEqual([])
+  })
+
+  it.each(["2.0.0", "1.9.9", "latest", "file:./sdk", "npm:other@2.1.0", "git+https://example.com/sdk.git"])("rejects %s", (spec) => {
+    expect(check(manifest(spec))).toHaveLength(1)
+  })
+
+  it("rejects removal, overrides, broken JSON and a missing package.json", () => {
+    expect(check(manifest())).toHaveLength(1)
+    expect(check(manifest("2.1.0", { overrides: { "@sacms/sdk": "1.0.0" } }))).toHaveLength(1)
+    expect(check("{")).toHaveLength(1)
+    expect(starterLockViolations(lock, [])).toHaveLength(1)
+  })
+
+  it("leaves locks without an SDK version alone", () => {
+    expect(starterLockViolations({ repo: "r", commit: "c", files: {} }, [])).toEqual([])
+  })
+})

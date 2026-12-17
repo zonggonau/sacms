@@ -57,6 +57,8 @@ export interface StarterLock {
   repo: string
   commit: string
   files: Record<string, string>
+  /** @sacms/sdk version the starter shipped with. Absent on starters that carry their own core files. */
+  sdkVersion?: string
 }
 
 const GITHUB_HEADERS = { Accept: "application/vnd.github+json", "User-Agent": "SaCMS-Starter-Sync" }
@@ -148,8 +150,52 @@ function starterSchemaFrom(files: StarterFile[]): StarterSchemaBundle {
   return parsed.data
 }
 
+const SDK_PACKAGE = "@sacms/sdk"
+// Plain registry versions only: no git, file, tarball or npm-alias specs.
+const PLAIN_VERSION = /^[\^~]?(\d+)\.(\d+)\.(\d+)$/
+
+function parsePackageJson(content: string): Record<string, any> | null {
+  try {
+    const parsed = JSON.parse(content)
+    return parsed && typeof parsed === "object" ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The security core of a newer starter lives in @sacms/sdk, so package.json stays editable
+ * but may not drop, replace or downgrade that one dependency.
+ */
+function sdkViolation(minimum: string, packageJson: string | undefined): string | null {
+  const pkg = packageJson === undefined ? null : parsePackageJson(packageJson)
+  if (!pkg) return "package.json dihapus atau bukan JSON valid"
+
+  const overridden = [pkg.overrides, pkg.resolutions, pkg.pnpm?.overrides].some(
+    (block) => block && JSON.stringify(block).includes(SDK_PACKAGE),
+  )
+  if (overridden) return `${SDK_PACKAGE} tidak boleh di-override di package.json`
+
+  const spec = pkg.dependencies?.[SDK_PACKAGE]
+  const wanted = PLAIN_VERSION.exec(minimum)
+  const actual = typeof spec === "string" ? PLAIN_VERSION.exec(spec) : null
+  if (!wanted) return null
+  if (actual) {
+    for (let i = 1; i <= 3; i++) {
+      const diff = Number(actual[i]) - Number(wanted[i])
+      if (diff > 0) return null
+      if (diff < 0) break
+      if (i === 3) return null
+    }
+  }
+  return `${SDK_PACKAGE} harus tetap ada di dependencies dengan versi ${minimum} atau lebih baru`
+}
+
 export function starterLockFor(snapshot: StarterSnapshot): StarterLock {
+  const manifest = snapshot.files.find((f) => f.path === "package.json")
+  const sdkVersion = manifest ? parsePackageJson(manifest.content)?.dependencies?.[SDK_PACKAGE] : undefined
   return {
+    ...(typeof sdkVersion === "string" ? { sdkVersion } : {}),
     repo: snapshot.repo,
     commit: snapshot.commit,
     files: Object.fromEntries(snapshot.files.map((f) => [f.path, checksumOf(f.content)])),
@@ -200,6 +246,10 @@ export function starterLockViolations(lock: StarterLock, files: { path: string; 
     if (content === undefined) violations.push(`dihapus: ${lockedPath}`)
     else if (checksumOf(content) !== hash) violations.push(`diubah: ${lockedPath}`)
   }
+  if (lock.sdkVersion) {
+    const problem = sdkViolation(lock.sdkVersion, byPath.get("package.json"))
+    if (problem) violations.push(problem)
+  }
   return violations
 }
 
@@ -248,6 +298,12 @@ export async function starterChangeBreach(
     if (normalizedLock.has(canonical) && classifyStarterFileZone(canonical) === "locked") {
       violations.push(`dihapus: ${canonical}`)
     }
+  }
+  if (lock.sdkVersion) {
+    const manifest = changed.filter((f) => canonicalizeLockPath(f.path) === "package.json").pop()
+    const deleted = deletedPaths.some((p) => canonicalizeLockPath(p) === "package.json")
+    const problem = manifest || deleted ? sdkViolation(lock.sdkVersion, manifest?.content) : null
+    if (problem) violations.push(problem)
   }
   return breachMessage(violations)
 }

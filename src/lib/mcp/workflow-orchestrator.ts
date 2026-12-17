@@ -27,7 +27,7 @@ export const EMBEDDED_SKILL_RULES: Record<WorkflowScope, string[]> = {
     SCHEMA_ORDER_RULE,
     "Default frontend stack: Next.js 16 App Router + TypeScript + Tailwind CSS v4 + shadcn/ui + Lucide Icons.",
     "Always inspect actual schema via `get_full_schema` and `list_field_types` before creating/updating fields or writing fetchers — never guess field slugs or options.",
-    "Use `get_starter_template` as the base; only core SaCMS bridge/security files (`src/lib/sacms/*`, `src/lib/sanitize.ts`, `src/app/api/revalidate/route.ts`, `src/instrumentation.ts`, `tsconfig.json`) are locked — customize UI, layout, header, footer, `globals.css`, and `package.json` freely.",
+    "Use `get_starter_template` as the base; only the core SaCMS bridge and security code is locked (the `@sacms/sdk/next` package (never remove, replace or downgrade `@sacms/sdk` in `package.json`), the revalidate route, `src/instrumentation.ts`, `tsconfig.json`, and on starters that still carry them `src/lib/sacms/(client|webhook|cache).ts` and `src/lib/sanitize.ts`) — customize UI, layout, header, footer, `globals.css`, and `package.json` freely.",
     "Populate real imagery via `import_media_from_url` and pass `mediaIds` to `seed_sample_content`; sync brand colors from `get_design_presets` into `site-settings`.",
     "Render `richText` as sanitized HTML (`dangerouslySetInnerHTML`) and `markdown` with a Markdown renderer; never use placeholder copy (`Lorem ipsum`) or hardcoded `bg-white`/`text-gray-*`.",
     "Iterate in Sandbox (`start_preview` → `apply_preview_changes`), then pass `verify_preview_build` (`visualClean: true`) and `audit_website_quality` (Grade A/B) before `save_preview_changes` and `tag_system_release`. Never call `promote_deployment` yourself.",
