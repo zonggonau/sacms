@@ -85,7 +85,7 @@ describe("Workspace MCP v5.1.0 — P0, P1, P2 improvements", () => {
     expect(route).toContain('server.registerPrompt(\n      "seed-content"')
     expect(route).toContain('"Retry-After"')
     expect(route).toContain('"RateLimit-Limit"')
-    expect(WORKSPACE_MCP_VERSION).toMatch(/^5\.\d+\.\d+$/)
+    expect(WORKSPACE_MCP_VERSION).toMatch(/^6\.\d+\.\d+$/)
   })
 
   it("P2: declares outputSchema on content, webhook, media, and capability tools", () => {

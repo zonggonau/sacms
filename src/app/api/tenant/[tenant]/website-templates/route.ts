@@ -3,7 +3,6 @@ import { db } from "@/lib/database"
 import { withStaffAuth } from "@/lib/api/route-helpers"
 import { getWebsiteTemplateRun } from "@/lib/infrastructure/website-template-run"
 import { websiteTemplateAccess } from "@/lib/billing/website-template-access"
-import { ensureStarterWebsiteTemplate } from "@/lib/infrastructure/starter-catalog"
 
 // Website Templates are platform catalog data (see prisma/schema.prisma —
 // no tenantId FK, same as SchemaTemplate) and must be visible to every
@@ -13,10 +12,8 @@ import { ensureStarterWebsiteTemplate } from "@/lib/infrastructure/starter-catal
 // POST here, only GET.
 
 export const GET = withStaffAuth(async (_req, _context, { access }) => {
-  // Non-fatal: the catalog still loads if the starter cannot be created right now.
-  await ensureStarterWebsiteTemplate().catch(() => undefined)
   const templates = await db.websiteTemplate.findMany({
-    where: { published: true },
+    where: { published: true, isStarter: false },
     orderBy: { createdAt: "desc" },
     select: {
       id: true, name: true, slug: true, schemaTemplateId: true, icon: true,

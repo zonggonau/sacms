@@ -508,8 +508,8 @@ export function DocsClient() {
                 <strong>Workspace MCP</strong> menyediakan <strong>{WORKSPACE_MCP_TOOLS.length} tool terverifikasi</strong>,{" "}
                 <strong>{WORKSPACE_MCP_RESOURCES.length} live resources</strong>, dan{" "}
                 <strong>{WORKSPACE_MCP_PROMPTS.length} prompt alur kerja</strong> melalui Streamable HTTP &amp; OAuth 2.1.
-                AI agent dapat merancang skema CMS, mengimpor foto nyata, mengisi konten, mengembangkan frontend Next.js 16 +
-                shadcn/ui di <strong>Live Sandbox Preview</strong>, mengaudit kualitas UI (Grade A–D), hingga menandai versi
+                AI agent dapat merancang skema CMS, mengimpor foto nyata, mengisi konten, mengembangkan frontend di framework apa pun di
+                 <strong>Live Sandbox Preview</strong>, mengaudit kualitas UI (Grade A–D), hingga menandai versi
                 rilis semantik sebelum admin merilisnya ke produksi.
               </p>
 
@@ -757,7 +757,7 @@ export function DocsClient() {
                     </span>
                     <p className="font-bold text-foreground">Arsitektur &amp; Desain</p>
                     <p className="text-muted-foreground leading-relaxed">
-                      <code>start_website_build</code> → <code>get_design_presets</code> → <code>save_build_plan</code> (atau{" "}
+                      <code>start_website_build</code> → <code>save_build_plan</code> (atau{" "}
                       <code>apply_website_template</code> pada workspace kosong).
                     </p>
                   </div>

@@ -9,7 +9,6 @@ import { deployTenantFrontend, redeployTenantFrontend } from "@/lib/infrastructu
 import { auditDependencies } from "@/lib/infrastructure/dependency-audit"
 import { assertSchemaEditable } from "@/lib/schema-lock"
 import { resetSchemaToStarter } from "@/lib/schema-reset"
-import { workspaceLockKey } from "@/lib/infrastructure/starter-template"
 import { isDemoWorkspace, listWorkspacePreviews } from "@/lib/infrastructure/workspace-previews"
 import {
   startDashboardPreview,
@@ -480,8 +479,6 @@ export const POST = withStaffAuth(
         }).catch(() => null),
       ])
 
-      // The starter lock belongs to the source that was just discarded.
-      await db.setting.deleteMany({ where: { key: workspaceLockKey(tenantId) } })
       const deletedSchema = await resetSchemaToStarter(tenantId, tenantSlug)
       await db.setting.deleteMany({ where: { key: websiteTemplateRunKey(tenantId) } })
 

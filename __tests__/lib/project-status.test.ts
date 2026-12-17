@@ -15,7 +15,7 @@ const ws = (over: Partial<WorkspaceProjectFacts> = {}): WorkspaceProjectFacts =>
   hasSite: false,
   schemaFinalized: false,
   appliedTemplateId: null,
-  hasStarterLock: false,
+
   hasDeploymentSource: false,
   run: null,
   preview: null,
@@ -83,13 +83,6 @@ describe("workspace project status", () => {
     expect(status.next).toBeNull()
   })
 
-  it("a starter lock is reported as a constraint, not a blocker on the next step", () => {
-    const status = deriveWorkspaceProjectStatus(ws({ contentTypeCount: 1, entryCount: 1, hasStarterLock: true, appliedTemplateId: "tpl_1" }))
-    const lock = status.blockers.find((b) => b.code === "STARTER_LOCKED")
-    expect(lock?.severity).toBe("constraint")
-    expect(lock?.fix).toMatch(/file baru/)
-  })
-
   it("an expired preview with unsaved edits is blocked with PREVIEW_EXPIRED", () => {
     const status = deriveWorkspaceProjectStatus(ws({ preview: { active: false, expired: true, dirty: true } }))
     expect(phase(status, "preview")).toBe("blocked")
@@ -129,7 +122,7 @@ const global = (over: Partial<GlobalProjectFacts> = {}): GlobalProjectFacts => (
   schemaCounts: { contentTypes: 1, singleTypes: 0, components: 0 },
   fileCount: 3,
   hasPackageJson: true,
-  hasStarterLock: false,
+
   preview: null,
   pendingApproval: null,
   ...over,
@@ -137,7 +130,7 @@ const global = (over: Partial<GlobalProjectFacts> = {}): GlobalProjectFacts => (
 
 describe("global project status", () => {
   it("an unknown template is blocked with TEMPLATE_NOT_FOUND and points at create_website_template", () => {
-    const status = deriveGlobalProjectStatus({ template: null, schemaCounts: { contentTypes: 0, singleTypes: 0, components: 0 }, fileCount: 0, hasPackageJson: false, hasStarterLock: false, preview: null, pendingApproval: null }, "nope")
+    const status = deriveGlobalProjectStatus({ template: null, schemaCounts: { contentTypes: 0, singleTypes: 0, components: 0 }, fileCount: 0, hasPackageJson: false, preview: null, pendingApproval: null }, "nope")
     expect(status.scope).toBe("global")
     expect(status.blockers[0]).toMatchObject({ code: "TEMPLATE_NOT_FOUND", severity: "blocking" })
     expect(status.next?.tool).toBe("create_website_template")
@@ -149,9 +142,9 @@ describe("global project status", () => {
     expect(status.next?.tool).toBe("update_website_template")
   })
 
-  it("a template with a schema but no files starts from the starter", () => {
+  it("a template with a schema but no files asks for files", () => {
     const status = deriveGlobalProjectStatus(global({ fileCount: 0, hasPackageJson: false }), "tpl_g")
-    expect(status.next?.tool).toBe("get_starter_template")
+    expect(status.next?.tool).toBe("update_website_template")
   })
 
   it("files without a package.json are in progress", () => {

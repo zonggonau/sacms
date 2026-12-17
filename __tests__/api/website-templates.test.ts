@@ -37,7 +37,7 @@ describe("GET /api/tenant/[tenant]/website-templates", () => {
     mockAccess.mockResolvedValue(regularAccess as any)
     await listGET(getReq(), ctx({ tenant: "tenant1" }))
     expect(db.websiteTemplate.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { published: true } }),
+      expect.objectContaining({ where: { published: true, isStarter: false } }),
     )
   })
 
@@ -45,7 +45,7 @@ describe("GET /api/tenant/[tenant]/website-templates", () => {
     mockAccess.mockResolvedValue({ ...regularAccess, tenant: { ...regularAccess.tenant, slug: "sacms-global" } } as any)
     await listGET(getReq(), ctx({ tenant: "sacms-global" }))
     expect(db.websiteTemplate.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { published: true } }),
+      expect.objectContaining({ where: { published: true, isStarter: false } }),
     )
   })
 })

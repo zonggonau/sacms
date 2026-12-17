@@ -40,7 +40,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function TemplatesPage() {
   const [rows, landingData] = await Promise.all([
     db.websiteTemplate.findMany({
-      where: { published: true },
+      where: { published: true, isStarter: false },
       select: { id: true, name: true, slug: true, icon: true, description: true, demoUrl: true },
       orderBy: { createdAt: "desc" },
       take: PAGE_SIZE + 1,

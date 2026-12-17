@@ -13,14 +13,13 @@ describe("honest UI findings", () => {
     ['const testimonials = [\n  { name: "Budi" },\n]', "Testimoni"],
     ["<Button>\n  Get Started\n</Button>", "generik"],
     ["<h1>A seamless experience</h1>", "bombastis"],
-    ["<p>Cepat — mudah</p>", "Em dash"],
   ])("flags %s", (source, expected) => {
     const issues = findHonestUiIssues(page(source))
     expect(issues).toHaveLength(1)
     expect(issues[0]).toContain(expected)
   })
 
-  it("ignores comments, real links, empty-value dashes and shadcn primitives", () => {
+  it("ignores comments, real links, placeholders and shadcn primitives", () => {
     const clean = [
       "// TODO — seamless later",
       "{/* Get Started — placeholder */}",

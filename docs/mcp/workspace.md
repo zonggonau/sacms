@@ -20,7 +20,7 @@ Urutan ini sama dengan isi `get_agent_playbook`, yang dibangkitkan dari [src/lib
 7. `query_content` atau `get_single_type` untuk setiap tipe yang relevan.
 
 **Fase 3: bangun frontend**
-8. Default stack: Next.js (App Router) + TypeScript + shadcn/ui.
+8. SaCMS tidak menentukan framework maupun gaya: AI agent yang memilih, atau mengikuti prompt pengguna bila detail. Tersedia `@sacms/sdk`, `@sacms/sdk/next`, dan API publik.
 9. Ambil data lewat `get_api_info` (REST/GraphQL) atau `check_sdk_availability` (`@sacms/sdk`).
 10. API key untuk frontend: `get_or_create_api_key`. Environment variable pihak ketiga: `list_deployment_env` dulu, `add_deployment_env` kalau belum ada.
 

@@ -55,7 +55,7 @@ export function registerProjectStatusTools(server: McpServer) {
       {
         title: "Audit Website Template UI/UX Quality",
         description:
-          "Run an automated UI/UX & engineering quality gate (Grade A–D, score 0–100) on a Website Template's active Sandbox preview or saved bundle, plus its linked demo workspace branding & media coverage. Checks next/font loading, Tailwind + shadcn/ui OKLCH tokens, hardcoded color classes, next/image remotePatterns, placeholder copy, SEO/404/error/security hygiene, and real media coverage.",
+          "Run an automated UI/UX & engineering quality gate (Grade A–D, score 0–100) on a Website Template's active Sandbox preview or saved bundle, plus its linked demo workspace branding & media coverage. Works with any framework: placeholder copy, secrets and unsanitized HTML, SEO/responsive/error hygiene, dead buttons, unproven claims, and real media coverage.",
         inputSchema: {
           websiteTemplateId: z.string().min(1).describe("Website Template id or slug."),
           source: z.enum(["auto", "preview", "saved"]).default("auto").describe("Inspect active Sandbox preview files ('preview'), saved template bundle ('saved'), or prefer preview with fallback to saved ('auto')."),

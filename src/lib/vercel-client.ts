@@ -58,12 +58,36 @@ export async function getVercelTeamId(): Promise<string> {
   return (process.env.VERCEL_TEAM_ID || "").trim()
 }
 
+// Order matters: meta-frameworks also depend on vite, so they come first.
+const FRAMEWORK_BY_DEPENDENCY: [string, string][] = [
+  ["next", "nextjs"],
+  ["nuxt", "nuxtjs"],
+  ["astro", "astro"],
+  ["@sveltejs/kit", "sveltekit"],
+  ["@remix-run/dev", "remix"],
+  ["gatsby", "gatsby"],
+  ["vite", "vite"],
+]
+
+/** Hosting preset for a source bundle, read from its package.json. `null` is a plain or static site. */
+export function detectFramework(files: { name: string; content: string }[]): string | null {
+  const manifest = files.find((f) => f.name.replace(/^\/+/, "") === "package.json")
+  if (!manifest) return null
+  try {
+    const pkg = JSON.parse(manifest.content)
+    const deps = { ...pkg.dependencies, ...pkg.devDependencies }
+    return FRAMEWORK_BY_DEPENDENCY.find(([name]) => name in deps)?.[1] ?? null
+  } catch {
+    return null
+  }
+}
+
 /** Provision an empty project for a target that has never been deployed. */
 export async function createTargetProject(name: string, teamId: string, token: string): Promise<string> {
   const response = await vercelFetch(`${VERCEL_API_BASE}/v11/projects?teamId=${encodeURIComponent(teamId)}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ name, framework: "nextjs" }),
+    body: JSON.stringify({ name }),
     redirect: "error",
   })
   if (!response.ok) throw Error(`Vercel gagal membuat proyek ${name} di team ${teamId} (HTTP ${response.status}).`)
@@ -217,7 +241,7 @@ export async function deployToVercel(
     name: projectName.toLowerCase().replace(/[^a-z0-9-]/g, "-"),
     files: deployFiles,
     projectSettings: {
-      framework: "nextjs",
+      framework: detectFramework(files),
     },
     target,
   }

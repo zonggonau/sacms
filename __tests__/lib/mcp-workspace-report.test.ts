@@ -21,7 +21,7 @@ describe("writeFailureMessage", () => {
 describe("project status after a tagged version", () => {
   const facts: WorkspaceProjectFacts = {
     contentTypeCount: 1, singleTypeCount: 1, componentCount: 0, entryCount: 3, hasSite: false,
-    schemaFinalized: false, appliedTemplateId: null, hasStarterLock: true, hasDeploymentSource: true,
+    schemaFinalized: false, appliedTemplateId: null, hasDeploymentSource: true,
     run: { id: "run_1", stage: "released", lastError: null }, preview: null,
   }
 

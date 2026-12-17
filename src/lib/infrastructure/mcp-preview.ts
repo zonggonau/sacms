@@ -7,9 +7,7 @@ import { db } from "@/lib/database"
 import { findSchemaDemoWorkspace } from "./demo-tenant"
 import { previewCredential, previewRelay, verifyPublicPreview } from "./preview-access"
 import * as frontendEnv from "./frontend-env"
-import { classifyStarterFileZone, starterChangeBreach, starterLockBreach, templateLockKey, workspaceLockKey } from "./starter-template"
-import { buildModernWorkspaceBootstrap } from "./workspace-bootstrap"
-import { loadStarterSnapshot, starterLockFor, workspaceLockKey as starterWorkspaceKey, writeStarterLock, type StarterSnapshot } from "./starter-template"
+import { placeholderPreviewFiles } from "./preview-placeholder"
 import { createTargetProject, getVercelTeamId, getVercelToken } from "@/lib/vercel-client"
 import { bundleFileBytes, websiteTemplateFilesSchema, websiteTemplateFileSchema, type WebsiteTemplateFile } from "@/lib/validations/website-template"
 import type { McpPreviewSession } from "../../../prisma/generated-client"
@@ -104,8 +102,6 @@ type PreviewTarget = {
   schemaTemplateId: string
   schemaTemplate: { id: string; demoTenantId: string | null } | null
   projectId: string | null
-  /** Set when a new workspace site starts from the official starter. */
-  starter?: StarterSnapshot | null
 }
 
 async function resolveWorkspaceTarget(tenantId: string, tenantSlug: string, siteId?: string): Promise<PreviewTarget> {
@@ -113,11 +109,9 @@ async function resolveWorkspaceTarget(tenantId: string, tenantSlug: string, site
   if (siteId && site.vercelProjectId !== siteId) throw Error("Site not found in workspace")
   const { getLatestDeploymentSource } = await import("./mcp-deployment-source")
   const snapshot = await getLatestDeploymentSource(tenantId)
-  // The small bootstrap is only a fallback for when the starter cannot be downloaded.
-  const starter = snapshot ? null : await loadStarterSnapshot().catch(() => null)
   const files = snapshot
     ? snapshot.files.map(f => ({ path: f.name, content: f.content, encoding: f.encoding }))
-    : starter?.files ?? buildModernWorkspaceBootstrap(tenantSlug)
+    : placeholderPreviewFiles(tenantSlug)
   if (!snapshot && site.vercelDeploymentUrl) throw Error("Import existing site source with get_deployment_source before editing")
   return {
     scope: "workspace",
@@ -129,7 +123,6 @@ async function resolveWorkspaceTarget(tenantId: string, tenantSlug: string, site
     schemaTemplateId: "",
     schemaTemplate: null,
     projectId: site.vercelProjectId,
-    starter,
   }
 }
 
@@ -154,6 +147,9 @@ async function resolveGlobalTemplateTarget(templateIdOrSlug: string): Promise<Pr
 const lookupSession = (scope: "workspace" | "global", targetId: string) =>
   db.mcpPreviewSession.findUnique({ where: { scope_targetId: { scope, targetId } } })
 
+// Next.js takes --hostname; Vite-based dev servers (Astro, SvelteKit, Nuxt, Remix) take --host.
+const DEV_SERVER = `if grep -qE '"dev": *"[^"]*next' package.json; then H=--hostname; else H=--host; fi; npm run dev -- $H 127.0.0.1 --port 3000`
+
 async function startPreviewCore(t: PreviewTarget) {
   const existing = await lookupSession(t.scope, t.id)
   if (existing && active(existing)) return describeSession(t.scope, t.slug, existing)
@@ -162,8 +158,6 @@ async function startPreviewCore(t: PreviewTarget) {
   const resumable = existing && !active(existing) && existing.dirty && existing.status === "ready" ? existing : null
   const files = parseFiles(resumable ? resumable.files : t.files)
   const initial = buffers(files)
-  // Records which starter version the site is built on, so starter upgrades can be offered.
-  if (t.starter && !resumable) await writeStarterLock(db, starterWorkspaceKey(t.id), t.id, starterLockFor(t.starter))
   const id = randomBytes(8).toString("hex")
   const s = await db.$transaction(async tx => {
     if (existing) await tx.mcpPreviewSession.deleteMany({ where: { id: existing.id } })
@@ -212,7 +206,7 @@ async function startPreviewCore(t: PreviewTarget) {
       type: "preview", permissions: ["read"], token: createHash("sha256").update(demoKey).digest("hex"), expiresAt: s.expiresAt } })
     const devEnv = await buildPreviewDevEnv(demo.id, demo.slug, demoKey)
     await box.runCommand("node", ["-e", disableDebugChannel])
-    await box.runCommand({ cmd: "sh", args: ["-c", `npm run dev -- --hostname 127.0.0.1 --port 3000 > ${DEV_LOG} 2>&1`], detached: true, env: devEnv })
+    await box.runCommand({ cmd: "sh", args: ["-c", `${DEV_SERVER} > ${DEV_LOG} 2>&1`], detached: true, env: devEnv })
     const probe = await box.runCommand("node", ["-e", "async function ready(){for(let i=0;i<60;i++){try{if((await fetch('http://localhost:3000')).ok)return}catch{}await new Promise(r=>setTimeout(r,1000))}process.exit(1)}ready()"])
     if (probe.exitCode !== 0) throw Error("Preview server did not become ready:\n" + (await tailLog(box, DEV_LOG, 4_000)).log)
     await verifyPublicPreview(id)
@@ -342,11 +336,6 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     return resolveGlobalTemplateTarget(input.templateId)
   }
   const lookup = (targetId: string) => lookupSession(scope, targetId)
-  // Edits to a starter file are refused (see starter-template.ts): the starter stays the base, only additions land.
-  const guardStarter = async (targetId: string, files: { path: string; content: string }[]) => {
-    const breach = await starterLockBreach(workspace ? workspaceLockKey(targetId) : templateLockKey(targetId), files)
-    if (breach) throw Error(breach)
-  }
   async function current(input: { templateId?: string; siteId?: string }, write = false) {
     const t = await template(input, write)
     const s = await lookup(t.id)
@@ -380,7 +369,7 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     "list_preview_files",
     {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      description: "List all file paths, byte sizes, and starter lock zones ('locked' | 'mergeable' | 'open') in the current preview session so you know what exists before reading or editing.",
+      description: "List all file paths, and byte sizes in the current preview session so you know what exists before reading or editing.",
       inputSchema: selector,
     },
     async (input) => {
@@ -390,7 +379,6 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
           path: f.path,
           encoding: f.encoding ?? "utf-8",
           bytes: bundleFileBytes(f),
-          zone: classifyStarterFileZone(f.path),
         }))
         .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
       return result({ revision: s.revision, total: files.length, files })
@@ -435,13 +423,6 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
       }
       for (const file of changedFiles) merged.set(file.path, file)
       const files = parseFiles([...merged.values()])
-      // Only the files this call writes/deletes are judged; the rest of the session is what save_preview_changes checks.
-      const breach = await starterChangeBreach(workspace ? workspaceLockKey(t.id) : templateLockKey(t.id), changedFiles)
-      if (breach) throw Error(breach)
-      if (deletedFiles.length > 0) {
-        const delBreach = await starterChangeBreach(workspace ? workspaceLockKey(t.id) : templateLockKey(t.id), [], deletedFiles)
-        if (delBreach) throw Error(delBreach)
-      }
       const batch = buffers(changedFiles)
       const box = await sessionSandbox(s)
       const lock = await db.mcpPreviewSession.updateMany({ where: { id: s.id, revision: expectedRevision, status: "ready" }, data: { status: "editing" } })
@@ -493,7 +474,7 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
           await box.runCommand("node", ["-e", disableDebugChannel])
           await box.runCommand({
             cmd: "sh",
-            args: ["-c", `npm run dev -- --hostname 127.0.0.1 --port 3000 >> ${DEV_LOG} 2>&1`],
+            args: ["-c", `${DEV_SERVER} >> ${DEV_LOG} 2>&1`],
             detached: true,
             env: restartEnv,
           })
@@ -516,68 +497,17 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       description:
-        "Run a safe allowlisted command inside the active preview Sandbox: install official shadcn/ui components (`shadcn_add`, synced back to preview state), or run `typecheck`, `lint`, `test`, or `build`.",
+        "Run a safe allowlisted command inside the active preview Sandbox: run `typecheck`, `lint`, `test`, or `build`.",
       inputSchema: {
         ...selector,
-        action: z.enum(["shadcn_add", "typecheck", "lint", "test", "build"]),
-        components: z
-          .array(z.string().regex(/^[a-z0-9-]{1,40}$/))
-          .min(1)
-          .max(10)
-          .optional()
-          .describe("Required when action is 'shadcn_add', e.g. ['accordion', 'dialog', 'tabs', 'sheet']."),
+        action: z.enum(["typecheck", "lint", "test", "build"]),
       },
     },
-    async ({ action, components, ...input }) => {
-      const { t, s } = await current(input, action === "shadcn_add")
+    async ({ action, ...input }) => {
+      const { s } = await current(input)
       const box = await sessionSandbox(s)
-      if (action === "shadcn_add") {
-        if (!components || components.length === 0) {
-          throw Error("Provide `components` (e.g. ['accordion', 'dialog']) when action is 'shadcn_add'.")
-        }
-        const lock = await db.mcpPreviewSession.updateMany({
-          where: { id: s.id, revision: s.revision, status: "ready" },
-          data: { status: "editing" },
-        })
-        if (!lock.count) throw Error("CONFLICT: preview revision changed")
-        try {
-          const cmd = `npx --yes shadcn@latest add --yes --overwrite ${components.join(" ")} 2>&1 | tail -n 80`
-          const res = await box.runCommand({ cmd: "sh", args: ["-c", cmd] })
-          const output = (await res.stdout()).trim()
-          if (res.exitCode !== 0) {
-            await db.mcpPreviewSession.updateMany({ where: { id: s.id }, data: { status: "ready" } }).catch(() => {})
-            return result({ ok: false, action, exitCode: res.exitCode, output })
-          }
-          // Sync generated src/components/ui/* and package.json back into session.files so save_preview_changes keeps them.
-          const syncScript = `const fs=require('fs'),path=require('path');const out=[];const add=(p)=>{if(fs.existsSync(p)&&fs.statSync(p).isFile())out.push({path:p,content:fs.readFileSync(p,'utf8'),encoding:'utf-8'})};add('package.json');add('components.json');for(const dir of ['src/components/ui','components/ui']){if(fs.existsSync(dir)){for(const f of fs.readdirSync(dir)){if(/\\.(tsx?|css)$/.test(f))add(path.posix.join(dir,f))}}}console.log(JSON.stringify(out))`
-          const syncRes = await box.runCommand("node", ["-e", syncScript])
-          let synced: WebsiteTemplateFile[] = []
-          try { synced = JSON.parse((await syncRes.stdout()).trim() || "[]") } catch {}
-          // Enforce starter-lock so shadcn_add cannot overwrite locked core bridge files
-          const breach = await starterChangeBreach(workspace ? workspaceLockKey(t.id) : templateLockKey(t.id), synced)
-          if (breach) throw Error(breach)
-          const merged = new Map(parseFiles(s.files).map((f) => [f.path, f]))
-          for (const f of synced) merged.set(f.path, f)
-          const nextFiles = parseFiles([...merged.values()])
-          const updated = await db.mcpPreviewSession.update({
-            where: { id: s.id },
-            data: { files: nextFiles, revision: { increment: 1 }, dirty: true, status: "ready" },
-          })
-          return result({
-            ok: true,
-            action,
-            components,
-            syncedFiles: synced.map((f) => f.path),
-            revision: updated.revision,
-            output,
-          })
-        } catch (error) {
-          await db.mcpPreviewSession.updateMany({ where: { id: s.id }, data: { status: "ready" } }).catch(() => {})
-          throw error
-        }
-      }
       const cmdMap: Record<"typecheck" | "lint" | "test" | "build", string> = {
-        typecheck: "npx --no-install tsc --noEmit 2>&1 | tail -n 60",
+        typecheck: "if [ -f tsconfig.json ]; then npx --no-install tsc --noEmit 2>&1 | tail -n 60; fi",
         lint: "npm run lint 2>&1 | tail -n 60",
         test: "npm test 2>&1 | tail -n 60",
         build: "npm run build 2>&1 | tail -n 80",
@@ -600,7 +530,6 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     if (expectedSourceVersion !== s.sourceVersion || expectedSourceVersion !== t.version) throw Error("CONFLICT: source version changed")
     if (!s.dirty) return result(describe(t.slug, s))
     if (workspace) {
-      await guardStarter(t.id, parseFiles(s.files))
       const files = parseFiles(s.files).map(f => ({ name: f.path, content: f.content, encoding: f.encoding ?? "utf-8" as const }))
       const { activeSchema } = await import("./site-schema-contract")
       const schemaSnapshot = await activeSchema(t.id, t.slug)
@@ -617,7 +546,6 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     }
     const next = new Date(Math.max(Date.now(), t.sourceVersion.getTime() + 1))
     const files = parseFiles(s.files)
-    await guardStarter(t.id, files)
     const saved = await db.$transaction(async tx => {
       const updated = await tx.mcpPreviewSession.update({ where: { id: s.id, revision: s.revision, status: "ready", dirty: true }, data: { sourceVersion: next.toISOString(), dirty: false } })
       await tx.websiteTemplate.update({ where: { id: t.id, sourceVersion: t.sourceVersion, deletedAt: null }, data: { files, sourceVersion: next } })
@@ -640,7 +568,7 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       description:
-        "Run TypeScript check (tsc --noEmit), HTTP route smoke tests, AND live HTML/DOM visual health inspection (Tailwind CSS loaded, landmarks/section depth, SEO title/meta, broken images, unrendered HTML tags, placeholder text) inside the active preview Sandbox before calling save_preview_changes.",
+        "Run TypeScript check (tsc --noEmit), HTTP route smoke tests, AND live HTML/DOM visual health inspection (stylesheet loaded, landmarks/section depth, SEO title/meta, broken images, unrendered HTML tags, placeholder text) inside the active preview Sandbox before calling save_preview_changes.",
       inputSchema: {
         ...selector,
         paths: z.array(z.string().startsWith("/")).max(10).default(["/"]),
@@ -650,9 +578,9 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     async ({ paths, notFoundPaths = [], ...input }) => {
       const { s } = await current(input)
       const box = await sessionSandbox(s)
-      const tsc = await box.runCommand({ cmd: "sh", args: ["-c", "npx --no-install tsc --noEmit 2>&1 | tail -n 40"] })
+      const tsc = await box.runCommand({ cmd: "sh", args: ["-c", "if [ -f tsconfig.json ]; then npx --no-install tsc --noEmit 2>&1 | tail -n 40; fi"] })
       const tscOut = await tsc.stdout()
-      const routesScript = `const paths=${JSON.stringify(paths)};const missing=${JSON.stringify(notFoundPaths)};(async()=>{const out=[];for(const p of missing){try{const r=await fetch('http://127.0.0.1:3000'+p);out.push({path:p,status:r.status,ok:r.status===404,expectedStatus:404,visualIssues:r.status===404?[]:['Seharusnya 404, tetapi mengembalikan HTTP '+r.status]})}catch(e){out.push({path:p,status:0,ok:false,expectedStatus:404,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}for(const p of paths){try{const r=await fetch('http://127.0.0.1:3000'+p);const t=await r.text();const ok=r.ok&&!/__next_error__|Application error: a server-side exception/i.test(t);const hasStylesheet=/<link[^>]+rel=["']stylesheet["']|<style\\b/i.test(t);const titleMatch=t.match(/<title[^>]*>([^<]+)<\\/title>/i);const hasTitle=Boolean(titleMatch&&titleMatch[1].trim().length>0);const hasMetaDescription=/<meta[^>]+name=["']description["'][^>]+content=["'][^"']+/i.test(t);const hasHeader=/<header\\b/i.test(t);const hasMain=/<main\\b/i.test(t);const hasFooter=/<footer\\b/i.test(t);const sectionCount=(t.match(/<section\\b/gi)||[]).length;const visibleText=t.replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\\s+/g,' ').trim();const rawHtmlLeak=/&lt;(p|strong|em|ul|ol|li|h[1-6]|div|br)\\b/i.test(t);const hasPlaceholderText=/lorem ipsum|via\\.placeholder\\.com|placeholder\\.com/i.test(visibleText);const imgMatches=[...t.matchAll(/<img\\b[^>]*>/gi)];const imgSrcs=[];let imagesMissingAlt=0;for(const m of imgMatches){const tag=m[0];if(!/\\balt\\s*=\\s*["'][^"']*["']/i.test(tag))imagesMissingAlt++;const sm=tag.match(/\\bsrc\\s*=\\s*["']([^"']+)["']/i);if(sm&&sm[1]&&!sm[1].startsWith('data:'))imgSrcs.push(sm[1].replace(/&(amp|#38|#x26);/gi,'&'));}const uniqueImgs=[...new Set(imgSrcs)].slice(0,8);const brokenImageUrls=[];for(const src of uniqueImgs){try{const u=src.startsWith('http')?src:'http://127.0.0.1:3000'+(src.startsWith('/')?src:'/'+src);const ir=await fetch(u,{method:'GET',signal:AbortSignal.timeout(4000)});if(!ir.ok)brokenImageUrls.push(src+' (HTTP '+ir.status+')');}catch{brokenImageUrls.push(src+' (unreachable)');}}const visualIssues=[];if(!hasStylesheet)visualIssues.push('Stylesheet/Tailwind CSS tidak terdeteksi di HTML');if(!hasTitle)visualIssues.push('Tag <title> kosong');if(!hasMetaDescription)visualIssues.push('Meta description belum diisi');if(visibleText.length<120)visualIssues.push('Konten teks terlihat sangat minim ('+visibleText.length+' karakter) — kemungkinan halaman kosong atau gagal fetch CMS');if(rawHtmlLeak)visualIssues.push('Tag HTML mentah (&lt;p&gt;/&lt;strong&gt;) terdeteksi di teks — field richText dirender sebagai string biasa, bukan sanitized HTML');if(hasPlaceholderText)visualIssues.push('Teks/URL placeholder (Lorem ipsum / placeholder.com) masih muncul');if(brokenImageUrls.length>0)visualIssues.push('Gambar broken: '+brokenImageUrls.join(', '));out.push({path:p,status:r.status,ok,bytes:t.length,visualHealth:{hasStylesheet,hasTitle,hasMetaDescription,hasHeader,hasMain,hasFooter,sectionCount,visibleTextLength:visibleText.length,imageCount:imgMatches.length,imagesMissingAlt,brokenImageUrls,rawHtmlLeak,hasPlaceholderText},visualIssues})}catch(e){out.push({path:p,status:0,ok:false,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}console.log(JSON.stringify(out))})()`
+      const routesScript = `const paths=${JSON.stringify(paths)};const missing=${JSON.stringify(notFoundPaths)};(async()=>{const out=[];for(const p of missing){try{const r=await fetch('http://127.0.0.1:3000'+p);out.push({path:p,status:r.status,ok:r.status===404,expectedStatus:404,visualIssues:r.status===404?[]:['Seharusnya 404, tetapi mengembalikan HTTP '+r.status]})}catch(e){out.push({path:p,status:0,ok:false,expectedStatus:404,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}for(const p of paths){try{const r=await fetch('http://127.0.0.1:3000'+p);const t=await r.text();const ok=r.ok&&!/__next_error__|Application error: a server-side exception/i.test(t);const hasStylesheet=/<link[^>]+rel=["']stylesheet["']|<style\\b/i.test(t);const titleMatch=t.match(/<title[^>]*>([^<]+)<\\/title>/i);const hasTitle=Boolean(titleMatch&&titleMatch[1].trim().length>0);const hasMetaDescription=/<meta[^>]+name=["']description["'][^>]+content=["'][^"']+/i.test(t);const hasHeader=/<header\\b/i.test(t);const hasMain=/<main\\b/i.test(t);const hasFooter=/<footer\\b/i.test(t);const sectionCount=(t.match(/<section\\b/gi)||[]).length;const visibleText=t.replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\\s+/g,' ').trim();const rawHtmlLeak=/&lt;(p|strong|em|ul|ol|li|h[1-6]|div|br)\\b/i.test(t);const hasPlaceholderText=/lorem ipsum|via\\.placeholder\\.com|placeholder\\.com/i.test(visibleText);const imgMatches=[...t.matchAll(/<img\\b[^>]*>/gi)];const imgSrcs=[];let imagesMissingAlt=0;for(const m of imgMatches){const tag=m[0];if(!/\\balt\\s*=\\s*["'][^"']*["']/i.test(tag))imagesMissingAlt++;const sm=tag.match(/\\bsrc\\s*=\\s*["']([^"']+)["']/i);if(sm&&sm[1]&&!sm[1].startsWith('data:'))imgSrcs.push(sm[1].replace(/&(amp|#38|#x26);/gi,'&'));}const uniqueImgs=[...new Set(imgSrcs)].slice(0,8);const brokenImageUrls=[];for(const src of uniqueImgs){try{const u=src.startsWith('http')?src:'http://127.0.0.1:3000'+(src.startsWith('/')?src:'/'+src);const ir=await fetch(u,{method:'GET',signal:AbortSignal.timeout(4000)});if(!ir.ok)brokenImageUrls.push(src+' (HTTP '+ir.status+')');}catch{brokenImageUrls.push(src+' (unreachable)');}}const visualIssues=[];if(!hasStylesheet)visualIssues.push('Stylesheet tidak terdeteksi di HTML');if(!hasTitle)visualIssues.push('Tag <title> kosong');if(!hasMetaDescription)visualIssues.push('Meta description belum diisi');if(visibleText.length<120)visualIssues.push('Konten teks terlihat sangat minim ('+visibleText.length+' karakter) — kemungkinan halaman kosong atau gagal fetch CMS');if(rawHtmlLeak)visualIssues.push('Tag HTML mentah (&lt;p&gt;/&lt;strong&gt;) terdeteksi di teks — field richText dirender sebagai string biasa, bukan sanitized HTML');if(hasPlaceholderText)visualIssues.push('Teks/URL placeholder (Lorem ipsum / placeholder.com) masih muncul');if(brokenImageUrls.length>0)visualIssues.push('Gambar broken: '+brokenImageUrls.join(', '));out.push({path:p,status:r.status,ok,bytes:t.length,visualHealth:{hasStylesheet,hasTitle,hasMetaDescription,hasHeader,hasMain,hasFooter,sectionCount,visibleTextLength:visibleText.length,imageCount:imgMatches.length,imagesMissingAlt,brokenImageUrls,rawHtmlLeak,hasPlaceholderText},visualIssues})}catch(e){out.push({path:p,status:0,ok:false,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}console.log(JSON.stringify(out))})()`
       const probe = await box.runCommand("node", ["-e", routesScript])
       let routes: Array<{
         path: string

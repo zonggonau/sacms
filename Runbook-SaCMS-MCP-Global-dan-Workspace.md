@@ -72,9 +72,7 @@ Inventaris lengkap dan SOP operasional resmi untuk **SaCMS Global MCP (`v2.1.0` 
 | `get_website_agent_workflow` | Membaca alur kerja agen website SaCMS Global dari brief, skema demo, desain, frontend, keamanan, hingga verifikasi pratinjau. |
 | `begin_website_project` | Entrypoint utama Global MCP: analisis brief, cek template katalog eksisting, rekomendasi preset OKLCH, embedded Agent Skill rules, dan `_workflow` langkah demi langkah. |
 | `get_builder_guide` | Panduan teknis penuh kontrak Global MCP: urutan build, zone-based starter lock, dry-run, binary base64 assets, approvals, dan kode error. |
-| `get_design_presets` | Mengambil 8 preset desain OKLCH Light/Dark teruji WCAG (pasangan `next/font`, token `globals.css`, hex `site-settings`, ritme 5–7 section, anti-patterns). |
 | `list_field_types` | Daftar 36 tipe field SaCMS dengan bentuk `options`/`relationSlug`, `entryValueShape`, opsi yang diabaikan, dan `contentApiContract`. |
-| `get_starter_template` | Memeriksa Starter Next.js resmi SaCMS, daftar zona file (`locked` vs `mergeable`/`open`), dan skema default bawaannya. |
 | `list_schema_templates` | Daftar seluruh Schema Template di katalog (draf & terbit) tanpa blob skema lengkap. |
 | `get_schema_template` | Detail lengkap satu Schema Template beserta skema dan (dengan `includeDemoSchema: true`) skema aktual workspace demo-nya. |
 | `list_website_templates` | Daftar seluruh Website Template di katalog (metadata saja) untuk mencegah duplikasi dan memeriksa dependensi Schema Template. |
@@ -168,13 +166,11 @@ Inventaris lengkap dan SOP operasional resmi untuk **SaCMS Global MCP (`v2.1.0` 
 | `reset_or_abort_agent_team` | Membatalkan sesi Tim AI Agent atau mengulang dari role tertentu. |
 | `start_website_build` | Titik masuk wajib untuk permintaan build/revisi website — mencatat `runId` yang dapat dilanjutkan lintas percakapan. |
 | `get_build_run` | Membaca status sesi build sebelumnya (`runId`) saat melanjutkan pekerjaan lintas chat. |
-| `get_design_presets` | Mengambil 8 preset desain OKLCH Light/Dark (`next/font`, token `globals.css`, hex `site-settings`, ritme section, anti-patterns). |
 | `save_build_plan` | Menyimpan blueprint arsitektur terstruktur (tujuan, sitemap, akses, rencana skema, `designSpec`, integrasi, kriteria penerimaan) ke `runId`. |
 | `get_build_plan` | Membaca kembali blueprint arsitektur dan `designSpec` yang tersimpan pada `runId` aktif. |
 | `get_project_status` | Laporan status fase proyek workspace (`schema` → `content` → `frontend` → `preview` → `staging` → `promote` → `live`), blocker, dan tool berikutnya. |
 | `get_next_step` | Menunjukkan langkah berikutnya dan tautan halaman dashboard workspace yang relevan. |
 | `get_infrastructure_status` | Memeriksa kesiapan non-sensitif workspace: mode DB (shared/BYODB), storage (platform/BYOS), hosting plan, domain, env key names, versi MCP, scope izin, starter lock, dan rilis aktif. |
-| `get_starter_template` | Memeriksa Starter Next.js resmi SaCMS (commit SHA, skema dasar, dan zona file `locked`/`mergeable`/`open`). |
 | `list_catalog_templates` | Menjelajahi katalog Website Template terbit langsung dari Workspace MCP sebelum memanggil `apply_website_template`. |
 | `inspect_member_roles` | Memeriksa konfigurasi registrasi Member dan matriks RBAC izin baca/tulis Member per Content Type. |
 | `get_full_schema` | Mengambil skema lengkap workspace: seluruh Content Type, Single Type, dan Component beserta field-nya. |
@@ -267,7 +263,6 @@ Inventaris lengkap dan SOP operasional resmi untuk **SaCMS Global MCP (`v2.1.0` 
 | `list_system_releases` | Mendaftar riwayat rilis semantik workspace beserta `sourceRevision`, changelog, dan waktu rilis. |
 | `diff_website_versions` | Membandingkan diff file tingkat baris/ringkasan antar dua revisi/versi sumber workspace. |
 | `check_upstream_updates` | Mengecek apakah Starter resmi SaCMS memiliki commit baru di upstream dibandingkan baseline workspace. |
-| `plan_system_upgrade` | Menghitung 3-way diff upgrade starter (auto-updatable, tambahan upstream, konflik merge, file dihapus upstream). |
 | `run_release_readiness_check` | Gerbang kelayakan pra-produksi lengkap: kontrak skema, kualitas UI/UX, env `.env.example`, scan keamanan, branding `site-settings`, dan plan hosting. |
 | `deploy_site_version` | Opsional staging: men-deploy `sourceVersion` tersimpan tertentu ke staging candidate. |
 | `deploy_website_patch` | Opsional staging: membuat staging candidate dengan mem-patch `sourceRevision` tersimpan. |

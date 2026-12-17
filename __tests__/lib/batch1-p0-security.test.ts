@@ -18,7 +18,6 @@ import {
 import { isPlatformHost, resolveTrustedOriginSync } from "@/lib/trusted-host"
 import { assertSafeExternalPostgresUrl } from "@/lib/byo-infra-validation"
 import { isSafeCanonicalRelativePath } from "@/lib/validations/website-template"
-import { starterLockViolations, type StarterLock } from "@/lib/infrastructure/starter-template"
 import { analyzeXlsxBuffer, analyzeDocxBuffer } from "@/lib/document-analysis"
 import {
   redactPasswordFields,
@@ -163,7 +162,7 @@ describe("Batch 1 P0 Security Hardening — pure & boundary guards", () => {
     })
   })
 
-  describe("P0-9: canonical relative bundle paths & starter lock alias bypass", () => {
+  describe("P0-9: canonical relative bundle paths", () => {
     it("enforces strict canonical POSIX relative paths while allowing benign double-dot filenames", () => {
       expect(isSafeCanonicalRelativePath("src/app/page.tsx")).toBe(true)
       expect(isSafeCanonicalRelativePath("app/..weird-file.ts")).toBe(true)
@@ -177,27 +176,6 @@ describe("Batch 1 P0 Security Hardening — pure & boundary guards", () => {
       expect(isSafeCanonicalRelativePath("C:src/page.tsx")).toBe(false)
       expect(isSafeCanonicalRelativePath("src/../package.json")).toBe(false)
       expect(isSafeCanonicalRelativePath("src/a\0b.ts")).toBe(false)
-    })
-
-    it("detects starter lock bypass attempts via ./ or a/../ canonical aliases", () => {
-      const lock: StarterLock = {
-        repo: "zonggonau/sacms-starter-template-site",
-        commit: "abc123",
-        files: {
-          "lib/sacms.ts": "sha256-expected",
-        },
-      }
-
-      const violations = starterLockViolations(lock, [
-        { path: "./lib/sacms.ts", content: "export const hacked = true" },
-      ])
-      expect(violations.length).toBeGreaterThan(0)
-      expect(violations[0]).toContain("lib/sacms.ts")
-
-      const aliasViolations = starterLockViolations(lock, [
-        { path: "foo/../lib/sacms.ts", content: "export const hacked = true" },
-      ])
-      expect(aliasViolations.length).toBeGreaterThan(0)
     })
   })
 
