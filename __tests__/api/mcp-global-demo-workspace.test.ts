@@ -207,6 +207,16 @@ describe("Global MCP starter schema and demo workspace", () => {
     expect(result.structuredContent.issues.map((i: { path: string }) => i.path)).toContain("contentTypes[0].fields[0].type")
   })
 
+  it("asks for the main Single Types first when a new template already brings Content Types", async () => {
+    const schema = { contentTypes: [{ name: "Produk", slug: "produk", fields: [{ name: "Harga", slug: "harga", type: "number" }] }] }
+    const refused = await call("create_schema_template", { name: "Contoh", category: "Website", schema })
+    expect(refused.structuredContent.code).toBe("SINGLE_TYPES_FIRST")
+    expect(mocks.tx.schemaTemplate.create).not.toHaveBeenCalled()
+
+    const allowed = await call("create_schema_template", { name: "Contoh", category: "Website", schema, skipSingleTypeCheck: true })
+    expect(allowed.isError).toBeUndefined()
+  })
+
   it("reads only the linked internal demo workspace's model rows", async () => {
     mocks.serialize.mockResolvedValue({ ...starter, contentTypes: [] })
     const result = await call("get_schema_template", { id: stored.id, includeDemoSchema: true })

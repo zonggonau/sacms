@@ -9,6 +9,7 @@ import { isEnterpriseTenant } from "@/lib/license"
 import { isPlatformStaff } from "@/lib/platform-roles"
 import { SubscriptionGate } from "./subscription-gate"
 import { DashboardLayoutShell } from "@/components/dashboard/dashboard-layout-shell"
+import { TrialBanner } from "@/components/dashboard/trial-banner"
 
 export async function generateMetadata({
   params,
@@ -116,6 +117,9 @@ export default async function TenantDashboardLayout({
     enterprise
   )
   
+  const trialEndsAt =
+    !enterprise && !isExpired && subscription?.status === "trialing" ? subscription.currentPeriodEnd : null
+
   return (
     <DashboardLayoutShell
       sidebar={
@@ -128,9 +132,18 @@ export default async function TenantDashboardLayout({
         />
       }
       subscriptionGate={
-        <SubscriptionGate isExpired={isExpired} lockReason={lockReason} tenantId={access.tenantId}>
-          {children}
-        </SubscriptionGate>
+        <>
+          {trialEndsAt && (
+            <TrialBanner
+              endsAt={trialEndsAt.toISOString()}
+              initialNow={Date.now()}
+              upgradeHref={`/dashboard/${access.tenant.slug || access.tenantId}/subscriptions`}
+            />
+          )}
+          <SubscriptionGate isExpired={isExpired} lockReason={lockReason} tenantId={access.tenantId}>
+            {children}
+          </SubscriptionGate>
+        </>
       }
     />
   )

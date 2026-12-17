@@ -1,4 +1,5 @@
 // registerGuideTools — Global MCP tools (split out of route.ts; see context.ts).
+import { singleTypesFirstResponse, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
 import { db } from "@/lib/database"
 import { join } from "node:path"
@@ -60,6 +61,7 @@ export function registerGuideTools(server: McpServer) {
           matchingWebsiteTemplates: z.array(z.object({ id: z.string(), name: z.string(), slug: z.string(), description: z.string().nullable() })),
           matchingSchemaTemplates: z.array(z.object({ id: z.string(), name: z.string(), slug: z.string(), category: z.string().nullable() })),
           recommendedPresets: z.array(z.object({ id: z.string(), name: z.string(), category: z.string(), summary: z.string() })),
+          coreModels: z.object({ singleTypes: z.array(z.any()), components: z.array(z.any()) }),
           embeddedSkillRules: z.array(z.string()),
           phases: z.array(z.object({ id: z.string(), title: z.string(), tools: z.array(z.string()), goal: z.string() })),
           workflow: z.object({
@@ -95,6 +97,10 @@ export function registerGuideTools(server: McpServer) {
         const matchingWebsiteTemplates = rankCatalog(websiteCatalog, query)
         const matchingSchemaTemplates = rankCatalog(schemaCatalog, query)
 
+        const core = await composeTemplateStarterSchema({ groups: [], contentTypes: [], singleTypes: [], components: [] }, [])
+          .catch(() => null)
+        const { singleTypes, components } = outlineSchema(core?.success ? core.data : {})
+
         const presets = listDesignPresets(category || searchHint).slice(0, 3)
         const recommendedPresets = (presets.length > 0 ? presets : listDesignPresets().slice(0, 3)).map((p) => ({
           id: p.id,
@@ -126,6 +132,7 @@ export function registerGuideTools(server: McpServer) {
           matchingWebsiteTemplates,
           matchingSchemaTemplates,
           recommendedPresets,
+          coreModels: { singleTypes, components },
           embeddedSkillRules: EMBEDDED_SKILL_RULES.global,
           phases: WORKFLOW_PHASES.global,
           workflow: { ...workflow, scope: "global" as const },
@@ -463,6 +470,7 @@ export function registerGuideTools(server: McpServer) {
           excludeDefaultContentTypes: z.array(z.string().min(1).max(100)).max(100).optional().describe(
             "Optional starter Content Type slugs to omit once you know the website's needs, such as kategori, posts or pages. Single Types and Components are retained.",
           ),
+          skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for Content Types before the main Single Types are filled."),
           includeGlobalComponents: z.array(z.string().min(1).max(150)).max(100).optional().describe(
             "Published Global Component slugs (from list_global_components) to add to the starter. The catalog is NOT merged in automatically — include only the components this website actually uses, since Components can't be removed from a template later.",
           ),
@@ -477,7 +485,7 @@ export function registerGuideTools(server: McpServer) {
         outputSchema: SCHEMA_TEMPLATE_OUTPUT_SHAPE,
         annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false },
       },
-      async ({ name, category, icon, description, schema, published, isDefault, idempotencyKey, excludeDefaultContentTypes = [], includeGlobalComponents = [] }) => {
+      async ({ name, category, icon, description, schema, published, isDefault, idempotencyKey, excludeDefaultContentTypes = [], includeGlobalComponents = [], skipSingleTypeCheck }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (published || isDefault) {
@@ -521,6 +529,11 @@ export function registerGuideTools(server: McpServer) {
           bundle === parsedSchema.data ? bundleIssues : remapIssuePathsToInput(bundleIssues, bundle, parsedSchema.data),
         )
         if (blocking.length > 0) return referenceIssuesResponse(blocking)
+        if (parsedSchema.data.contentTypes.length && !skipSingleTypeCheck) {
+          return singleTypesFirstResponse(
+            "Buat template tanpa Content Types dulu, isi data awal site-settings, app settings, dan homepage pada demo, baru tambahkan lewat update_schema_template(add). Jika pengguna memang meminta Content Types langsung, panggil lagi dengan skipSingleTypeCheck: true.",
+          )
+        }
 
         const { createDraftDemoWorkspace } = await import("@/lib/infrastructure/demo-tenant")
         // Saved as a non-default draft; publishing and becoming the default
@@ -593,11 +606,12 @@ export function registerGuideTools(server: McpServer) {
           expectedVersion: z.string().optional().describe("The `sourceVersion` you last read for this template (from get_schema_template) — NOT `updatedAt`, which also moves on a first demo deploy's one-time bookkeeping write even with no `schema` change. If someone else changed `schema` since, this rejects with code: \"CONFLICT\" instead of silently overwriting their change — re-read and retry with the fresh value."),
           confirmSharedUpdate: z.boolean().optional().describe("Required (after confirming with the user) when `schema` is being changed AND one or more Website Templates already follow this Schema Template — see this tool's own description."),
           confirmRemoveDemoContent: z.boolean().optional().describe("Required after user approval to remove a Content Type that still contains demo entries."),
+          skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for Content Types before the main Single Types are filled."),
         },
         outputSchema: SCHEMA_TEMPLATE_OUTPUT_SHAPE,
         annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
       },
-      async ({ id, name, category, icon, description, schema: fullSchema, add, published, isDefault, expectedVersion, confirmSharedUpdate, confirmRemoveDemoContent }) => {
+      async ({ id, name, category, icon, description, schema: fullSchema, add, published, isDefault, expectedVersion, confirmSharedUpdate, confirmRemoveDemoContent, skipSingleTypeCheck }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (published === true || isDefault === true) {
@@ -664,6 +678,17 @@ export function registerGuideTools(server: McpServer) {
         }
 
         const { findSchemaDemoWorkspace, syncDraftDemoWorkspace } = await import("@/lib/infrastructure/demo-tenant")
+        const storedSlugs = new Set(((existing.schema as SchemaBlob | null)?.contentTypes ?? []).map((model) => model.slug))
+        if (!skipSingleTypeCheck && schemaData?.contentTypes.some((model) => !storedSlugs.has(model.slug))) {
+          const demo = await findSchemaDemoWorkspace(db, existing)
+          const unfilled = demo ? await unfilledMainSingleTypes(db, demo.id) : []
+          if (unfilled.length) {
+            return singleTypesFirstResponse(
+              `Isi dulu data awal ${unfilled.join(", ")} dengan update_demo_single_type_entry, baru tambahkan Content Type. Jika pengguna memang hanya meminta Content Type, panggil lagi dengan skipSingleTypeCheck: true.`,
+              unfilled,
+            )
+          }
+        }
         const result = await db.$transaction(async (tx) => {
           const changed = await tx.schemaTemplate.updateMany({
             where: { id: existing.id, sourceVersion: existing.sourceVersion },

@@ -2,6 +2,8 @@
 // Acts as the Single Source of Truth for embedded Agent Skill rules and step-by-step
 // `_workflow` next-action envelopes across Claude, ChatGPT, Antigravity, and VS Code.
 
+import { SCHEMA_ORDER_RULE } from "./main-single-types"
+
 export type WorkflowScope = "global" | "workspace"
 
 export interface WorkflowPhaseSpec {
@@ -22,6 +24,7 @@ export interface WorkflowEnvelope {
 
 export const EMBEDDED_SKILL_RULES: Record<WorkflowScope, string[]> = {
   workspace: [
+    SCHEMA_ORDER_RULE,
     "Default frontend stack: Next.js 16 App Router + TypeScript + Tailwind CSS v4 + shadcn/ui + Lucide Icons.",
     "Always inspect actual schema via `get_full_schema` and `list_field_types` before creating/updating fields or writing fetchers — never guess field slugs or options.",
     "Use `get_starter_template` as the base; only core SaCMS bridge/security files (`src/lib/sacms/*`, `src/lib/sanitize.ts`, `src/app/api/revalidate/route.ts`, `src/instrumentation.ts`, `tsconfig.json`) are locked — customize UI, layout, header, footer, `globals.css`, and `package.json` freely.",
@@ -30,6 +33,7 @@ export const EMBEDDED_SKILL_RULES: Record<WorkflowScope, string[]> = {
     "Iterate in Sandbox (`start_preview` → `apply_preview_changes`), then pass `verify_preview_build` (`visualClean: true`) and `audit_website_quality` (Grade A/B) before `save_preview_changes` and `tag_system_release`. Never call `promote_deployment` yourself.",
   ],
   global: [
+    SCHEMA_ORDER_RULE,
     "Default Website Template stack: Next.js 16 App Router + TypeScript + Tailwind CSS v4 + shadcn/ui + Lucide Icons themed via `get_design_presets`.",
     "Analyze the brief and check existing catalog (`list_schema_templates` / `list_website_templates`) before creating a new Schema Template (`create_schema_template` with `published: false`, no `schema`) or Website Template (`create_website_template` with `starter: true`).",
     "Always read `get_schema_template(includeDemoSchema: true)` and `list_field_types` before editing schema or frontend code; use `dryRun: true` on non-trivial template mutations.",
@@ -117,7 +121,7 @@ const WORKSPACE_TRANSITIONS: Record<string, TransitionSpec> = {
     phase: "plan_and_design",
     nextRequiredTools: ["get_full_schema", "list_field_types", "save_build_plan"],
     instruction:
-      "Inspect the live schema (`get_full_schema`) and field options (`list_field_types`), pick one of the recommended design presets, then persist the full architecture + designSpec via `save_build_plan`.",
+      "Start from `coreModels`: plan how the existing Single Types and Components are used and filled before any Content Type. Inspect the live schema (`get_full_schema`) and field options (`list_field_types`), pick one of the recommended design presets, then persist the full architecture + designSpec via `save_build_plan`.",
   },
   start_website_build: {
     phase: "plan_and_design",
@@ -128,7 +132,7 @@ const WORKSPACE_TRANSITIONS: Record<string, TransitionSpec> = {
     phase: "schema_analysis",
     nextRequiredTools: ["get_full_schema", "list_field_types", "plan_schema_migration"],
     instruction:
-      "Analyze the live workspace schema in detail. Call `plan_schema_migration` before modifying existing models, then create/update Content Types, Single Types, and Components.",
+      "Analyze the existing Single Types and Components first and fill `site-settings`, app settings and `homepage` with `update_single_type_content`. Then call `plan_schema_migration` before modifying existing models and create only the Content Types still missing.",
   },
   get_full_schema: {
     phase: "schema_analysis",
@@ -185,13 +189,13 @@ const GLOBAL_TRANSITIONS: Record<string, TransitionSpec> = {
     phase: "brief_and_catalog",
     nextRequiredTools: ["list_field_types", "get_starter_template", "create_schema_template"],
     instruction:
-      "Review matching catalog templates. For a new website, call `list_field_types` and `get_starter_template`, then create a draft Schema Template (`create_schema_template` with `published: false`, no `schema`) or inspect an existing one with `get_schema_template(includeDemoSchema: true)`.",
+      "Analyze `coreModels` (default Single Types and Components) and review matching catalog templates. For a new website, call `list_field_types` and `get_starter_template`, then create a draft Schema Template (`create_schema_template` with `published: false`, no `schema`) or inspect an existing one with `get_schema_template(includeDemoSchema: true)`.",
   },
   create_schema_template: {
     phase: "demo_schema_setup",
     nextRequiredTools: ["get_schema_template", "list_field_types", "update_schema_template"],
     instruction:
-      "Inspect the real provisioned demo schema via `get_schema_template(includeDemoSchema: true)`, align models/fields/relations, and save updates with `expectedVersion`.",
+      "Inspect the demo schema via `get_schema_template(includeDemoSchema: true)`, fill `site-settings`, app settings and `homepage` with `update_demo_single_type_entry`, then add the Content Types still missing with `update_schema_template(add, expectedVersion)`.",
   },
   get_schema_template: {
     phase: "demo_content_and_media",

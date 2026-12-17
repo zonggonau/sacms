@@ -1,5 +1,6 @@
 // Workspace MCP — Planning, Starter/Catalog Discovery, Infrastructure Status,
 // Schema Migration Safety, Member RBAC Introspection & Release Readiness Gate.
+import { unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
 import { db, getTenantDb, getOwnerMasterInfra } from "@/lib/database"
 import {
@@ -96,6 +97,11 @@ export function registerPlanningTools(server: McpServer) {
           singleTypes: z.array(z.string()),
           components: z.array(z.string()),
         }),
+        coreModels: z.object({
+          singleTypes: z.array(z.object({ slug: z.string(), fields: z.array(z.string()) })),
+          components: z.array(z.object({ slug: z.string(), fields: z.array(z.string()) })),
+          unfilled: z.array(z.string()),
+        }),
         recommendedPresets: z.array(z.object({ id: z.string(), name: z.string(), category: z.string(), summary: z.string() })),
         embeddedSkillRules: z.array(z.string()),
         phases: z.array(z.object({ id: z.string(), title: z.string(), tools: z.array(z.string()), goal: z.string() })),
@@ -136,7 +142,7 @@ export function registerPlanningTools(server: McpServer) {
               { tenantId: null, tenants: { some: { tenantId: auth.tenantId, enabled: true } } },
             ],
           },
-          select: { slug: true },
+          select: { slug: true, schemaFields: { select: { slug: true, type: true }, orderBy: { order: "asc" } } },
           take: 50,
         }),
         tenantDb.component.findMany({
@@ -144,7 +150,7 @@ export function registerPlanningTools(server: McpServer) {
             draftTemplateId: null,
             OR: [{ tenantId: auth.tenantId }, { tenantId: null }],
           },
-          select: { slug: true },
+          select: { slug: true, schemaFields: { select: { slug: true, type: true }, orderBy: { order: "asc" } } },
           take: 50,
         }),
       ])
@@ -174,6 +180,10 @@ export function registerPlanningTools(server: McpServer) {
       }))
 
       const workflow = buildWorkflowEnvelope("workspace", "begin_website_project")!
+      const unfilled = await unfilledMainSingleTypes(tenantDb, auth.tenantId)
+      const fieldList = (fields: unknown) =>
+        (Array.isArray(fields) ? fields : []).map((f: { slug?: string; type?: string }) => `${f.slug}:${f.type}`)
+
       const structured = {
         scope: "workspace" as const,
         runId: run.id,
@@ -184,6 +194,11 @@ export function registerPlanningTools(server: McpServer) {
           contentTypes: [...new Set(contentTypes.map((c) => c.slug))],
           singleTypes: [...new Set(singleTypes.map((s) => s.slug))],
           components: [...new Set(components.map((c) => c.slug))],
+        },
+        coreModels: {
+          singleTypes: singleTypes.map((s: any) => ({ slug: s.slug, fields: fieldList(s.schemaFields) })),
+          components: components.map((c: any) => ({ slug: c.slug, fields: fieldList(c.schemaFields) })),
+          unfilled,
         },
         recommendedPresets,
         embeddedSkillRules: EMBEDDED_SKILL_RULES.workspace,

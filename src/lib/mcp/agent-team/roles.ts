@@ -43,7 +43,7 @@ export const AGENT_ROLE_DEFINITIONS: Record<AgentTeamRole, AgentRoleDefinition> 
       global:
         "Rancang dan buat/perbarui Global Components, Schema Template, dan Website Template (beserta demo workspace). Pastikan field slug, relasi, dan `site-settings` lengkap, lalu serahkan `schema_contract`.",
       workspace:
-        "Inspeksi `get_full_schema`, rencanakan perubahan aman dengan `plan_schema_migration`, buat/perbarui Content Types, Single Types, dan Components. Serahkan `schema_contract` berisi exact slug dan field.",
+        "Inspeksi `get_full_schema`, rencanakan perubahan aman dengan `plan_schema_migration`, analisa dulu Single Types dan Components yang sudah ada, isi data awal `site-settings`, app settings, dan `homepage`, baru buat Content Types yang belum ada tanpa menduplikasi model default. Serahkan `schema_contract` berisi exact slug dan field.",
     },
     recommendedTools: {
       global: ["list_field_types", "list_global_components", "create_global_component", "create_schema_template", "update_schema_template", "create_website_template", "get_schema_template"],

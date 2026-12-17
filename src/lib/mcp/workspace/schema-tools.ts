@@ -1,4 +1,5 @@
 // registerSchemaTools — Workspace MCP tools (split out of route.ts; see context.ts).
+import { singleTypesFirstResponse, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
 import { getOperation } from "@/lib/infrastructure/global-mcp-operations"
 import { getTenantDb } from "@/lib/database"
@@ -213,9 +214,10 @@ export function registerSchemaTools(server: McpServer) {
               options: SchemaFieldOptionsSchema.optional(),
             })
           ).optional().describe("List of field definitions to create for this Content Type"),
+          skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for this Content Type before the main Single Types are filled."),
         },
       },
-      async ({ name, slug, description, showInCms, fields }) => {
+      async ({ name, slug, description, showInCms, fields, skipSingleTypeCheck }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (!hasScope(auth, "schema")) return permissionDenied("schema")
@@ -229,6 +231,16 @@ export function registerSchemaTools(server: McpServer) {
         })
         if (existing) {
           return { content: [{ type: "text" as const, text: `❌ A Content Type with slug '${cleanSlug}' already exists.` }] }
+        }
+
+        if (!skipSingleTypeCheck) {
+          const unfilled = await unfilledMainSingleTypes(tenantDb, auth.tenantId)
+          if (unfilled.length) {
+            return singleTypesFirstResponse(
+              `Isi dulu data awal ${unfilled.join(", ")} dengan update_single_type_content, baru buat Content Type. Jika pengguna memang hanya meminta Content Type, panggil lagi dengan skipSingleTypeCheck: true.`,
+              unfilled,
+            )
+          }
         }
 
         const created = await tenantDb.contentType.create({

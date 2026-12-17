@@ -44,7 +44,7 @@ export const SITE_SETTINGS_SCHEMA = {
   fields: SITE_SETTINGS_FIELDS,
 }
 
-const DEFAULT_SITE_SETTINGS_DATA = {
+export const DEFAULT_SITE_SETTINGS_DATA = {
   "brand-name": "",
   tagline: "",
   "default-color-mode": "system",
