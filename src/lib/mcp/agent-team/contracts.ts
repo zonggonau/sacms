@@ -12,16 +12,19 @@ export const PmHandoffSchema = z.object({
     )
     .min(1),
   acceptanceCriteria: z.array(z.string().min(1)).min(1),
+  backlog: z.array(z.unknown()).default([]),
   notes: z.string().max(2000).optional(),
-})
+}).strict()
 
 export const ArchitectHandoffSchema = z.object({
   contentTypes: z.array(z.string().min(1)).default([]),
   singleTypes: z.array(z.string().min(1)).default([]),
   components: z.array(z.string().min(1)).default([]),
   templateSlug: z.string().optional(),
+  websiteTemplateId: z.string().optional(),
+  schemaTemplateId: z.string().optional(),
   schemaNotes: z.string().max(2000).optional(),
-})
+}).strict()
 
 export const DesignerHandoffSchema = z.object({
   presetId: z.string().min(1).max(80),
@@ -30,29 +33,29 @@ export const DesignerHandoffSchema = z.object({
   primaryHex: z.string().min(3).max(20),
   homepageSections: z.array(z.string().min(1)).min(3).max(12),
   notes: z.string().max(2000).optional(),
-})
+}).strict()
 
 export const ContentHandoffSchema = z.object({
   entriesSeeded: z.number().int().min(0),
   mediaIds: z.array(z.string()).default([]),
-  siteSettingsUpdated: z.boolean().default(true),
-  seoChecked: z.boolean().default(true),
+  siteSettingsUpdated: z.boolean().default(false),
+  seoChecked: z.boolean().default(false),
   notes: z.string().max(2000).optional(),
-})
+}).strict()
 
 export const BackendHandoffSchema = z.object({
   verifiedEndpoints: z.array(z.string()).default([]),
   envVarsReady: z.array(z.string()).default([]),
   webhooksConfigured: z.array(z.string()).default([]),
   notes: z.string().max(2000).optional(),
-})
+}).strict()
 
 export const FrontendHandoffSchema = z.object({
   routesImplemented: z.array(z.string().min(1)).min(1),
   componentsCreated: z.array(z.string()).default([]),
   previewUrl: z.string().optional(),
   notes: z.string().max(2000).optional(),
-})
+}).strict()
 
 export const QaIssueSchema = z.object({
   targetRole: z.enum(["frontend", "content", "backend", "architect"]),
@@ -64,12 +67,13 @@ export const QaHandoffSchema = z
   .object({
     status: z.enum(["PASS", "FAIL"]),
     visualClean: z.boolean(),
-    buildPassed: z.boolean().default(true),
+    buildPassed: z.boolean().default(false),
     qualityGrade: z.string().max(10).optional(),
-    securityChecksPassed: z.boolean().default(true),
+    securityChecksPassed: z.boolean().default(false),
     issues: z.array(QaIssueSchema).default([]),
     notes: z.string().max(2000).optional(),
   })
+  .strict()
   .superRefine((data, ctx) => {
     if (data.status === "PASS") {
       if (!data.visualClean) {
@@ -114,9 +118,9 @@ export const DevOpsHandoffSchema = z.object({
   liveUrl: z.string().min(1).max(500),
   deploymentId: z.string().max(200).optional(),
   releaseVersion: z.string().max(60).optional(),
-  verifiedHttpOk: z.boolean().default(true),
+  verifiedHttpOk: z.boolean().default(false),
   notes: z.string().max(2000).optional(),
-})
+}).strict()
 
 const ROLE_HANDOFF_SCHEMAS: Record<AgentTeamRole, z.ZodTypeAny> = {
   pm: PmHandoffSchema,
@@ -130,6 +134,23 @@ const ROLE_HANDOFF_SCHEMAS: Record<AgentTeamRole, z.ZodTypeAny> = {
 }
 
 export type QaHandoff = z.infer<typeof QaHandoffSchema>
+
+/** Shown by claim_agent_task so the agent sees the exact shape before submitting. Unknown fields are rejected. */
+export const HANDOFF_EXAMPLES: Record<AgentTeamRole, Record<string, unknown>> = {
+  pm: {
+    systemGoal: "Website kedai mie dengan menu dan lokasi",
+    sitemap: [{ route: "/", purpose: "Beranda" }],
+    acceptanceCriteria: ["Menu tampil dari CMS"],
+    backlog: ["Halaman menu"],
+  },
+  architect: { contentTypes: ["menu-items"], singleTypes: ["site-settings"], components: [], templateSlug: "kedai-mie", schemaTemplateId: "<id>" },
+  designer: { presetId: "<preset>", fontDisplay: "Fraunces", fontBody: "Inter", primaryHex: "#b45309", homepageSections: ["hero", "menu", "lokasi"] },
+  content: { entriesSeeded: 6, mediaIds: ["<mediaId>"], siteSettingsUpdated: true, seoChecked: true },
+  backend: { verifiedEndpoints: ["/api/public/{tenant}/content/menu-items"], envVarsReady: [], webhooksConfigured: [] },
+  frontend: { routesImplemented: ["/"], componentsCreated: ["Hero"], previewUrl: "<url>" },
+  qa: { status: "PASS", visualClean: true, buildPassed: true, securityChecksPassed: true, issues: [] },
+  devops: { liveUrl: "https://<demo>", verifiedHttpOk: true },
+}
 
 export function validateRoleHandoff(
   role: AgentTeamRole,

@@ -1,6 +1,6 @@
 import crypto from "crypto"
 import { getRedis } from "@/lib/redis"
-import { validateRoleHandoff, type QaHandoff } from "./contracts"
+import { HANDOFF_EXAMPLES, validateRoleHandoff, type QaHandoff } from "./contracts"
 import { AGENT_ROLE_DEFINITIONS, MAX_QA_ITERATIONS } from "./roles"
 import {
   AGENT_TEAM_ROLES,
@@ -222,6 +222,7 @@ export async function claimAgentTask(params: {
         instructions: string
         recommendedTools: string[]
         upstreamHandoffs: Partial<Record<AgentTeamRole, Record<string, unknown>>>
+        handoffExample: Record<string, unknown>
       }
     }
   | { ok: false; code: "not_found" | "blocked" | "invalid_state"; error: string }
@@ -297,6 +298,7 @@ export async function claimAgentTask(params: {
       instructions: def.instructions[params.scope],
       recommendedTools: def.recommendedTools[params.scope],
       upstreamHandoffs,
+      handoffExample: HANDOFF_EXAMPLES[params.role],
     },
   }
   })
@@ -308,6 +310,7 @@ export async function submitAgentHandoff(params: {
   sessionId?: string
   role: AgentTeamRole
   payload: unknown
+  qaFingerprint?: string | null
 }): Promise<
   | {
       ok: true
@@ -408,6 +411,7 @@ export async function submitAgentHandoff(params: {
     }
   }
 
+  if (params.role === "qa") session.qaFingerprint = params.qaFingerprint ?? null
   task.handoff = validation.data
   task.status = "completed"
   task.completedAt = now

@@ -51,6 +51,8 @@ export interface AgentTeamSession {
   status: AgentSessionStatus
   qaIterations: number
   maxQaIterations: number
+  /** Hash of the files QA passed, used to refuse releasing anything else. */
+  qaFingerprint?: string | null
   createdBy: string | null
   createdAt: string
   updatedAt: string

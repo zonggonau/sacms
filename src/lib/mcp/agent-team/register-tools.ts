@@ -9,7 +9,7 @@ import {
   submitAgentHandoff,
 } from "./orchestrator"
 import { buildAgentTeamOverviewMarkdown } from "./roles"
-import { AGENT_TEAM_ROLES, type AgentTeamRole, type AgentTeamScope } from "./types"
+import { AGENT_TEAM_ROLES, type AgentTeamRole, type AgentTeamScope, type AgentTeamSession } from "./types"
 
 export interface AgentTeamAuthContext {
   namespaceKey: string
@@ -37,7 +37,11 @@ export function registerAgentTeamTools(
   server: any,
   scope: AgentTeamScope,
   getAuth: () => AgentTeamAuthContext | undefined,
-  options?: { registerPromptAndResource?: boolean },
+  options?: {
+    registerPromptAndResource?: boolean
+    /** Hash of the files QA is signing off, stored with a QA PASS. */
+    qaFingerprint?: (session: AgentTeamSession) => Promise<string | null>
+  },
 ) {
   server.registerTool(
     "start_agent_team_session",
@@ -202,7 +206,14 @@ export function registerAgentTeamTools(
       if (!auth) return jsonText({ error: "Unauthorized" }, true)
       if (!auth.canWrite) return jsonText({ error: "Write scope required to submit handoffs." }, true)
 
+      let qaFingerprint: string | null = null
+      if (role === "qa" && options?.qaFingerprint) {
+        const current = await getAgentTeamSession(scope, auth.namespaceKey, sessionId)
+        if (current) qaFingerprint = await options.qaFingerprint(current)
+      }
+
       const result = await submitAgentHandoff({
+        qaFingerprint,
         scope,
         namespaceKey: auth.namespaceKey,
         sessionId,

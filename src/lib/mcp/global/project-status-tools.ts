@@ -5,6 +5,7 @@ import { McpServer, authContext, UNAUTHORIZED, notFound } from "./context"
 import { deriveGlobalProjectStatus, projectStatusOutputSchema } from "@/lib/project-status"
 import { loadGlobalProjectFacts } from "@/lib/project-status-facts"
 import { reportable } from "@/lib/infrastructure/mcp-preview"
+import { checkQaGate } from "@/lib/mcp/agent-team/qa-gate"
 import { auditWebsiteQuality, type AuditSourceFile, type AuditMediaCoverage } from "@/lib/infrastructure/website-quality-audit"
 
 export function registerProjectStatusTools(server: McpServer) {
@@ -24,6 +25,24 @@ export function registerProjectStatusTools(server: McpServer) {
         if (!auth) return UNAUTHORIZED
 
         const status = deriveGlobalProjectStatus(await loadGlobalProjectFacts(websiteTemplateId), websiteTemplateId)
+
+        const gated = await db.websiteTemplate.findFirst({
+          where: { deletedAt: null, OR: [{ id: websiteTemplateId }, { slug: websiteTemplateId }] },
+          select: { id: true, slug: true, createdAt: true, files: true },
+        })
+        const qaBlock = gated ? await checkQaGate(auth.tokenId || "global", gated) : null
+        if (qaBlock) {
+          status.blockers.push({
+            code: "QA_GATE",
+            phase: "demo_deploy",
+            severity: "blocking",
+            message: qaBlock,
+            fix: "Jalankan role qa sampai PASS, lalu deploy.",
+          })
+          if (status.next && ["deploy_to_sacms", "redeploy_website_template_demo", "update_website_template"].includes(status.next.tool)) {
+            status.next = { tool: "get_agent_team_status", arguments: {}, reason: "Deploy ditahan sampai QA lulus." }
+          }
+        }
         return {
           content: [{ type: "text" as const, text: JSON.stringify(status, null, 2) }],
           structuredContent: status,

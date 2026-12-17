@@ -1,6 +1,8 @@
 import { createMcpHandler } from "mcp-handler"
 import { z } from "zod"
-import { registerGlobalPreviews } from "@/lib/infrastructure/mcp-preview"
+import { registerGlobalPreviews, reportable } from "@/lib/infrastructure/mcp-preview"
+import { db } from "@/lib/database"
+import { fingerprintFiles } from "@/lib/mcp/agent-team/qa-gate"
 import { GLOBAL_MCP_INSTRUCTIONS, GLOBAL_MCP_VERSION } from "@/lib/mcp/global-guidance"
 import { NextResponse } from "next/server"
 import { rateLimit } from "@/lib/rate-limit"
@@ -52,6 +54,24 @@ function getGlobalHandler(profile: GlobalMcpProfile) {
         canRead: auth.scopes.includes("read"),
         canWrite: auth.scopes.includes("write"),
       }
+    }, {
+      qaFingerprint: async (session) => {
+        const architect = session.tasks.architect.handoff
+        const named = [session.targetSlug, architect?.templateSlug, architect?.websiteTemplateId].filter(
+          (v): v is string => typeof v === "string" && v.length > 0,
+        )
+        const template = await db.websiteTemplate.findFirst({
+          where: named.length
+            ? { deletedAt: null, OR: [{ id: { in: named } }, { slug: { in: named } }] }
+            : { deletedAt: null, createdAt: { gte: new Date(session.createdAt) } },
+          orderBy: { updatedAt: "desc" },
+          select: { id: true, files: true },
+        })
+        if (!template) return null
+        // QA tests the sandbox when it has one, so that is the version being signed off.
+        const preview = await db.mcpPreviewSession.findUnique({ where: { scope_targetId: { scope: "global", targetId: template.id } } })
+        return fingerprintFiles(preview && reportable(preview) ? preview.files : template.files)
+      },
     })
     // ── Resources ───────────────────────────────────────────────────────
     // Audit recommendation: expose the reference material as resources too.

@@ -11,11 +11,20 @@ import { validateBundleReferences, splitIssuesBySeverity, remapIssuePathsToInput
 import { composeTemplateStarterSchema, protectedSchemaModelIssues } from "@/lib/infrastructure/template-starter-schema"
 import { getOperation } from "@/lib/infrastructure/global-mcp-operations"
 import { recordTemplateVersion, type VersionFile } from "@/lib/infrastructure/template-versions"
+import { checkQaGate } from "@/lib/mcp/agent-team/qa-gate"
 import { type SchemaBlob } from "@/lib/schema-template-sync"
 import { DemoContentError } from "@/lib/infrastructure/demo-content"
 import { loadStarterSnapshot, StarterUnavailableError, starterLockBreach, starterLockFor, templateLockKey, writeStarterLock, type StarterSnapshot } from "@/lib/infrastructure/starter-template"
 import { GLOBAL_MCP_VERSION } from "@/lib/mcp/global-guidance"
 import { McpServer, authContext, UNAUTHORIZED, SchemaTemplateNotFoundError, notFound, APPROVAL_OUTPUT, BUNDLE_FILE_OUTPUT, FILE_SIZE_OUTPUT, describeFileSize, WEBSITE_TEMPLATE_OUTPUT_SHAPE, serializeWebsiteTemplate, serializeWebsiteTemplateSummary, demoFailure, DEMO_DEPLOYMENT_OUTPUT_SHAPE, describeDemoDeployment, DRY_RUN_OUTPUT_SHAPE, ASYNC_OPERATION_OUTPUT_SHAPE, ToolResult, runToolInBackground, requiresPublishScope, queueApprovals, approvalNote, findDemoTenantForSchemaTemplate, runVerifyBuild, invalidSchema, warningsNote, referenceIssuesResponse, dedupeSlug, WEBSITE_TEMPLATE_SUMMARY_SHAPE } from "./context"
+
+function qaGateResponse(message: string) {
+  return {
+    content: [{ type: "text" as const, text: `❌ ${message}` }],
+    structuredContent: { ok: false as const, code: "QA_GATE", message },
+    isError: true,
+  }
+}
 
 export function registerWebsiteTemplateTools(server: McpServer) {
     // The demo deploy of a built Website Template. Exposed as redeploy_website_template_demo and as deploy_to_sacms.
@@ -32,6 +41,9 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           include: { schemaTemplate: { select: { id: true, slug: true, name: true, schema: true, demoTenantId: true } } },
         })
         if (!existing) return notFound("Website Template", id)
+
+        const blocked = await checkQaGate(auth.tokenId || "global", existing)
+        if (blocked) return qaGateResponse(blocked)
 
         const { deployWebsiteTemplateDemo } = await import("@/lib/infrastructure/deploy-website-template-demo")
         const demo = await deployWebsiteTemplateDemo({
@@ -62,6 +74,10 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         include: { schemaTemplate: { select: { id: true, schema: true } } },
       })
       if (!existing) return notFound("Website Template", id)
+
+      // Check the incoming files, so an unverified bundle is refused before it is saved.
+      const blocked = await checkQaGate(auth.tokenId || "global", { ...existing, files })
+      if (blocked) return qaGateResponse(blocked)
 
       const parsedFiles = websiteTemplateFilesSchema.safeParse(files)
       if (!parsedFiles.success) return invalidSchema(parsedFiles.error)
@@ -298,7 +314,9 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           schema: { singleTypes: snapshot.schema.singleTypes.map((s) => s.slug), components: snapshot.schema.components.length },
           ...(contents.length ? { contents } : {}),
         }
-        return { content: [{ type: "text" as const, text: message }], structuredContent: structured }
+        // Many clients show only `content`, so requested files go there too.
+        const text = [message, ...contents.map((c) => `--- ${c.path} (${c.encoding}) ---\n${c.content}`)].join("\n\n")
+        return { content: [{ type: "text" as const, text }], structuredContent: structured }
       },
     )
 
@@ -721,6 +739,13 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         if (published === false && existing.published && !dryRun) {
           const denied = requiresPublishScope(auth, "update_website_template")
           if (denied) return denied
+        }
+
+        // Publishing needs QA on the saved files. Sending new files in the same call would skip it.
+        if (published === true && !dryRun) {
+          const changesSource = files !== undefined || changedFiles !== undefined || deletedFiles !== undefined || restoreFromVersion !== undefined
+          const blocked = await checkQaGate(auth.tokenId || "global", changesSource ? { ...existing, files: [] } : existing)
+          if (blocked) return qaGateResponse(blocked)
         }
 
         if (restoreFromVersion !== undefined) {
