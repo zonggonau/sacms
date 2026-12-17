@@ -5,7 +5,11 @@
  */
 
 export function getSiteUrl(): string {
-  const envUrl = process.env.NEXTAUTH_URL || process.env.NEXT_PUBLIC_APP_URL || process.env.VERCEL_URL
+  const configured = process.env.NEXTAUTH_URL || process.env.NEXT_PUBLIC_APP_URL || process.env.VERCEL_URL
+  // CI builds with NEXTAUTH_URL=http://localhost:3000, and prerendered pages
+  // would carry that address into production.
+  const isLocal = /\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)([:/]|$)/.test(configured ?? "")
+  const envUrl = process.env.NODE_ENV === "production" && isLocal ? undefined : configured
   if (!envUrl) return "https://sacms.cloud"
   if (envUrl.startsWith("http://") || envUrl.startsWith("https://")) return envUrl.replace(/\/$/, "")
   return `https://${envUrl.replace(/\/$/, "")}`

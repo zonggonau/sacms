@@ -132,6 +132,7 @@ const SECTION_IDS = [
   "filtering",
   "single-types",
   "graphql",
+  "webhooks",
   "dedicated-db",
   "domains",
 ]
@@ -448,6 +449,11 @@ export function DocsClient() {
                 <li>
                   <a href="#dedicated-db" className={navLinkClass("dedicated-db")}>
                     Database &amp; Storage Enterprise
+                  </a>
+                </li>
+                <li>
+                  <a href="#webhooks" className={navLinkClass("webhooks")}>
+                    Webhooks
                   </a>
                 </li>
                 <li>
@@ -1479,6 +1485,32 @@ await sacms.auth.logout(session.refreshToken)`}
                 <strong>BYOS MinIO / S3</strong>.
               </p>
             </div>
+          </section>
+
+          <section id="webhooks" className="scroll-mt-24 space-y-4">
+            <h2 className="text-2xl font-bold tracking-tight">Webhooks: Tanda Tangan &amp; Pengiriman Ulang</h2>
+            <p className="text-sm text-muted-foreground">
+              SaCMS mengirim <code>POST</code> berisi JSON <code>{"{ event, timestamp, data, tenant: { id, slug } }"}</code>. Balas
+              dengan status 2xx dalam 10 detik. Status lain atau timeout dihitung gagal.
+            </p>
+            <ul className="list-disc pl-5 space-y-1 text-sm text-muted-foreground">
+              <li><code>X-Webhook-Event</code>: nama event, mis. <code>content.published</code>.</li>
+              <li><code>X-Webhook-Timestamp</code>: waktu pengiriman (ISO 8601).</li>
+              <li><code>X-Webhook-ID</code>: ID konfigurasi webhook. Ini bukan ID unik per pengiriman.</li>
+              <li><code>X-Webhook-Signature</code>: <code>sha256=HMAC_SHA256(secret, body)</code>.</li>
+              <li><code>X-Webhook-Signature-V2</code>: <code>t=&lt;waktu&gt;,v1=HMAC_SHA256(secret, &quot;&lt;waktu&gt;.&lt;body&gt;&quot;)</code>. Pakai yang ini, karena waktunya ikut ditandatangani.</li>
+              <li><code>X-Webhook-Retry-Attempt</code>: hanya ada pada pengiriman ulang.</li>
+            </ul>
+            <p className="text-sm text-muted-foreground">
+              Kedua header tanda tangan hanya dikirim jika webhook punya secret. Verifikasi terhadap body mentah:
+            </p>
+            <pre className="rounded-xl border bg-muted/40 p-4 text-xs">{"import { createHmac, timingSafeEqual } from \"node:crypto\"\n\nexport async function POST(request: Request) {\n  const body = await request.text() // raw body, before JSON.parse\n  const header = request.headers.get(\"x-webhook-signature-v2\") ?? \"\"\n  const [, t, v1] = /^t=(.+),v1=([0-9a-f]{64})$/.exec(header) ?? []\n  if (!t || Math.abs(Date.now() - Date.parse(t)) > 5 * 60_000) {\n    return new Response(\"stale or unsigned\", { status: 401 })\n  }\n  const expected = createHmac(\"sha256\", process.env.SACMS_WEBHOOK_SECRET!)\n    .update(t + \".\" + body)\n    .digest(\"hex\")\n  if (!timingSafeEqual(Buffer.from(expected), Buffer.from(v1))) {\n    return new Response(\"bad signature\", { status: 401 })\n  }\n  const { event, data } = JSON.parse(body)\n  return new Response(\"ok\")\n}"}</pre>
+            <p className="text-sm text-muted-foreground">
+              Pengiriman yang gagal masuk antrean dan dicoba maksimal 5 kali (termasuk yang pertama), dengan jeda minimal 1 detik,
+              5 detik, 30 detik, dan 5 menit. Antrean diproses berkala (tiap 2 menit), jadi jeda sebenarnya bisa lebih lama. Setelah
+              itu statusnya <code>exhausted</code>. Satu event bisa sampai lebih dari sekali, jadi buat penerima Anda idempoten.
+              Pengiriman ulang memakai body yang sama dengan <code>t</code> yang baru.
+            </p>
           </section>
 
           <section id="domains" className="scroll-mt-24 space-y-4">

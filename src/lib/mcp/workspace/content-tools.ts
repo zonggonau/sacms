@@ -130,7 +130,7 @@ export function registerContentTools(server: McpServer) {
         inputSchema: {
           contentTypeSlug: z.string().describe("Slug of the target Content Type (e.g. 'articles')"),
           data: z.record(z.string(), z.any()).describe("JSON object containing the field values (e.g. { title: 'Hello', slug: 'hello', content: '...' })"),
-          status: z.enum(["PUBLISHED", "DRAFT", "IN_REVIEW"]).default("PUBLISHED").describe("Initial entry status"),
+          status: z.enum(["PUBLISHED", "DRAFT", "IN_REVIEW"]).default("DRAFT").describe("Initial entry status"),
         },
         outputSchema: {
           id: z.string(),

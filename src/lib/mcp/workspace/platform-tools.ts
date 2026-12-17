@@ -1,7 +1,8 @@
 // registerPlatformTools — Workspace MCP tools (split out of route.ts; see context.ts).
 import { createMcpHandler } from "mcp-handler"
 import { z } from "zod"
-import { buildWorkspacePlaybook } from "@/lib/mcp/workspace-guidance"
+import { activeTools } from "./scope-gate"
+import { buildWorkspacePlaybook, fitGuidanceToTools } from "@/lib/mcp/workspace-guidance"
 import { getTenantDb } from "@/lib/database"
 import { deriveNextStep } from "@/lib/workspace-next-step"
 import { deriveWorkspaceProjectStatus, projectStatusOutputSchema } from "@/lib/project-status"
@@ -327,7 +328,7 @@ const { data } = await sacms.collection("articles").findMany({ pagination: { pag
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
 
-        const playbook = buildWorkspacePlaybook(auth.tenantName)
+        const playbook = fitGuidanceToTools(buildWorkspacePlaybook(auth.tenantName), activeTools(auth))
 
         return { content: [{ type: "text" as const, text: playbook }] }
       }

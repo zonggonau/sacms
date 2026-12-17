@@ -52,7 +52,7 @@ describe("Workspace MCP v5.2.0 — End-to-End Professional System Lifecycle", ()
       expect(WORKSPACE_TOOL_SCOPES[tool], `${tool} should have a scope`).toBeDefined()
     }
     expect(manifest.global).toContain("verify_preview_build")
-    expect(WORKSPACE_MCP_VERSION).toBe("5.4.0")
+    expect(WORKSPACE_MCP_VERSION).toBe("5.5.0")
   })
 
   it("Tahap 3: classifies starter extension zones (locked / mergeable / open) and computes accurate 3-way upgrade plan", () => {
@@ -110,7 +110,7 @@ describe("Workspace MCP v5.2.0 — End-to-End Professional System Lifecycle", ()
     expect(isToolInProfile("save_build_plan", "builder")).toBe(true)
     expect(isToolInProfile("plan_schema_migration", "builder")).toBe(true)
     expect(isToolInProfile("tag_system_release", "builder")).toBe(true)
-    expect(isToolInProfile("create_webhook", "builder")).toBe(false)
+    expect(isToolInProfile("create_webhook", "builder")).toBe(true)
 
     // Content profile keeps media/content CRUD and omits deploy/preview
     expect(isToolInProfile("upload_media", "content")).toBe(true)
@@ -128,7 +128,7 @@ describe("Workspace MCP v5.2.0 — End-to-End Professional System Lifecycle", ()
       registerTool: (name: string, cfg: unknown, fn: unknown) => unknown
     }
     gated.registerTool("save_build_plan", {}, vi.fn())
-    gated.registerTool("create_webhook", {}, vi.fn())
+    gated.registerTool("delete_content_entry", {}, vi.fn())
     expect(registered).toEqual(["save_build_plan"])
   })
 

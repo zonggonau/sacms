@@ -2,7 +2,7 @@
 // Every tool registration goes through withWorkspaceScopeGate, which checks the token's scope
 // from WORKSPACE_TOOL_SCOPES before the handler runs. A tool with no entry fails at registration,
 // so a new tool cannot ship ungated.
-import { authContext, hasScope, permissionDenied, type McpServer } from "./context"
+import { authContext, hasScope, permissionDenied, type AuthContext, type McpServer } from "./context"
 import { WORKSPACE_TOOL_SCOPES } from "./tool-scopes"
 import { isToolInProfile, type WorkspaceMcpProfile } from "./tool-profiles"
 import { attachWorkflowEnvelope } from "@/lib/mcp/workflow-orchestrator"
@@ -29,4 +29,9 @@ export function withWorkspaceScopeGate(server: McpServer, profile: WorkspaceMcpP
       }
     },
   })
+}
+
+/** The tools this connection can actually call: in its profile and in its token's scopes. */
+export function activeTools(auth: AuthContext): (tool: string) => boolean {
+  return (tool) => isToolInProfile(tool, auth.profile ?? "full") && hasScope(auth, WORKSPACE_TOOL_SCOPES[tool])
 }

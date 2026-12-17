@@ -1,7 +1,7 @@
 import { createMcpHandler } from "mcp-handler"
 import { z } from "zod"
 import { registerWorkspacePreviews } from "@/lib/infrastructure/mcp-preview"
-import { WORKSPACE_MCP_INSTRUCTIONS, WORKSPACE_MCP_VERSION, buildWorkspacePlaybook } from "@/lib/mcp/workspace-guidance"
+import { WORKSPACE_MCP_INSTRUCTIONS, WORKSPACE_MCP_VERSION, buildWorkspacePlaybook, fitGuidanceToTools } from "@/lib/mcp/workspace-guidance"
 import { NextResponse } from "next/server"
 import { rateLimit, getTenantRateLimit } from "@/lib/rate-limit"
 import { getTenantDb } from "@/lib/database"
@@ -23,8 +23,8 @@ import { registerDeployTools } from "@/lib/mcp/workspace/deploy-tools"
 import { registerAgentTeamTools } from "@/lib/mcp/agent-team/register-tools"
 import { publicOrigin } from "@/lib/mcp/oauth/protocol"
 import { workspaceScopeError } from "@/lib/mcp/workspace-scope"
-import { withWorkspaceScopeGate } from "@/lib/mcp/workspace/scope-gate"
-import { resolveWorkspaceProfile, type WorkspaceMcpProfile } from "@/lib/mcp/workspace/tool-profiles"
+import { activeTools, withWorkspaceScopeGate } from "@/lib/mcp/workspace/scope-gate"
+import { isToolInProfile, resolveWorkspaceProfile, type WorkspaceMcpProfile } from "@/lib/mcp/workspace/tool-profiles"
 
 type McpHandlerFn = ReturnType<typeof createMcpHandler>
 const handlersByProfile = new Map<WorkspaceMcpProfile, McpHandlerFn>()
@@ -79,7 +79,7 @@ function getHandlerForProfile(profile: WorkspaceMcpProfile): McpHandlerFn {
       async (uri: URL) => {
         const auth = authContext.getStore()
         if (!auth) throw new Error("Unauthorized: a valid SaCMS Workspace MCP token is required.")
-        return { contents: [{ uri: uri.href, mimeType: "text/markdown", text: buildWorkspacePlaybook(auth.tenantName) }] }
+        return { contents: [{ uri: uri.href, mimeType: "text/markdown", text: fitGuidanceToTools(buildWorkspacePlaybook(auth.tenantName), activeTools(auth)) }] }
       },
     )
 
@@ -141,11 +141,11 @@ function getHandlerForProfile(profile: WorkspaceMcpProfile): McpHandlerFn {
           content: {
             type: "text" as const,
             text: `${goal ? `Tujuan: "${goal}".\n\n` : ""}` +
-              "Ikuti alur resmi SaCMS Workspace MCP (v5.4) agar hasil website berkelas agency:\n" +
+              "Ikuti alur resmi SaCMS Workspace MCP (v5.5) agar hasil website berkelas agency:\n" +
               "1. WAJIB mulai dengan memanggil `begin_website_project({ brief })` untuk inisialisasi build run, ringkasan skema aktual, rekomendasi preset OKLCH Light/Dark, aturan Agent Skill, dan panduan `_workflow` langkah demi langkah.\n" +
               "2. Inspeksi skema detail via `get_full_schema` & `list_field_types`, simpan blueprint arsitektur + `designSpec` via `save_build_plan`, validasi perubahan lewat `plan_schema_migration`, lalu sinkronkan `site-settings` (brand, logo, warna hex preset).\n" +
               "3. Impor foto nyata berlisensi via `import_media_from_url` (atau `upload_media`), lalu isi konten realistis via `seed_sample_content(mediaIds: [...])` / `create_content_entry`.\n" +
-              "4. Ambil `get_starter_template`, buka Sandbox via `start_preview`, cek struktur via `list_preview_files`, pasang komponen shadcn via `run_preview_command({ command: 'shadcn_add', args: [...] })`, dan terapkan desain bespoke di `apply_preview_changes`.\n" +
+              "4. Ambil `get_starter_template`, buka Sandbox via `start_preview`, cek struktur via `list_preview_files`, pasang komponen shadcn via `run_preview_command({ action: 'shadcn_add', components: [...] })`, dan terapkan desain bespoke di `apply_preview_changes`.\n" +
               "5. WAJIB jalankan `verify_preview_build` (harus `visualClean: true`, 0 broken images/raw HTML leak) dan `audit_website_quality` (target Grade A/B) sebelum `save_preview_changes`, `tag_system_release`, dan `run_release_readiness_check`.\n" +
               "6. Berikan link pratinjau dan arahkan admin untuk merilis production di Infrastructure → Hosting.",
           },
@@ -207,7 +207,7 @@ function getHandlerForProfile(profile: WorkspaceMcpProfile): McpHandlerFn {
   },
   {
     serverInfo: { name: "sacms-mcp", version: WORKSPACE_MCP_VERSION },
-    instructions: WORKSPACE_MCP_INSTRUCTIONS,
+    instructions: fitGuidanceToTools(WORKSPACE_MCP_INSTRUCTIONS, (tool) => isToolInProfile(tool, profile)),
   }
 )
   handlersByProfile.set(profile, created)

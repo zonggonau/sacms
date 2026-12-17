@@ -183,7 +183,7 @@ model Tenant {
   apiCallsExtra                   Int                           @default(0)
   // Headless member auth policy
   allowMemberRegistration         Boolean                       @default(true)
-  requireMemberEmailVerification  Boolean                       @default(false)
+  requireMemberEmailVerification  Boolean                       @default(true)
   /// Exact origins allowed to call the credential-issuing auth endpoints with CORS.
   /// Empty = fall back to the tenant's own domains (+ localhost in dev).
   allowedAuthOrigins              String[]                      @default([])

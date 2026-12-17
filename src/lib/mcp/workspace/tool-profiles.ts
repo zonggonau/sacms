@@ -93,6 +93,13 @@ const BUILDER_TOOLS = new Set([
   "diff_website_versions",
   "check_upstream_updates",
   "plan_system_upgrade",
+  // Webhooks (still gated by the token's webhook scopes)
+  "list_webhooks",
+  "get_webhook",
+  "create_webhook",
+  "update_webhook",
+  "delete_webhook",
+  "test_webhook",
 ])
 
 const CONTENT_TOOLS = new Set([

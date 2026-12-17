@@ -6,6 +6,7 @@ import { hasReadyProduction, addDomainToProject, deleteVercelProject, getDomainC
 import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
 import { isTenantPlanPaid } from "@/lib/infrastructure/hosting-plan"
 import { deployTenantFrontend, redeployTenantFrontend } from "@/lib/infrastructure/deploy-frontend"
+import { auditDependencies } from "@/lib/infrastructure/dependency-audit"
 import { assertSchemaEditable } from "@/lib/schema-lock"
 import { resetSchemaToStarter } from "@/lib/schema-reset"
 import { workspaceLockKey } from "@/lib/infrastructure/starter-template"
@@ -378,6 +379,8 @@ export const POST = withStaffAuth(
         const source = await getLatestDeploymentSource(tenantId)
         if ((source?.id ?? null) !== body.sourceRevision) return NextResponse.json({ error: "Versi source berubah. Refresh Hosting sebelum merilis." }, { status: 409 })
         if (!source && !(await db.tenant.findUnique({ where: { id: tenantId }, select: { vercelDeploymentUrl: true } }))?.vercelDeploymentUrl) return NextResponse.json({ error: "Simpan source website sebelum deploy production." }, { status: 400 })
+        const audit = source ? await auditDependencies(source.files) : null
+        if (audit?.status === "fail") return NextResponse.json({ error: "Rilis ditahan. " + audit.detail }, { status: 409 })
         const { resolveApiOrigin } = await import("@/lib/infrastructure/frontend-env")
         const deployResult = source
           ? await deployTenantFrontend(tenantId, tenantSlug, resolveApiOrigin(), source.files)

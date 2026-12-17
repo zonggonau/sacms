@@ -156,7 +156,7 @@ const WORKSPACE_TRANSITIONS: Record<string, TransitionSpec> = {
     phase: "starter_and_sandbox",
     nextRequiredTools: ["list_preview_files", "run_preview_command", "apply_preview_changes"],
     instruction:
-      "Inspect Sandbox files (`list_preview_files`), add needed shadcn/ui components via `run_preview_command({ command: 'shadcn_add', args: [...] })`, and apply your Next.js UI & data-fetching changes with `apply_preview_changes`.",
+      "Inspect Sandbox files (`list_preview_files`), add needed shadcn/ui components via `run_preview_command({ action: 'shadcn_add', components: [...] })`, and apply your Next.js UI & data-fetching changes with `apply_preview_changes`.",
   },
   apply_preview_changes: {
     phase: "qa_and_release",
@@ -219,7 +219,7 @@ const GLOBAL_TRANSITIONS: Record<string, TransitionSpec> = {
     phase: "starter_and_sandbox",
     nextRequiredTools: ["list_preview_files", "run_preview_command", "apply_preview_changes"],
     instruction:
-      "Inspect Sandbox files (`list_preview_files`), install needed shadcn/ui components via `run_preview_command({ command: 'shadcn_add', args: [...] })`, and apply your template changes via `apply_preview_changes`.",
+      "Inspect Sandbox files (`list_preview_files`), install needed shadcn/ui components via `run_preview_command({ action: 'shadcn_add', components: [...] })`, and apply your template changes via `apply_preview_changes`.",
   },
   apply_preview_changes: {
     phase: "qa_and_save",

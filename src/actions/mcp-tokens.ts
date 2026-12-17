@@ -328,7 +328,8 @@ const createGlobalMcpTokenSchema = z.object({
   name: z.string().trim().min(1, "Nama token wajib diisi").max(100),
   description: z.string().trim().max(500).optional(),
   scopes: z.array(z.enum(GLOBAL_MCP_SCOPES)).min(1, "Pilih minimal satu cakupan"),
-  expiresInDays: z.number().int().min(1).max(3650).nullable().optional(),
+  // Platform-wide tokens always expire.
+  expiresInDays: z.number().int().min(1).max(365).default(90),
 })
 
 function serializeGlobalMcpToken(token: { id: string; name: string; description: string | null; createdAt: Date; lastUsedAt: Date | null; expiresAt: Date | null; permissions: unknown }) {
@@ -376,7 +377,7 @@ export async function getGlobalSchemaMcpTokensAction() {
 }
 
 export async function createGlobalSchemaMcpTokenAction(
-  data: z.infer<typeof createGlobalMcpTokenSchema>,
+  data: z.input<typeof createGlobalMcpTokenSchema>,
 ) {
   const { session, error } = await requirePlatformSuperAdmin()
   if (error) return { error }
@@ -399,7 +400,7 @@ export async function createGlobalSchemaMcpTokenAction(
         token: hashedToken,
         type: "mcp-global-schema",
         permissions: resolveGlobalMcpScopes(scopes),
-        expiresAt: expiresInDays ? new Date(Date.now() + expiresInDays * 86400000) : null,
+        expiresAt: new Date(Date.now() + expiresInDays * 86400000),
         createdBy: session!.user.id,
       },
     })
@@ -437,8 +438,9 @@ export async function regenerateGlobalSchemaMcpTokenAction(tokenId: string) {
 
     const plainToken = generateGlobalSchemaMcpToken()
     const hashedToken = createHash("sha256").update(plainToken).digest("hex")
+    // An expired token, or one created before expiry was required, gets 90 days.
     const refreshedExpiry =
-      token.expiresAt && token.expiresAt.getTime() <= Date.now()
+      !token.expiresAt || token.expiresAt.getTime() <= Date.now()
         ? new Date(Date.now() + 90 * 86400000)
         : token.expiresAt
 

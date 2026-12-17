@@ -48,10 +48,17 @@ const SCOPE_HINTS: Record<GlobalMcpScope, string> = {
 }
 
 const EXPIRY_OPTIONS = [
-  { value: "never", label: "Tidak kedaluwarsa" },
   { value: "30", label: "30 hari" },
   { value: "90", label: "90 hari" },
   { value: "365", label: "1 tahun" },
+]
+
+// One token per job, so a leaked or misused token can do as little as possible.
+const TASK_PRESETS: { label: string; scopes: GlobalMcpScope[] }[] = [
+  { label: "Lihat saja", scopes: ["read"] },
+  { label: "Bangun template", scopes: ["read", "demo", "write"] },
+  { label: "Publish", scopes: ["read", "publish"] },
+  { label: "Bersih-bersih", scopes: ["read", "delete"] },
 ]
 
 function formatDate(iso: string | null) {
@@ -70,8 +77,8 @@ export default function AdminDeveloperMcpPage() {
   const [tokens, setTokens] = useState<GlobalMcpToken[]>([])
   const [revealed, setRevealed] = useState<{ tokenId: string; value: string } | null>(null)
   const [nameInput, setNameInput] = useState("Developer MCP Client")
-  const [scopes, setScopes] = useState<GlobalMcpScope[]>([...GLOBAL_MCP_SCOPES])
-  const [expiry, setExpiry] = useState("never")
+  const [scopes, setScopes] = useState<GlobalMcpScope[]>(["read", "demo", "write"])
+  const [expiry, setExpiry] = useState("90")
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
 
@@ -118,7 +125,7 @@ export default function AdminDeveloperMcpPage() {
       const res = await createGlobalSchemaMcpTokenAction({
         name: nameInput.trim() || "Developer MCP Client",
         scopes,
-        expiresInDays: expiry === "never" ? null : Number(expiry),
+        expiresInDays: Number(expiry),
       })
       if (res.error || !res.success) {
         toast({ variant: "destructive", title: "Gagal", description: res.error || "Gagal membuat token" })
@@ -295,6 +302,9 @@ export default function AdminDeveloperMcpPage() {
                         <p className="text-[10px] text-muted-foreground">
                           Terakhir dipakai {formatDate(token.lastUsedAt)} · Kedaluwarsa {token.expiresAt ? formatDate(token.expiresAt) : "tidak pernah"}
                         </p>
+                        {!token.expiresAt && (
+                          <p className="text-[10px] font-bold text-destructive">Tanpa masa berlaku. Klik Generate Ulang (berlaku 90 hari), atau ganti dengan token per tugas lalu hapus token ini.</p>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <Button variant="outline" size="sm" disabled={busy} onClick={() => handleRegenerate(token)} className="font-bold rounded-xl h-8 px-3 text-xs">
@@ -328,6 +338,14 @@ export default function AdminDeveloperMcpPage() {
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-muted-foreground">Untuk tugas:</span>
+                  {TASK_PRESETS.map((preset) => (
+                    <Button key={preset.label} type="button" variant="outline" size="sm" onClick={() => setScopes(preset.scopes)} className="h-7 rounded-lg px-2 text-[11px]">
+                      {preset.label}
+                    </Button>
+                  ))}
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {GLOBAL_MCP_SCOPES.map((scope) => (

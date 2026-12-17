@@ -1,5 +1,6 @@
 // Workspace MCP — Planning, Starter/Catalog Discovery, Infrastructure Status,
 // Schema Migration Safety, Member RBAC Introspection & Release Readiness Gate.
+import { auditDependencies, type SourceFile } from "@/lib/infrastructure/dependency-audit"
 import { coreSchemaOutline } from "@/lib/mcp/global/schema-parts"
 import { requiredSingleTypes, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
@@ -840,7 +841,7 @@ export function registerPlanningTools(server: McpServer) {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       title: "Run Pre-Production Release Readiness Gate",
       description:
-        "Comprehensive pre-production audit checking schema contract compatibility, required environment variables from .env.example, client-bundle secret leaks, richText sanitization, site-settings branding, and hosting plan status before handing off to an admin for Deploy Production.",
+        "Comprehensive pre-production audit checking schema contract compatibility, required environment variables from .env.example, vulnerable npm packages (a critical advisory blocks), client-bundle secret leaks, richText sanitization, site-settings branding, and hosting plan status before handing off to an admin for Deploy Production.",
       inputSchema: {
         sourceRevision: z.string().optional().describe("Optional saved sourceRevision ID to inspect; defaults to the latest saved revision."),
       },
@@ -885,6 +886,14 @@ export function registerPlanningTools(server: McpServer) {
         blockers.push("Belum ada source revision tersimpan untuk di-deploy.")
       } else {
         checks.push({ name: "source_revision", status: "pass", detail: `Revisi ${snapshot.id} siap (${Array.isArray(snapshot.files) ? snapshot.files.length : 0} file).` })
+      }
+
+      // Vulnerable npm packages: a critical advisory holds the release.
+      if (snapshot) {
+        const audit = await auditDependencies(Array.isArray(snapshot.files) ? (snapshot.files as SourceFile[]) : [])
+        checks.push({ name: "dependency_vulnerabilities", status: audit.status, detail: audit.detail })
+        if (audit.status === "fail") blockers.push(audit.detail)
+        else if (audit.status === "warn") warnings.push(audit.detail)
       }
 
       // 2. Schema contract match
