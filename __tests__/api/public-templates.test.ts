@@ -38,7 +38,7 @@ describe("GET /api/public/templates", () => {
     const body = await res.json()
 
     expect(db.websiteTemplate.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { published: true }, skip: 0, take: 22 })
+      expect.objectContaining({ where: { published: true, isStarter: false }, skip: 0, take: 22 })
     )
     expect(body.templates).toHaveLength(21)
     expect(body.hasMore).toBe(true)
