@@ -141,7 +141,7 @@ export const getLandingData = cache(async function getLandingData() {
     // getPublishedWebsiteTemplates below), linked from a "Lihat Semua
     // Template" CTA under this teaser.
     const websiteTemplateRows = await db.websiteTemplate.findMany({
-      where: { published: true, deletedAt: null },
+      where: { published: true, deletedAt: null, isStarter: false },
       select: { id: true, name: true, slug: true, icon: true, description: true, demoUrl: true },
       orderBy: { createdAt: "desc" },
       take: 9,
@@ -230,7 +230,7 @@ export const getLandingData = cache(async function getLandingData() {
  */
 export const getPublishedWebsiteTemplates = cache(async function getPublishedWebsiteTemplates() {
   const rows = await db.websiteTemplate.findMany({
-    where: { published: true, deletedAt: null },
+    where: { published: true, deletedAt: null, isStarter: false },
     select: { id: true, name: true, slug: true, icon: true, description: true, demoUrl: true },
     orderBy: { createdAt: "desc" },
   })

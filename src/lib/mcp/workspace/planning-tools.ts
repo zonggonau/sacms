@@ -340,6 +340,7 @@ export function registerPlanningTools(server: McpServer) {
         where: {
           published: true,
           deletedAt: null,
+          isStarter: false,
           ...(search?.trim()
             ? {
                 OR: [
