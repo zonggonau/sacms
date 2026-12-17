@@ -97,7 +97,7 @@ export interface WorkspaceProjectFacts {
   singleTypeCount: number
   componentCount: number
   entryCount: number
-  /** True when a Vercel project or deployment URL is recorded for the workspace. */
+  /** True when a deployment URL is recorded for the workspace. */
   hasSite: boolean
   /** Tenant.schemaFinalizedAt is set: the dashboard treats the schema as Final. */
   schemaFinalized: boolean
@@ -117,6 +117,7 @@ export function deriveWorkspaceProjectStatus(facts: WorkspaceProjectFacts): Proj
   const hasSchema = facts.contentTypeCount + facts.singleTypeCount + facts.componentCount > 0
   const hasBase = Boolean(facts.appliedTemplateId) || facts.hasStarterLock || facts.hasDeploymentSource
   const stage = facts.run?.stage ?? null
+  const inFlight = stage === "deploying" || stage === "verifying"
 
   const phases: ProjectPhase[] = [
     {
@@ -158,13 +159,13 @@ export function deriveWorkspaceProjectStatus(facts: WorkspaceProjectFacts): Proj
     {
       id: "staging",
       title: PHASE_TITLES.staging,
-      status: stage === "staged" || stage === "done" || stage === "verifying" ? "done" : stage === "failed" ? "blocked" : stage ? "in_progress" : facts.hasSite ? "done" : "pending",
+      status: stage === "staged" || stage === "done" || stage === "verifying" ? "done" : stage === "failed" ? "blocked" : stage === "deploying" ? "in_progress" : facts.hasSite ? "done" : "pending",
       evidence: [facts.run ? `Build run ${facts.run.id}: tahap ${facts.run.stage}` : "Belum ada build run"],
     },
     {
       id: "promote",
       title: PHASE_TITLES.promote,
-      status: stage === "done" || (facts.hasSite && !stage) ? "done" : stage === "staged" ? "in_progress" : "pending",
+      status: stage === "done" || (facts.hasSite && !inFlight && stage !== "staged" && stage !== "failed") ? "done" : stage === "staged" ? "in_progress" : "pending",
       evidence: [facts.hasSite ? "Site produksi tercatat" : "Site produksi belum tercatat"],
     },
     {
@@ -201,6 +202,15 @@ export function deriveWorkspaceProjectStatus(facts: WorkspaceProjectFacts): Proj
       severity: "constraint",
       message: "Sesi preview habis dengan perubahan yang belum disimpan.",
       fix: "Panggil start_preview untuk melanjutkan sesi, lalu save_preview_changes sebelum sesi berakhir.",
+    })
+  }
+  if (stage === "released" && !facts.hasSite) {
+    blockers.push({
+      code: "HOSTING_PENDING",
+      phase: "promote",
+      severity: "constraint",
+      message: "Versi sudah diberi tag, tetapi belum ada URL produksi.",
+      fix: "Tidak ada yang perlu ditunggu dari sisi agen. Minta administrator merilis dari Infrastructure → Hosting.",
     })
   }
   if (stage === "failed") {
@@ -251,7 +261,17 @@ function nextWorkspaceStep(facts: WorkspaceProjectFacts, s: { hasSchema: boolean
       reason: "Build terakhir gagal. Cek penyebabnya di get_build_run, lalu lanjutkan dengan start_website_build.",
     }
   }
-  if (s.stage === "discover" || s.stage === "deploying" || s.stage === "verifying") {
+  if (s.stage === "discover" && facts.preview?.dirty) {
+    return { tool: "save_preview_changes", arguments: {}, reason: "Ada perubahan preview yang belum disimpan." }
+  }
+  if (s.stage === "saved") {
+    return { tool: "tag_system_release", arguments: {}, reason: "Source sudah disimpan. Beri tag versi, lalu serahkan ke administrator untuk rilis." }
+  }
+  if (s.stage === "released") return null
+  if (s.stage === "discover" && !facts.hasSite) {
+    return { tool: "start_preview", arguments: {}, reason: "Belum ada build yang berjalan di server. Lanjutkan di preview, lalu save_preview_changes dan tag_system_release." }
+  }
+  if (s.stage === "deploying" || s.stage === "verifying") {
     return {
       tool: "get_build_run",
       arguments: facts.run ? { runId: facts.run.id } : {},

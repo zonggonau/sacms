@@ -8,7 +8,8 @@ export type McpBuildRunIntent = "create" | "update"
 // (checking the already-promoted production domain). promote_deployment
 // moves a "staged" run to "done" once its own checks pass and the Vercel
 // promote call succeeds.
-export type McpBuildRunStage = "discover" | "deploying" | "staged" | "verifying" | "done" | "failed"
+// "saved": the preview source is stored. "released": it has a version tag, which ends the agent's part.
+export type McpBuildRunStage = "discover" | "saved" | "released" | "deploying" | "staged" | "verifying" | "done" | "failed"
 
 /** A run is still "in flight" below this age — older ones are treated as
  *  abandoned rather than resumed, so start_website_build doesn't hand back
@@ -53,7 +54,7 @@ export async function startOrResumeBuildRun(
   const existing = await db.mcpBuildRun.findFirst({
     where: {
       tenantId,
-      stage: { notIn: ["done", "failed"] },
+      stage: { notIn: ["released", "done", "failed"] },
       createdAt: { gte: new Date(Date.now() - RESUMABLE_WINDOW_MS) },
     },
     orderBy: { createdAt: "desc" },
@@ -167,5 +168,19 @@ export async function advanceBuildRun(
     await db.mcpBuildRun.updateMany({ where: { id: runId, tenantId }, data: patch })
   } catch (err) {
     console.warn("[mcp-build-run] Failed to advance build run:", err)
+  }
+}
+
+/** Records preview progress on the newest open run. A run that is already deploying is left alone. */
+export async function markBuildRunProgress(tenantId: string, stage: "saved" | "released"): Promise<void> {
+  try {
+    const run = await db.mcpBuildRun.findFirst({
+      where: { tenantId, stage: { in: ["discover", "saved"] } },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    })
+    if (run) await db.mcpBuildRun.updateMany({ where: { id: run.id, tenantId }, data: { stage } })
+  } catch (err) {
+    console.warn("[mcp-build-run] Failed to record build progress:", err)
   }
 }

@@ -5,7 +5,7 @@ import { createContentEntry, updateContentEntry, deleteContentEntry, contentReva
 import { revalidatePath } from "next/cache"
 import { queryContentForTenant, buildRenderHints } from "@/lib/cms-introspection"
 import { loadTenantComponentFieldMap, redactPasswordFields } from "@/lib/content/password-redaction"
-import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, mcpEntryContext } from "./context"
+import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, mcpEntryContext, writeFailureMessage } from "./context"
 
 export function registerContentTools(server: McpServer) {
     // ── query_content ────────────────────────────────────────────────────────
@@ -153,7 +153,7 @@ export function registerContentTools(server: McpServer) {
           status,
         })
         if (!result.ok) {
-          return { content: [{ type: "text" as const, text: `❌ ${result.message}` }], isError: true }
+          return { content: [{ type: "text" as const, text: `❌ ${writeFailureMessage(result)}` }], isError: true }
         }
 
         for (const path of contentRevalidatePaths(auth.tenantSlug, contentTypeSlug)) revalidatePath(path)
@@ -213,7 +213,7 @@ export function registerContentTools(server: McpServer) {
           status,
         })
         if (!result.ok) {
-          return { content: [{ type: "text" as const, text: `❌ ${result.message}` }], isError: true }
+          return { content: [{ type: "text" as const, text: `❌ ${writeFailureMessage(result)}` }], isError: true }
         }
 
         for (const path of contentRevalidatePaths(auth.tenantSlug, existing.contentType.slug)) revalidatePath(path)
@@ -268,7 +268,7 @@ export function registerContentTools(server: McpServer) {
           entryId: id,
         })
         if (!result.ok) {
-          return { content: [{ type: "text" as const, text: `❌ ${result.message}` }], isError: true }
+          return { content: [{ type: "text" as const, text: `❌ ${writeFailureMessage(result)}` }], isError: true }
         }
 
         for (const path of contentRevalidatePaths(auth.tenantSlug, existing.contentType.slug)) revalidatePath(path)

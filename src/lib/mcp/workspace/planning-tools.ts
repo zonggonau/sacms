@@ -424,7 +424,7 @@ export function registerPlanningTools(server: McpServer) {
             category: z.string().nullable(),
             demoUrl: z.string().nullable(),
             isFree: z.boolean(),
-            price: z.number(),
+            price: z.number().nullable().describe("IDR. null = not sold separately: only Enterprise workspaces may apply it, free of charge."),
             schemaSummary: z.object({
               contentTypes: z.array(z.string()),
               singleTypes: z.array(z.string()),

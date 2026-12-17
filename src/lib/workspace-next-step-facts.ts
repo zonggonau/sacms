@@ -15,7 +15,7 @@ export async function loadWorkspaceFacts(tenantId: string, tenantSlug: string): 
     tenantDb.contentEntry.count({ where: { tenantId, deletedAt: null } }).catch(() => 0),
     db.tenant.findUnique({
       where: { id: tenantId },
-      select: { vercelProjectId: true, vercelDeploymentUrl: true },
+      select: { vercelDeploymentUrl: true },
     }).catch(() => null),
   ])
   return {
@@ -23,6 +23,7 @@ export async function loadWorkspaceFacts(tenantId: string, tenantSlug: string): 
     singleTypeCount,
     componentCount,
     entryCount,
-    hasSite: Boolean(tenant?.vercelProjectId || tenant?.vercelDeploymentUrl),
+    // A Vercel project alone is not a site: previews create one before anything is published.
+    hasSite: Boolean(tenant?.vercelDeploymentUrl),
   }
 }

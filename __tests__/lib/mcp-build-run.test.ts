@@ -65,7 +65,7 @@ describe("startOrResumeBuildRun", () => {
   it("only considers runs still in a non-terminal stage as resumable", async () => {
     await startOrResumeBuildRun("t1", "update")
     const where = findFirst.mock.calls[0][0].where
-    expect(where.stage).toEqual({ notIn: ["done", "failed"] })
+    expect(where.stage).toEqual({ notIn: ["released", "done", "failed"] })
   })
 })
 

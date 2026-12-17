@@ -7,6 +7,18 @@ import { getLatestDeploymentSource } from "@/lib/infrastructure/mcp-deployment-s
 import { logAudit } from "@/lib/audit-log"
 import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, trackWorkspaceOperation } from "./context"
 
+// Only "deploying" and "verifying" run on the server; every other stage waits on the agent or a person.
+const BUILD_STAGE_NEXT_STEP: Record<string, string> = {
+  discover: "Tidak ada proses yang berjalan di server. Lanjutkan sendiri: start_preview, save_preview_changes, lalu tag_system_release.",
+  saved: "Source sudah disimpan. Panggil tag_system_release.",
+  released: "Versi sudah diberi tag. Rilis produksi dilakukan administrator dari Infrastructure → Hosting; jangan menunggu.",
+  deploying: "Deploy sedang berjalan. Cek lagi sebentar.",
+  verifying: "Verifikasi sedang berjalan. Cek lagi sebentar.",
+  staged: "Ada di staging, menunggu promosi ke produksi.",
+  done: "Selesai.",
+  failed: "Gagal. Lihat lastError, lalu mulai lagi dengan start_website_build.",
+}
+
 export function registerBuildTools(server: McpServer) {
     // ── apply_website_template ────────────────────────────────────────────────
     // Kabar Nusa report P0: applying a catalog Website Template to a real
@@ -270,6 +282,7 @@ export function registerBuildTools(server: McpServer) {
           sourceRevision: z.string().optional(),
           lastError: z.string().optional(),
           updatedAt: z.string(),
+          nextStep: z.string(),
         },
       },
       async ({ runId, idempotencyKey }) => {
@@ -296,6 +309,7 @@ export function registerBuildTools(server: McpServer) {
             sourceRevision: run.sourceRevision || undefined,
             lastError: run.lastError || undefined,
             updatedAt: run.updatedAt.toISOString(),
+            nextStep: BUILD_STAGE_NEXT_STEP[run.stage] ?? "Panggil get_project_status untuk langkah berikutnya.",
           }
 
           return {

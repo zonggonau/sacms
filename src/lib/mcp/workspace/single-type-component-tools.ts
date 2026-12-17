@@ -6,7 +6,7 @@ import { invalidateSingleTypePublication, singleTypeContentWrite } from "@/lib/s
 import { listComponentsForTenant, buildRenderHints } from "@/lib/cms-introspection"
 import { loadTenantComponentFieldMap, redactPasswordFields, hashPasswordFieldsRecursive } from "@/lib/content/password-redaction"
 import { SITE_SETTINGS_SLUG } from "@/lib/content/site-settings-slug"
-import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, toSafeSlug, checkRelationDependents, countComponentDependents, SchemaFieldOptionsSchema } from "./context"
+import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, toSafeSlug, toFieldSlug, slugNotes, checkRelationDependents, countComponentDependents, SchemaFieldOptionsSchema } from "./context"
 
 export function registerSingleTypeAndComponentTools(server: McpServer) {
     // ── list_single_types ────────────────────────────────────────────────────
@@ -157,7 +157,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
             schemaFields: {
               create: (fields || []).map((f, idx) => ({
                 name: f.name,
-                slug: toSafeSlug(f.slug),
+                slug: toFieldSlug(f.slug),
                 type: f.type,
                 required: f.required || false,
                 options: (f.options || {}) as any,
@@ -181,7 +181,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
         return {
           content: [{
             type: "text" as const,
-            text: `✅ Single Type '${created.name}' (slug: '${created.slug}') created successfully.\n\n${JSON.stringify(created, null, 2)}`
+            text: `${slugNotes(slug, fields)}✅ Single Type '${created.name}' (slug: '${created.slug}') created successfully.\n\n${JSON.stringify(created, null, 2)}`
           }]
         }
       }
@@ -318,7 +318,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
                 data: fields.map((f, idx) => ({
                   singleTypeId: st.id,
                   name: f.name,
-                  slug: toSafeSlug(f.slug),
+                  slug: toFieldSlug(f.slug),
                   type: f.type,
                   required: f.required || false,
                   options: (f.options || {}) as any,
@@ -344,7 +344,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
         return {
           content: [{
             type: "text" as const,
-            text: `✅ Single Type '${updated.name}' updated successfully.\n\n${JSON.stringify(updated, null, 2)}`
+            text: `${slugNotes(null, fields)}✅ Single Type '${updated.name}' updated successfully.\n\n${JSON.stringify(updated, null, 2)}`
           }]
         }
       }
@@ -542,7 +542,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
             schemaFields: {
               create: (fields || []).map((f, idx) => ({
                 name: f.name,
-                slug: toSafeSlug(f.slug),
+                slug: toFieldSlug(f.slug),
                 type: f.type,
                 required: f.required || false,
                 options: (f.options || {}) as any,
@@ -563,7 +563,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
         return {
           content: [{
             type: "text" as const,
-            text: `✅ Component '${created.name}' (slug: '${created.slug}') created successfully.\n\n${JSON.stringify(created, null, 2)}`
+            text: `${slugNotes(slug, fields)}✅ Component '${created.name}' (slug: '${created.slug}') created successfully.\n\n${JSON.stringify(created, null, 2)}`
           }]
         }
       }
@@ -671,7 +671,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
                 data: fields.map((f, idx) => ({
                   componentId: c.id,
                   name: f.name,
-                  slug: toSafeSlug(f.slug),
+                  slug: toFieldSlug(f.slug),
                   type: f.type,
                   required: f.required || false,
                   options: (f.options || {}) as any,
@@ -697,7 +697,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
         return {
           content: [{
             type: "text" as const,
-            text: `✅ Component '${updated.name}' updated successfully.\n\n${JSON.stringify(updated, null, 2)}`
+            text: `${slugNotes(null, fields)}✅ Component '${updated.name}' updated successfully.\n\n${JSON.stringify(updated, null, 2)}`
           }]
         }
       }

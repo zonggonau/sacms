@@ -9,7 +9,7 @@ import { getFullSchemaForTenant, listContentTypesForTenant, getContentTypeForTen
 import { buildGroupTree } from "@/lib/content-type-groups"
 import { removeMemberGrantsForContentTypes } from "@/lib/member-permission-cleanup"
 import { listContentTypeGroups, createContentTypeGroup, renameContentTypeGroup, reparentContentTypeGroup, reorderContentTypeGroups, deleteContentTypeGroup, assignContentTypeToGroup } from "@/lib/content-type-group-service"
-import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, toSafeSlug, checkRelationDependents, SchemaFieldOptionsSchema } from "./context"
+import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, toSafeSlug, toFieldSlug, slugNotes, checkRelationDependents, SchemaFieldOptionsSchema } from "./context"
 
 export function registerSchemaTools(server: McpServer) {
     // ── get_full_schema ──────────────────────────────────────────────────────
@@ -260,7 +260,7 @@ export function registerSchemaTools(server: McpServer) {
             schemaFields: {
               create: (fields || []).map((f, idx) => ({
                 name: f.name,
-                slug: toSafeSlug(f.slug),
+                slug: toFieldSlug(f.slug),
                 type: f.type,
                 required: f.required || false,
                 unique: f.unique || false,
@@ -284,7 +284,7 @@ export function registerSchemaTools(server: McpServer) {
         return {
           content: [{
             type: "text" as const,
-            text: `✅ Content Type '${created.name}' (slug: '${created.slug}') created successfully with ${created.schemaFields.length} fields.\n\n${JSON.stringify(created, null, 2)}`
+            text: `${slugNotes(slug, fields)}✅ Content Type '${created.name}' (slug: '${created.slug}') created successfully with ${created.schemaFields.length} fields.\n\n${JSON.stringify(created, null, 2)}`
           }]
         }
       }
@@ -359,7 +359,7 @@ export function registerSchemaTools(server: McpServer) {
                 data: fields.map((f, idx) => ({
                   contentTypeId: ct.id,
                   name: f.name,
-                  slug: toSafeSlug(f.slug),
+                  slug: toFieldSlug(f.slug),
                   type: f.type,
                   required: f.required || false,
                   unique: f.unique || false,
@@ -375,8 +375,9 @@ export function registerSchemaTools(server: McpServer) {
           const existingBySlug = new Map(ct.schemaFields.map((f) => [f.slug, f]))
           let nextOrder = ct.schemaFields.reduce((max, f) => Math.max(max, f.order), -1) + 1
           for (const f of addFields) {
-            const cleanFieldSlug = toSafeSlug(f.slug)
-            const prev = existingBySlug.get(cleanFieldSlug)
+            const cleanFieldSlug = toFieldSlug(f.slug)
+            // Fields stored before underscores were kept have the hyphen form.
+            const prev = existingBySlug.get(cleanFieldSlug) ?? existingBySlug.get(toSafeSlug(f.slug))
             if (prev) {
               await tenantDb.schemaField.update({
                 where: { id: prev.id },
@@ -424,7 +425,7 @@ export function registerSchemaTools(server: McpServer) {
         return {
           content: [{
             type: "text" as const,
-            text: `✅ Content Type '${updated.name}' updated successfully.\n\n${JSON.stringify(updated, null, 2)}`
+            text: `${slugNotes(null, fields ?? addFields)}✅ Content Type '${updated.name}' updated successfully.\n\n${JSON.stringify(updated, null, 2)}`
           }]
         }
       }

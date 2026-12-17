@@ -240,6 +240,12 @@ function buildHeaders(): HeadersInit {
   return headers;
 }
 
+// A missing model means "no content yet". A missing workspace means the site is misconfigured.
+async function emptyUnlessTenantMissing<T>(res: Response, empty: T): Promise<T> {
+  if (/tenant/i.test(await res.text())) throw new Error("Workspace SaCMS tidak ditemukan. Periksa NEXT_PUBLIC_SACMS_TENANT.");
+  return empty;
+}
+
 export async function getCollection<T = Record<string, unknown>>(
   slug: string,
   params?: Record<string, string | number | undefined>,
@@ -251,7 +257,8 @@ export async function getCollection<T = Record<string, unknown>>(
     }
   }
   const res = await fetch(url.toString(), { headers: buildHeaders(), next: { revalidate: 60 } });
-  if (!res.ok) return { data: [] };
+  if (res.status === 404) return emptyUnlessTenantMissing(res, { data: [] });
+  if (!res.ok) throw new Error(\`SaCMS menjawab HTTP \${res.status} saat membaca koleksi "\${slug}".\`);
   return res.json();
 }
 
@@ -260,7 +267,8 @@ export async function getSingleType<T = Record<string, unknown>>(slug: string): 
     headers: buildHeaders(),
     next: { revalidate: 60 },
   });
-  if (!res.ok) return null;
+  if (res.status === 404) return emptyUnlessTenantMissing(res, null);
+  if (!res.ok) throw new Error(\`SaCMS menjawab HTTP \${res.status} saat membaca Single Type "\${slug}".\`);
   const json = await res.json();
   return (json?.data ?? null) as T | null;
 }

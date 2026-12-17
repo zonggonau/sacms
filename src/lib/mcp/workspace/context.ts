@@ -561,6 +561,26 @@ export async function mcpEntryContext(auth: AuthContext, tenantDb: Awaited<Retur
  * containing "_", inconsistent with (and looser than) anything created by
  * hand through the Developer Portal.
  */
+/** Field keys may use underscores, as the default schema does (`site_url`, `page_sections`). */
+export function toFieldSlug(input: string): string {
+  return input.toLowerCase().trim().replace(/[^a-z0-9_-]+/g, "-").replace(/-+/g, "-").replace(/^[-_]+|[-_]+$/g, "") || "field"
+}
+
+/** A line telling the agent which slugs were stored differently from what it sent, or "". */
+export function slugNotes(model: string | null, fields: { slug: string }[] = []): string {
+  const changed = [
+    ...(model === null ? [] : [[model, toSafeSlug(model)]]),
+    ...fields.map((field) => [field.slug, toFieldSlug(field.slug)]),
+  ].filter(([sent, stored]) => sent !== stored)
+  return changed.length ? `⚠️ Slug disesuaikan, pakai yang baru: ${changed.map(([sent, stored]) => `${sent} → ${stored}`).join(", ")}\n` : ""
+}
+
+/** "Validation failed (title: Required; price: Expected number)". */
+export function writeFailureMessage(result: { message: string; details?: Record<string, string> }): string {
+  const details = Object.entries(result.details ?? {}).map(([field, problem]) => `${field}: ${problem}`)
+  return details.length ? `${result.message} (${details.join("; ")})` : result.message
+}
+
 export function toSafeSlug(input: string, fallback = "item"): string {
   const slug = input
     .toLowerCase()

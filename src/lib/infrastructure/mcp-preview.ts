@@ -9,6 +9,7 @@ import { previewCredential, previewRelay, verifyPublicPreview } from "./preview-
 import * as frontendEnv from "./frontend-env"
 import { classifyStarterFileZone, starterChangeBreach, starterLockBreach, templateLockKey, workspaceLockKey } from "./starter-template"
 import { buildModernWorkspaceBootstrap } from "./workspace-bootstrap"
+import { loadStarterSnapshot, starterLockFor, workspaceLockKey as starterWorkspaceKey, writeStarterLock, type StarterSnapshot } from "./starter-template"
 import { createTargetProject, getVercelTeamId, getVercelToken } from "@/lib/vercel-client"
 import { bundleFileBytes, websiteTemplateFilesSchema, websiteTemplateFileSchema, type WebsiteTemplateFile } from "@/lib/validations/website-template"
 import type { McpPreviewSession } from "../../../prisma/generated-client"
@@ -103,6 +104,8 @@ type PreviewTarget = {
   schemaTemplateId: string
   schemaTemplate: { id: string; demoTenantId: string | null } | null
   projectId: string | null
+  /** Set when a new workspace site starts from the official starter. */
+  starter?: StarterSnapshot | null
 }
 
 async function resolveWorkspaceTarget(tenantId: string, tenantSlug: string, siteId?: string): Promise<PreviewTarget> {
@@ -110,9 +113,11 @@ async function resolveWorkspaceTarget(tenantId: string, tenantSlug: string, site
   if (siteId && site.vercelProjectId !== siteId) throw Error("Site not found in workspace")
   const { getLatestDeploymentSource } = await import("./mcp-deployment-source")
   const snapshot = await getLatestDeploymentSource(tenantId)
+  // The small bootstrap is only a fallback for when the starter cannot be downloaded.
+  const starter = snapshot ? null : await loadStarterSnapshot().catch(() => null)
   const files = snapshot
     ? snapshot.files.map(f => ({ path: f.name, content: f.content, encoding: f.encoding }))
-    : buildModernWorkspaceBootstrap(tenantSlug)
+    : starter?.files ?? buildModernWorkspaceBootstrap(tenantSlug)
   if (!snapshot && site.vercelDeploymentUrl) throw Error("Import existing site source with get_deployment_source before editing")
   return {
     scope: "workspace",
@@ -124,6 +129,7 @@ async function resolveWorkspaceTarget(tenantId: string, tenantSlug: string, site
     schemaTemplateId: "",
     schemaTemplate: null,
     projectId: site.vercelProjectId,
+    starter,
   }
 }
 
@@ -156,6 +162,8 @@ async function startPreviewCore(t: PreviewTarget) {
   const resumable = existing && !active(existing) && existing.dirty && existing.status === "ready" ? existing : null
   const files = parseFiles(resumable ? resumable.files : t.files)
   const initial = buffers(files)
+  // Records which starter version the site is built on, so starter upgrades can be offered.
+  if (t.starter && !resumable) await writeStarterLock(db, starterWorkspaceKey(t.id), t.id, starterLockFor(t.starter))
   const id = randomBytes(8).toString("hex")
   const s = await db.$transaction(async tx => {
     if (existing) await tx.mcpPreviewSession.deleteMany({ where: { id: existing.id } })
@@ -603,6 +611,8 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
         const revision = await tx.mcpDeploymentSource.create({ data: { tenantId: t.id, schemaSnapshot, deploymentId: "draft:" + s.id + ":" + s.revision, projectId: t.projectId, files, manifest: buildManifest(files) as unknown as object } })
         return tx.mcpPreviewSession.update({ where: { id: s.id, revision: s.revision, status: "ready", dirty: true }, data: { sourceVersion: revision.id, dirty: false } })
       }, { isolationLevel: "Serializable" })
+      const { markBuildRunProgress } = await import("./mcp-build-run")
+      await markBuildRunProgress(t.id, "saved")
       return result(describe(t.slug, updated))
     }
     const next = new Date(Math.max(Date.now(), t.sourceVersion.getTime() + 1))
@@ -631,14 +641,18 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       description:
         "Run TypeScript check (tsc --noEmit), HTTP route smoke tests, AND live HTML/DOM visual health inspection (Tailwind CSS loaded, landmarks/section depth, SEO title/meta, broken images, unrendered HTML tags, placeholder text) inside the active preview Sandbox before calling save_preview_changes.",
-      inputSchema: { ...selector, paths: z.array(z.string().startsWith("/")).max(10).default(["/"]) },
+      inputSchema: {
+        ...selector,
+        paths: z.array(z.string().startsWith("/")).max(10).default(["/"]),
+        notFoundPaths: z.array(z.string().startsWith("/")).max(5).optional().describe("Routes that must answer HTTP 404, e.g. ['/halaman-tidak-ada']. Do not put them in paths."),
+      },
     },
-    async ({ paths, ...input }) => {
+    async ({ paths, notFoundPaths = [], ...input }) => {
       const { s } = await current(input)
       const box = await sessionSandbox(s)
       const tsc = await box.runCommand({ cmd: "sh", args: ["-c", "npx --no-install tsc --noEmit 2>&1 | tail -n 40"] })
       const tscOut = await tsc.stdout()
-      const routesScript = `const paths=${JSON.stringify(paths)};(async()=>{const out=[];for(const p of paths){try{const r=await fetch('http://127.0.0.1:3000'+p);const t=await r.text();const ok=r.ok&&!/__next_error__|Application error: a server-side exception/i.test(t);const hasStylesheet=/<link[^>]+rel=["']stylesheet["']|<style\\b/i.test(t);const titleMatch=t.match(/<title[^>]*>([^<]+)<\\/title>/i);const hasTitle=Boolean(titleMatch&&titleMatch[1].trim().length>0);const hasMetaDescription=/<meta[^>]+name=["']description["'][^>]+content=["'][^"']+/i.test(t);const hasHeader=/<header\\b/i.test(t);const hasMain=/<main\\b/i.test(t);const hasFooter=/<footer\\b/i.test(t);const sectionCount=(t.match(/<section\\b/gi)||[]).length;const visibleText=t.replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\\s+/g,' ').trim();const rawHtmlLeak=/&lt;(p|strong|em|ul|ol|li|h[1-6]|div|br)\\b/i.test(t);const hasPlaceholderText=/lorem ipsum|via\\.placeholder\\.com|placeholder\\.com/i.test(visibleText);const imgMatches=[...t.matchAll(/<img\\b[^>]*>/gi)];const imgSrcs=[];let imagesMissingAlt=0;for(const m of imgMatches){const tag=m[0];if(!/\\balt\\s*=\\s*["'][^"']*["']/i.test(tag))imagesMissingAlt++;const sm=tag.match(/\\bsrc\\s*=\\s*["']([^"']+)["']/i);if(sm&&sm[1]&&!sm[1].startsWith('data:'))imgSrcs.push(sm[1].replace(/&(amp|#38|#x26);/gi,'&'));}const uniqueImgs=[...new Set(imgSrcs)].slice(0,8);const brokenImageUrls=[];for(const src of uniqueImgs){try{const u=src.startsWith('http')?src:'http://127.0.0.1:3000'+(src.startsWith('/')?src:'/'+src);const ir=await fetch(u,{method:'GET',signal:AbortSignal.timeout(4000)});if(!ir.ok)brokenImageUrls.push(src+' (HTTP '+ir.status+')');}catch{brokenImageUrls.push(src+' (unreachable)');}}const visualIssues=[];if(!hasStylesheet)visualIssues.push('Stylesheet/Tailwind CSS tidak terdeteksi di HTML');if(!hasTitle)visualIssues.push('Tag <title> kosong');if(!hasMetaDescription)visualIssues.push('Meta description belum diisi');if(visibleText.length<120)visualIssues.push('Konten teks terlihat sangat minim ('+visibleText.length+' karakter) — kemungkinan halaman kosong atau gagal fetch CMS');if(rawHtmlLeak)visualIssues.push('Tag HTML mentah (&lt;p&gt;/&lt;strong&gt;) terdeteksi di teks — field richText dirender sebagai string biasa, bukan sanitized HTML');if(hasPlaceholderText)visualIssues.push('Teks/URL placeholder (Lorem ipsum / placeholder.com) masih muncul');if(brokenImageUrls.length>0)visualIssues.push('Gambar broken: '+brokenImageUrls.join(', '));out.push({path:p,status:r.status,ok,bytes:t.length,visualHealth:{hasStylesheet,hasTitle,hasMetaDescription,hasHeader,hasMain,hasFooter,sectionCount,visibleTextLength:visibleText.length,imageCount:imgMatches.length,imagesMissingAlt,brokenImageUrls,rawHtmlLeak,hasPlaceholderText},visualIssues})}catch(e){out.push({path:p,status:0,ok:false,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}console.log(JSON.stringify(out))})()`
+      const routesScript = `const paths=${JSON.stringify(paths)};const missing=${JSON.stringify(notFoundPaths)};(async()=>{const out=[];for(const p of missing){try{const r=await fetch('http://127.0.0.1:3000'+p);out.push({path:p,status:r.status,ok:r.status===404,expectedStatus:404,visualIssues:r.status===404?[]:['Seharusnya 404, tetapi mengembalikan HTTP '+r.status]})}catch(e){out.push({path:p,status:0,ok:false,expectedStatus:404,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}for(const p of paths){try{const r=await fetch('http://127.0.0.1:3000'+p);const t=await r.text();const ok=r.ok&&!/__next_error__|Application error: a server-side exception/i.test(t);const hasStylesheet=/<link[^>]+rel=["']stylesheet["']|<style\\b/i.test(t);const titleMatch=t.match(/<title[^>]*>([^<]+)<\\/title>/i);const hasTitle=Boolean(titleMatch&&titleMatch[1].trim().length>0);const hasMetaDescription=/<meta[^>]+name=["']description["'][^>]+content=["'][^"']+/i.test(t);const hasHeader=/<header\\b/i.test(t);const hasMain=/<main\\b/i.test(t);const hasFooter=/<footer\\b/i.test(t);const sectionCount=(t.match(/<section\\b/gi)||[]).length;const visibleText=t.replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\\s+/g,' ').trim();const rawHtmlLeak=/&lt;(p|strong|em|ul|ol|li|h[1-6]|div|br)\\b/i.test(t);const hasPlaceholderText=/lorem ipsum|via\\.placeholder\\.com|placeholder\\.com/i.test(visibleText);const imgMatches=[...t.matchAll(/<img\\b[^>]*>/gi)];const imgSrcs=[];let imagesMissingAlt=0;for(const m of imgMatches){const tag=m[0];if(!/\\balt\\s*=\\s*["'][^"']*["']/i.test(tag))imagesMissingAlt++;const sm=tag.match(/\\bsrc\\s*=\\s*["']([^"']+)["']/i);if(sm&&sm[1]&&!sm[1].startsWith('data:'))imgSrcs.push(sm[1].replace(/&(amp|#38|#x26);/gi,'&'));}const uniqueImgs=[...new Set(imgSrcs)].slice(0,8);const brokenImageUrls=[];for(const src of uniqueImgs){try{const u=src.startsWith('http')?src:'http://127.0.0.1:3000'+(src.startsWith('/')?src:'/'+src);const ir=await fetch(u,{method:'GET',signal:AbortSignal.timeout(4000)});if(!ir.ok)brokenImageUrls.push(src+' (HTTP '+ir.status+')');}catch{brokenImageUrls.push(src+' (unreachable)');}}const visualIssues=[];if(!hasStylesheet)visualIssues.push('Stylesheet/Tailwind CSS tidak terdeteksi di HTML');if(!hasTitle)visualIssues.push('Tag <title> kosong');if(!hasMetaDescription)visualIssues.push('Meta description belum diisi');if(visibleText.length<120)visualIssues.push('Konten teks terlihat sangat minim ('+visibleText.length+' karakter) — kemungkinan halaman kosong atau gagal fetch CMS');if(rawHtmlLeak)visualIssues.push('Tag HTML mentah (&lt;p&gt;/&lt;strong&gt;) terdeteksi di teks — field richText dirender sebagai string biasa, bukan sanitized HTML');if(hasPlaceholderText)visualIssues.push('Teks/URL placeholder (Lorem ipsum / placeholder.com) masih muncul');if(brokenImageUrls.length>0)visualIssues.push('Gambar broken: '+brokenImageUrls.join(', '));out.push({path:p,status:r.status,ok,bytes:t.length,visualHealth:{hasStylesheet,hasTitle,hasMetaDescription,hasHeader,hasMain,hasFooter,sectionCount,visibleTextLength:visibleText.length,imageCount:imgMatches.length,imagesMissingAlt,brokenImageUrls,rawHtmlLeak,hasPlaceholderText},visualIssues})}catch(e){out.push({path:p,status:0,ok:false,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}console.log(JSON.stringify(out))})()`
       const probe = await box.runCommand("node", ["-e", routesScript])
       let routes: Array<{
         path: string

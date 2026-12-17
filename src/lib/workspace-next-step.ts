@@ -9,7 +9,7 @@ export interface WorkspaceFacts {
   singleTypeCount: number
   componentCount: number
   entryCount: number
-  /** True when a Vercel project or deployment URL is recorded for the workspace. */
+  /** True when a deployment URL is recorded for the workspace. */
   hasSite: boolean
 }
 

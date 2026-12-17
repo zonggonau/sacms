@@ -10,7 +10,7 @@ import { isGlobalWorkspace } from "@/lib/global-workspace"
 import { singleTypeContentWrite, invalidateSingleTypePublication } from "@/lib/single-type-publication"
 import { buildSamplePlan, MAX_PER_TYPE, type SampleSchema, type PlanOptions } from "@/lib/sample-content/plan"
 import { runSamplePlan, isFormSinkSlug, type EntryWriter, type SeedLedger, type SeedRecord } from "@/lib/sample-content/run"
-import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, mcpEntryContext } from "./context"
+import { McpServer, authContext, UNAUTHORIZED, hasScope, permissionDenied, mcpEntryContext, writeFailureMessage } from "./context"
 import { registerSampleBatchTools } from "./sample-batch-tools"
 
 const sampleInputShape = {
@@ -108,7 +108,7 @@ export function registerSampleContentTools(server: McpServer) {
           const entryStatus = status === "PUBLISHED" && isFormSinkSlug(slug) ? "DRAFT" : status
           if (entryStatus !== status) forcedDraft.add(slug)
           const result = await createContentEntry(ctx, actor, { contentTypeSlug: slug, data, status: entryStatus })
-          return result.ok ? { ok: true, id: result.data.id } : { ok: false, message: result.message }
+          return result.ok ? { ok: true, id: result.data.id } : { ok: false, message: writeFailureMessage(result) }
         },
         upsertSingle: async (slug, data) => {
           const st = await tenantDb.singleType.findFirst({

@@ -246,7 +246,7 @@ export default async function TenantDashboardPage({
   // SaCMS, so the card does not claim a live site that is gone.
   const nextStepFacts = await loadWorkspaceFacts(tenantId, access.tenant.slug)
   const nextStep = deriveNextStep(
-    { ...nextStepFacts, hasSite: Boolean(hostingStatus.url || hostingStatus.projectId) },
+    { ...nextStepFacts, hasSite: Boolean(hostingStatus.url) },
     access.tenant.slug,
   )
 

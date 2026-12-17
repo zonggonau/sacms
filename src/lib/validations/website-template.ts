@@ -98,7 +98,7 @@ export const websiteTemplateFileSchema = z.object({
 
 export type WebsiteTemplateFile = z.infer<typeof websiteTemplateFileSchema>
 
-export const websiteTemplateFilesSchema = z.array(websiteTemplateFileSchema).min(1).max(200).superRefine((files, ctx) => {
+export const websiteTemplateFilesSchema = z.array(websiteTemplateFileSchema).min(1).max(400).superRefine((files, ctx) => {
   const binaryBytes = files.reduce((sum, f) => sum + (f.encoding === "base64" ? bundleFileBytes(f) : 0), 0)
   if (binaryBytes > MAX_BINARY_BUNDLE_BYTES) {
     ctx.addIssue({

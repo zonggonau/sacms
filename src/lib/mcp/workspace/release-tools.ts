@@ -1,5 +1,6 @@
 // Workspace MCP — Semantic Versioning, Diff & System Upgrade Engine
 // (tag_system_release, list_system_releases, diff_website_versions, check_upstream_updates, plan_system_upgrade).
+import { markBuildRunProgress } from "@/lib/infrastructure/mcp-build-run"
 import { z } from "zod"
 import { db } from "@/lib/database"
 import { activeSchema, compareSchema } from "@/lib/infrastructure/site-schema-contract"
@@ -144,6 +145,8 @@ export function registerReleaseTools(server: McpServer) {
         status: created.status,
         createdAt: created.createdAt.toISOString(),
       }
+
+      await markBuildRunProgress(auth.tenantId, "released")
 
       return {
         structuredContent: { release },

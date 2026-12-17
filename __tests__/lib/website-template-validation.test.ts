@@ -91,8 +91,8 @@ describe("websiteTemplateFilesSchema", () => {
     expect(websiteTemplateFilesSchema.safeParse([]).success).toBe(false)
   })
 
-  it("rejects more than 200 files", () => {
-    const files = Array.from({ length: 201 }, (_, i) => ({ path: `file-${i}.ts`, content: "x" }))
+  it("rejects more than 400 files", () => {
+    const files = Array.from({ length: 401 }, (_, i) => ({ path: `file-${i}.ts`, content: "x" }))
     expect(websiteTemplateFilesSchema.safeParse(files).success).toBe(false)
   })
 
