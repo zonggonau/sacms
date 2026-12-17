@@ -56,16 +56,16 @@ export const AGENT_ROLE_DEFINITIONS: Record<AgentTeamRole, AgentRoleDefinition> 
     roadmapRef: "UX Design / Design System",
     phase: 1,
     dependsOn: ["pm"],
-    summary: "Menentukan design system (OKLCH Light/Dark, font next/font, navigasi, wireframe 5–7 section).",
+    summary: "Menentukan arah desain (warna, font, navigasi, susunan halaman).",
     instructions: {
       global:
-        "Panggil `get_design_presets` dan `get_builder_guide`, pilih palet OKLCH Light/Dark, pasangan font `next/font`, struktur navigasi, dan 5–7 section homepage. Serahkan `design_spec`.",
+        "Panggil `get_builder_guide`, tentukan arah visual (ikuti prompt pengguna bila detail), struktur navigasi, dan 5–7 section homepage. Serahkan `design_spec`.",
       workspace:
-        "Panggil `get_design_presets` dan `get_starter_template`, tetapkan palet brand Light/Dark, font, struktur navigasi, dan peta section ke model CMS. Serahkan `design_spec`.",
+        "Tentukan framework, palet brand dan font (ikuti prompt pengguna bila detail), struktur navigasi, dan peta section ke model CMS. Serahkan `design_spec`.",
     },
     recommendedTools: {
-      global: ["get_builder_guide", "get_design_presets", "get_starter_template", "get_schema_template"],
-      workspace: ["get_agent_playbook", "get_design_presets", "get_starter_template", "get_full_schema"],
+      global: ["get_builder_guide", "get_schema_template"],
+      workspace: ["get_agent_playbook", "get_full_schema"],
     },
   },
   content: {
@@ -95,12 +95,12 @@ export const AGENT_ROLE_DEFINITIONS: Record<AgentTeamRole, AgentRoleDefinition> 
     summary: "Memverifikasi kontrak API publik/GraphQL, environment variables, webhook, dan fetcher tipe data.",
     instructions: {
       global:
-        "Verifikasi kontrak field pada demo schema & starter template (`read_preview_file`), pastikan helper fetcher/tipe data sinkron dengan `schema_contract` tanpa menyentuh file bridge inti terkunci. Serahkan `integration_contract`.",
+        "Verifikasi kontrak field pada demo schema & source frontend (`read_preview_file`), pastikan helper fetcher/tipe data sinkron dengan `schema_contract`.",
       workspace:
         "Verifikasi `get_api_info`, `inspect_api_capabilities`, `list_deployment_env`, siapkan API key / webhook bila dibutuhkan backlog, dan pastikan kontrak fetcher sinkron dengan `schema_contract`. Serahkan `integration_contract`.",
     },
     recommendedTools: {
-      global: ["get_schema_template", "get_starter_template", "list_preview_files", "read_preview_file", "apply_preview_changes"],
+      global: ["get_schema_template", "list_preview_files", "read_preview_file", "apply_preview_changes"],
       workspace: ["get_full_schema", "get_api_info", "inspect_api_capabilities", "get_or_create_api_key", "list_deployment_env", "add_deployment_env", "create_webhook", "test_webhook", "read_preview_file"],
     },
   },
@@ -110,7 +110,7 @@ export const AGENT_ROLE_DEFINITIONS: Record<AgentTeamRole, AgentRoleDefinition> 
     roadmapRef: "Frontend Developer",
     phase: 2,
     dependsOn: ["architect", "designer", "backend"],
-    summary: "Membangun UI responsif Next.js + Tailwind v4 + shadcn/ui di Sandbox sesuai design spec & kontrak API.",
+    summary: "Membangun UI responsif di Sandbox sesuai design spec & kontrak API.",
     instructions: {
       global:
         "Mulai sandbox (`start_website_template_preview`), baca struktur file (`list_preview_files`), pasang komponen (`run_preview_command`), dan terapkan seluruh halaman/komponen/CSS (`apply_preview_changes`) sesuai `design_spec` & `schema_contract`. Serahkan `frontend_manifest`.",

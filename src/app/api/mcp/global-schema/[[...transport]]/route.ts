@@ -112,8 +112,8 @@ function getGlobalHandler(profile: GlobalMcpProfile) {
             text: `Bangun sebuah Website Template baru berkelas profesional untuk: "${topic}"${name ? ` (nama template: "${name}")` : ""}.\n\n` +
               "1. WAJIB mulai dengan memanggil `begin_website_project({ brief, templateName, mode: 'new_template' })` (dan rujuk `get_website_agent_workflow` bila butuh detail alur lengkap) untuk mengecek katalog eksisting, memilih preset OKLCH Light/Dark, dan menerima aturan skill serta panduan `_workflow` langkah demi langkah.\n" +
               "2. Siapkan Schema Template + workspace demo (`create_schema_template` tanpa `schema`), inspeksi skema aktualnya (`get_schema_template(includeDemoSchema: true)` + `list_field_types`), lalu impor foto nyata via `import_demo_media_from_url` dan isi data demo + `site-settings` (`seed_demo_sample_content(mediaIds: [...])`).\n" +
-              "3. Ambil `get_starter_template` dan bangun frontend Next.js 16 App Router + TypeScript + Tailwind v4 + shadcn/ui (zona UI, layout, header, footer, `globals.css`, dan `package.json` bebas dikustomisasi penuh — hanya file bridge inti SaCMS yang terkunci).\n" +
-              "4. Iterasi di Sandbox (`start_website_template_preview` → `list_preview_files` → `run_preview_command(shadcn_add)` → `apply_preview_changes`), lalu WAJIB lulus `verify_preview_build` (`visualClean: true`) dan `audit_website_quality` (target Grade A/B) serta pemeriksaan keamanan sebelum `save_preview_changes` dan melaporkan URL pratinjau.",
+              "3. Tulis frontend dengan framework dan gaya yang Anda atau pengguna pilih (ikuti prompt bila detail), memakai `@sacms/sdk` atau API publik.\n" +
+              "4. Iterasi di Sandbox (`start_website_template_preview` → `list_preview_files` → `apply_preview_changes`), lalu WAJIB lulus `verify_preview_build` (`visualClean: true`) dan `audit_website_quality` (target Grade A/B) serta pemeriksaan keamanan sebelum `save_preview_changes` dan melaporkan URL pratinjau.",
           },
         }],
       }),

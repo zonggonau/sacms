@@ -33,7 +33,7 @@ describe("dependency audit", () => {
 describe("guidance follows the active tools", () => {
   it("fixes the run_preview_command parameters", () => {
     expect(buildWorkspacePlaybook("T")).not.toContain("command: \"shadcn_add\"")
-    expect(buildWorkspacePlaybook("T")).toContain("action: \"shadcn_add\"")
+    expect(buildWorkspacePlaybook("T")).not.toContain("shadcn_add")
   })
 
   it("drops steps and names unavailable tools for a narrower profile", () => {

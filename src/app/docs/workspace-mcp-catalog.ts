@@ -51,7 +51,7 @@ export const WORKSPACE_PROFILE_DOCS: {
     label: "Builder",
     recommendedFor: "AI IDE & Chat (Direkomendasikan)",
     description:
-      "Fokus bangun & revisi website end-to-end: design preset, schema, media, Sandbox preview, audit kualitas, & semantic release.",
+      "Fokus bangun & revisi website end-to-end: schema, media, Sandbox preview, audit kualitas, & semantic release.",
   },
   {
     id: "content",
@@ -90,7 +90,7 @@ export const WORKSPACE_MCP_RESOURCES = [
     uri: "sacms://workspace/playbook",
     title: "Workspace Agent Playbook",
     mimeType: "text/markdown",
-    description: "Alur kerja terurut (Phase 0–4), aturan desain OKLCH/shadcn, dan pedoman keamanan untuk workspace ini.",
+    description: "Alur kerja terurut (Phase 0–4), aturan frontend, dan pedoman keamanan untuk workspace ini.",
   },
   {
     uri: "sacms://workspace/schema",
@@ -131,17 +131,15 @@ type RawToolDef = Omit<WorkspaceToolDoc, "scope" | "profiles">
 
 const RAW_TOOLS: RawToolDef[] = [
   // ── Planning, Status & Templates ──
-  { name: "begin_website_project", category: "planning", hint: "write", summary: "Entrypoint utama server-driven: daftarkan build run, ringkas skema live, rekomendasikan preset OKLCH, sematkan Agent Skill rules, dan kembalikan panduan _workflow langkah demi langkah.", args: ["brief", "intent?", "industryHint?", "targetVersion?"] },
+  { name: "begin_website_project", category: "planning", hint: "write", summary: "Entrypoint utama server-driven: daftarkan build run, ringkas skema live, sematkan Agent Skill rules, dan kembalikan panduan _workflow langkah demi langkah.", args: ["brief", "intent?", "industryHint?", "targetVersion?"] },
   { name: "get_agent_playbook", category: "planning", hint: "read-only", summary: "Baca panduan alur kerja resmi (Phase 0–4) saat pertama kali terhubung ke Workspace MCP." },
   { name: "get_project_status", category: "planning", hint: "read-only", summary: "Laporan progres fase project (schema → content → preview → staging → live), daftar blocker, dan 1 tool berikutnya." },
   { name: "get_next_step", category: "planning", hint: "read-only", summary: "Menampilkan langkah tunggal berikutnya beserta tautan halaman dashboard yang relevan." },
   { name: "get_infrastructure_status", category: "planning", hint: "read-only", summary: "Cek kesiapan infrastruktur non-sensitif: mode DB/storage, status hosting, custom domain, env var names, & versi release aktif." },
-  { name: "get_design_presets", category: "planning", hint: "read-only", summary: "Ambil preset desain OKLCH Light/Dark teruji WCAG, pasangan font next/font, ritme 5–7 section, & hex untuk site-settings.", args: ["industry?", "mood?"] },
   { name: "start_website_build", category: "planning", hint: "external", summary: "Entry point untuk tugas build/revisi website: membuat runId resumable dan mendeteksi konflik bila situs sudah live.", args: ["intent?"] },
   { name: "get_build_run", category: "planning", hint: "read-only", summary: "Lanjutkan sesi build yang sempat terputus berdasarkan runId atau idempotencyKey.", args: ["runId?", "idempotencyKey?"] },
   { name: "save_build_plan", category: "planning", hint: "write", summary: "Simpan blueprint arsitektur (sitemap, model akses, rencana skema, designSpec, acceptance criteria) pada build run aktif.", args: ["runId?", "plan"] },
   { name: "get_build_plan", category: "planning", hint: "read-only", summary: "Baca blueprint arsitektur yang tersimpan untuk build run tertentu atau terbaru.", args: ["runId?"] },
-  { name: "get_starter_template", category: "planning", hint: "read-only", summary: "Inspeksi repository starter resmi SaCMS (commit SHA, skema default, dan zona file locked/mergeable/open).", args: ["paths?"] },
   { name: "list_catalog_templates", category: "planning", hint: "read-only", summary: "Telusuri Website Template terpublikasi di katalog SaCMS sebelum menerapkannya ke workspace." },
   { name: "apply_website_template", category: "planning", hint: "external", summary: "Terapkan Website Template (skema + frontend) ke workspace kosong. Selalu jalankan dengan dryRun: true terlebih dahulu.", args: ["templateId", "dryRun?"] },
   { name: "get_operation_status", category: "planning", hint: "read-only", summary: "Pantau status operasi background (apply template atau deploy) di workspace aktif.", args: ["operationId"] },
@@ -196,15 +194,15 @@ const RAW_TOOLS: RawToolDef[] = [
   { name: "delete_media", category: "media", hint: "destructive", summary: "Hapus permanen aset media berdasarkan ID dari bucket storage dan database Media Library.", args: ["id"] },
 
   // ── Live Sandbox Preview & Quality Gate ──
-  { name: "start_preview", category: "sandbox", hint: "external", summary: "Mulai atau lanjutkan sesi Live Sandbox Preview (Next.js 16 + Tailwind v4 + shadcn/ui) terhubung ke konten CMS." },
+  { name: "start_preview", category: "sandbox", hint: "external", summary: "Mulai atau lanjutkan sesi Live Sandbox Preview terhubung ke konten CMS." },
   { name: "get_preview_url", category: "sandbox", hint: "read-only", summary: "Baca status sesi preview, sourceVersion, dan accessUrl tanpa menyalakan Sandbox baru." },
   { name: "list_preview_files", category: "sandbox", hint: "read-only", summary: "Daftar seluruh path file, ukuran, dan zona kunci starter (locked/mergeable/open) di sesi Sandbox aktif." },
   { name: "read_preview_file", category: "sandbox", hint: "read-only", summary: "Baca isi satu file kode di sesi Sandbox Preview aktif.", args: ["path"] },
   { name: "apply_preview_changes", category: "sandbox", hint: "external", summary: "Tulis file baru/perubahan (dan opsional deletedFiles) ke Sandbox aktif; otomatis npm install & restart bila perlu.", args: ["files", "deletedFiles?"] },
-  { name: "run_preview_command", category: "sandbox", hint: "external", summary: "Jalankan perintah aman ter-allowlist di Sandbox: shadcn_add (pasang komponen shadcn/ui), typecheck, lint, test, atau build.", args: ["command", "args?"] },
+  { name: "run_preview_command", category: "sandbox", hint: "external", summary: "Jalankan perintah aman ter-allowlist di Sandbox: typecheck, lint, test, atau build.", args: ["command", "args?"] },
   { name: "get_preview_logs", category: "sandbox", hint: "read-only", summary: "Baca tail log dev-server dan instalasi dependensi Sandbox untuk mendiagnosis error render/compile." },
   { name: "verify_preview_build", category: "sandbox", hint: "read-only", summary: "Jalankan tsc --noEmit, HTTP route smoke test, dan inspeksi kesehatan DOM/visual (CSS, broken image, raw HTML leak)." },
-  { name: "audit_website_quality", category: "sandbox", hint: "read-only", summary: "Audit kualitas UI/UX & engineering (Grade A–D, skor 0–100): next/font, token OKLCH, next/image, SEO, sanitasi, & media." },
+  { name: "audit_website_quality", category: "sandbox", hint: "read-only", summary: "Audit kualitas UI/UX & engineering (Grade A–D, skor 0–100): SEO, sanitasi, & media." },
   { name: "extend_preview", category: "sandbox", hint: "external", summary: "Perpanjang waktu hidup sesi Sandbox Preview aktif selama 30 menit ke depan." },
   { name: "save_preview_changes", category: "sandbox", hint: "external", summary: "Simpan revisi Sandbox yang telah terverifikasi ke riwayat source snapshot workspace.", args: ["expectedSourceVersion?"] },
   { name: "stop_preview", category: "sandbox", hint: "destructive", summary: "Hentikan sesi Sandbox Preview aktif (perubahan belum tersimpan butuh discardChanges: true).", args: ["discardChanges?"] },
@@ -217,7 +215,6 @@ const RAW_TOOLS: RawToolDef[] = [
   { name: "list_website_versions", category: "release", hint: "read-only", summary: "Daftar riwayat sourceRevision (deployed & draft) terbaru untuk diff, patch, atau rollback.", args: ["limit?"] },
   { name: "diff_website_versions", category: "release", hint: "read-only", summary: "Bandingkan dua versi rilis atau dua sourceRevision untuk melihat file yang ditambah, diubah, atau dihapus.", args: ["fromVersion", "toVersion"] },
   { name: "check_upstream_updates", category: "release", hint: "read-only", summary: "Cek apakah starter resmi SaCMS atau Website Template induk punya pembaruan versi terbaru." },
-  { name: "plan_system_upgrade", category: "release", hint: "read-only", summary: "Hitung 3-way diff antara baseline starter, commit terbaru, dan kustomisasi workspace sebelum upgrade di Sandbox." },
   { name: "rollback_website", category: "release", hint: "destructive", summary: "Buat staging deployment baru dari file persis milik sourceRevision sebelumnya.", args: ["sourceRevision"] },
 
   // ── Hosting, Staging Deploys, Env Vars & Domains ──
@@ -487,13 +484,13 @@ export const WORKSPACE_PROMPT_RECIPES = [
     title: "Bangun Website Baru End-to-End (Sandbox + Audit)",
     category: "Website Build",
     prompt:
-      "Panggil `get_agent_playbook`, `start_website_build`, dan `get_design_presets`. Rancang website company profile modern untuk klinik gigi di Jakarta, simpan blueprint dengan `save_build_plan`, siapkan skema & foto nyata via `import_media_from_url`, bangun di Sandbox (`start_preview`), verifikasi dengan `verify_preview_build` + `audit_website_quality` sampai Grade A/B, lalu simpan dan tag rilis `1.0.0`.",
+      "Panggil `get_agent_playbook`, dan `start_website_build`. Rancang website company profile modern untuk klinik gigi di Jakarta, simpan blueprint dengan `save_build_plan`, siapkan skema & foto nyata via `import_media_from_url`, bangun di Sandbox (`start_preview`), verifikasi dengan `verify_preview_build` + `audit_website_quality` sampai Grade A/B, lalu simpan dan tag rilis `1.0.0`.",
   },
   {
     title: "Revisi Website yang Sudah Live di Sandbox",
     category: "Targeted Revision",
     prompt:
-      "Cek `get_project_status` lalu buka Sandbox lewat `start_preview`. Ubah section hero di beranda agar menonjolkan promo konsultasi gratis dan tambahkan komponen FAQ accordion memakai `run_preview_command({ command: 'shadcn_add', args: ['accordion'] })`. Pastikan `verify_preview_build` bersih sebelum memanggil `save_preview_changes`.",
+      "Cek `get_project_status` lalu buka Sandbox lewat `start_preview`. Ubah section hero di beranda agar menonjolkan promo konsultasi gratis dan tambahkan komponen FAQ accordion. Pastikan `verify_preview_build` bersih sebelum memanggil `save_preview_changes`.",
   },
   {
     title: "Impor Foto Nyata & Seed Konten Sampel",

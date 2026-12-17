@@ -5,16 +5,9 @@ import { coreSchemaOutline } from "@/lib/mcp/global/schema-parts"
 import { requiredSingleTypes, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
 import { db, getTenantDb, getOwnerMasterInfra } from "@/lib/database"
-import {
-  loadStarterSnapshot,
-  readStarterLock,
-  workspaceLockKey,
-  classifyStarterFileZone,
-} from "@/lib/infrastructure/starter-template"
 import { activeSchema, compareSchema } from "@/lib/infrastructure/site-schema-contract"
 import { getLatestDeploymentSource } from "@/lib/infrastructure/mcp-deployment-source"
 import { getTenantCustomEnvVarList, resolveApiOrigin } from "@/lib/infrastructure/frontend-env"
-import { listDesignPresets, getDesignPreset } from "@/lib/mcp/design-presets"
 import { EMBEDDED_SKILL_RULES, WORKFLOW_PHASES, buildWorkflowEnvelope } from "@/lib/mcp/workflow-orchestrator"
 import { WORKSPACE_MCP_VERSION } from "@/lib/mcp/workspace-guidance"
 import { auditWebsiteQuality, type AuditSourceFile, type AuditMediaCoverage } from "@/lib/infrastructure/website-quality-audit"
@@ -46,15 +39,14 @@ const BuildPlanSchema = z.object({
     .optional(),
   designSpec: z
     .object({
-      presetId: z.string().max(80).optional().describe("Preset ID from get_design_presets, e.g. 'corporate-editorial' or 'artisan-fnb'."),
-      fontDisplay: z.string().max(80).optional().describe("Display font family loaded via next/font, e.g. 'Plus Jakarta Sans'."),
-      fontBody: z.string().max(80).optional().describe("Body font family loaded via next/font, e.g. 'Inter'."),
+      fontDisplay: z.string().max(80).optional().describe("Display font family, e.g. 'Plus Jakarta Sans'."),
+      fontBody: z.string().max(80).optional().describe("Body font family, e.g. 'Inter'."),
       primaryHex: z.string().max(20).optional().describe("Primary brand hex color synced to site-settings."),
       layoutStyle: z.string().max(120).optional().describe("High-level visual direction, e.g. 'editorial split hero + bento services'."),
       homepageSections: z.array(z.string().max(160)).max(12).default([]).describe("Ordered homepage section plan (aim for 5-7 distinct sections)."),
     })
     .optional()
-    .describe("Explicit design system & visual direction chosen from get_design_presets before scaffolding UI."),
+    .describe("Visual direction chosen for this site (from the user's brief, or your own choice)."),
   integrations: z.array(z.string()).default([]).describe("External APIs or env var names required (e.g. 'MIDTRANS_SERVER_KEY')."),
   acceptanceCriteria: z.array(z.string()).default([]).describe("Verifiable criteria required before release."),
   notes: z.string().max(2000).optional(),
@@ -81,11 +73,10 @@ export function registerPlanningTools(server: McpServer) {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       title: "Begin Website Project (Recommended Entrypoint)",
       description:
-        "Recommended entrypoint whenever the user asks to build, create, redesign, or upgrade this workspace's website. In a single call it initializes/resumes a build run, summarizes the workspace's live schema, matches curated OKLCH Light/Dark design presets, embeds the SaCMS Agent Skill rules, and returns the exact server-driven next steps.",
+        "Recommended entrypoint whenever the user asks to build, create, redesign, or upgrade this workspace's website. In a single call it initializes/resumes a build run, summarizes the workspace's live schema, embeds the SaCMS Agent Skill rules, and returns the exact server-driven next steps.",
       inputSchema: {
         brief: z.string().min(3).max(2000).describe("User's prompt or website brief (e.g. 'buatkan website klinik gigi modern lengkap dengan jadwal dokter dan artikel')."),
         intent: z.enum(["create", "update"]).default("create").describe("Whether building a new website or upgrading an existing one."),
-        industryHint: z.string().max(80).optional().describe("Optional industry/mood keyword for preset matching (e.g. 'clinic', 'coffee', 'corporate', 'saas')."),
         targetVersion: z.string().max(40).optional().describe("Optional target semantic version, e.g. '1.0.0' or '1.1.0'."),
       },
       outputSchema: {
@@ -105,7 +96,6 @@ export function registerPlanningTools(server: McpServer) {
           otherComponents: z.array(z.string()),
           unfilled: z.array(z.string()),
         }),
-        recommendedPresets: z.array(z.object({ id: z.string(), name: z.string(), category: z.string(), summary: z.string() })),
         embeddedSkillRules: z.array(z.string()),
         phases: z.array(z.object({ id: z.string(), title: z.string(), tools: z.array(z.string()), goal: z.string() })),
         workflow: z.object({
@@ -118,7 +108,7 @@ export function registerPlanningTools(server: McpServer) {
         }),
       },
     },
-    async ({ brief, intent, industryHint, targetVersion }) => {
+    async ({ brief, intent, targetVersion }) => {
       const auth = authContext.getStore()
       if (!auth) return UNAUTHORIZED
       if (!hasScope(auth, "write")) return permissionDenied("write")
@@ -174,14 +164,6 @@ export function registerPlanningTools(server: McpServer) {
         },
       })
 
-      const matchedPresets = listDesignPresets(industryHint || brief.slice(0, 80)).slice(0, 3)
-      const recommendedPresets = (matchedPresets.length > 0 ? matchedPresets : listDesignPresets().slice(0, 3)).map((p) => ({
-        id: p.id,
-        name: p.name,
-        category: p.category,
-        summary: p.mood,
-      }))
-
       const workflow = buildWorkflowEnvelope("workspace", "begin_website_project")!
       const unfilled = requiredSingleTypes(await unfilledMainSingleTypes(tenantDb, auth.tenantId), brief)
       const structured = {
@@ -202,44 +184,11 @@ export function registerPlanningTools(server: McpServer) {
           ),
           unfilled,
         },
-        recommendedPresets,
         embeddedSkillRules: EMBEDDED_SKILL_RULES.workspace,
         phases: WORKFLOW_PHASES.workspace,
         workflow: { ...workflow, scope: "workspace" as const },
       }
 
-      return {
-        structuredContent: structured,
-        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
-      }
-    }
-  )
-
-  // ── get_design_presets ───────────────────────────────────────────────────
-  server.registerTool(
-    "get_design_presets",
-    {
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      title: "Get Curated Design System Presets",
-      description:
-        "Return curated, WCAG-tested OKLCH Light/Dark design system presets (typography pairs via next/font, CSS tokens for globals.css, hex values for site-settings, homepage section rhythm, and anti-patterns) matched to a website's industry or mood. Call this BEFORE scaffolding UI and save the chosen direction in save_build_plan.designSpec.",
-      inputSchema: {
-        presetId: z.string().max(80).optional().describe("Fetch one exact preset by ID, e.g. 'corporate-editorial', 'modern-saas', 'artisan-fnb', 'healthcare-trust'."),
-        query: z.string().max(100).optional().describe("Filter presets by industry, category, or mood (e.g. 'coffee', 'clinic', 'news', 'hotel', 'saas')."),
-      },
-      outputSchema: {
-        total: z.number(),
-        presets: z.array(z.record(z.string(), z.any())),
-      },
-    },
-    async ({ presetId, query }) => {
-      const auth = authContext.getStore()
-      if (!auth) return UNAUTHORIZED
-      if (!hasScope(auth, "read")) return permissionDenied("read")
-
-      const exact = presetId ? getDesignPreset(presetId) : null
-      const presets = exact ? [exact] : listDesignPresets(query)
-      const structured = { total: presets.length, presets }
       return {
         structuredContent: structured,
         content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
@@ -347,60 +296,6 @@ export function registerPlanningTools(server: McpServer) {
     }
   )
 
-  // ── get_starter_template ─────────────────────────────────────────────────
-  server.registerTool(
-    "get_starter_template",
-    {
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      title: "Inspect Official SaCMS Starter Template",
-      description:
-        "Inspect the official SaCMS starter repository (commit SHA, base schema, file list, and locked/mergeable/open extension zones) before building or planning an upgrade.",
-      inputSchema: {
-        includeFiles: z.boolean().default(false).describe("Include full file contents (false returns compact manifest + zones only)."),
-      },
-      outputSchema: {
-        repo: z.string(),
-        commit: z.string(),
-        fileCount: z.number(),
-        schema: z.record(z.string(), z.any()),
-        manifest: z.array(z.object({ path: z.string(), zone: z.enum(["locked", "mergeable", "open"]), encoding: z.enum(["utf-8", "base64"]) })),
-        files: z.array(z.object({ path: z.string(), content: z.string(), encoding: z.enum(["utf-8", "base64"]) })).optional(),
-      },
-    },
-    async ({ includeFiles }) => {
-      const auth = authContext.getStore()
-      if (!auth) return UNAUTHORIZED
-      if (!hasScope(auth, "read")) return permissionDenied("read")
-
-      try {
-        const snapshot = await loadStarterSnapshot()
-        const structured = {
-          repo: snapshot.repo,
-          commit: snapshot.commit,
-          fileCount: snapshot.files.length,
-          schema: snapshot.schema as unknown as Record<string, unknown>,
-          manifest: snapshot.files.map((f) => ({
-            path: f.path,
-            zone: classifyStarterFileZone(f.path),
-            encoding: f.encoding,
-          })),
-          ...(includeFiles ? { files: snapshot.files } : {}),
-        }
-        return {
-          structuredContent: structured,
-          content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
-        }
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Gagal memuat starter template."
-        return {
-          isError: true as const,
-          structuredContent: { ok: false, code: "STARTER_UNAVAILABLE", message: msg },
-          content: [{ type: "text" as const, text: `❌ ${msg}` }],
-        }
-      }
-    }
-  )
-
   // ── list_catalog_templates ───────────────────────────────────────────────
   server.registerTool(
     "list_catalog_templates",
@@ -408,7 +303,7 @@ export function registerPlanningTools(server: McpServer) {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       title: "Browse Published Website Templates",
       description:
-        "Browse published Website Templates in the SaCMS catalog (including the official starter) so you can pick the best starting base before calling apply_website_template.",
+        "Browse published Website Templates in the SaCMS catalog so you can pick the best starting base before calling apply_website_template.",
       inputSchema: {
         category: z.string().max(80).optional().describe("Optional category filter (case-insensitive)."),
         search: z.string().max(100).optional().describe("Optional search on template name or description."),
@@ -514,7 +409,6 @@ export function registerPlanningTools(server: McpServer) {
         customDomain: z.string().nullable(),
         customDomainStatus: z.string().nullable(),
         configuredEnvKeys: z.array(z.string()),
-        starterLock: z.object({ repo: z.string(), commit: z.string(), lockedFileCount: z.number() }).nullable(),
         latestReleaseVersion: z.string().nullable(),
         mcpVersion: z.string(),
         activeProfile: z.string(),
@@ -527,7 +421,7 @@ export function registerPlanningTools(server: McpServer) {
       if (!auth) return UNAUTHORIZED
       if (!hasScope(auth, "read")) return permissionDenied("read")
 
-      const [tenant, ownerInfra, envList, lock, latestRelease] = await Promise.all([
+      const [tenant, ownerInfra, envList, latestRelease] = await Promise.all([
         db.tenant.findUnique({
           where: { id: auth.tenantId },
           select: {
@@ -541,7 +435,6 @@ export function registerPlanningTools(server: McpServer) {
         }),
         getOwnerMasterInfra(auth.tenantId),
         getTenantCustomEnvVarList(auth.tenantId),
-        readStarterLock(workspaceLockKey(auth.tenantId)),
         db.workspaceRelease.findFirst({
           where: { tenantId: auth.tenantId },
           orderBy: { createdAt: "desc" },
@@ -562,9 +455,6 @@ export function registerPlanningTools(server: McpServer) {
         customDomain: tenant?.customDomain ?? null,
         customDomainStatus: tenant?.customDomainStatus ?? null,
         configuredEnvKeys: envList.map((e) => e.key),
-        starterLock: lock
-          ? { repo: lock.repo, commit: lock.commit, lockedFileCount: Object.keys(lock.files).length }
-          : null,
         latestReleaseVersion: latestRelease?.version ?? null,
         mcpVersion: WORKSPACE_MCP_VERSION,
         activeProfile: auth.profile ?? "full",
@@ -990,7 +880,7 @@ export function registerPlanningTools(server: McpServer) {
         checks.push({ name: "ui_quality", status: "warn", detail: `Grade ${uiAudit.grade} (${uiAudit.score}/100): ${uiAudit.warnings.slice(0, 3).join("; ")}` })
         warnings.push(...uiAudit.warnings.slice(0, 3))
       } else {
-        checks.push({ name: "ui_quality", status: "pass", detail: `Grade ${uiAudit.grade} (${uiAudit.score}/100) — tipografi next/font, token semantik shadcn, SEO, dan UX lulus.` })
+        checks.push({ name: "ui_quality", status: "pass", detail: `Grade ${uiAudit.grade} (${uiAudit.score}/100) — konten, keamanan, SEO, dan UX lulus.` })
       }
 
       // 6. Hosting plan check
@@ -1029,7 +919,7 @@ export function registerPlanningTools(server: McpServer) {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       title: "Audit Website UI/UX & Engineering Quality",
       description:
-        "Run an automated UI/UX & engineering quality gate (Grade A–D, score 0–100) against the active Sandbox preview or latest saved source. Verifies next/font loading, Tailwind + shadcn/ui semantic OKLCH tokens (flagging hardcoded bg-white/text-gray-*), next/image remotePatterns, absence of placeholder copy, SEO/responsive/404/error hygiene, security sanitization, site-settings branding, and real media coverage.",
+        "Run an automated quality gate (Grade A–D, score 0–100) against the active Sandbox preview or latest saved source, in any framework: placeholder copy, secrets and unsanitized HTML, SEO/responsive/error hygiene, dead buttons, unproven claims, site-settings branding, and real media coverage.",
       inputSchema: {
         source: z.enum(["auto", "preview", "saved"]).default("auto").describe("Inspect active Sandbox preview files ('preview'), latest saved deployment source ('saved'), or prefer active preview with fallback to saved ('auto')."),
         sourceRevision: z.string().optional().describe("Optional saved sourceRevision ID when source is 'saved'."),

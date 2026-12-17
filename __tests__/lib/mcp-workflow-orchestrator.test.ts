@@ -36,7 +36,7 @@ describe("Server-Driven Guided Workflow Orchestrator (Global & Workspace MCP)", 
 
     const globalStart = buildWorkflowEnvelope("global", "begin_website_project")
     expect(globalStart?.nextRequiredTools).toContain("list_field_types")
-    expect(globalStart?.nextRequiredTools).toContain("get_starter_template")
+    expect(globalStart?.nextRequiredTools).toContain("create_schema_template")
 
     const globalAudit = buildWorkflowEnvelope("global", "audit_website_quality")
     expect(globalAudit?.nextRequiredTools).toContain("save_preview_changes")

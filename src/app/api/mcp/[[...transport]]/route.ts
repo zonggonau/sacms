@@ -142,10 +142,10 @@ function getHandlerForProfile(profile: WorkspaceMcpProfile): McpHandlerFn {
             type: "text" as const,
             text: `${goal ? `Tujuan: "${goal}".\n\n` : ""}` +
               "Ikuti alur resmi SaCMS Workspace MCP (v5.5) agar hasil website berkelas agency:\n" +
-              "1. WAJIB mulai dengan memanggil `begin_website_project({ brief })` untuk inisialisasi build run, ringkasan skema aktual, rekomendasi preset OKLCH Light/Dark, aturan Agent Skill, dan panduan `_workflow` langkah demi langkah.\n" +
+              "1. WAJIB mulai dengan memanggil `begin_website_project({ brief })` untuk inisialisasi build run, ringkasan skema aktual, aturan Agent Skill, dan panduan `_workflow` langkah demi langkah.\n" +
               "2. Inspeksi skema detail via `get_full_schema` & `list_field_types`, simpan blueprint arsitektur + `designSpec` via `save_build_plan`, validasi perubahan lewat `plan_schema_migration`, lalu sinkronkan `site-settings` (brand, logo, warna hex preset).\n" +
               "3. Impor foto nyata berlisensi via `import_media_from_url` (atau `upload_media`), lalu isi konten realistis via `seed_sample_content(mediaIds: [...])` / `create_content_entry`.\n" +
-              "4. Ambil `get_starter_template`, buka Sandbox via `start_preview`, cek struktur via `list_preview_files`, pasang komponen shadcn via `run_preview_command({ action: 'shadcn_add', components: [...] })`, dan terapkan desain bespoke di `apply_preview_changes`.\n" +
+              "4. Buka Sandbox via `start_preview`, lalu tulis frontend dengan framework dan gaya pilihan Anda atau pengguna (ikuti prompt bila detail), memakai `@sacms/sdk` atau API publik; kirim file lewat `apply_preview_changes`.\n" +
               "5. WAJIB jalankan `verify_preview_build` (harus `visualClean: true`, 0 broken images/raw HTML leak) dan `audit_website_quality` (target Grade A/B) sebelum `save_preview_changes`, `tag_system_release`, dan `run_release_readiness_check`.\n" +
               "6. Berikan link pratinjau dan arahkan admin untuk merilis production di Infrastructure → Hosting.",
           },
@@ -196,9 +196,8 @@ function getHandlerForProfile(profile: WorkspaceMcpProfile): McpHandlerFn {
               "1. Cek versi saat ini via `list_system_releases`, `get_infrastructure_status`, dan `check_upstream_updates`.\n" +
               "2. Simpan blueprint upgrade via `save_build_plan`.\n" +
               "3. Jika ada perubahan schema, WAJIB jalankan `plan_schema_migration` terlebih dahulu untuk memastikan nol breaking change pada data production.\n" +
-              "4. Jika starter punya commit baru, jalankan `plan_system_upgrade` untuk melihat 3-way diff (auto-updatable vs merge conflicts).\n" +
-              "5. Terapkan perubahan di Sandbox (`start_preview` → `apply_preview_changes`), verifikasi lewat `verify_preview_build`, simpan via `save_preview_changes`.\n" +
-              "6. Tandai versi baru lewat `tag_system_release` dan jalankan `run_release_readiness_check` sebelum admin merilis production.",
+              "4. Terapkan perubahan di Sandbox (`start_preview` → `apply_preview_changes`), verifikasi lewat `verify_preview_build`, simpan via `save_preview_changes`.\n" +
+              "5. Tandai versi baru lewat `tag_system_release` dan jalankan `run_release_readiness_check` sebelum admin merilis production.",
           },
         }],
       }),

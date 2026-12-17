@@ -42,9 +42,7 @@ const GLOBAL_BUILDER_TOOLS = new Set([
   "whoami",
   "get_builder_guide",
   "get_website_agent_workflow",
-  "get_design_presets",
   "list_field_types",
-  "get_starter_template",
   // Multi-Agent Team Orchestration
   ...AGENT_TEAM_TOOLS,
   // Catalog Discovery & Authoring
@@ -95,7 +93,6 @@ const GLOBAL_CATALOG_TOOLS = new Set([
   "whoami",
   "get_builder_guide",
   "list_field_types",
-  "get_starter_template",
   "list_schema_templates",
   "get_schema_template",
   "create_schema_template",

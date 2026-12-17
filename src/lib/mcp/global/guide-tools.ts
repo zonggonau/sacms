@@ -9,7 +9,6 @@ import { validateBundleReferences, splitIssuesBySeverity, remapIssuePathsToInput
 import { composeTemplateStarterSchema, protectedSchemaModelIssues } from "@/lib/infrastructure/template-starter-schema"
 import { serializeTenantSchema, type SchemaBlob } from "@/lib/schema-template-sync"
 import { DEMO_MEDIA_MAX_BYTES, DEMO_MEDIA_TYPES, DemoContentError, getDemoSingleTypeEntry, updateDemoSingleTypeEntry, listDemoContentEntries, saveDemoContentEntry, uploadDemoMedia, importDemoMediaFromUrl, resetDemoContent } from "@/lib/infrastructure/demo-content"
-import { listDesignPresets, getDesignPreset } from "@/lib/mcp/design-presets"
 import { EMBEDDED_SKILL_RULES, WORKFLOW_PHASES, buildWorkflowEnvelope } from "@/lib/mcp/workflow-orchestrator"
 import { McpServer, authContext, UNAUTHORIZED, notFound, APPROVAL_OUTPUT, DEMO_IDENTITY, DEMO_SINGLE_ENTRY, DEMO_COLLECTION_ENTRY, DEMO_TEMPLATE_INPUT, DEMO_SINGLE_INPUT, DEMO_COLLECTION_INPUT, DEMO_ENTRY_DATA, demoFailure, runDemoOperation, describeSchemaDemoWorkspace, SCHEMA_TEMPLATE_OUTPUT_SHAPE, serializeSchemaTemplate, requiresPublishScope, queueApprovals, approvalNote, invalidSchema, warningsNote, referenceIssuesResponse, dedupeSlug, readWebsiteWorkflow, buildFieldTypeReference, buildBuilderGuide } from "./context"
 import { rankCatalog } from "./catalog-match"
@@ -47,7 +46,7 @@ export function registerGuideTools(server: McpServer) {
       {
         title: "Begin Website Template Project (Recommended Entrypoint)",
         description:
-          "Recommended entrypoint whenever the user asks to build, design, or analyze a new Website Template in SaCMS Global MCP. In one call, it inspects matching catalog templates, recommends curated OKLCH Light/Dark design presets, returns the embedded SaCMS Agent Skill rules, and provides the exact server-driven next steps.",
+          "Recommended entrypoint whenever the user asks to build, design, or analyze a new Website Template in SaCMS Global MCP. In one call, it inspects matching catalog templates, returns the embedded SaCMS Agent Skill rules, and provides the exact server-driven next steps.",
         inputSchema: {
           brief: z.string().min(3).max(2000).describe("User's prompt or website brief (e.g. 'company profile klinik gigi modern', 'portal berita daerah')."),
           templateName: z.string().max(120).optional().describe("Optional display name for the Website Template."),
@@ -60,7 +59,6 @@ export function registerGuideTools(server: McpServer) {
           brief: z.string(),
           matchingWebsiteTemplates: z.array(z.object({ id: z.string(), name: z.string(), slug: z.string(), description: z.string().nullable() })),
           matchingSchemaTemplates: z.array(z.object({ id: z.string(), name: z.string(), slug: z.string(), category: z.string().nullable() })),
-          recommendedPresets: z.array(z.object({ id: z.string(), name: z.string(), category: z.string(), summary: z.string() })),
           coreModels: z.object({ singleTypes: z.array(z.any()), components: z.array(z.any()), otherComponents: z.array(z.string()) }),
           embeddedSkillRules: z.array(z.string()),
           phases: z.array(z.object({ id: z.string(), title: z.string(), tools: z.array(z.string()), goal: z.string() })),
@@ -103,14 +101,6 @@ export function registerGuideTools(server: McpServer) {
           ? coreSchemaOutline(core.data.singleTypes, core.data.components)
           : coreSchemaOutline([], [])
 
-        const presets = listDesignPresets(category || searchHint).slice(0, 3)
-        const recommendedPresets = (presets.length > 0 ? presets : listDesignPresets().slice(0, 3)).map((p) => ({
-          id: p.id,
-          name: p.name,
-          category: p.category,
-          summary: p.mood,
-        }))
-
         const baseEnvelope = buildWorkflowEnvelope("global", "begin_website_project")!
         const workflow =
           mode === "analysis_only"
@@ -133,7 +123,6 @@ export function registerGuideTools(server: McpServer) {
           brief,
           matchingWebsiteTemplates,
           matchingSchemaTemplates,
-          recommendedPresets,
           coreModels,
           embeddedSkillRules: EMBEDDED_SKILL_RULES.global,
           phases: WORKFLOW_PHASES.global,
@@ -162,34 +151,6 @@ export function registerGuideTools(server: McpServer) {
         return {
           content: [{ type: "text" as const, text: workflow }],
           structuredContent: { skill: "sacms-global-website" as const, workflow },
-        }
-      },
-    )
-
-    server.registerTool(
-      "get_design_presets",
-      {
-        title: "Get Curated Design System Presets",
-        description:
-          "Return curated, WCAG-tested OKLCH Light/Dark design system presets (typography pairs via next/font, CSS tokens for globals.css, hex values for site-settings, homepage section rhythm, and anti-patterns) matched to the Website Template's industry or mood. Call this BEFORE designing UI or writing globals.css.",
-        inputSchema: {
-          presetId: z.string().max(80).optional().describe("Exact preset ID, e.g. 'corporate-editorial', 'modern-saas', 'luxury-hospitality', 'healthcare-trust', 'artisan-fnb', 'news-magazine', 'creative-studio', 'gov-civic'."),
-          query: z.string().max(100).optional().describe("Industry, category, or mood keyword (e.g. 'coffee', 'clinic', 'news', 'hotel', 'saas')."),
-        },
-        outputSchema: {
-          total: z.number(),
-          presets: z.array(z.record(z.string(), z.any())),
-        },
-        annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-      },
-      async ({ presetId, query }) => {
-        if (!authContext.getStore()) return UNAUTHORIZED
-        const exact = presetId ? getDesignPreset(presetId) : null
-        const presets = exact ? [exact] : listDesignPresets(query)
-        const structured = { total: presets.length, presets }
-        return {
-          content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
-          structuredContent: structured,
         }
       },
     )

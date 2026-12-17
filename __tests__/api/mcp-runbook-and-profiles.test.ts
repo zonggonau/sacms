@@ -71,13 +71,11 @@ describe("MCP Runbook Anti-Drift, Tool Profiles & OAuth Concurrency (P0-P2)", ()
     expect(isGlobalToolInProfile("get_preview_url", "builder")).toBe(false)
     expect(isGlobalToolInProfile("sync_dev_env", "builder")).toBe(false)
     expect(isGlobalToolInProfile("delete_website_template", "builder")).toBe(false)
-    expect(isGlobalToolInProfile("get_design_presets", "builder")).toBe(true)
     expect(isGlobalToolInProfile("audit_website_quality", "builder")).toBe(true)
 
     // Workspace builder excludes promote_deployment and IDE-only sync_dev_env
     expect(isToolInProfile("promote_deployment", "builder")).toBe(false)
     expect(isToolInProfile("sync_dev_env", "builder")).toBe(false)
-    expect(isToolInProfile("get_design_presets", "builder")).toBe(true)
     expect(isToolInProfile("audit_website_quality", "builder")).toBe(true)
   })
 

@@ -6,7 +6,6 @@ import { randomUUID } from "node:crypto"
 import { websiteTemplateRunKey, type TemplateRun } from "./website-template-run"
 import { schemaRequirements } from "./site-schema-contract"
 import { buildManifest } from "./mcp-deployment-source"
-import { readStarterLock, starterLockFor, templateLockKey, workspaceLockKey, writeStarterLock, type StarterSnapshot } from "./starter-template"
 import { finalizeSchema } from "@/lib/schema-lock"
 import { wipeTenantSchema } from "@/lib/schema-wipe"
 import { websiteTemplateFilesSchema } from "@/lib/validations/website-template"
@@ -23,21 +22,6 @@ export interface ApplyWebsiteTemplateInput {
   isStarter?: boolean
 }
 
-/**
- * The starter catalog row carries the same files and schema as the starter, and its lock record holds the
- * commit. Applying it therefore locks the workspace's starter files exactly like the starter load.
- */
-async function starterSnapshotOfTemplate(template: ApplyWebsiteTemplateInput): Promise<StarterSnapshot | undefined> {
-  const lock = await readStarterLock(templateLockKey(template.id))
-  if (!lock) return undefined
-  return {
-    repo: lock.repo,
-    commit: lock.commit,
-    files: template.files as StarterSnapshot["files"],
-    schema: template.schemaTemplate.schema as StarterSnapshot["schema"],
-  }
-}
-
 export type ApplyWebsiteTemplateResult =
   | {
       ok: true
@@ -49,33 +33,10 @@ export type ApplyWebsiteTemplateResult =
 
 const APPLY_LEASE_MS = 10 * 60_000
 
-/**
- * Shared core of "Terapkan" (the dashboard's apply button) and the MCP
- * apply_website_template tool — materializes the Website Template's linked
- * Schema Template into this workspace's real Content Types/Single Types/
- * Components, pre-fills the Environment tab from the bundle's
- * `.env.example` (resolving any `{{SACMS_*}}` placeholder to this
- * workspace's real values), then saves the bundled frontend as a workspace revision. Extracted
- * from api/tenant/[tenant]/website-templates/[id]/apply/route.ts (Kabar
- * Nusa report P0: applying a template was dashboard-only, no MCP path at
- * all) so both callers run the exact same logic instead of two copies
- * drifting apart.
- *
- * Callers are responsible for their OWN gates before calling this:
- * whether the template exists/is published, billing (isTenantPlanPaid /
- * isHostingPlanPaid — the two callers phrase this check slightly
- * differently), and role/scope — none of that is this function's concern.
- */
-export interface ApplyWebsiteTemplateOptions {
-  /** Set when the input is the SaCMS starter rather than a catalog Website Template. */
-  starter?: StarterSnapshot
-}
-
 export async function applyWebsiteTemplateToTenant(
   tenantId: string,
   tenantSlug: string,
-  websiteTemplate: ApplyWebsiteTemplateInput,
-  options: ApplyWebsiteTemplateOptions = {},
+  websiteTemplate: ApplyWebsiteTemplateInput
 ): Promise<ApplyWebsiteTemplateResult> {
   // Validate template bundle & schema BEFORE acquiring the lease or wiping the tenant's schema.
   const parsedFiles = websiteTemplateFilesSchema.safeParse(websiteTemplate.files)
@@ -96,7 +57,6 @@ export async function applyWebsiteTemplateToTenant(
   }
   const validatedFiles = parsedFiles.data
 
-  const starter = options.starter ?? (websiteTemplate.isStarter ? await starterSnapshotOfTemplate(websiteTemplate) : undefined)
   const tenantDb = await getTenantDb(tenantSlug)
   const key = websiteTemplateRunKey(tenantId)
   let row = await db.setting.findUnique({ where: { key }, select: { value: true } })
@@ -181,15 +141,7 @@ export async function applyWebsiteTemplateToTenant(
     const completed = await db.$transaction(async (tx) => {
       const removed = await tx.setting.deleteMany({ where: { key, value: claimedValue } })
       if (!removed.count) return false
-      if (starter) {
-        // The starter catalog row is applied like any template, so it is also the workspace's applied template.
-        await tx.tenant.update({ where: { id: tenantId }, data: { sourceWebsiteTemplateId: websiteTemplate.id } })
-        await writeStarterLock(tx, workspaceLockKey(tenantId), tenantId, starterLockFor(starter))
-      } else {
-        // A catalog template replaces whatever was there, including an earlier starter lock.
-        await tx.setting.deleteMany({ where: { key: workspaceLockKey(tenantId) } })
-        await tx.tenant.update({ where: { id: tenantId }, data: { sourceWebsiteTemplateId: websiteTemplate.id } })
-      }
+      await tx.tenant.update({ where: { id: tenantId }, data: { sourceWebsiteTemplateId: websiteTemplate.id } })
       return tx.mcpDeploymentSource.create({ data: { tenantId, schemaSnapshot: schemaRequirements(websiteTemplate.schemaTemplate.schema), deploymentId: "draft:" + randomUUID(), files, manifest: buildManifest(files) as unknown as object }, select: { id: true } })
     })
     return completed ? { ok: true, imported, envVarsApplied, sourceRevision: completed.id } : busy

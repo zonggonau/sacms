@@ -55,11 +55,6 @@ vi.mock("@/lib/infrastructure/frontend-env", () => ({
 vi.mock("@/lib/infrastructure/demo-tenant", () => ({
   findSchemaDemoWorkspace: vi.fn(async () => ({ id: "demo-1", slug: "demo-site" })),
 }))
-// The starter is downloaded from GitHub; a failed download falls back to the small bootstrap.
-vi.mock("@/lib/infrastructure/starter-template", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/infrastructure/starter-template")>()),
-  loadStarterSnapshot: vi.fn(async () => { throw new Error("offline") }),
-}))
 vi.mock("@/lib/rate-limit", () => ({ rateLimit: rateLimitMock }))
 vi.mock("@/lib/api/route-helpers", () => ({
   withStaffAuth: (

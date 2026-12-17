@@ -1,16 +1,10 @@
 // Workspace MCP — Semantic Versioning, Diff & System Upgrade Engine
-// (tag_system_release, list_system_releases, diff_website_versions, check_upstream_updates, plan_system_upgrade).
+// (tag_system_release, list_system_releases, diff_website_versions, check_upstream_updates).
 import { markBuildRunProgress } from "@/lib/infrastructure/mcp-build-run"
 import { z } from "zod"
 import { db } from "@/lib/database"
 import { activeSchema, compareSchema } from "@/lib/infrastructure/site-schema-contract"
 import { getLatestDeploymentSource, getDeploymentSourceByRevision } from "@/lib/infrastructure/mcp-deployment-source"
-import {
-  loadStarterSnapshot,
-  readStarterLock,
-  workspaceLockKey,
-  computeStarterUpgradePlan,
-} from "@/lib/infrastructure/starter-template"
 import { fileSha256 } from "@/lib/infrastructure/template-versions"
 import { authContext, hasScope, permissionDenied, UNAUTHORIZED, type McpServer } from "./context"
 
@@ -50,7 +44,7 @@ export function registerReleaseTools(server: McpServer) {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       title: "Tag Semantic System Release (v1.0.0 / v1.1.0 / v2.0.0)",
       description:
-        "Bind a saved frontend sourceRevision together with the workspace's live schema snapshot and upstream starter/template commit into a semantic-versioned WorkspaceRelease (e.g. '1.0.0', '1.1.0', '2.0.0') with changelog notes for safe future upgrades and rollbacks.",
+        "Bind a saved frontend sourceRevision together with the workspace's live schema snapshot and upstream template version into a semantic-versioned WorkspaceRelease (e.g. '1.0.0', '1.1.0', '2.0.0') with changelog notes for safe future upgrades and rollbacks.",
       inputSchema: {
         version: z.string().regex(SEMVER_RE, "Versi harus mengikuti format SemVer, mis. 1.0.0 atau 1.1.0").describe("Semantic version string, e.g. '1.0.0' or '1.1.0'."),
         title: z.string().trim().min(1).max(120).describe("Short release title, e.g. 'Initial Launch' or 'Add Booking Module'."),
@@ -79,13 +73,12 @@ export function registerReleaseTools(server: McpServer) {
       if (!auth) return UNAUTHORIZED
       if (!hasScope(auth, "write")) return permissionDenied("write")
 
-      const [existingVersion, snapshot, schemaSnap, lock, tenant] = await Promise.all([
+      const [existingVersion, snapshot, schemaSnap, tenant] = await Promise.all([
         db.workspaceRelease.findUnique({ where: { tenantId_version: { tenantId: auth.tenantId, version } } }),
         sourceRevisionId
           ? db.mcpDeploymentSource.findFirst({ where: { id: sourceRevisionId, tenantId: auth.tenantId } })
           : getLatestDeploymentSource(auth.tenantId),
         activeSchema(auth.tenantId, auth.tenantSlug),
-        readStarterLock(workspaceLockKey(auth.tenantId)),
         db.tenant.findUnique({ where: { id: auth.tenantId }, select: { sourceWebsiteTemplateId: true } }),
       ])
 
@@ -123,8 +116,6 @@ export function registerReleaseTools(server: McpServer) {
           releaseNotes,
           sourceRevisionId: snapshot.id,
           schemaSnapshot: schemaSnap as unknown as object,
-          starterRepo: lock?.repo ?? null,
-          starterCommit: lock?.commit ?? null,
           sourceTemplateId: tenant?.sourceWebsiteTemplateId ?? null,
           sourceTemplateVersion,
           status,
@@ -316,19 +307,12 @@ export function registerReleaseTools(server: McpServer) {
     "check_upstream_updates",
     {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      title: "Check Starter & Catalog Template Updates",
+      title: "Check Catalog Template Updates",
       description:
-        "Check whether the official SaCMS starter repository or this workspace's parent catalog Website Template has newer versions available for system upgrade.",
+        "Check whether this workspace's parent catalog Website Template has a newer version.",
       inputSchema: {},
       outputSchema: {
         hasUpdate: z.boolean(),
-        starter: z.object({
-          linked: z.boolean(),
-          repo: z.string().nullable(),
-          currentCommit: z.string().nullable(),
-          latestCommit: z.string().nullable(),
-          updateAvailable: z.boolean(),
-        }),
         catalogTemplate: z.object({
           linked: z.boolean(),
           templateId: z.string().nullable(),
@@ -344,8 +328,7 @@ export function registerReleaseTools(server: McpServer) {
       if (!auth) return UNAUTHORIZED
       if (!hasScope(auth, "read")) return permissionDenied("read")
 
-      const [lock, tenant, latestRelease] = await Promise.all([
-        readStarterLock(workspaceLockKey(auth.tenantId)),
+      const [tenant, latestRelease] = await Promise.all([
         db.tenant.findUnique({ where: { id: auth.tenantId }, select: { sourceWebsiteTemplateId: true } }),
         db.workspaceRelease.findFirst({
           where: { tenantId: auth.tenantId },
@@ -353,18 +336,6 @@ export function registerReleaseTools(server: McpServer) {
           select: { sourceTemplateVersion: true },
         }),
       ])
-
-      let latestStarterCommit: string | null = null
-      let starterRepo: string | null = lock?.repo ?? null
-      try {
-        const snap = await loadStarterSnapshot()
-        latestStarterCommit = snap.commit
-        starterRepo = snap.repo
-      } catch {
-        // GitHub unreachable; report gracefully without failing the whole call
-      }
-
-      const starterUpdate = Boolean(lock && latestStarterCommit && lock.commit !== latestStarterCommit)
 
       let tplName: string | null = null
       let latestTplVersion: number | null = null
@@ -389,14 +360,7 @@ export function registerReleaseTools(server: McpServer) {
       )
 
       const structured = {
-        hasUpdate: starterUpdate || tplUpdate,
-        starter: {
-          linked: Boolean(lock),
-          repo: starterRepo,
-          currentCommit: lock?.commit ?? null,
-          latestCommit: latestStarterCommit,
-          updateAvailable: starterUpdate,
-        },
+        hasUpdate: tplUpdate,
         catalogTemplate: {
           linked: Boolean(tenant?.sourceWebsiteTemplateId),
           templateId: tenant?.sourceWebsiteTemplateId ?? null,
@@ -407,70 +371,6 @@ export function registerReleaseTools(server: McpServer) {
         },
       }
 
-      return {
-        structuredContent: structured,
-        content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
-      }
-    }
-  )
-
-  // ── plan_system_upgrade ──────────────────────────────────────────────────
-  server.registerTool(
-    "plan_system_upgrade",
-    {
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      title: "Plan 3-Way Starter & System Upgrade",
-      description:
-        "Compute a safe 3-way upgrade plan between the workspace's installed starter baseline, the latest official SaCMS starter commit, and the workspace's current customized files — separating auto-updatable files from merge conflicts so you can execute a clean upgrade in Sandbox Preview.",
-      inputSchema: {},
-      outputSchema: {
-        upToDate: z.boolean(),
-        repo: z.string(),
-        currentCommit: z.string().nullable(),
-        latestCommit: z.string(),
-        autoUpdatable: z.array(z.object({ path: z.string(), zone: z.enum(["locked", "mergeable", "open"]) })),
-        addedUpstream: z.array(z.object({ path: z.string(), zone: z.enum(["locked", "mergeable", "open"]) })),
-        conflicts: z.array(z.object({ path: z.string(), zone: z.enum(["locked", "mergeable", "open"]), reason: z.string() })),
-        removedUpstream: z.array(z.object({ path: z.string(), zone: z.enum(["locked", "mergeable", "open"]) })),
-        recommendedSteps: z.array(z.string()),
-      },
-    },
-    async () => {
-      const auth = authContext.getStore()
-      if (!auth) return UNAUTHORIZED
-      if (!hasScope(auth, "read")) return permissionDenied("read")
-
-      const [lock, latestSource] = await Promise.all([
-        readStarterLock(workspaceLockKey(auth.tenantId)),
-        getLatestDeploymentSource(auth.tenantId),
-      ])
-
-      let latestSnapshot
-      try {
-        latestSnapshot = await loadStarterSnapshot()
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Gagal memuat starter upstream."
-        return {
-          isError: true as const,
-          structuredContent: { ok: false, code: "STARTER_UNAVAILABLE", message: msg },
-          content: [{ type: "text" as const, text: `❌ ${msg}` }],
-        }
-      }
-
-      const workspaceFiles = normalizeFiles(latestSource?.files)
-      const plan = computeStarterUpgradePlan(lock, latestSnapshot, workspaceFiles)
-
-      const recommendedSteps = plan.upToDate
-        ? ["Starter sudah pada commit terbaru. Lanjutkan pengembangan fitur baru langsung di Sandbox Preview."]
-        : [
-            "1. Simpan rencana upgrade via `save_build_plan` dengan target semantic version baru.",
-            "2. Jalankan `plan_schema_migration` jika versi baru menambah/mengubah Content Type atau Single Type.",
-            `3. Buka Sandbox dengan \`start_preview\`, terapkan ${plan.autoUpdatable.length + plan.addedUpstream.length} file aman dan selesaikan ${plan.conflicts.length} konflik merge dengan \`apply_preview_changes\`.`,
-            "4. Verifikasi dengan `verify_preview_build`, simpan via `save_preview_changes`, lalu tandai versi baru dengan `tag_system_release`.",
-            "5. Jalankan `run_release_readiness_check` sebelum admin merilis production di Infrastructure → Hosting.",
-          ]
-
-      const structured = { ...plan, recommendedSteps }
       return {
         structuredContent: structured,
         content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],

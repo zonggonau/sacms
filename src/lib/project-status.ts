@@ -101,10 +101,8 @@ export interface WorkspaceProjectFacts {
   hasSite: boolean
   /** Tenant.schemaFinalizedAt is set: the dashboard treats the schema as Final. */
   schemaFinalized: boolean
-  /** Tenant.sourceWebsiteTemplateId: the Website Template (or starter) that was applied. */
+  /** Tenant.sourceWebsiteTemplateId: the Website Template that was applied. */
   appliedTemplateId: string | null
-  /** A starter lock exists for this workspace: starter files may not be changed. */
-  hasStarterLock: boolean
   /** A deployment source snapshot exists, so the frontend can be round-tripped with get_deployment_source. */
   hasDeploymentSource: boolean
   /** The workspace's most recent build run, or null when none exists. */
@@ -115,7 +113,7 @@ export interface WorkspaceProjectFacts {
 
 export function deriveWorkspaceProjectStatus(facts: WorkspaceProjectFacts): ProjectStatus {
   const hasSchema = facts.contentTypeCount + facts.singleTypeCount + facts.componentCount > 0
-  const hasBase = Boolean(facts.appliedTemplateId) || facts.hasStarterLock || facts.hasDeploymentSource
+  const hasBase = Boolean(facts.appliedTemplateId) || facts.hasDeploymentSource
   const stage = facts.run?.stage ?? null
   const inFlight = stage === "deploying" || stage === "verifying"
 
@@ -138,7 +136,6 @@ export function deriveWorkspaceProjectStatus(facts: WorkspaceProjectFacts): Proj
       status: hasBase ? "done" : "pending",
       evidence: [
         facts.appliedTemplateId ? `Website Template diterapkan: ${facts.appliedTemplateId}` : "Belum ada Website Template yang diterapkan",
-        facts.hasStarterLock ? "Starter dikunci untuk workspace ini" : "Tidak ada kunci starter",
         facts.hasDeploymentSource ? "Ada snapshot deploy yang bisa diambil lagi" : "Belum ada snapshot deploy",
       ],
     },
@@ -177,15 +174,6 @@ export function deriveWorkspaceProjectStatus(facts: WorkspaceProjectFacts): Proj
   ]
 
   const blockers: ProjectBlocker[] = []
-  if (facts.hasStarterLock) {
-    blockers.push({
-      code: "STARTER_LOCKED",
-      phase: "template_or_starter",
-      severity: "constraint",
-      message: "File dari starter tidak boleh diubah atau dihapus.",
-      fix: "Tambahkan file baru untuk fitur Anda. Dengan apply_preview_changes atau deploy_to_sacms, kirim hanya file baru atau file yang memang bukan bagian starter.",
-    })
-  }
   if (facts.schemaFinalized) {
     blockers.push({
       code: "SCHEMA_FINALIZED",
@@ -251,7 +239,7 @@ function nextWorkspaceStep(facts: WorkspaceProjectFacts, s: { hasSchema: boolean
     return {
       tool: "start_website_build",
       arguments: { intent: facts.hasSite ? "update" : "create" },
-      reason: "Belum ada frontend dasar. start_website_build memulai build yang bisa dilanjutkan dari starter.",
+      reason: "Belum ada frontend dasar. start_website_build memulai build yang bisa dilanjutkan.",
     }
   }
   if (s.stage === "failed") {
@@ -313,7 +301,6 @@ export interface GlobalProjectFacts {
   schemaCounts: { contentTypes: number; singleTypes: number; components: number }
   fileCount: number
   hasPackageJson: boolean
-  hasStarterLock: boolean
   /** The template's preview session, or null when none exists. */
   preview: { active: boolean; expired: boolean; dirty: boolean; sourceVersion: string } | null
   /** A publish request that is still waiting for an admin, or null. */
@@ -384,15 +371,6 @@ export function deriveGlobalProjectStatus(facts: GlobalProjectFacts, websiteTemp
       fix: "Periksa id atau slug, atau buat template baru dengan create_website_template.",
     })
   }
-  if (facts.hasStarterLock) {
-    blockers.push({
-      code: "STARTER_LOCKED",
-      phase: "frontend",
-      severity: "constraint",
-      message: "File dari starter tidak boleh diubah atau dihapus.",
-      fix: "Tambahkan file baru. Kirim hanya file baru atau file yang memang bukan bagian starter ke update_website_template atau deploy_to_sacms.",
-    })
-  }
   if (facts.preview?.expired && facts.preview.dirty) {
     blockers.push({
       code: "PREVIEW_EXPIRED",
@@ -418,7 +396,7 @@ export function deriveGlobalProjectStatus(facts: GlobalProjectFacts, websiteTemp
   } else if (schemaCount === 0) {
     next = { tool: "update_website_template", arguments: { id: t.id }, reason: "Template belum punya schema. Tambahkan schema lewat update_website_template (list_field_types dulu untuk tipe field)." }
   } else if (facts.fileCount === 0) {
-    next = { tool: "get_starter_template", arguments: {}, reason: "Template belum punya frontend. Mulai dari starter (get_starter_template), lalu kirim files lewat update_website_template." }
+    next = { tool: "update_website_template", arguments: { id: t.id }, reason: "Template belum punya frontend. Tulis frontend-nya (framework bebas, pakai @sacms/sdk), lalu kirim files lewat update_website_template." }
   } else if (!t.description) {
     next = { tool: "update_website_template", arguments: { id: t.id }, reason: "Lengkapi deskripsi template lewat update_website_template." }
   } else if (!demoCurrent) {
