@@ -2,6 +2,8 @@
 // Powers `audit_website_quality` (Workspace & Global MCP) and enriches
 // `run_release_readiness_check`.
 
+import { findHonestUiIssues } from "./honest-ui"
+
 export interface AuditSourceFile {
   path?: string
   name?: string
@@ -278,6 +280,15 @@ export function auditWebsiteQuality(input: {
         : score >= 55
           ? "C"
           : "D"
+
+  // Added after scoring: copy advice must never change the score or block a release.
+  const honestIssues = findHonestUiIssues(uiFiles)
+  if (honestIssues.length === 0) {
+    checks.push({ name: "honest_ui_copy", status: "pass", detail: "Tidak ditemukan tombol mati, klaim angka/testimoni di kode, CTA generik, kata bombastis, atau em dash." })
+  } else {
+    checks.push({ name: "honest_ui_copy", status: "warn", detail: honestIssues.join(" ") })
+    warnings.push(...honestIssues)
+  }
 
   return {
     passed: blockers.length === 0 && score >= 72,
