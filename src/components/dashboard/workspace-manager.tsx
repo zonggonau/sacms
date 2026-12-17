@@ -113,6 +113,14 @@ interface WorkspaceManagerProps {
   isAccountEnterpriseLicensed?: boolean
 }
 
+/** Page numbers to show: first, last and the neighbours of the current page; null marks a gap. */
+function pageItems(page: number, pageCount: number): Array<number | null> {
+  const shown = [...new Set([1, page - 1, page, page + 1, pageCount])]
+    .filter((n) => n >= 1 && n <= pageCount)
+    .sort((a, b) => a - b)
+  return shown.flatMap((n, i) => (i > 0 && n - shown[i - 1] > 1 ? [null, n] : [n]))
+}
+
 export function WorkspaceManager({
   initialTenants,
   summary,
@@ -781,31 +789,43 @@ export function WorkspaceManager({
             <span>
               Menampilkan {(pagination.page - 1) * pagination.pageSize + 1}–{Math.min(pagination.page * pagination.pageSize, pagination.total)} dari {pagination.total} workspace
             </span>
-            {pagination.pageCount > 1 && (
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={pagination.page <= 1}
-                  onClick={() => goToPage(pagination.page - 1)}
-                  className="h-8 rounded-xl text-xs font-bold"
-                >
-                  Sebelumnya
-                </Button>
-                <span className="font-semibold text-foreground">
-                  Halaman {pagination.page} dari {pagination.pageCount}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={pagination.page >= pagination.pageCount}
-                  onClick={() => goToPage(pagination.page + 1)}
-                  className="h-8 rounded-xl text-xs font-bold"
-                >
-                  Berikutnya
-                </Button>
-              </div>
-            )}
+            <nav aria-label="Navigasi halaman workspace" className="flex flex-wrap items-center justify-center gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={pagination.page <= 1}
+                onClick={() => goToPage(pagination.page - 1)}
+                className="h-8 rounded-xl text-xs font-bold"
+              >
+                Sebelumnya
+              </Button>
+              {pageItems(pagination.page, pagination.pageCount).map((item, index) =>
+                item === null ? (
+                  <span key={`gap-${index}`} className="px-1">…</span>
+                ) : (
+                  <Button
+                    key={item}
+                    variant={item === pagination.page ? "default" : "outline"}
+                    size="sm"
+                    aria-label={`Halaman ${item}`}
+                    aria-current={item === pagination.page ? "page" : undefined}
+                    onClick={() => item !== pagination.page && goToPage(item)}
+                    className="h-8 min-w-8 rounded-xl px-2 text-xs font-bold"
+                  >
+                    {item}
+                  </Button>
+                ),
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={pagination.page >= pagination.pageCount}
+                onClick={() => goToPage(pagination.page + 1)}
+                className="h-8 rounded-xl text-xs font-bold"
+              >
+                Berikutnya
+              </Button>
+            </nav>
           </div>
         )}
       </section>

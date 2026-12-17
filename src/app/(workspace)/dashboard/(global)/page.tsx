@@ -10,7 +10,7 @@ import { getGlobalWorkspaceId } from "@/lib/settings"
 import { isPlatformStaff } from "@/lib/platform-roles"
 import { enforceUserPlanLimit, getStorageQuota, validateWorkspacePlanBinding } from "@/lib/plan-enforcement"
 
-const PAGE_SIZE = 20
+const PAGE_SIZE = 10
 const DAY_MS = 1000 * 60 * 60 * 24
 
 type LifecycleRow = { status: string; plan: string; subscriptions: { currentPeriodEnd: Date | null }[] }

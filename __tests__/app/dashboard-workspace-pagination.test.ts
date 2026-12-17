@@ -69,21 +69,21 @@ beforeEach(() => {
 })
 
 describe("dashboard workspace pagination", () => {
-  it("returns only the requested 20-workspace page", async () => {
+  it("returns only the requested 10-workspace page", async () => {
     const all = Array.from({ length: 45 }, (_, i) => workspace(i))
     wire(all)
     const el = await run({ page: "2" })
-    expect(el.props.pagination).toMatchObject({ page: 2, pageCount: 3, total: 45, pageSize: 20, q: "" })
-    expect(db.tenant.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 20, take: 20 }))
-    expect(el.props.initialTenants).toHaveLength(20)
+    expect(el.props.pagination).toMatchObject({ page: 2, pageCount: 5, total: 45, pageSize: 10, q: "" })
+    expect(db.tenant.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 10, take: 10 }))
+    expect(el.props.initialTenants).toHaveLength(10)
     expect(el.props.usage.current).toBe(45)
   })
 
   it("clamps a page past the end to the last page instead of an empty list", async () => {
     wire(Array.from({ length: 45 }, (_, i) => workspace(i)))
     const el = await run({ page: "99" })
-    expect(el.props.pagination.page).toBe(3)
-    expect(db.tenant.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 40, take: 20 }))
+    expect(el.props.pagination.page).toBe(5)
+    expect(db.tenant.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 40, take: 10 }))
     expect(el.props.initialTenants).toHaveLength(5)
   })
 
