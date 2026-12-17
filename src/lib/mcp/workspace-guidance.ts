@@ -5,7 +5,7 @@
 
 import { WORKSPACE_TOOL_SCOPES } from "@/lib/mcp/workspace/tool-scopes"
 import { HONEST_UI_RULES } from "@/lib/infrastructure/honest-ui"
-import { FRONTEND_PRINCIPLES } from "@/lib/mcp/frontend-principles"
+import { FRONTEND_HOSTING, FRONTEND_PRINCIPLES } from "@/lib/mcp/frontend-principles"
 
 export const WORKSPACE_MCP_VERSION = "6.0.0"
 
@@ -55,6 +55,8 @@ Not sure what comes next, or finished a step and want to know the next one? Call
 
 ## Phase 3 — Build the frontend
 ${FRONTEND_PRINCIPLES}
+
+${FRONTEND_HOSTING}
 7. Cover what the brief needs: typically a list and a detail page for each Content Type, a page for each Single Type, site-settings feeding the identity, and handling for not-found and failed requests.
 7b. Every workspace has a \`site-settings\` Single Type. It is auto-provisioned with default field slugs unless a Website Template defines its own. Before writing any field, call \`get_single_type\` with slug \`site-settings\` and use the exact slugs returned. Defaults: \`brand-name\`, \`tagline\`, \`logo\` (media), \`favicon\` (media), \`default-color-mode\` (\`system\`/\`light\`/\`dark\`), \`primary-color-light\`/\`primary-color-dark\`, \`secondary-color-light\`/\`secondary-color-dark\`, \`text-color-light\`/\`text-color-dark\`. Sync your chosen brand colors into \`site-settings\` via \`update_single_type_content\` so the dashboard (Konten → Pengaturan Site) and frontend theme stay in sync. To browse and apply catalog templates through MCP, call \`list_catalog_templates\`, then \`apply_website_template\` with \`dryRun: true\` first on an empty workspace (the default \`site-settings\` Single Type is excluded from that check). For workspaces that already have a schema/frontend, iterate in Sandbox (\`start_preview\` → \`apply_preview_changes\` → \`save_preview_changes\`).
 7c. Honest UI and copy (the quality audit reports some of these as warnings):

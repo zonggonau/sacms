@@ -45,7 +45,7 @@ Gunakan data contoh sintetis sesuai topik. Impor foto nyata berlisensi lewat `im
 
 Tentukan sendiri arah visual, warna untuk `site-settings`, dan tipografi, atau ikuti prompt pengguna.
 
-Hubungkan koleksi, halaman tunggal, dan relasi sesuai kontrak Content API. Ambil field yang diperlukan dan lakukan akses konten privat di server. Siapkan `package.json` dan `.env.example` dengan nilai contoh aman. Jalankan lint, typecheck, tes yang relevan, serta build. Catat pemeriksaan yang terhalang lingkungan.
+Hubungkan koleksi, halaman tunggal, dan relasi sesuai kontrak Content API. Ambil field yang diperlukan dan lakukan akses konten privat di server. Untuk situs yang dibuild, siapkan `package.json` (HTML statis cukup `index.html`) dan `.env.example` dengan nilai contoh aman. Jalankan lint, typecheck, tes yang relevan, serta build. Catat pemeriksaan yang terhalang lingkungan.
 
 ## 5. Pemeriksaan keamanan defensif
 

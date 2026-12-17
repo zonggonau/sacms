@@ -25,6 +25,10 @@ function qaGateResponse(message: string) {
   }
 }
 
+// A static site needs only index.html; anything that is built needs package.json.
+const hasEntryFile = (files: { path: string }[]) => files.some((f) => f.path === "package.json" || f.path === "index.html")
+const NO_ENTRY_FILE = "No package.json or index.html at the bundle root, so there is nothing to build or serve."
+
 export function registerWebsiteTemplateTools(server: McpServer) {
     // The demo deploy of a built Website Template. Exposed as redeploy_website_template_demo and as deploy_to_sacms.
     const redeployWebsiteTemplateDemoTool = async ({ id, background }: { id: string; background?: boolean }) => {
@@ -80,8 +84,8 @@ export function registerWebsiteTemplateTools(server: McpServer) {
 
       const parsedFiles = websiteTemplateFilesSchema.safeParse(files)
       if (!parsedFiles.success) return invalidSchema(parsedFiles.error)
-      if (!parsedFiles.data.some((f) => f.path === "package.json")) {
-        return referenceIssuesResponse([{ path: "files", message: "No package.json found at the bundle root — a real deploy has no dependencies/scripts to build with." }])
+      if (!hasEntryFile(parsedFiles.data)) {
+        return referenceIssuesResponse([{ path: "files", message: NO_ENTRY_FILE }])
       }
       await db.websiteTemplate.update({ where: { id: existing.id }, data: { files: parsedFiles.data as unknown as object, sourceVersion: new Date() } })
       await recordTemplateVersion({
@@ -254,7 +258,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
       {
         title: "Create Website Template",
         description:
-          "Create a new Website Template — a frontend source bundle (Next.js app files, plus optional base64 " +
+          "Create a new Website Template — a frontend source bundle in any framework Vercel can host, or plain HTML/CSS/JS (plus optional base64 " +
           "binary assets like logo/favicon/fonts up to 1 MB each, 5 MB total) PLUS the CMS schema it renders, built together in one call. Pass `schema` to define " +
           "a brand-new structure for this frontend (the common case — SaCMS auto-creates the backing Schema " +
           "Template for you, you never need to call create_schema_template separately). Pass `schemaTemplateId` " +
@@ -377,9 +381,8 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         // actually build on Vercel — blocks BOTH dryRun and a real save,
         // the same way an invalid `files` payload already does, instead of
         // only surfacing as an opaque failed deploy afterward.
-        const hasPackageJson = parsedFiles.data.some((f) => f.path === "package.json")
-        if (!hasPackageJson) {
-          return referenceIssuesResponse([{ path: "files", message: "No package.json found at the bundle root — a real deploy has no dependencies/scripts to build with." }])
+        if (!hasEntryFile(parsedFiles.data)) {
+          return referenceIssuesResponse([{ path: "files", message: NO_ENTRY_FILE }])
         }
 
         let bundleData: z.infer<typeof schemaTemplateBundleSchema> | undefined
@@ -710,8 +713,8 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         // edit that ends up dropping package.json entirely would otherwise
         // only surface as an opaque failed deploy once the redeploy below
         // actually runs.
-        if (filesData !== undefined && !filesData.some((f) => f.path === "package.json")) {
-          return referenceIssuesResponse([{ path: "files", message: "The resulting bundle has no package.json at the root — a real deploy has no dependencies/scripts to build with." }])
+        if (filesData !== undefined && !hasEntryFile(filesData)) {
+          return referenceIssuesResponse([{ path: "files", message: NO_ENTRY_FILE }])
         }
 
         let schemaUpdated = false
