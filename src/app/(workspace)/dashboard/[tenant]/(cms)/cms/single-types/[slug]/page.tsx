@@ -29,7 +29,7 @@ import {
 } from "@/actions/single-types"
 import { DynamicFieldRenderer } from "@/components/content/dynamic-field-renderer"
 import { isFieldVisible } from "@/lib/field-visibility"
-import { aiFormContext, applyAiSuggestions, isAiFieldEmpty, normalizeAiFieldValue, smartFillFields, type AiFieldValue } from "@/lib/content/field-ai"
+import { aiFormContext, applyAiFieldValue, applyAiSuggestions, isAiFieldEmpty, normalizeAiFieldValue, smartFillFields, type AiFieldValue } from "@/lib/content/field-ai"
 import { buildPlaceholderValues } from "@/lib/content/placeholder-values"
 
 interface Field {
@@ -93,6 +93,7 @@ export default function CMSSingleTypeDetailPage() {
   const [loadError, setLoadError] = useState(false)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [saving, setSaving] = useState(false)
+  const [generatingSeo, setGeneratingSeo] = useState(false)
   const [fillingPlaceholders, setFillingPlaceholders] = useState(false)
   const [activeLocale, setActiveLocale] = useState("id")
   const initializedLocaleRef = useRef(false)
@@ -370,6 +371,45 @@ export default function CMSSingleTypeDetailPage() {
 
   const aiForm = { kind: "singleType", slug: singleTypeSlug } as const
   const aiContext = aiFormContext(singleType?.fields || [], formData, aiForm)
+  const seoField = useMemo(
+    () => singleType?.fields.find((f) => f.type === "seo" && f.showInCms !== false && f.options?.showInCms !== false),
+    [singleType?.fields],
+  )
+
+  const handleGenerateSeo = async () => {
+    if (!singleType || !seoField || generatingSeo) return
+    setGeneratingSeo(true)
+    try {
+      const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/ai/content-assist`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "seo",
+          form: aiForm,
+          fieldSlug: seoField.slug,
+          context: aiContext,
+        }),
+      })
+      const data = await res.json()
+      const suggestion = Array.isArray(data.suggestions) ? data.suggestions[0] : data.content
+      if (!res.ok || !suggestion) {
+        throw new Error(data.error || "Gagal membuat meta SEO")
+      }
+      setFormData((current) => ({
+        ...current,
+        [seoField.slug]: applyAiFieldValue(seoField, current[seoField.slug], suggestion),
+      }))
+      toast({ title: "Meta SEO Dibuat", description: "Judul dan deskripsi SEO telah diterapkan. Jangan lupa simpan perubahan." })
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "Gagal Membuat SEO",
+        description: err instanceof Error ? err.message : "Terjadi kesalahan saat memanggil AI.",
+      })
+    } finally {
+      setGeneratingSeo(false)
+    }
+  }
 
   const renderField = (field: Field) => (
     <DynamicFieldRenderer
@@ -673,6 +713,8 @@ export default function CMSSingleTypeDetailPage() {
                     onApplySuggestions={(suggestions) =>
                       setFormData((current) => applyAiSuggestions(singleType.fields, current, suggestions, aiForm))
                     }
+                    onGenerateSeo={seoField ? handleGenerateSeo : undefined}
+                    generatingSeo={generatingSeo}
                     fillingPlaceholders={fillingPlaceholders}
                     onFillPlaceholders={async (selectedModel) => {
                       if (fillingPlaceholders) return

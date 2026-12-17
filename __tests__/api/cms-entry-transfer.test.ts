@@ -78,4 +78,33 @@ describe("CMS entry import and export", () => {
     ])
     expect(await response.json()).toMatchObject({ imported: 2, failed: 1, failures: [{ index: 2 }] })
   })
+
+  it("preserves locale and groups translations under the new destination document", async () => {
+    createEntry
+      .mockResolvedValueOnce({ ok: true, data: { id: "dest-1", documentId: "dest-1" } })
+      .mockResolvedValueOnce({ ok: true, data: { id: "dest-2", documentId: "dest-1" } })
+      .mockResolvedValueOnce({ ok: true, data: { id: "dest-3", documentId: "dest-3" } })
+
+    const response = await POST(new NextRequest(`${url}/import`, {
+      method: "POST",
+      body: JSON.stringify({
+        entries: [
+          { documentId: "src-doc", locale: "id", data: { title: "Kopi" } },
+          { documentId: "src-doc", locale: "EN", data: { title: "Coffee" } },
+          { documentId: "src-doc", locale: "en", data: { title: "Coffee duplicate" } },
+        ],
+      }),
+    }), context)
+
+    expect(response.status).toBe(200)
+    const inputs = createEntry.mock.calls.map(([, , input]) => input)
+    expect(inputs[0]).toMatchObject({ locale: "id", status: "DRAFT" })
+    expect(inputs[0]).not.toHaveProperty("importDocumentId")
+    expect(inputs[1]).toMatchObject({ locale: "en", importDocumentId: "dest-1" })
+    // Same document + locale again is imported as its own document, never reusing the pair.
+    expect(inputs[2]).toMatchObject({ locale: "en" })
+    expect(inputs[2]).not.toHaveProperty("importDocumentId")
+    // Source IDs never leak into the destination workspace.
+    expect(JSON.stringify(inputs)).not.toContain("src-doc")
+  })
 })

@@ -857,7 +857,13 @@ export async function permanentlyDeleteEntryAction(tenantSlug: string, contentTy
 /**
  * Update an entry's status
  */
-export async function updateContentEntryStatusAction(tenantSlug: string, contentTypeSlug: string, entryId: string, status: string) {
+export async function updateContentEntryStatusAction(
+  tenantSlug: string,
+  contentTypeSlug: string,
+  entryId: string,
+  status: string,
+  scheduledAt?: string | null,
+) {
   try {
     const resolved = await resolveWriteContext(tenantSlug)
     if (!resolved.ok) return actionError(resolved.error)
@@ -867,10 +873,22 @@ export async function updateContentEntryStatusAction(tenantSlug: string, content
       if (!allowed) return actionError("Forbidden: Missing content.update permission")
     }
 
+    let normalizedScheduledAt: string | null | undefined
+    if (scheduledAt !== undefined) {
+      if (scheduledAt === null || scheduledAt === "") {
+        normalizedScheduledAt = null
+      } else {
+        const parsedDate = new Date(scheduledAt)
+        if (Number.isNaN(parsedDate.getTime())) return actionError("Tanggal jadwal terbit tidak valid.")
+        normalizedScheduledAt = parsedDate.toISOString()
+      }
+    }
+
     const result = await transitionContentEntryStatus(resolved.ctx, resolved.actor, {
       contentTypeSlug,
       entryId,
       status,
+      ...(normalizedScheduledAt !== undefined ? { scheduledAt: normalizedScheduledAt } : {}),
     })
     if (!result.ok) return serviceFailure(result)
 

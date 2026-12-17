@@ -818,12 +818,13 @@ export async function updateContentEntry(
 export async function transitionContentEntryStatus(
   ctx: EntryWriteContext,
   actor: ContentActor,
-  input: { contentTypeSlug: string; entryId: string; status: string },
+  input: { contentTypeSlug: string; entryId: string; status: string; scheduledAt?: Date | string | null },
 ): Promise<ServiceResult<ContentEntry>> {
   return updateContentEntry(ctx, actor, {
     contentTypeSlug: input.contentTypeSlug,
     entryId: input.entryId,
     status: input.status,
+    ...(input.scheduledAt !== undefined ? { scheduledAt: input.scheduledAt } : {}),
   })
 }
 

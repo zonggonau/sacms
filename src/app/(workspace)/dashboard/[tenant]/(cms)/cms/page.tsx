@@ -1,9 +1,8 @@
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
-import { db, getTenantDb, type Prisma, type SchemaField } from "@/lib/database"
+import { getTenantDb, type Prisma, type SchemaField } from "@/lib/database"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { isWorkspaceAdmin, PERMISSIONS, roleHasPermission } from "@/lib/rbac/staff"
-import { withCache } from "@/lib/cache"
 import { redirect } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -120,10 +119,8 @@ export default async function CMSDashboardPage({
       schemaFields: Array<{ slug: string; type: string; options: Prisma.JsonValue }>
     }
   }> = []
-  let superAdmins: Array<{ id: string }> = []
-
   try {
-    ;[collections, totalCollectionsCount, entriesByStatus, entriesByType, mediaCount, recentEntries, superAdmins] = await Promise.all([
+    ;[collections, totalCollectionsCount, entriesByStatus, entriesByType, mediaCount, recentEntries] = await Promise.all([
       tenantDb.contentType.findMany({
         where: visibleCollections,
         select: { id: true, name: true, slug: true, description: true },
@@ -167,10 +164,9 @@ export default async function CMSDashboardPage({
               },
             },
             orderBy: { updatedAt: "desc" },
-            take: 20,
+            take: 8,
           })
         : Promise.resolve([]),
-      withCache("super-admin-ids", () => db.user.findMany({ where: { role: "super_admin" }, select: { id: true } }), 300),
     ])
   } catch (error) {
     if (error instanceof TenantDatabaseUnavailableError) {
@@ -184,10 +180,9 @@ export default async function CMSDashboardPage({
     throw error
   }
 
-  const superAdminIds = new Set(superAdmins.map((u) => u.id))
-  const filteredRecentEntries = recentEntries
-    .filter((e) => !e.updatedBy || !superAdminIds.has(e.updatedBy))
-    .slice(0, 8)
+  // Recent activity shows every edit (including platform staff) so the feed is never
+  // misleadingly empty while an admin is working on the workspace.
+  const filteredRecentEntries = recentEntries.slice(0, 8)
 
   const statusMap = new Map(entriesByStatus.map(({ status, _count }) => [status, _count._all]))
   const countByType = new Map(entriesByType.map(({ contentTypeId, _count }) => [contentTypeId, _count._all]))
@@ -301,7 +296,14 @@ export default async function CMSDashboardPage({
         <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Koleksi Anda</h2>
-            <span className="text-[11px] text-muted-foreground">{stats.contentTypeCount} koleksi aktif</span>
+            <div className="flex items-center gap-3">
+              {isWorkspaceAdmin(access.role) && (
+                <Link href={`/dashboard/${tenantSlug}/cms/single-types`} className="text-[11px] font-semibold text-primary hover:underline">
+                  Halaman Statis
+                </Link>
+              )}
+              <span className="text-[11px] text-muted-foreground">{stats.contentTypeCount} koleksi aktif</span>
+            </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {collections.slice(0, 8).map((ct) => (

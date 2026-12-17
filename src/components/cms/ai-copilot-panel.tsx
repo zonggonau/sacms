@@ -29,6 +29,8 @@ import {
 import { toast } from "@/hooks/use-toast"
 import { AISmartFill } from "@/components/content/ai-smart-fill"
 import { AiModelSelect, DEFAULT_AI_MODEL } from "@/components/content/ai-model-select"
+import { LocalePicker } from "@/components/cms/locale-picker"
+import { getWorldLocale } from "@/lib/world-locales"
 import {
   aiFormContext,
   applyAiFieldValue,
@@ -98,7 +100,7 @@ export function AiCopilotPanel({
   const [forbiddenInput, setForbiddenInput] = useState("")
 
   const [translating, setTranslating] = useState(false)
-  const [translateTarget, setTranslateTarget] = useState<"id" | "en">("en")
+  const [translateTarget, setTranslateTarget] = useState<string>("en")
   const [pendingTranslations, setPendingTranslations] = useState<Record<string, AiFieldValue> | null>(null)
 
   useEffect(() => {
@@ -130,7 +132,7 @@ export function AiCopilotPanel({
         const val = formData[f.slug]
         return typeof val === "string" && val.trim().length > 0
       })
-      .slice(0, 6)
+      .slice(0, 15)
   }, [fields, formData])
 
   const aiContext = useMemo(
@@ -167,8 +169,8 @@ export function AiCopilotPanel({
     }
   }
 
-  const handleTranslateEntry = async (lang: "id" | "en") => {
-    if (translating || translatableFields.length === 0) return
+  const handleTranslateEntry = async (lang: string) => {
+    if (translating || translatableFields.length === 0 || !lang) return
     setTranslating(true)
     setTranslateTarget(lang)
     setPendingTranslations(null)
@@ -288,28 +290,26 @@ export function AiCopilotPanel({
               {translatableFields.length} kolom aktif
             </span>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-2">
+            <LocalePicker
+              value={translateTarget}
+              onValueChange={setTranslateTarget}
+              disabled={translating}
+              placeholder="Pilih bahasa tujuan..."
+              triggerClassName="h-8 text-xs bg-background"
+            />
             <Button
               type="button"
               variant="outline"
               size="sm"
               disabled={translating || translatableFields.length === 0}
-              onClick={() => handleTranslateEntry("id")}
-              className="h-8 rounded-xl text-[11px] font-semibold"
+              onClick={() => handleTranslateEntry(translateTarget)}
+              className="w-full h-8 rounded-xl text-[11px] font-semibold gap-1.5"
             >
-              {translating && translateTarget === "id" ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}
-              Ke Indonesia
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={translating || translatableFields.length === 0}
-              onClick={() => handleTranslateEntry("en")}
-              className="h-8 rounded-xl text-[11px] font-semibold"
-            >
-              {translating && translateTarget === "en" ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}
-              To English
+              {translating ? <Loader2 className="h-3 w-3 animate-spin" /> : <Languages className="h-3 w-3 text-primary" />}
+              {translating
+                ? `Menerjemahkan ke ${getWorldLocale(translateTarget).name}...`
+                : `Terjemahkan ke ${getWorldLocale(translateTarget).name}`}
             </Button>
           </div>
           {pendingTranslations && (
@@ -343,14 +343,17 @@ export function AiCopilotPanel({
                 </div>
               </div>
               <div className="max-h-36 overflow-y-auto space-y-1.5 text-[11px]">
-                {Object.entries(pendingTranslations).map(([slug, val]) => (
-                  <div key={slug} className="rounded-lg bg-muted/40 p-1.5">
-                    <p className="font-mono text-[10px] text-muted-foreground">{slug}</p>
-                    <p className="line-clamp-2 text-foreground">
-                      {typeof val === "string" ? val.replace(/<[^>]+>/g, " ") : JSON.stringify(val)}
-                    </p>
-                  </div>
-                ))}
+                {Object.entries(pendingTranslations).map(([slug, val]) => {
+                  const fieldLabel = fields.find((f) => f.slug === slug)?.name || slug
+                  return (
+                    <div key={slug} className="rounded-lg bg-muted/40 p-1.5">
+                      <p className="text-[10px] font-semibold text-muted-foreground">{fieldLabel}</p>
+                      <p className="line-clamp-2 text-foreground">
+                        {typeof val === "string" ? val.replace(/<[^>]+>/g, " ") : JSON.stringify(val)}
+                      </p>
+                    </div>
+                  )
+                })}
               </div>
             </div>
           )}

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { toast } from "@/hooks/use-toast"
 import { useConfirm } from "@/components/ui/confirm-dialog"
+import { isPlatformStaff } from "@/lib/platform-roles"
 
 interface Member {
   id: string
@@ -52,7 +53,7 @@ export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisio
   const [reviewers, setReviewers] = useState<Reviewer[]>([])
 
   const tenantMembership = session?.user?.tenants?.find((tenant) => tenant.slug === tenantSlug || tenant.id === tenantSlug)
-  const effectiveRole = session?.user?.role === "super_admin" ? "owner" : tenantMembership?.role
+  const effectiveRole = isPlatformStaff(session?.user?.role) ? "owner" : tenantMembership?.role
   const canManageReviewers =
     (effectiveRole === "owner" || effectiveRole === "admin") &&
     ["DRAFT", "IN_REVIEW"].includes(entryStatus)
@@ -68,12 +69,14 @@ export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisio
     const fetchData = async () => {
       try {
         const [membersRes, reviewersRes] = await Promise.all([
-          fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/members`, { signal: controller.signal }),
+          canManageReviewers
+            ? fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/members`, { signal: controller.signal })
+            : Promise.resolve(null),
           fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/workflow/reviewers?entryId=${encodeURIComponent(entryId)}`, { signal: controller.signal }),
         ])
 
         if (controller.signal.aborted) return
-        if (membersRes.ok) {
+        if (membersRes && membersRes.ok) {
           const data = await membersRes.json()
           setMembers(data.members || [])
         }
@@ -94,7 +97,7 @@ export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisio
     }
     void fetchData()
     return () => controller.abort()
-  }, [tenantSlug, entryId])
+  }, [tenantSlug, entryId, canManageReviewers])
 
   const handleAddReviewer = async (member: Member) => {
     if (reviewers.some(r => r.reviewerId === member.userId)) {

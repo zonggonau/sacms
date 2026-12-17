@@ -6,6 +6,7 @@ import { isStudioFieldEnabled } from "@/lib/field-visibility"
 import { aiFormContextSchema, aiFormTargetSchema, filterAiContext, isAiQuotaError, loadAiFormSchema, normalizeGeneratedField } from "@/lib/content/ai-form-schema"
 import { formatBrandVoicePrompt, getTenantBrandVoice } from "@/lib/content/brand-voice"
 import { rateLimit } from "@/lib/rate-limit"
+import { getWorldLocaleLabel } from "@/lib/world-locales"
 
 const DEFAULT_CONTENT_ASSIST_MODEL = "google/gemini-2.5-flash"
 
@@ -17,7 +18,7 @@ const assistSchema = z.object({
   content: z.string().max(24000).optional(),
   context: aiFormContextSchema.default({}),
   tone: z.enum(["formal", "casual", "persuasive", "technical", "neutral"]).optional(),
-  targetLanguage: z.enum(["id", "en"]).optional(),
+  targetLanguage: z.string().trim().min(2).max(20).regex(/^[a-z0-9_-]+$/i).optional(),
   model: z.string().trim().min(1).max(120).optional(),
 })
 
@@ -69,8 +70,9 @@ export const POST = withStaffAuth(async (request, _context, { access, session })
   const rule = polishOnly
     ? "Only refine existing wording in its original language. Do not add information."
     : "Use only supplied facts. Do not invent prices, dates, places, names, certification, or other claims."
+  const resolvedTargetLang = targetLanguage ? getWorldLocaleLabel(targetLanguage) : "Bahasa Indonesia"
   const languageRule = action === "translate"
-    ? `Translate into ${targetLanguage === "en" ? "natural English" : "natural Bahasa Indonesia"}.`
+    ? `Translate into natural ${resolvedTargetLang}.`
     : "Write in the language of the brief and the existing content unless polishing existing wording."
   const format = seo
     ? 'Return JSON with "meta_title" (max 60 chars) and "meta_description" (max 160 chars).'

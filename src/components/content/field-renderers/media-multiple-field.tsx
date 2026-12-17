@@ -37,6 +37,13 @@ export function MediaMultipleField({
     onChange([...currentValues, media.url])
   }
 
+  const handleSelectMultiple = (media: Array<{ url: string }>) => {
+    const currentValues = Array.isArray(value) ? value : []
+    const next = [...currentValues]
+    for (const m of media) if (!next.includes(m.url)) next.push(m.url)
+    onChange(next)
+  }
+
   return (
     <div className="space-y-4">
       {label && (
@@ -108,6 +115,8 @@ export function MediaMultipleField({
         open={showMediaLibrary}
         onOpenChange={setShowMediaLibrary}
         onSelect={handleSelectMedia}
+        multiple
+        onSelectMultiple={handleSelectMultiple}
         mediaType="image"
         tenantSlug={tenantSlug}
       />

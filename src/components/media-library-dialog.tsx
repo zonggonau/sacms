@@ -22,8 +22,13 @@ import {
   Info,
   AlertCircle,
   RefreshCw,
+  Check,
 } from "lucide-react"
-import { toast } from "sonner"
+import { toast as showToast } from "@/hooks/use-toast"
+
+const toast = {
+  error: (description: string) => showToast({ variant: "destructive", title: "Gagal", description }),
+}
 import { isSafeHref } from "@/lib/safe-href"
 import { cn } from "@/lib/utils"
 
@@ -42,6 +47,9 @@ interface MediaLibraryDialogProps {
   onSelect: (media: { url: string; name: string; type: "image" | "file" }) => void
   mediaType?: "image" | "file" | "both"
   tenantSlug?: string
+  /** Allow picking several library items at once (used by gallery fields). */
+  multiple?: boolean
+  onSelectMultiple?: (media: Array<{ url: string; name: string; type: "image" | "file" }>) => void
 }
 
 export function MediaLibraryDialog({
@@ -50,7 +58,11 @@ export function MediaLibraryDialog({
   onSelect,
   mediaType = "both",
   tenantSlug,
+  multiple = false,
+  onSelectMultiple,
 }: MediaLibraryDialogProps) {
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const isMulti = multiple && typeof onSelectMultiple === "function"
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [activeTab, setActiveTab] = useState<"library" | "upload" | "url">(tenantSlug ? "library" : "upload")
   const [libraryItems, setLibraryItems] = useState<MediaItem[]>([])
@@ -68,6 +80,7 @@ export function MediaLibraryDialog({
       setActiveTab(tenantSlug ? "library" : "upload")
       setSearchQuery("")
       setFetchError(null)
+      setSelectedIds([])
     }
   }, [open, tenantSlug])
 
@@ -291,8 +304,19 @@ export function MediaLibraryDialog({
                         type="button"
                         aria-label={`Pilih ${item.name}`}
                         className="group relative aspect-square rounded-xl border border-border/80 overflow-hidden cursor-pointer hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-all bg-muted/20"
-                        onClick={() => selectMedia(item)}
+                        aria-pressed={isMulti ? selectedIds.includes(item.id) : undefined}
+                        onClick={() => {
+                          if (!isMulti) return selectMedia(item)
+                          setSelectedIds((prev) =>
+                            prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id],
+                          )
+                        }}
                       >
+                        {isMulti && selectedIds.includes(item.id) && (
+                          <span className="absolute top-1.5 right-1.5 z-10 h-6 w-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-md">
+                            <Check className="h-3.5 w-3.5" />
+                          </span>
+                        )}
                         {item.type === "image" ? (
                           <img
                             src={item.url}
@@ -470,7 +494,24 @@ export function MediaLibraryDialog({
           </div>
         </Tabs>
 
-        <div className="p-3.5 bg-muted/20 border-t border-border/60 flex justify-end gap-2">
+        <div className="p-3.5 bg-muted/20 border-t border-border/60 flex items-center justify-end gap-2">
+          {isMulti && activeTab === "library" && (
+            <Button
+              type="button"
+              size="sm"
+              className="rounded-xl text-xs font-bold mr-auto sm:mr-0 sm:order-last"
+              disabled={selectedIds.length === 0}
+              onClick={() => {
+                const picked = libraryItems
+                  .filter((item) => selectedIds.includes(item.id))
+                  .map(({ url, name, type }) => ({ url, name, type }))
+                onSelectMultiple?.(picked)
+                onOpenChange(false)
+              }}
+            >
+              Gunakan {selectedIds.length > 0 ? `${selectedIds.length} ` : ""}Media Terpilih
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"

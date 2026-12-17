@@ -7,6 +7,13 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { extractEntryLabel, type RelationLabelItem } from "@/lib/relation-labels"
 
@@ -36,7 +43,18 @@ interface CalendarEntry {
   publishedAt?: string | null
 }
 
-function getCalendarDate(entry: CalendarEntry): Date | null {
+const SYSTEM_DATE_SOURCE = "__system__"
+
+function getCalendarDate(entry: CalendarEntry, dateSource: string = SYSTEM_DATE_SOURCE): Date | null {
+  if (dateSource !== SYSTEM_DATE_SOURCE) {
+    const raw = entry.data?.[dateSource]
+    if (typeof raw !== "string" || !raw) return null
+    // Plain YYYY-MM-DD values are local calendar dates — avoid UTC shifting.
+    const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw)
+    if (dateOnly) return new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+    const parsed = new Date(raw)
+    return Number.isNaN(parsed.getTime()) ? null : startOfDay(parsed)
+  }
   if (entry.status === "SCHEDULED" && entry.scheduledAt) return startOfDay(new Date(entry.scheduledAt))
   if (entry.publishedAt) return startOfDay(new Date(entry.publishedAt))
   return null
@@ -47,21 +65,38 @@ export function ContentCalendarView({
   contentTypeSlug,
   navBasePath,
   relationLabels = {},
+  fields = [],
 }: {
   entries: CalendarEntry[]
   tenantSlug: string
   contentTypeSlug: string
   navBasePath: string
   relationLabels?: Record<string, RelationLabelItem>
+  /** Content type schema fields — date/datetime fields become alternative calendar sources. */
+  fields?: any[]
 }) {
   const router = useRouter()
   const [cursor, setCursor] = useState(() => startOfDay(new Date()))
+  const dateFields = useMemo(
+    () =>
+      (fields || []).filter((f: any) => {
+        const t = String(f?.type || "").toLowerCase()
+        return f?.slug && (t === "date" || t === "datetime")
+      }),
+    [fields],
+  )
+  const [dateSource, setDateSource] = useState<string>(SYSTEM_DATE_SOURCE)
+  const activeDateSource = dateSource === SYSTEM_DATE_SOURCE || dateFields.some((f: any) => f.slug === dateSource)
+    ? dateSource
+    : SYSTEM_DATE_SOURCE
+  const isSystemSource = activeDateSource === SYSTEM_DATE_SOURCE
+  const activeDateFieldName = dateFields.find((f: any) => f.slug === activeDateSource)?.name
 
   const { entriesByDay, undatedCount } = useMemo(() => {
     const map = new Map<string, CalendarEntry[]>()
     let undated = 0
     for (const entry of entries) {
-      const date = getCalendarDate(entry)
+      const date = getCalendarDate(entry, activeDateSource)
       if (!date || Number.isNaN(date.getTime())) {
         undated++
         continue
@@ -72,7 +107,7 @@ export function ContentCalendarView({
       map.set(key, list)
     }
     return { entriesByDay: map, undatedCount: undated }
-  }, [entries])
+  }, [entries, activeDateSource])
 
   const monthGrid = useMemo(() => {
     const year = cursor.getFullYear()
@@ -130,6 +165,19 @@ export function ContentCalendarView({
           {MONTH_LABELS[cursor.getMonth()]} {cursor.getFullYear()}
         </h3>
         <div className="flex items-center gap-1">
+          {dateFields.length > 0 && (
+            <Select value={activeDateSource} onValueChange={setDateSource}>
+              <SelectTrigger aria-label="Sumber tanggal kalender" className="h-7 w-[190px] rounded-lg text-xs mr-1">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={SYSTEM_DATE_SOURCE} className="text-xs">Jadwal &amp; Terbit (Sistem)</SelectItem>
+                {dateFields.map((f: any) => (
+                  <SelectItem key={f.slug} value={f.slug} className="text-xs">{f.name || f.slug}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -240,7 +288,9 @@ export function ContentCalendarView({
         </div>
         {undatedCount > 0 && (
           <p className="text-[11px] text-muted-foreground">
-            {undatedCount} entri (Draft/Review tanpa jadwal) tidak ditampilkan di kalender.
+            {isSystemSource
+              ? `${undatedCount} entri (Draft/Review tanpa jadwal) tidak ditampilkan di kalender.`
+              : `${undatedCount} entri tanpa nilai "${activeDateFieldName || activeDateSource}" tidak ditampilkan di kalender.`}
           </p>
         )}
       </div>

@@ -718,7 +718,7 @@ export function ContentEntriesManager({
     let value: unknown = bulkEditValue
     if (bulkEditField.type === "boolean") {
       if (bulkEditValue !== "true" && bulkEditValue !== "false") {
-        toast({ variant: "destructive", title: "Nilai Wajib Dipilih", description: "Pilih True atau False." })
+        toast({ variant: "destructive", title: "Nilai Wajib Dipilih", description: "Pilih Ya atau Tidak." })
         return
       }
       value = bulkEditValue === "true"
@@ -927,9 +927,21 @@ export function ContentEntriesManager({
     }
   }
 
-  const handleStatusChange = async (entryId: string, newStatus: string) => {
+  const [scheduleTarget, setScheduleTarget] = useState<{ entryId: string; title: string } | null>(null)
+  const [scheduleValue, setScheduleValue] = useState("")
+  const [isSchedulingEntry, setIsSchedulingEntry] = useState(false)
+
+  const handleStatusChange = async (entryId: string, newStatus: string, scheduledAt?: string) => {
+    if (newStatus === "SCHEDULED" && !scheduledAt) {
+      const target = entries.find((e) => e.id === entryId)
+      const d = new Date(Date.now() + 60 * 60 * 1000)
+      const pad = (n: number) => String(n).padStart(2, "0")
+      setScheduleValue(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`)
+      setScheduleTarget({ entryId, title: target ? extractEntryLabel(target.data || {}, target.id, { relationLabels: relationLabelsMap }) : "entri ini" })
+      return
+    }
     try {
-      const res = await updateContentEntryStatusAction(tenantSlug, contentTypeSlug, entryId, newStatus)
+      const res = await updateContentEntryStatusAction(tenantSlug, contentTypeSlug, entryId, newStatus, scheduledAt)
       if ("entry" in res && res.entry) {
         const statusLabel = STATUS_CONFIG[newStatus]?.label || newStatus
         toast({ title: "Status Diperbarui", description: `Entri dipindahkan ke status ${statusLabel}` })
@@ -939,6 +951,22 @@ export function ContentEntriesManager({
       }
     } catch {
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal memperbarui status entri" })
+    }
+  }
+
+  const handleConfirmScheduleEntry = async () => {
+    if (!scheduleTarget) return
+    const parsed = new Date(scheduleValue)
+    if (!scheduleValue || Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+      toast({ variant: "destructive", title: "Jadwal Tidak Valid", description: "Pilih tanggal & jam terbit di masa depan." })
+      return
+    }
+    setIsSchedulingEntry(true)
+    try {
+      await handleStatusChange(scheduleTarget.entryId, "SCHEDULED", parsed.toISOString())
+      setScheduleTarget(null)
+    } finally {
+      setIsSchedulingEntry(false)
     }
   }
 
@@ -999,6 +1027,36 @@ export function ContentEntriesManager({
         </DialogContent>
       </Dialog>
 
+      <Dialog open={scheduleTarget !== null} onOpenChange={(open) => { if (!open && !isSchedulingEntry) setScheduleTarget(null) }}>
+        <DialogContent className="sm:max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold">Jadwalkan Terbit</DialogTitle>
+            <DialogDescription className="text-xs">
+              Tentukan kapan <span className="font-semibold text-foreground">{scheduleTarget?.title}</span> otomatis dipublikasikan.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5 py-1">
+            <label htmlFor="table-schedule-at" className="text-xs font-bold text-foreground">Tanggal &amp; Jam Terbit</label>
+            <Input
+              id="table-schedule-at"
+              type="datetime-local"
+              value={scheduleValue}
+              onChange={(e) => setScheduleValue(e.target.value)}
+              className="h-10 rounded-xl text-sm"
+            />
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" className="rounded-xl text-xs" disabled={isSchedulingEntry} onClick={() => setScheduleTarget(null)}>
+              Batal
+            </Button>
+            <Button className="rounded-xl text-xs font-bold gap-1.5" disabled={isSchedulingEntry} onClick={handleConfirmScheduleEntry}>
+              {isSchedulingEntry ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Clock className="h-3.5 w-3.5" />}
+              Jadwalkan
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={isBulkEditOpen} onOpenChange={setIsBulkEditOpen}>
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
@@ -1038,8 +1096,8 @@ export function ContentEntriesManager({
                       <UiSelectValue placeholder="Pilih nilai..." />
                     </UiSelectTrigger>
                     <UiSelectContent>
-                      <UiSelectItem value="true" className="text-xs">True</UiSelectItem>
-                      <UiSelectItem value="false" className="text-xs">False</UiSelectItem>
+                      <UiSelectItem value="true" className="text-xs">Ya</UiSelectItem>
+                      <UiSelectItem value="false" className="text-xs">Tidak</UiSelectItem>
                     </UiSelectContent>
                   </UiSelect>
                 ) : bulkEditField.type === "select" ? (
@@ -1542,7 +1600,7 @@ export function ContentEntriesManager({
           )}
 
           {/* Dedicated Contextual Bulk Actions Bar */}
-          {selectedIds.length > 0 && canEditEntry && !isTrashView && (
+          {selectedIds.length > 0 && (canEditEntry || canPublishEntry || canDeleteEntry) && !isTrashView && (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-primary/5 rounded-2xl border border-primary/25 shadow-xs animate-in fade-in">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs font-bold text-foreground mr-2">
@@ -1570,7 +1628,7 @@ export function ContentEntriesManager({
                     </Button>
                   </>
                 )}
-                {bulkEditableFields.length > 0 && (
+                {canEditEntry && bulkEditableFields.length > 0 && (
                   <Button
                     type="button"
                     size="sm"
@@ -1582,7 +1640,7 @@ export function ContentEntriesManager({
                     <Edit className="h-3 w-3 mr-1 text-primary" /> Edit Field
                   </Button>
                 )}
-                {canUseAiEnrich && aiEnrichableFields.length > 0 && (
+                {canEditEntry && canUseAiEnrich && aiEnrichableFields.length > 0 && (
                   <Button
                     type="button"
                     size="sm"
@@ -1661,6 +1719,7 @@ export function ContentEntriesManager({
                 customPermissions={customPermissions}
                 navBasePath={navBasePath}
                 relationLabels={relationLabelsMap}
+                visibleStatuses={statusFilter.length === CONTENT_STATUSES.length ? undefined : statusFilter}
                 onStatusChange={() => router.refresh()}
                 onDeleteEntry={() => router.refresh()}
               />
@@ -1673,6 +1732,7 @@ export function ContentEntriesManager({
                 contentTypeSlug={contentTypeSlug}
                 navBasePath={navBasePath}
                 relationLabels={relationLabelsMap}
+                fields={eligibleFields}
               />
             </div>
           ) : (
@@ -2390,12 +2450,33 @@ function TrashPanel({
   restoreWindowDays: number
   relationLabels?: Record<string, RelationLabelItem>
 }) {
+  const [trashSearch, setTrashSearch] = useState("")
+  const visibleTrash = useMemo(() => {
+    const q = trashSearch.trim().toLowerCase()
+    if (!q) return entries
+    return entries.filter((entry) =>
+      extractEntryLabel(entry.data, entry.id, { relationLabels }).toLowerCase().includes(q),
+    )
+  }, [entries, trashSearch, relationLabels])
+
   return (
     <Card className="rounded-2xl border-border/80 shadow-xs overflow-hidden bg-card animate-in fade-in duration-200">
-      <div className="px-4 py-3 border-b border-border/60 bg-amber-500/5">
+      <div className="px-4 py-3 border-b border-border/60 bg-amber-500/5 flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-medium text-muted-foreground">
           Entri di sini otomatis dihapus permanen setelah <span className="font-bold text-foreground">{restoreWindowDays} hari</span>. Pulihkan sebelum itu jika masih dibutuhkan.
         </p>
+        {entries.length > 0 && (
+          <div className="relative w-full sm:w-60">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+            <Input
+              aria-label="Cari entri di sampah"
+              placeholder="Cari entri terhapus..."
+              value={trashSearch}
+              onChange={(e) => setTrashSearch(e.target.value)}
+              className="pl-8 h-8 text-xs rounded-lg bg-background"
+            />
+          </div>
+        )}
       </div>
       <CardContent className="p-0">
         {isLoading ? (
@@ -2410,6 +2491,10 @@ function TrashPanel({
             <p className="font-bold text-xs text-foreground mt-1">Sampah kosong</p>
             <p className="text-[11px] text-muted-foreground">Entri yang dihapus akan muncul di sini.</p>
           </div>
+        ) : visibleTrash.length === 0 ? (
+          <p className="py-12 text-center text-xs text-muted-foreground">
+            Tidak ada entri terhapus yang cocok dengan &quot;{trashSearch}&quot;.
+          </p>
         ) : (
           <Table>
             <TableHeader className="bg-muted/20 border-b border-border/60">
@@ -2420,7 +2505,7 @@ function TrashPanel({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {entries.map((entry) => (
+              {visibleTrash.map((entry) => (
                 <TableRow key={entry.id} className="hover:bg-muted/20 transition-colors border-b border-border/60 last:border-b-0">
                   <TableCell className="pl-5 py-3 text-xs font-semibold text-foreground">
                     {extractEntryLabel(entry.data, entry.id, { relationLabels })}

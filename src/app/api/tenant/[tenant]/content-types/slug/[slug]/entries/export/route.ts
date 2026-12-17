@@ -65,6 +65,7 @@ export const GET = withStaffAuth(async (_request, context, { access, session }) 
       // Import uses the source document ID to group translations under a new ID.
       sourceId: e.id,
       documentId: e.documentId,
+      locale: e.locale,
       status: e.status,
       data: redactPasswordFields(parsedData, contentType.schemaFields),
       publishedAt: e.publishedAt,

@@ -32,6 +32,15 @@ import {
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -163,6 +172,13 @@ function extractCardImage(entry: any): string | null {
   return null
 }
 
+function defaultScheduleValue(): string {
+  const d = new Date(Date.now() + 60 * 60 * 1000)
+  d.setSeconds(0, 0)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
 interface ContentKanbanBoardProps {
   entries: any[]
   tenantSlug: string
@@ -171,6 +187,8 @@ interface ContentKanbanBoardProps {
   customPermissions?: string[] | null
   navBasePath: string
   relationLabels?: Record<string, RelationLabelItem>
+  /** Only render these status columns (mirrors the active status filter). */
+  visibleStatuses?: WorkflowStatus[]
   onStatusChange?: (entryId: string, newStatus: string) => void
   onDeleteEntry?: (entryId: string) => void
 }
@@ -183,13 +201,24 @@ export function ContentKanbanBoard({
   customPermissions = null,
   navBasePath,
   relationLabels = {},
+  visibleStatuses,
   onStatusChange,
   onDeleteEntry,
 }: ContentKanbanBoardProps) {
-  const router = useRouter()
   const { confirm, dialog: confirmDialog } = useConfirm()
   const [entries, setEntries] = useState<any[]>(initialEntries)
   const [activeCard, setActiveCard] = useState<any | null>(null)
+  const [pendingSchedule, setPendingSchedule] = useState<{ entryId: string; title: string } | null>(null)
+  const [scheduleValue, setScheduleValue] = useState<string>("")
+  const [isScheduling, setIsScheduling] = useState(false)
+
+  const columns = useMemo(
+    () =>
+      visibleStatuses && visibleStatuses.length > 0
+        ? KANBAN_COLUMNS.filter((c) => visibleStatuses.includes(c.id))
+        : KANBAN_COLUMNS,
+    [visibleStatuses],
+  )
 
   // Update entries when parent prop changes
   React.useEffect(() => {
@@ -274,6 +303,13 @@ export function ContentKanbanBoard({
       }
     }
 
+    // Scheduling requires a publication date — ask for it instead of failing server-side
+    if (targetStatus === "SCHEDULED") {
+      setScheduleValue(defaultScheduleValue())
+      setPendingSchedule({ entryId: activeEntryId, title: extractCardTitle(currentEntry, relationLabels) })
+      return
+    }
+
     // Optimistic Update
     const previousStatus = currentEntry.status
     const updatedEntries = entries.map((e) => (e.id === activeEntryId ? { ...e, status: targetStatus } : e))
@@ -310,6 +346,51 @@ export function ContentKanbanBoard({
         description: err.message || "Gagal menghubungi server",
         variant: "destructive",
       })
+    }
+  }
+
+  const handleConfirmSchedule = async () => {
+    if (!pendingSchedule) return
+    const parsed = new Date(scheduleValue)
+    if (!scheduleValue || Number.isNaN(parsed.getTime())) {
+      toast({ title: "Tanggal Tidak Valid", description: "Pilih tanggal & jam terbit.", variant: "destructive" })
+      return
+    }
+    if (parsed.getTime() <= Date.now()) {
+      toast({ title: "Jadwal Harus di Masa Depan", description: "Pilih waktu terbit setelah saat ini.", variant: "destructive" })
+      return
+    }
+    const { entryId } = pendingSchedule
+    setIsScheduling(true)
+    try {
+      const res = await updateContentEntryStatusAction(
+        tenantSlug,
+        contentTypeSlug,
+        entryId,
+        "SCHEDULED",
+        parsed.toISOString(),
+      )
+      if (!res || (res as any).error) {
+        toast({
+          title: "Gagal Menjadwalkan",
+          description: (res as any)?.error || "Gagal menjadwalkan entri",
+          variant: "destructive",
+        })
+        return
+      }
+      setEntries((prev) =>
+        prev.map((e) => (e.id === entryId ? { ...e, status: "SCHEDULED", scheduledAt: parsed.toISOString() } : e)),
+      )
+      toast({
+        title: "Entri Dijadwalkan",
+        description: `Akan terbit pada ${parsed.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}.`,
+      })
+      setPendingSchedule(null)
+      if (onStatusChange) onStatusChange(entryId, "SCHEDULED")
+    } catch (err: any) {
+      toast({ title: "Terjadi Kesalahan", description: err.message || "Gagal menghubungi server", variant: "destructive" })
+    } finally {
+      setIsScheduling(false)
     }
   }
 
@@ -351,8 +432,36 @@ export function ContentKanbanBoard({
   return (
     <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
       {confirmDialog}
+      <Dialog open={pendingSchedule !== null} onOpenChange={(open) => { if (!open && !isScheduling) setPendingSchedule(null) }}>
+        <DialogContent className="sm:max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold">Jadwalkan Terbit</DialogTitle>
+            <DialogDescription className="text-xs">
+              Tentukan kapan <span className="font-semibold text-foreground">{pendingSchedule?.title}</span> otomatis dipublikasikan.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5 py-1">
+            <label htmlFor="kanban-schedule-at" className="text-xs font-bold text-foreground">Tanggal &amp; Jam Terbit</label>
+            <Input
+              id="kanban-schedule-at"
+              type="datetime-local"
+              value={scheduleValue}
+              onChange={(e) => setScheduleValue(e.target.value)}
+              className="h-10 rounded-xl text-sm"
+            />
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" className="rounded-xl text-xs" disabled={isScheduling} onClick={() => setPendingSchedule(null)}>
+              Batal
+            </Button>
+            <Button className="rounded-xl text-xs font-bold gap-1.5" disabled={isScheduling} onClick={handleConfirmSchedule}>
+              <Calendar className="h-3.5 w-3.5" /> Jadwalkan
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <div className="flex gap-4 overflow-x-auto pb-6 pt-1 px-1 min-h-[calc(100vh-280px)] scrollbar-thin">
-        {KANBAN_COLUMNS.map((col) => {
+        {columns.map((col) => {
           const colItems = columnEntries[col.id] || []
           return (
             <KanbanColumnDroppable
@@ -367,6 +476,12 @@ export function ContentKanbanBoard({
               userRole={userRole}
               customPermissions={customPermissions}
               onDirectStatusChange={async (entryId, newStatus) => {
+                if (newStatus === "SCHEDULED") {
+                  const target = entries.find((e) => e.id === entryId)
+                  setScheduleValue(defaultScheduleValue())
+                  setPendingSchedule({ entryId, title: target ? extractCardTitle(target, relationLabels) : "entri ini" })
+                  return
+                }
                 const res = await updateContentEntryStatusAction(tenantSlug, contentTypeSlug, entryId, newStatus)
                 if (!res || (res as any).error) {
                   toast({ title: "Gagal", description: (res as any)?.error || "Gagal mengubah status", variant: "destructive" })
@@ -679,9 +794,14 @@ function KanbanCardItem({
         {/* Footer Meta: Date, Author */}
         <div className="flex items-center justify-between pt-1 border-t border-border/50 text-[10px] text-muted-foreground">
           <div className="flex items-center gap-1.5">
-            <span className="truncate max-w-[80px] font-mono text-[9px]">
-              #{entry.id.slice(-5)}
+            <span className="font-mono text-[9px] uppercase rounded border border-border/70 px-1 py-px">
+              {entry.locale || "id"}
             </span>
+            {entry.status === "SCHEDULED" && entry.scheduledAt && (
+              <span className="text-purple-600 dark:text-purple-400 font-semibold" suppressHydrationWarning>
+                Terbit {new Date(entry.scheduledAt).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1">

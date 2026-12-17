@@ -4,6 +4,7 @@ import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
 import { createContentEntry, type EntryWriteContext, type ContentActor } from "@/lib/content/entry-service"
 import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
+import { normalizeWorldLocale } from "@/lib/world-locales"
 import { z } from "zod/v4"
 
 const MAX_IMPORT_ENTRIES = 500
@@ -71,6 +72,11 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
 
   let imported = 0
   const failures: Array<{ index: number; error: string }> = []
+  // Source documentId -> destination documentId created during THIS import, so
+  // locale variants of the same source document stay grouped as translations
+  // without ever reusing a source ID in the destination workspace.
+  const documentIdMap = new Map<string, string>()
+  const usedDocumentLocales = new Set<string>()
 
   for (let i = 0; i < entries.length; i++) {
     const row = entries[i] as Record<string, any>
@@ -83,6 +89,14 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
       continue
     }
 
+    const locale = normalizeWorldLocale(typeof row.locale === "string" ? row.locale : undefined, "id")
+    const sourceDocumentId = typeof row.documentId === "string" && row.documentId ? row.documentId : null
+    const mappedDocumentId = sourceDocumentId ? documentIdMap.get(sourceDocumentId) : undefined
+    // A second row with the same source document + locale would violate the
+    // (documentId, locale) pairing — import it as its own document instead.
+    const importDocumentId =
+      mappedDocumentId && !usedDocumentLocales.has(`${mappedDocumentId}:${locale}`) ? mappedDocumentId : undefined
+
     // Imported content always lands as DRAFT regardless of the source's
     // recorded status — an imported row hasn't been reviewed in this
     // workspace, so it shouldn't silently appear as published.
@@ -91,6 +105,8 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
         contentTypeSlug,
         data: row.data,
         status: "DRAFT",
+        locale,
+        ...(importDocumentId ? { importDocumentId } : {}),
       })
       if (!result.ok) {
         const details = result.details ? Object.values(result.details).join(", ") : ""
@@ -98,6 +114,11 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
         continue
       }
 
+      const createdDocumentId = (result.data as { documentId?: string | null }).documentId || result.data.id
+      if (sourceDocumentId && !documentIdMap.has(sourceDocumentId)) {
+        documentIdMap.set(sourceDocumentId, createdDocumentId)
+      }
+      usedDocumentLocales.add(`${createdDocumentId}:${locale}`)
       imported++
     } catch (error) {
       console.error("[entries import] Row creation failed:", error)
