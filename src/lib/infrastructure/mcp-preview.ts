@@ -11,6 +11,8 @@ import { placeholderPreviewFiles } from "./preview-placeholder"
 import { createTargetProject, getVercelTeamId, getVercelToken } from "@/lib/vercel-client"
 import { bundleFileBytes, websiteTemplateFilesSchema, websiteTemplateFileSchema, type WebsiteTemplateFile } from "@/lib/validations/website-template"
 import type { McpPreviewSession } from "../../../prisma/generated-client"
+import { DEV_SERVER, INSTALL_COMMAND, STOP_DEV_SERVER, npmScriptCommand, typecheckCommand } from "./preview-commands"
+import { isPublicEnvName, publicSacmsEnv } from "./public-env"
 
 const lifetime = 30 * 60_000
 const INSTALL_LOG = "/tmp/sacms-install.log"
@@ -45,7 +47,7 @@ async function buildPreviewDevEnv(tenantId: string, tenantSlug: string, demoKey:
     if (typeof loader === "function") {
       const allCustomVars = await loader(tenantId).catch(() => ({}))
       for (const [key, value] of Object.entries(allCustomVars)) {
-        if (key.startsWith("NEXT_PUBLIC_")) {
+        if (isPublicEnvName(key)) {
           publicCustomVars[key] = value
         }
       }
@@ -55,8 +57,7 @@ async function buildPreviewDevEnv(tenantId: string, tenantSlug: string, demoKey:
   }
   return {
     ...publicCustomVars,
-    NEXT_PUBLIC_SACMS_TENANT: tenantSlug,
-    NEXT_PUBLIC_SACMS_API_URL: frontendEnv.resolveApiOrigin(),
+    ...publicSacmsEnv(frontendEnv.resolveApiOrigin(), tenantSlug),
     SACMS_API_KEY: demoKey,
   }
 }
@@ -147,8 +148,6 @@ async function resolveGlobalTemplateTarget(templateIdOrSlug: string): Promise<Pr
 const lookupSession = (scope: "workspace" | "global", targetId: string) =>
   db.mcpPreviewSession.findUnique({ where: { scope_targetId: { scope, targetId } } })
 
-// Next.js takes --hostname; Vite-based dev servers (Astro, SvelteKit, Nuxt, Remix) take --host.
-const DEV_SERVER = `if grep -qE '"dev": *"[^"]*next' package.json; then H=--hostname; else H=--host; fi; npm run dev -- $H 127.0.0.1 --port 3000`
 
 async function startPreviewCore(t: PreviewTarget) {
   const existing = await lookupSession(t.scope, t.id)
@@ -199,7 +198,7 @@ async function startPreviewCore(t: PreviewTarget) {
     await db.mcpPreviewSession.update({ where: { id }, data: { vercelProjectId: projectId, vercelTeamId: teamId, sandbox: box.name, upstream: box.domain(3001) } })
     await box.runCommand({ cmd: "node", args: ["-e", previewRelay], detached: true, env: { PREVIEW_UPSTREAM_KEY: previewCredential(id, "upstream") } })
     await box.writeFiles(initial)
-    const install = await box.runCommand({ cmd: "sh", args: ["-c", `npm install --no-audit --no-fund > ${INSTALL_LOG} 2>&1`] })
+    const install = await box.runCommand({ cmd: "sh", args: ["-c", `(${INSTALL_COMMAND}) > ${INSTALL_LOG} 2>&1`] })
     if (install.exitCode !== 0) throw Error("Preview dependency install failed:\n" + (await tailLog(box, INSTALL_LOG, 4_000)).log)
     const demoKey = "sacms_live_" + randomBytes(24).toString("hex")
     await db.apiToken.create({ data: { name: "Template preview " + id, tenantId: demo.id,
@@ -441,7 +440,7 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
         const pkgChanged = Boolean(newPkg && newPkg.content !== prevPkgContent)
         const configChanged = changedFiles.some((f) => /^next\.config\.(ts|mjs|js|cjs)$/.test(f.path))
         if (pkgChanged) {
-          const install = await box.runCommand({ cmd: "sh", args: ["-c", `npm install --no-audit --no-fund >> ${INSTALL_LOG} 2>&1`] })
+          const install = await box.runCommand({ cmd: "sh", args: ["-c", `(${INSTALL_COMMAND}) >> ${INSTALL_LOG} 2>&1`] })
           if (install.exitCode !== 0) {
             throw Error("Preview dependency install failed after updating package.json:\n" + (await tailLog(box, INSTALL_LOG, 4_000)).log)
           }
@@ -468,8 +467,7 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
               expiresAt: s.expiresAt,
             },
           })
-          // Use bracket trick `[n]ext dev` so pkill never matches its own `sh -c` subshell
-          await box.runCommand({ cmd: "sh", args: ["-c", "pkill -f '[n]ext dev' || true; sleep 1"] }).catch(() => {})
+          await box.runCommand({ cmd: "sh", args: ["-c", STOP_DEV_SERVER] }).catch(() => {})
           const restartEnv = await buildPreviewDevEnv(demoId, demoSlug, demoKey)
           await box.runCommand("node", ["-e", disableDebugChannel])
           await box.runCommand({
@@ -507,10 +505,10 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
       const { s } = await current(input)
       const box = await sessionSandbox(s)
       const cmdMap: Record<"typecheck" | "lint" | "test" | "build", string> = {
-        typecheck: "if [ -f tsconfig.json ]; then npx --no-install tsc --noEmit 2>&1 | tail -n 60; fi",
-        lint: "npm run lint 2>&1 | tail -n 60",
-        test: "npm test 2>&1 | tail -n 60",
-        build: "npm run build 2>&1 | tail -n 80",
+        typecheck: typecheckCommand(60),
+        lint: npmScriptCommand("lint", 60),
+        test: npmScriptCommand("test", 60),
+        build: npmScriptCommand("build", 80),
       }
       const res = await box.runCommand({ cmd: "sh", args: ["-c", cmdMap[action]] })
       return result({
@@ -578,7 +576,7 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
     async ({ paths, notFoundPaths = [], ...input }) => {
       const { s } = await current(input)
       const box = await sessionSandbox(s)
-      const tsc = await box.runCommand({ cmd: "sh", args: ["-c", "if [ -f tsconfig.json ]; then npx --no-install tsc --noEmit 2>&1 | tail -n 40; fi"] })
+      const tsc = await box.runCommand({ cmd: "sh", args: ["-c", typecheckCommand(40)] })
       const tscOut = await tsc.stdout()
       const routesScript = `const paths=${JSON.stringify(paths)};const missing=${JSON.stringify(notFoundPaths)};(async()=>{const out=[];for(const p of missing){try{const r=await fetch('http://127.0.0.1:3000'+p);out.push({path:p,status:r.status,ok:r.status===404,expectedStatus:404,visualIssues:r.status===404?[]:['Seharusnya 404, tetapi mengembalikan HTTP '+r.status]})}catch(e){out.push({path:p,status:0,ok:false,expectedStatus:404,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}for(const p of paths){try{const r=await fetch('http://127.0.0.1:3000'+p);const t=await r.text();const ok=r.ok&&!/__next_error__|Application error: a server-side exception/i.test(t);const hasStylesheet=/<link[^>]+rel=["']stylesheet["']|<style\\b/i.test(t);const titleMatch=t.match(/<title[^>]*>([^<]+)<\\/title>/i);const hasTitle=Boolean(titleMatch&&titleMatch[1].trim().length>0);const hasMetaDescription=/<meta[^>]+name=["']description["'][^>]+content=["'][^"']+/i.test(t);const hasHeader=/<header\\b/i.test(t);const hasMain=/<main\\b/i.test(t);const hasFooter=/<footer\\b/i.test(t);const sectionCount=(t.match(/<section\\b/gi)||[]).length;const visibleText=t.replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\\s+/g,' ').trim();const rawHtmlLeak=/&lt;(p|strong|em|ul|ol|li|h[1-6]|div|br)\\b/i.test(t);const hasPlaceholderText=/lorem ipsum|via\\.placeholder\\.com|placeholder\\.com/i.test(visibleText);const imgMatches=[...t.matchAll(/<img\\b[^>]*>/gi)];const imgSrcs=[];let imagesMissingAlt=0;for(const m of imgMatches){const tag=m[0];if(!/\\balt\\s*=\\s*["'][^"']*["']/i.test(tag))imagesMissingAlt++;const sm=tag.match(/\\bsrc\\s*=\\s*["']([^"']+)["']/i);if(sm&&sm[1]&&!sm[1].startsWith('data:'))imgSrcs.push(sm[1].replace(/&(amp|#38|#x26);/gi,'&'));}const uniqueImgs=[...new Set(imgSrcs)].slice(0,8);const brokenImageUrls=[];for(const src of uniqueImgs){try{const u=src.startsWith('http')?src:'http://127.0.0.1:3000'+(src.startsWith('/')?src:'/'+src);const ir=await fetch(u,{method:'GET',signal:AbortSignal.timeout(4000)});if(!ir.ok)brokenImageUrls.push(src+' (HTTP '+ir.status+')');}catch{brokenImageUrls.push(src+' (unreachable)');}}const visualIssues=[];if(!hasStylesheet)visualIssues.push('Stylesheet tidak terdeteksi di HTML');if(!hasTitle)visualIssues.push('Tag <title> kosong');if(!hasMetaDescription)visualIssues.push('Meta description belum diisi');if(visibleText.length<120)visualIssues.push('Konten teks terlihat sangat minim ('+visibleText.length+' karakter) — kemungkinan halaman kosong atau gagal fetch CMS');if(rawHtmlLeak)visualIssues.push('Tag HTML mentah (&lt;p&gt;/&lt;strong&gt;) terdeteksi di teks — field richText dirender sebagai string biasa, bukan sanitized HTML');if(hasPlaceholderText)visualIssues.push('Teks/URL placeholder (Lorem ipsum / placeholder.com) masih muncul');if(brokenImageUrls.length>0)visualIssues.push('Gambar broken: '+brokenImageUrls.join(', '));out.push({path:p,status:r.status,ok,bytes:t.length,visualHealth:{hasStylesheet,hasTitle,hasMetaDescription,hasHeader,hasMain,hasFooter,sectionCount,visibleTextLength:visibleText.length,imageCount:imgMatches.length,imagesMissingAlt,brokenImageUrls,rawHtmlLeak,hasPlaceholderText},visualIssues})}catch(e){out.push({path:p,status:0,ok:false,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}console.log(JSON.stringify(out))})()`
       const probe = await box.runCommand("node", ["-e", routesScript])

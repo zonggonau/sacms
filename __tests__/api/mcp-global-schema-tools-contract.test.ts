@@ -394,14 +394,13 @@ describe("SaCMS Global Schema Template MCP route — source contract", () => {
     expect(scoped).toMatch(/fileSizes/)
   })
 
-  it("create_website_template and update_website_template both BLOCK (not just warn) on a bundle missing package.json — upgraded from an advisory-only dry-run warning (VAL-16, third external audit) since a build with no package.json can never actually deploy", () => {
+  it("create_website_template and update_website_template both BLOCK (not just warn) on a bundle with neither package.json nor index.html — upgraded from an advisory-only dry-run warning (VAL-16, third external audit) since a build with no package.json can never actually deploy", () => {
     const create = toolBlockOf("create_website_template")
-    expect(create).toMatch(/hasPackageJson/)
-    expect(create).toMatch(/package\.json/)
-    expect(create).toMatch(/return referenceIssuesResponse\(\[\{ path: "files", message: "No package\.json found/)
+    expect(create).toMatch(/hasEntryFile/)
+    expect(create).toMatch(/return referenceIssuesResponse\(\[\{ path: "files", message: NO_ENTRY_FILE/)
 
     const update = toolBlockOf("update_website_template")
-    expect(update).toMatch(/filesData !== undefined && !filesData\.some/)
+    expect(update).toMatch(/filesData !== undefined && !hasEntryFile\(filesData\)/)
   })
 
   // ── Third external audit round (sacms-mcp-audit.mjs) ─────────────────────

@@ -1,6 +1,7 @@
 import { db } from "@/lib/database"
 import { encryptValue, decryptValueIfNeeded } from "@/lib/ssh-crypto"
 import { randomBytes, createHash } from "crypto"
+import { isPublicEnvName, publicSacmsEnv } from "./public-env"
 
 /**
  * The environment a deployed SaCMS frontend needs — nothing more than what
@@ -122,7 +123,7 @@ export function parseWebsiteTemplateEnvVars(files: WebsiteTemplateFile[]): Parse
       const placeholder = placeholderMatch[1] as SacmsEnvPlaceholder
       // Security: NEVER substitute a server API key into a NEXT_PUBLIC_* variable
       // (Next.js inlines NEXT_PUBLIC_* into client JS bundles and exposes them publicly).
-      if (placeholder === "SACMS_API_KEY" && key.startsWith("NEXT_PUBLIC_")) continue
+      if (placeholder === "SACMS_API_KEY" && isPublicEnvName(key)) continue
       out.push({ key, placeholder, literalValue: value })
     } else {
       out.push({ key, literalValue: value })
@@ -145,7 +146,7 @@ export async function resolveWebsiteTemplateEnvVars(
   files: WebsiteTemplateFile[],
 ): Promise<EnvVar[]> {
   const parsed = parseWebsiteTemplateEnvVars(files).filter(
-    (v) => !(v.placeholder === "SACMS_API_KEY" && v.key.startsWith("NEXT_PUBLIC_")),
+    (v) => !(v.placeholder === "SACMS_API_KEY" && isPublicEnvName(v.key)),
   )
   if (parsed.length === 0) return []
 
@@ -277,8 +278,7 @@ export async function resolveFrontendEnv(
   const token = await getFrontendDeployToken(tenantId, tenantSlug)
   return {
     ...custom,
-    NEXT_PUBLIC_SACMS_API_URL: apiOrigin.replace(/\/$/, ""),
-    NEXT_PUBLIC_SACMS_TENANT: tenantSlug,
+    ...publicSacmsEnv(apiOrigin, tenantSlug),
     SACMS_API_KEY: token,
   }
 }
