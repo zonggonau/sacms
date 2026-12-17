@@ -28,6 +28,7 @@ import {
 import { useToast } from "@/hooks/use-toast"
 import { cn, formatRupiah } from "@/lib/utils"
 import { copyToClipboard } from "@/lib/clipboard"
+import { PURCHASE_CATEGORIES, type PurchaseCategory } from "@/lib/billing/purchase-category"
 
 interface Transaction {
   id: string
@@ -38,7 +39,10 @@ interface Transaction {
   paymentType: string | null
   createdAt: string
   transactionId: string | null
+  category: PurchaseCategory
+  productLabel: string
   subscription?: {
+    user?: { name: string | null; email: string | null } | null
     tenantNameSnapshot?: string | null
     userNameSnapshot?: string | null
     tenant: {
@@ -70,6 +74,7 @@ export default function AdminTransactionsPage() {
 
   // Filters
   const [statusFilter, setStatusFilter] = useState("all")
+  const [categoryFilter, setCategoryFilter] = useState("all")
   const [fromDate, setFromDate] = useState("")
   const [toDate, setToDate] = useState("")
   const searchInput = useRef<HTMLInputElement>(null)
@@ -92,6 +97,7 @@ export default function AdminTransactionsPage() {
     try {
       const params = new URLSearchParams({ page: String(p), limit: "20" })
       if (statusFilter !== "all") params.set("status", statusFilter)
+      if (categoryFilter !== "all") params.set("category", categoryFilter)
       if (fromDate) params.set("from", fromDate)
       if (toDate) params.set("to", toDate)
       const search = searchInput.current?.value.trim()
@@ -119,7 +125,7 @@ export default function AdminTransactionsPage() {
         setRefreshing(false)
       }
     }
-  }, [statusFilter, fromDate, toDate])
+  }, [statusFilter, categoryFilter, fromDate, toDate])
 
   useEffect(() => {
     if (status === "unauthenticated") router.push("/auth/login")
@@ -248,7 +254,7 @@ export default function AdminTransactionsPage() {
           <div className="relative flex-1 w-full">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
             <Input
-              placeholder="Cari berdasarkan Order ID, Transaction ID, atau nama workspace..."
+              placeholder="Cari berdasarkan Order ID, Transaction ID, atau workspace, atau email pembeli..."
               ref={searchInput}
               onKeyDown={(e) => e.key === "Enter" && fetchTransactions(1)}
               className="pl-9 h-9 rounded-xl text-xs bg-background border-border/80"
@@ -275,6 +281,17 @@ export default function AdminTransactionsPage() {
                 <X className="h-3.5 w-3.5" />
               </Button>
             )}
+            <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+              <SelectTrigger aria-label="Jenis pembelian" className="w-full sm:w-[195px] h-9 rounded-xl text-xs bg-background border-border/80">
+                <SelectValue placeholder="Semua Jenis" />
+              </SelectTrigger>
+              <SelectContent className="rounded-xl border-border bg-card">
+                <SelectItem value="all" className="text-xs rounded-lg">Semua Jenis</SelectItem>
+                {Object.entries(PURCHASE_CATEGORIES).filter(([key]) => key !== "other").map(([key, label]) => (
+                  <SelectItem key={key} value={key} className="text-xs rounded-lg">{label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
               <SelectTrigger className="w-full sm:w-[175px] h-9 rounded-xl text-xs bg-background border-border/80">
                 <Filter className="h-3.5 w-3.5 mr-1.5 text-muted-foreground" />
@@ -299,7 +316,8 @@ export default function AdminTransactionsPage() {
             <TableHeader className="bg-muted/30">
               <TableRow className="border-b border-border/60">
                 <TableHead className="font-bold text-xs uppercase pl-5">Info Order</TableHead>
-                <TableHead className="font-bold text-xs uppercase">Workspace</TableHead>
+                <TableHead className="font-bold text-xs uppercase">Produk</TableHead>
+                <TableHead className="font-bold text-xs uppercase">Workspace / Pembeli</TableHead>
                 <TableHead className="font-bold text-xs uppercase">Metode Bayar</TableHead>
                 <TableHead className="font-bold text-xs uppercase">Jumlah</TableHead>
                 <TableHead className="font-bold text-xs uppercase">Status</TableHead>
@@ -310,13 +328,13 @@ export default function AdminTransactionsPage() {
             <TableBody>
               {refreshing ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="py-12 text-center text-muted-foreground">
+                  <TableCell colSpan={8} className="py-12 text-center text-muted-foreground">
                     <span role="status">Memuat transaksi…</span>
                   </TableCell>
                 </TableRow>
               ) : loadError ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="py-12 text-center">
+                  <TableCell colSpan={8} className="py-12 text-center">
                     <div role="alert">
                       <AlertCircle aria-hidden="true" className="mx-auto mb-2 h-7 w-7 text-destructive" />
                       <p className="text-sm font-semibold">Riwayat transaksi gagal dimuat</p>
@@ -329,7 +347,7 @@ export default function AdminTransactionsPage() {
                 </TableRow>
               ) : transactions.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center py-20 text-muted-foreground">
+                  <TableCell colSpan={8} className="text-center py-20 text-muted-foreground">
                     <CreditCard className="h-10 w-10 mx-auto mb-2 opacity-20" />
                     <p className="font-bold text-xs text-foreground">Tidak ada transaksi ditemukan</p>
                     <p className="text-[11px] text-muted-foreground mt-0.5">Sesuaikan filter atau kata kunci pencarian Anda.</p>
@@ -345,6 +363,12 @@ export default function AdminTransactionsPage() {
                         <div className="flex flex-col">
                           <span className="text-xs font-bold text-foreground font-mono">{tx.orderId}</span>
                           <span className="text-[10px] text-muted-foreground font-mono mt-0.5 truncate max-w-[180px]">TX: {tx.transactionId || "not-started"}</span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-col gap-0.5">
+                          <span className="text-xs font-bold text-foreground">{tx.productLabel}</span>
+                          <span className="text-[10px] text-muted-foreground">{PURCHASE_CATEGORIES[tx.category]}</span>
                         </div>
                       </TableCell>
                       <TableCell>
@@ -366,8 +390,11 @@ export default function AdminTransactionsPage() {
                             <div className="w-7 h-7 rounded-lg bg-muted flex items-center justify-center text-muted-foreground border border-border/60">
                               <Building2 className="h-3.5 w-3.5" />
                             </div>
-                            <span className="text-xs font-bold text-muted-foreground">{tx.subscription?.tenantNameSnapshot || tx.subscription?.userNameSnapshot || "Sistem"}</span>
+                            <span className="text-xs font-bold text-muted-foreground">{tx.subscription?.tenantNameSnapshot || (tx.category === "ai_credits" || tx.category === "account_plan" ? "Akun" : "Sistem")}</span>
                           </div>
+                        )}
+                        {(tx.subscription?.user?.email || tx.subscription?.userNameSnapshot) && (
+                          <p className="text-[10px] text-muted-foreground mt-1">{tx.subscription?.user?.email || tx.subscription?.userNameSnapshot}</p>
                         )}
                       </TableCell>
                       <TableCell>

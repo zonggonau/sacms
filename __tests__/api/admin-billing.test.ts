@@ -160,6 +160,7 @@ describe("admin billing security & financial engine", () => {
       findMany: vi.fn().mockResolvedValue([]),
     }
     mockDb.subscription = { findMany: vi.fn().mockResolvedValue([]) }
+    mockDb.paymentTransaction = { findMany: vi.fn().mockResolvedValue([]) }
 
     const req = new NextRequest("http://localhost:3000/api/admin/billing/reports")
     const res = await getReports(req, { params: Promise.resolve({}) })

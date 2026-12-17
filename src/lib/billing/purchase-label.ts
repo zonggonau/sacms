@@ -41,8 +41,8 @@ export async function resolvePurchaseLabel({
   const { getAccountPlan, getWorkspacePlan, getAddon, getAiCreditPack } = await import("@/lib/pricing")
   const isAccountOrder = orderId.startsWith("ACC-")
 
-  if (raw.type === "DOMAIN_REGISTRATION" || orderId.startsWith("DOM-")) {
-    const domainName = typeof raw.domain === "string" && raw.domain.trim() ? raw.domain.trim() : ""
+  if (raw.type === "DOMAIN_PURCHASE" || raw.type === "DOMAIN_REGISTRATION" || orderId.startsWith("DOM-")) {
+    const domainName = String(raw.domainName || raw.domain || "").trim()
     return {
       purchasedId: domainName || fallbackPlanSlug,
       purchasedLabel: domainName ? `Registrasi Domain: ${domainName}` : "Registrasi Domain",

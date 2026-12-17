@@ -1,5 +1,6 @@
 "use client"
 
+import { PURCHASE_CATEGORIES } from "@/lib/billing/purchase-category"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
@@ -265,6 +266,29 @@ export default function AdminBillingOverviewPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Money received per kind of purchase */}
+      <Card className="rounded-2xl border border-border/80 shadow-xs bg-card p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-foreground">Penjualan per Jenis (transaksi sukses, sepanjang waktu)</h3>
+          <Button variant="ghost" size="sm" asChild className="h-7 text-xs font-bold text-primary p-0">
+            <Link href="/admin/billing/transactions">Lihat Transaksi</Link>
+          </Button>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {Object.entries(PURCHASE_CATEGORIES).map(([key, label]) => {
+            const total = data?.revenueByCategory?.[key]
+            if (key === "other" && !total) return null
+            return (
+              <div key={key} className="rounded-xl border border-border/70 bg-muted/20 p-3">
+                <p className="text-[11px] font-bold text-muted-foreground">{label}</p>
+                <p className="text-sm font-black text-foreground">{formatRupiah(total?.amount || 0)}</p>
+                <p className="text-[10px] text-muted-foreground">{total?.count || 0} transaksi</p>
+              </div>
+            )
+          })}
+        </div>
+      </Card>
 
       {/* Category Breakdown & Navigation Cards */}
       <div className="grid gap-6 lg:grid-cols-3">

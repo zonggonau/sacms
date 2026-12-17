@@ -3,6 +3,8 @@ import { db, type Prisma } from "@/lib/database"
 import { withAdminAuth, apiError } from "@/lib/api/route-helpers"
 import { logAudit } from "@/lib/audit-log"
 import { rateLimit } from "@/lib/rate-limit"
+import { resolvePurchaseLabel } from "@/lib/billing/purchase-label"
+import { CATEGORY_ORDER_PREFIX, PURCHASE_CATEGORIES, purchaseCategory, type PurchaseCategory } from "@/lib/billing/purchase-category"
 
 const transactionSelect = {
   id: true,
@@ -19,9 +21,13 @@ const transactionSelect = {
   fraudStatus: true,
   createdAt: true,
   updatedAt: true,
+  // Used to say what was bought; never sent to the client (it holds payment tokens and contacts).
+  rawResponse: true,
   subscription: {
     select: {
       id: true,
+      plan: true,
+      user: { select: { name: true, email: true } },
       tenant: { select: { name: true, slug: true } },
       tenantNameSnapshot: true,
       tenantSlugSnapshot: true,
@@ -38,11 +44,60 @@ function csvCell(value: string | number | null | undefined): string {
   return '"' + safeText.replaceAll('"', '""') + '"'
 }
 
-function csvRow(row: Transaction): string {
+/** Adds what was bought and who bought it, and drops the raw provider data. */
+async function describeTransactions(rows: Transaction[]) {
+  const rawOf = (row: Transaction) => (row.rawResponse ?? {}) as Record<string, unknown>
+  // Template and domain orders may have no subscription; their workspace is in the checkout data.
+  const missing = [...new Set(rows.filter((r) => !r.subscription?.tenant).map((r) => rawOf(r).tenantId).filter((id): id is string => typeof id === "string"))]
+  const tenants = missing.length
+    ? await db.tenant.findMany({ where: { id: { in: missing } }, select: { id: true, name: true, slug: true } })
+    : []
+  const labels = new Map<string, Promise<{ purchasedLabel: string }>>()
+
+  return Promise.all(rows.map(async (row) => {
+    const { rawResponse, subscription, ...rest } = row
+    const raw = rawOf(row)
+    const fallbackPlanSlug = subscription?.plan || "-"
+    const key = [row.orderId.split("-")[0], raw.addonId, raw.intendedPlan, raw.templateName, raw.domainName, raw.credits, fallbackPlanSlug].join("|")
+    if (!labels.has(key)) labels.set(key, resolvePurchaseLabel({ orderId: row.orderId, rawResponse, fallbackPlanSlug }))
+    const found = tenants.find((t) => t.id === raw.tenantId)
+    return {
+      ...rest,
+      category: purchaseCategory(row.orderId, rawResponse),
+      productLabel: (await labels.get(key)!).purchasedLabel,
+      subscription: subscription || found
+        ? {
+            tenant: subscription?.tenant ?? (found ? { name: found.name, slug: found.slug } : null),
+            tenantNameSnapshot: subscription?.tenantNameSnapshot ?? null,
+            userNameSnapshot: subscription?.userNameSnapshot ?? null,
+            user: subscription?.user ?? null,
+          }
+        : null,
+    }
+  }))
+}
+
+type Described = Awaited<ReturnType<typeof describeTransactions>>[number]
+
+async function categoryFilter(category: PurchaseCategory): Promise<Prisma.PaymentTransactionWhereInput> {
+  const prefix = CATEGORY_ORDER_PREFIX[category]
+  if (!prefix) return {}
+  if (category !== "storage" && category !== "addon") return { orderId: { startsWith: prefix } }
+  const storage: Prisma.PaymentTransactionWhereInput = { orderId: { startsWith: prefix }, rawResponse: { path: ["quotaType"], equals: "storage" } }
+  if (category === "storage") return storage
+  const storageIds = (await db.paymentTransaction.findMany({ where: storage, select: { id: true } })).map((r) => r.id)
+  return { orderId: { startsWith: prefix }, id: { notIn: storageIds } }
+}
+
+function csvRow(row: Described): string {
   return [
     row.orderId,
-    row.subscription?.tenant?.slug || row.subscription?.tenantSlugSnapshot || "System",
-    row.subscription?.tenant?.name || row.subscription?.tenantNameSnapshot || row.subscription?.userNameSnapshot,
+    PURCHASE_CATEGORIES[row.category],
+    row.productLabel,
+    row.subscription?.tenant?.slug || "Akun",
+    row.subscription?.tenant?.name || row.subscription?.tenantNameSnapshot,
+    row.subscription?.user?.name || row.subscription?.userNameSnapshot,
+    row.subscription?.user?.email,
     row.paymentType || row.paymentMethod,
     row.amount,
     row.status,
@@ -58,7 +113,7 @@ function exportTransactions(where: Prisma.PaymentTransactionWhereInput) {
   let cursor: string | undefined
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(encoder.encode("\uFEFFOrder ID,Tenant,Name,Payment Method,Amount,Status,Fulfillment,Date\r\n"))
+      controller.enqueue(encoder.encode("\uFEFFOrder ID,Category,Product,Tenant,Name,Buyer,Email,Payment Method,Amount,Status,Fulfillment,Date\r\n"))
     },
     async pull(controller) {
       const existingCreatedAt =
@@ -83,7 +138,7 @@ function exportTransactions(where: Prisma.PaymentTransactionWhereInput) {
         take: batchSize,
       })
       if (rows.length) {
-        controller.enqueue(encoder.encode(rows.map(csvRow).join("")))
+        controller.enqueue(encoder.encode((await describeTransactions(rows)).map(csvRow).join("")))
         cursor = rows.at(-1)?.id
       }
       if (rows.length < batchSize) controller.close()
@@ -145,7 +200,14 @@ export const GET = withAdminAuth(async (request, _context, { session }) => {
       { subscription: { tenantNameSnapshot: match } },
       { subscription: { tenantSlugSnapshot: match } },
       { subscription: { userNameSnapshot: match } },
+      { subscription: { user: { name: match } } },
+      { subscription: { user: { email: match } } },
     ]
+  }
+
+  const category = searchParams.get("category")
+  if (category && category !== "all" && category in PURCHASE_CATEGORIES) {
+    where.AND = [await categoryFilter(category as PurchaseCategory)]
   }
 
   if (searchParams.get("format") === "csv") {
@@ -182,7 +244,7 @@ export const GET = withAdminAuth(async (request, _context, { session }) => {
     }),
   ])
   return NextResponse.json({
-    transactions,
+    transactions: await describeTransactions(transactions),
     pagination: { total, page, limit, totalPages: Math.ceil(total / limit) },
   }, {
     headers: { "Cache-Control": "no-store" },
