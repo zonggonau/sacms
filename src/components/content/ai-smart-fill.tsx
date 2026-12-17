@@ -29,6 +29,8 @@ interface AISmartFillProps {
   currentValues: Record<string, unknown>
   onApply: (data: Record<string, AiFieldValue>) => void
   defaultModel?: string
+  /** Called after each generation attempt, so a shown credit balance can refresh. */
+  onGenerated?: () => void
 }
 
 function describe(value: unknown, field: AiField) {
@@ -43,7 +45,7 @@ function describe(value: unknown, field: AiField) {
   return String(value)
 }
 
-export function AISmartFill({ tenantSlug, form, contentTypeName, schema, currentValues, onApply, defaultModel }: AISmartFillProps) {
+export function AISmartFill({ tenantSlug, form, contentTypeName, schema, currentValues, onApply, defaultModel, onGenerated }: AISmartFillProps) {
   const baseId = useId()
   const abortRef = useRef<AbortController | null>(null)
   const [open, setOpen] = useState(false)
@@ -124,6 +126,7 @@ export function AISmartFill({ tenantSlug, form, contentTypeName, schema, current
       if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return
       setError(err instanceof Error ? err.message : "Smart Fill gagal.")
     } finally {
+      onGenerated?.()
       if (abortRef.current === controller) {
         abortRef.current = null
         setLoading(false)

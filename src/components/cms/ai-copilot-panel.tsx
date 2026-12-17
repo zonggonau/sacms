@@ -99,6 +99,10 @@ export function AiCopilotPanel({
   })
   const [forbiddenInput, setForbiddenInput] = useState("")
 
+  // The balance belongs to the signed-in account and is re-read after each AI action.
+  const [credits, setCredits] = useState<{ remaining: number; isUnlimited: boolean } | null>(null)
+  const [creditsVersion, setCreditsVersion] = useState(0)
+
   const [translating, setTranslating] = useState(false)
   const [translateTarget, setTranslateTarget] = useState<string>("en")
   const [pendingTranslations, setPendingTranslations] = useState<Record<string, AiFieldValue> | null>(null)
@@ -124,6 +128,20 @@ export function AiCopilotPanel({
       ignore = true
     }
   }, [tenantSlug])
+
+  useEffect(() => {
+    if (translating || generatingSeo || fillingPlaceholders) return
+    let ignore = false
+    fetch("/api/ai/account-credits", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!ignore && data) setCredits({ remaining: data.creditsRemaining, isUnlimited: data.isUnlimited })
+      })
+      .catch(() => {})
+    return () => {
+      ignore = true
+    }
+  }, [translating, generatingSeo, fillingPlaceholders, creditsVersion])
 
   const translatableFields = useMemo(() => {
     return fields
@@ -233,6 +251,14 @@ export function AiCopilotPanel({
         <p className="text-[11px] text-muted-foreground leading-relaxed">
           Isi banyak kolom sekaligus, optimalkan meta SEO, atau terjemahkan entri sesuai Brand Voice workspace.
         </p>
+        {credits && (
+          <div className="flex items-center justify-between rounded-lg border border-border/80 bg-background px-2.5 py-1.5 text-[11px]">
+            <span className="text-muted-foreground">Sisa kredit AI</span>
+            <span className="font-black tabular-nums text-foreground">
+              {credits.isUnlimited ? "Tidak terbatas" : credits.remaining.toLocaleString("id-ID")}
+            </span>
+          </div>
+        )}
         {!disabled && (
           <div className="flex flex-col gap-2">
             <AiModelSelect id="copilot-ai-model" value={model} onValueChange={setModel} compact />
@@ -244,6 +270,7 @@ export function AiCopilotPanel({
               currentValues={formData}
               defaultModel={model}
               onApply={onApplySuggestions}
+              onGenerated={() => setCreditsVersion((v) => v + 1)}
             />
             {onGenerateSeo && (
               <Button
