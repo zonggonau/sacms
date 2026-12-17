@@ -18,7 +18,7 @@ export function FeaturesBento({ features = [] }: { features?: FeatureItem[] }) {
     {
       icon: "LayoutTemplate",
       title: "Mulai dari Template Siap Pakai, Bukan dari Nol",
-      description: "Jelajahi galeri Website Template siap pakai, lihat live demo langsung di browser, lalu terapkan ke workspace Anda dengan satu klik — skema konten dan frontend langsung terpasang.",
+      description: "Jelajahi galeri Website Template siap pakai, lihat live demo langsung di browser, lalu terapkan ke workspace Anda dengan satu klik. Skema konten dan frontend langsung terpasang.",
     },
     {
       icon: "Database",

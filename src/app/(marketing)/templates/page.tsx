@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic" // Query DB at request time, skip prerend
 
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = getSiteUrl()
-  const title = "Galeri Template — Website Siap Pakai | SaCMS"
+  const title = "Galeri Template: Website Siap Pakai | SaCMS"
   const description =
     "Semua Website Template siap pakai di SaCMS: pilih, lihat demonya langsung, lalu terapkan ke workspace Anda dalam sekali klik."
 
@@ -25,7 +25,7 @@ export async function generateMetadata(): Promise<Metadata> {
       title,
       description,
       url: `${siteUrl}/templates`,
-      siteName: "SaCMS — Smart Content Management System",
+      siteName: "SaCMS: Smart Content Management System",
       locale: "id_ID",
       type: "website",
     },
@@ -72,7 +72,7 @@ export default async function TemplatesPage() {
             {intro?.title || "Mulai dari Template Siap Pakai, Bukan dari Nol"}
           </h1>
           <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl mx-auto leading-relaxed">
-            {intro?.description || "Pilih template, lihat demonya langsung, lalu terapkan ke workspace Anda dalam sekali klik — tidak perlu mulai dari nol."}
+            {intro?.description || "Pilih template, lihat demonya langsung, lalu terapkan ke workspace Anda dalam sekali klik, tidak perlu mulai dari nol."}
           </p>
         </div>
       </section>

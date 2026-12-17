@@ -29,7 +29,7 @@ export function PricingTeaserSection({ plans = [] }: { plans?: PricingPlan[] }) 
             Mulai Gratis, Tingkatkan Saat Butuh Lebih
           </h2>
           <p className="text-sm sm:text-base text-muted-foreground font-medium">
-            Pilih paket workspace yang sesuai skala Anda — semua pembayaran otomatis lewat Midtrans.
+            Pilih paket workspace yang sesuai skala Anda. Semua pembayaran otomatis lewat Midtrans.
           </p>
         </div>
 

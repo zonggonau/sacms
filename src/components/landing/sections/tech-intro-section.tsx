@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { getIcon } from "../icon-map"
-import { ArrowRight, Sparkles } from "lucide-react"
+import { ArrowRight } from "lucide-react"
 import type { FeatureItem, SectionIntroData } from "../types"
 
 // Shown only when the admin hasn't marked anything "Fitur Utama" — keeps the
@@ -50,7 +50,6 @@ export function TechIntroSection({ intro, features = [] }: { intro?: SectionIntr
         <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-6">
           <div className="space-y-3">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-primary/30 bg-primary/10 text-primary text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
-              <Sparkles className="h-3.5 w-3.5" />
               <span>{intro?.badge || "Teknologi Inti SaCMS"}</span>
             </div>
             <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-foreground tracking-tight leading-tight">
@@ -88,7 +87,7 @@ export function TechIntroSection({ intro, features = [] }: { intro?: SectionIntr
                   {feature.description}
                 </p>
                 <div className="flex items-center text-xs font-bold text-primary gap-1">
-                  <span>Pelajari Lebih Lanjut</span>
+                  <span>Lihat detail fitur</span>
                   <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-1 transition-transform" />
                 </div>
                 <Link href="/fitur" className="absolute inset-0" aria-label={feature.title} />

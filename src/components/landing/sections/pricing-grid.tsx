@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Check, Sparkles, ShieldCheck } from "lucide-react"
+import { Check, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
 import { sanitizeHtml } from "@/lib/sanitize-html"
@@ -26,7 +26,7 @@ export function PricingGrid({
 
   const sectionLabel = label || "Paket Workspace"
   const sectionTitle = title || "Pilihan Paket Fleksibel & Transparan"
-  const sectionSubtitle = "Mulai dari Cloud Ekonomis untuk UMKM hingga paket Business & Dedicated Appliance — semuanya dikelola penuh oleh SaCMS, tanpa server terpisah untuk diurus."
+  const sectionSubtitle = "Mulai dari Cloud Ekonomis untuk UMKM hingga paket Business & Dedicated Appliance, semuanya dikelola penuh oleh SaCMS, tanpa server terpisah untuk diurus."
 
   const getPlanSlug = (plan: any) => {
     return (plan.plan_slug || plan.id || plan.name || "").toLowerCase()
@@ -140,7 +140,7 @@ export function PricingGrid({
                 {/* Badge */}
                 {isPopular && (
                   <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-primary text-primary-foreground text-[10px] font-bold px-3.5 py-1 rounded-full uppercase tracking-wider shadow-md flex items-center gap-1">
-                    <Sparkles className="h-3 w-3" /> Paling Populer
+                    Paling Populer
                   </div>
                 )}
 

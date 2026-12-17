@@ -16,7 +16,7 @@ export const revalidate = 60
 
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = getSiteUrl()
-  const title = "SaCMS — Smart Content Management System | Build smarter. Manage easier. Scale faster."
+  const title = "SaCMS: Smart Content Management System | Build smarter. Manage easier. Scale faster."
   const description = SEO_CONFIG.defaultDescription
 
   return {
@@ -28,11 +28,11 @@ export async function generateMetadata(): Promise<Metadata> {
       title,
       description,
       url: siteUrl,
-      siteName: "SaCMS — Smart Content Management System",
+      siteName: "SaCMS: Smart Content Management System",
       locale: "id_ID",
       alternateLocale: ["en_US"],
       type: "website",
-      images: [{ url: `${siteUrl}/og-image.png`, width: 1200, height: 630, alt: "SaCMS — Smart Content Management System" }],
+      images: [{ url: `${siteUrl}/og-image.png`, width: 1200, height: 630, alt: "SaCMS: Smart Content Management System" }],
     },
     twitter: {
       card: "summary_large_image",

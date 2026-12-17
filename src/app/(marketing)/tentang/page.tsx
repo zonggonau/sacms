@@ -13,7 +13,7 @@ export const revalidate = 60
 
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = getSiteUrl()
-  const title = "Tentang SaCMS — Visi, Misi & Tim Pengembang"
+  const title = "Tentang SaCMS: Visi, Misi & Tim Pengembang"
   const description =
     "Pelajari perjalanan SaCMS: Smart Headless CMS multi-tenant dengan integrasi AI IDE lewat MCP dan isolasi tenant enterprise, dibangun sebagai startup digital dari Nabire, Papua Tengah untuk tim modern di seluruh dunia."
 
@@ -35,7 +35,7 @@ export async function generateMetadata(): Promise<Metadata> {
       title,
       description,
       url: `${siteUrl}/tentang`,
-      siteName: "SaCMS — Smart Content Management System",
+      siteName: "SaCMS: Smart Content Management System",
       locale: "id_ID",
       type: "website",
     },

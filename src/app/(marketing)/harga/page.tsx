@@ -13,7 +13,7 @@ export const revalidate = 60
 
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = getSiteUrl()
-  const title = "Paket & Harga SaCMS — Transparan & Terukur untuk Semua Skala"
+  const title = "Paket & Harga SaCMS: Transparan & Terukur untuk Semua Skala"
   const description =
     "Daftar paket harga SaCMS: Free Forever, Starter, Pro, Business Workspace, dan Enterprise License. Pembayaran otomatis QRIS, Bank Transfer via Midtrans."
 
@@ -34,7 +34,7 @@ export async function generateMetadata(): Promise<Metadata> {
       title,
       description,
       url: `${siteUrl}/harga`,
-      siteName: "SaCMS — Smart Content Management System",
+      siteName: "SaCMS: Smart Content Management System",
       locale: "id_ID",
       type: "website",
     },

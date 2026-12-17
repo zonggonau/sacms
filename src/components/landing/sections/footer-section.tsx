@@ -3,7 +3,7 @@ import type { FooterData } from "../types"
 import { Logo } from "@/components/ui/logo"
 
 export function FooterSection({ footer }: { footer: FooterData | null }) {
-  const brandDesc = footer?.description || "SaCMS — Smart Content Management System. Build smarter. Manage easier. Scale faster. Platform SaaS Headless CMS terdepan untuk transformasi digital."
+  const brandDesc = footer?.description || "SaCMS: Smart Content Management System. Build smarter. Manage easier. Scale faster. Platform SaaS Headless CMS terdepan untuk transformasi digital."
 
   return (
     <footer className="pt-20 pb-10 bg-background border-t border-border/50 relative overflow-hidden">

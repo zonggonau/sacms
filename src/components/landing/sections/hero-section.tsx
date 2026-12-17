@@ -195,7 +195,7 @@ export function HeroSection({ data }: { data: HeroData | null }) {
   const dashboardUrl = defaultTenantSlug ? `/dashboard/${defaultTenantSlug}` : "/dashboard"
   const isAuthenticated = status === "authenticated" && session?.user
 
-  const badgeText = data?.badge_text || "SaCMS — Smart Content Management System"
+  const badgeText = data?.badge_text || "SaCMS: Smart Content Management System"
   const headlineText = data?.headline || "Build smarter. Manage easier. Scale faster."
   const subheadlineText =
     data?.subheadline ||

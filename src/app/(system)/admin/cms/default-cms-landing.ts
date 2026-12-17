@@ -15,7 +15,7 @@ import type { CmsSectionConfig } from "./cms-section-config"
  */
 export const DEFAULT_CMS_LANDING_JSON = {
   hero: {
-    badge_text: "SaCMS v5.4 — Multi-Tenant Headless CMS + AI MCP",
+    badge_text: "SaCMS v5.4: Multi-Tenant Headless CMS + AI MCP",
     headline: "Build smarter. Manage easier. Scale faster.",
     subheadline:
       "Satu platform Headless CMS multi-tenant untuk membangun, mengelola, dan menskalakan website klien dari 119 bahasa tanpa server terpisah. Dilengkapi Dual MCP Server (OAuth 2.1 + Live Sandbox), AI Smart Fill, Hybrid Dedicated PostgreSQL 17, Dynamic REST & GraphQL, Edge Custom DNS, dan Billing Midtrans otomatis.",
@@ -26,7 +26,7 @@ export const DEFAULT_CMS_LANDING_JSON = {
     badge: "Galeri Website Template",
     title: "Mulai dari Template Siap Pakai, Bukan dari Nol",
     description:
-      "Jelajahi katalog template website Next.js 16 siap pakai, uji live demo langsung di browser, lalu terapkan ke workspace Anda dalam sekali klik — skema CMS, Single Types, dan struktur halaman langsung terpasang.",
+      "Jelajahi katalog template website Next.js 16 siap pakai, uji live demo langsung di browser, lalu terapkan ke workspace Anda dalam sekali klik. Skema CMS, Single Types, dan struktur halaman langsung terpasang.",
   },
   ai_agent_frontend: {
     badge: "Dual MCP v5.4 · OAuth 2.1 · Live Sandbox",
@@ -210,7 +210,7 @@ export const DEFAULT_CMS_LANDING_JSON = {
       role: "Lead Full-Stack Engineer",
       company: "Studio Digital Nusantara",
       content:
-        "Dengan Dual MCP v5.4 dan Live Sandbox SaCMS, tim kami memangkas setup backend & frontend Next.js klien dari 3 minggu menjadi kurang dari sehari — tanpa repot urus VPS terpisah.",
+        "Dengan Dual MCP v5.4 dan Live Sandbox SaCMS, tim kami memangkas setup backend & frontend Next.js klien dari 3 minggu menjadi kurang dari sehari, tanpa repot urus VPS terpisah.",
       avatar_url: "",
       rating: 5,
     },
@@ -242,7 +242,7 @@ export const DEFAULT_CMS_LANDING_JSON = {
     {
       icon: "Code2",
       label: "Agensi Digital & Software House",
-      desc: "Hemat hingga 80% biaya server klien — kelola puluhan website dari satu dashboard multi-tenant dengan Website Template & Dual MCP.",
+      desc: "Hemat hingga 80% biaya server klien: kelola puluhan website dari satu dashboard multi-tenant dengan Website Template & Dual MCP.",
     },
     {
       icon: "ShoppingBag",
@@ -303,7 +303,7 @@ export const DEFAULT_CMS_LANDING_JSON = {
     brand_name: "SaCMS",
     description:
       "Platform Headless CMS multi-tenant modern dengan Dual MCP v5.4, Live Sandbox, 119 Bahasa + AI Smart Fill, Hybrid PostgreSQL 17 (BYODB/BYOS), Dynamic REST & GraphQL, Edge Custom DNS, dan Billing Midtrans otomatis.",
-    copyright: "© 2026 SaCMS — Smart Content Management System. Dibangun dengan dedikasi dari Nabire, Papua Tengah.",
+    copyright: "© 2026 SaCMS: Smart Content Management System. Dibangun dengan dedikasi dari Nabire, Papua Tengah.",
   },
 } as const
 

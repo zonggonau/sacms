@@ -18,7 +18,7 @@ export function FaqSection({ faq = [] }: { faq?: FaqItem[] }) {
     },
     {
       question: "Kapasitas storage saya hampir habis, bagaimana cara menambahnya?",
-      answer: "Anda bisa upgrade kapasitas storage kapan saja langsung dari dashboard workspace — tanpa perlu mengelola server terpisah. Semua media dan data tetap tersimpan aman di infrastruktur SaCMS.",
+      answer: "Anda bisa upgrade kapasitas storage kapan saja langsung dari dashboard workspace, tanpa perlu mengelola server terpisah. Semua media dan data tetap tersimpan aman di infrastruktur SaCMS.",
     },
     {
       question: "Metode pembayaran apa saja yang didukung?",
@@ -26,7 +26,7 @@ export function FaqSection({ faq = [] }: { faq?: FaqItem[] }) {
     },
     {
       question: "Apakah data workspace saya terisolasi dari pelanggan lain?",
-      answer: "Ya. Setiap workspace terisolasi secara logis di infrastruktur PostgreSQL terkelola SaCMS. Untuk kebutuhan isolasi yang lebih tinggi, pemegang Lisensi Enterprise mendapatkan satu database PostgreSQL khusus (dedicated) yang dibuat otomatis untuk akun mereka — menampung seluruh workspace yang mereka miliki, tanpa perlu mengelola server sendiri.",
+      answer: "Ya. Setiap workspace terisolasi secara logis di infrastruktur PostgreSQL terkelola SaCMS. Untuk kebutuhan isolasi yang lebih tinggi, pemegang Lisensi Enterprise mendapatkan satu database PostgreSQL khusus (dedicated) yang dibuat otomatis untuk akun mereka. Database ini menampung seluruh workspace yang mereka miliki, tanpa perlu mengelola server sendiri.",
     },
   ]
 

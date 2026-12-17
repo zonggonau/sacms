@@ -10,7 +10,7 @@ export const revalidate = 1800
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = getSiteUrl()
   const blogUrl = `${siteUrl}/blog`
-  const title = "Blog & Wawasan Arsitektur Headless CMS — SaCMS"
+  const title = "Blog & Wawasan Arsitektur Headless CMS | SaCMS"
   const description =
     "Eksplorasi wawasan teknis, arsitektur hybrid multi-tenancy, tutorial pengembangan modern, Dynamic GraphQL, dan strategi optimasi sistem Headless CMS bersama SaCMS."
 
@@ -34,7 +34,7 @@ export async function generateMetadata(): Promise<Metadata> {
       title,
       description,
       url: blogUrl,
-      siteName: "SaCMS — Smart Content Management System",
+      siteName: "SaCMS: Smart Content Management System",
       locale: "id_ID",
       type: "website",
       images: [
@@ -65,12 +65,12 @@ export default async function BlogPage() {
     "@context": "https://schema.org",
     "@type": "CollectionPage",
     "@id": `${siteUrl}/blog`,
-    "name": "Blog & Wawasan Arsitektur Headless CMS — SaCMS",
+    "name": "Blog & Wawasan Arsitektur Headless CMS | SaCMS",
     "description": "Kumpulan artikel dan panduan teknis seputar arsitektur Headless CMS, multi-tenancy, dan web engineering modern.",
     "url": `${siteUrl}/blog`,
     "publisher": {
       "@type": "Organization",
-      "name": "SaCMS — Smart Content Management System",
+      "name": "SaCMS: Smart Content Management System",
       "logo": {
         "@type": "ImageObject",
         "url": `${siteUrl}/favicon-512.png`
