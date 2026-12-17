@@ -413,7 +413,7 @@ export function registerGuideTools(server: McpServer) {
           "Components with their fields) for one type of website/system (e.g. 'Company Profile', 'E-Commerce " +
           "Storefront', 'Blog & News Portal'). Creates a matching internal demo workspace immediately, " +
           "with schema models ready in CMS Studio before any frontend deployment. For a new website, " +
-          "omit schema to inspect the platform starter and use update_schema_template to tailor it.",
+          "omit schema to inspect the platform default schema and use update_schema_template to tailor it.",
         inputSchema: {
           name: z.string().min(1).max(150).describe("Template display name, e.g. 'Company Profile'"),
           category: z.string().min(1).max(100).describe("Catalog category, e.g. 'Business', 'E-Commerce', 'Portfolio'"),
@@ -428,14 +428,14 @@ export function registerGuideTools(server: McpServer) {
             "— `slug` here is a template-local key, NOT a real database id (list parents before children, max " +
             "3 levels) — then set `group: '<that slug>'` on each contentTypes[] entry that belongs in it. " +
             "Single Types and Components have no grouping concept in SaCMS — `group` on those is ignored. " +
-            "Omit to load the full starter. Supplied models are merged by slug unless authoring the platform default with isDefault: true.",
+            "Omit to load the full default schema. Supplied models are merged by slug unless authoring the platform default with isDefault: true.",
           ),
           excludeDefaultContentTypes: z.array(z.string().min(1).max(100)).max(100).optional().describe(
-            "Optional starter Content Type slugs to omit once you know the website's needs, such as kategori, posts or pages. Single Types and Components are retained.",
+            "Optional default Content Type slugs to omit once you know the website's needs, such as kategori, posts or pages. Single Types and Components are retained.",
           ),
           skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for Content Types before the main Single Types are filled."),
           includeGlobalComponents: z.array(z.string().min(1).max(150)).max(100).optional().describe(
-            "Published Global Component slugs (from list_global_components) to add to the starter. The catalog is NOT merged in automatically — include only the components this website actually uses, since Components can't be removed from a template later.",
+            "Published Global Component slugs (from list_global_components) to add to the default schema. The catalog is NOT merged in automatically — include only the components this website actually uses, since Components can't be removed from a template later.",
           ),
           published: z.boolean().optional().describe(
             "true REQUESTS publication: the item is saved as a draft and a super admin must approve it in the dashboard (returned in pendingApprovals; needs the publish scope). false unpublishes immediately.",

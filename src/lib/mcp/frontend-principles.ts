@@ -13,4 +13,6 @@ export const FRONTEND_HOSTING = [
   "Browser-only sites read published content without a token from `{API}/api/public/{tenant}/content/{slug}` and `/single/{slug}`. Never put an API key in browser code.",
   "Bundlers receive the API URL and tenant slug as SACMS_API_URL and SACMS_TENANT under their public prefix (NEXT_PUBLIC_, VITE_, PUBLIC_, NUXT_PUBLIC_, GATSBY_). Plain HTML has no environment variables: write both values in its script.",
   "A single-page app needs a `vercel.json` rewrite to `/index.html`.",
+  "`@sacms/sdk/next` also needs `sanitize-html` and `server-only` installed (plus `react-markdown` for `/markdown`).",
+  "`get_frontend_scaffold` returns a minimal runnable start, `get_typescript_types` the types for `@sacms/sdk`, and `capture_preview_screenshot` shows how a page looks.",
 ].join("\n")

@@ -43,6 +43,8 @@ const GLOBAL_BUILDER_TOOLS = new Set([
   "get_builder_guide",
   "get_website_agent_workflow",
   "list_field_types",
+  "get_typescript_types",
+  "get_frontend_scaffold",
   // Multi-Agent Team Orchestration
   ...AGENT_TEAM_TOOLS,
   // Catalog Discovery & Authoring
@@ -81,6 +83,7 @@ const GLOBAL_BUILDER_TOOLS = new Set([
   "audit_website_quality",
   "save_preview_changes",
   "stop_preview",
+  "capture_preview_screenshot",
   // Status, Demo Redeploy & Async/Approvals
   "get_project_status",
   "get_website_template_demo_status",

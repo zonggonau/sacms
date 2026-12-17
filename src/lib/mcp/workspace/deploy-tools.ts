@@ -2,7 +2,7 @@
 import { frontendWarningsFor } from "@/lib/infrastructure/frontend-content-check-server"
 import { z } from "zod"
 import { activeSchema, compareSchema } from "@/lib/infrastructure/site-schema-contract"
-import { previewRoutePaths } from "@/lib/infrastructure/preview-route-paths"
+import { previewRoutePaths, toRouteCheck } from "@/lib/infrastructure/preview-route-paths"
 import { db, getTenantDb } from "@/lib/database"
 import { deployToVercel, getLatestDeployment, getDeploymentFiles, getDeploymentBuildLogs, getRuntimeLogs, addDomainToProject, getDomainConfig, upsertVercelProjectEnv, disableVercelDeploymentProtection, type VercelEnvTarget } from "@/lib/vercel-client"
 import { getBuildRun, advanceBuildRun } from "@/lib/infrastructure/mcp-build-run"
@@ -1252,6 +1252,7 @@ export function registerDeployTools(server: McpServer) {
           checks: z.array(z.object({
             path: z.string().describe("Path to check, e.g. \"/\", \"/artikel/contoh-slug\", \"/feed.xml\", \"/manifest.json\", \"/icon-192.png\"."),
             expectedText: z.string().optional().describe("A substring expected in that path's rendered HTML/body."),
+            expectStatus: z.number().int().min(100).max(599).optional().describe("The status this path is meant to answer, e.g. 404 for a deliberate not-found page. Default: any 2xx."),
             expectedContentType: z.string().optional().describe("Substring expected in the response's Content-Type header, e.g. \"image/png\"."),
             expectedSignature: z.enum(["png", "jpeg", "gif", "ico"]).optional().describe("Confirms the response body's raw bytes start with this format's own magic number — catches a binary asset that returns HTTP 200 but isn't actually valid image data (chatgpt3.md)."),
             expectedChecksum: z.string().optional().describe("sha256 hex of the exact bytes expected (from deploy_to_sacms/get_deployment_source's checksum for that file) — the strictest check, confirms byte-for-byte."),
@@ -1334,7 +1335,7 @@ export function registerDeployTools(server: McpServer) {
           }
           const released = servedId ? await db.setting.findUnique({ where: { key: auth.tenantId + "_productionSource_" + servedId }, select: { value: true } }) : null
           const source = servedId && !released ? await getDeploymentSourceByDeploymentId(auth.tenantId, servedId) : null
-          const effectiveChecks = checks && checks.length > 0 ? checks : paths ? paths.map(path => ({ path })) : [{ path, expectedText }]
+          const effectiveChecks = checks && checks.length > 0 ? checks : paths ? paths.map(toRouteCheck) : [{ path, expectedText }]
           const results = (await runHttpChecks(liveBase, effectiveChecks))
             .map(check => ({ ...check, deploymentId: servedId, sourceVersion: released?.value ?? source?.id ?? null }))
 

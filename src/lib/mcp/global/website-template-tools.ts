@@ -25,6 +25,20 @@ function qaGateResponse(message: string) {
   }
 }
 
+async function loadFilesFromUrl(url: string, subdirectory: string | undefined, conflicting: boolean) {
+  const fail = (code: string, message: string) => ({
+    ok: false as const,
+    response: { content: [{ type: "text" as const, text: `❌ ${message}` }], structuredContent: { ok: false, code, message }, isError: true },
+  })
+  if (conflicting) return fail("INVALID_ARGUMENT", "filesUrl menggantikan seluruh bundle: jangan kirim bersama files, changedFiles, deletedFiles, atau restoreFromVersion.")
+  try {
+    const { loadBundleFromUrl } = await import("@/lib/infrastructure/bundle-from-url")
+    return { ok: true as const, files: await loadBundleFromUrl(url, subdirectory) }
+  } catch (error) {
+    return fail("SOURCE_UNAVAILABLE", error instanceof Error ? error.message : "Sumber tidak bisa diunduh.")
+  }
+}
+
 // A static site needs only index.html; anything that is built needs package.json.
 const hasEntryFile = (files: { path: string }[]) => files.some((f) => f.path === "package.json" || f.path === "index.html")
 const NO_ENTRY_FILE = "No package.json or index.html at the bundle root, so there is nothing to build or serve."
@@ -278,18 +292,20 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           schema: schemaTemplateBundleSchema.optional().describe(
             "Define this frontend's CMS structure inline — { groups?: [...], contentTypes: [...], singleTypes: [...], components: [...] }, same shape as create_schema_template's own `schema`. " +
             "Call list_field_types FIRST — it has the real options/relationSlug shape and entry-value shape per field type, and flags options that look plausible but are silently ignored. Never guess one. " +
-            "SaCMS merges the starter schema and prepares a demo workspace for the backing Schema Template. Mutually exclusive with `schemaTemplateId`.",
+            "SaCMS merges the default schema and prepares a demo workspace for the backing Schema Template. Mutually exclusive with `schemaTemplateId`.",
           ),
           excludeDefaultContentTypes: z.array(z.string().min(1).max(100)).max(100).optional().describe(
-            "Inline schema only. Omit optional starter Content Types by slug, such as kategori, posts or pages.",
+            "Inline schema only. Omit optional default Content Types by slug, such as kategori, posts or pages.",
           ),
           includeGlobalComponents: z.array(z.string().min(1).max(150)).max(100).optional().describe(
-            "Inline schema only. Published Global Component slugs (from list_global_components) to add to the starter. Not merged automatically — include only what this website uses, since Components can't be removed from a template later.",
+            "Inline schema only. Published Global Component slugs (from list_global_components) to add to the default schema. Not merged automatically — include only what this website uses, since Components can't be removed from a template later.",
           ),
           category: z.string().min(1).max(100).optional().describe("Catalog category for the auto-created backing Schema Template when `schema` is given (e.g. 'Business', 'Blog & News'). Ignored when `schemaTemplateId` is given. Defaults to 'Custom'."),
           name: z.string().min(1).max(150).describe("Template display name, e.g. 'Company Profile — Modern Dark'"),
           icon: z.string().max(10).optional().describe("A single emoji shown on the template card, e.g. '🖥️'"),
           description: z.string().max(500).optional().describe("Short catalog-card blurb shown alongside the name/category."),
+          filesUrl: z.string().url().optional().describe("Instead of `files`: a public GitHub repository URL (https://github.com/owner/repo, optionally /tree/<branch>) or a .zip / .tar.gz URL. SaCMS downloads it and skips node_modules, build output, lockfiles and real .env files. Private repositories are not supported."),
+          filesSubdirectory: z.string().max(200).optional().describe("With filesUrl: the folder inside the archive that holds the site."),
           files: websiteTemplateFilesSchema.optional().describe(
             "[{ path, content, encoding? }, ...] — every source file for the frontend (package.json, app/**, " +
             "components/**, tailwind config, etc.) as plain text, PLUS a `.env.example` documenting its env " +
@@ -314,7 +330,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         ]),
         annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
       },
-      async function createWebsiteTemplateTool({ schemaTemplateId, schema, category, name, icon, description, files, published, deployDemo, idempotencyKey, dryRun, verifyBuild, background, excludeDefaultContentTypes = [], includeGlobalComponents = [] }) {
+      async function createWebsiteTemplateTool({ filesUrl, filesSubdirectory, schemaTemplateId, schema, category, name, icon, description, files, published, deployDemo, idempotencyKey, dryRun, verifyBuild, background, excludeDefaultContentTypes = [], includeGlobalComponents = [] }) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (published && !dryRun) {
@@ -326,6 +342,12 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           // eslint-disable-next-line prefer-rest-params
           const args = arguments[0]
           return runToolInBackground("create_website_template", () => createWebsiteTemplateTool({ ...args, background: false }) as Promise<ToolResult>)
+        }
+
+        if (filesUrl) {
+          const loaded = await loadFilesFromUrl(filesUrl, filesSubdirectory, files !== undefined)
+          if (!loaded.ok) return loaded.response
+          files = loaded.files
         }
 
         // Idempotent replay — before anything else, so a lost response's
@@ -570,6 +592,8 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           name: z.string().min(1).max(150).optional().describe("New display name, if renaming."),
           icon: z.string().max(10).optional().describe("New single-emoji card icon, if changing."),
           description: z.string().max(500).optional().describe("New catalog-card blurb, if changing."),
+          filesUrl: z.string().url().optional().describe("Instead of `files`: a public GitHub repository URL (https://github.com/owner/repo, optionally /tree/<branch>) or a .zip / .tar.gz URL. SaCMS downloads it and skips node_modules, build output, lockfiles and real .env files. Private repositories are not supported."),
+          filesSubdirectory: z.string().max(200).optional().describe("With filesUrl: the folder inside the archive that holds the site."),
           files: websiteTemplateFilesSchema.optional().describe("Full replacement for the file bundle. Do not combine with changedFiles/deletedFiles — pick one."),
           changedFiles: z.array(websiteTemplateFileSchema).optional().describe("Only the files being added or changed — every other file in the stored bundle is kept as-is. Each one fully replaces the stored file; a binary asset needs encoding: \"base64\" again."),
           deletedFiles: z.array(z.string()).optional().describe("File paths to remove from the stored bundle entirely."),
@@ -595,7 +619,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         // destructive tools behind confirmation must treat this as one.
         annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
       },
-      async function updateWebsiteTemplateTool({ id, name, icon, description, files, changedFiles, deletedFiles, schema, published, expectedVersion, deployDemo, confirmSharedUpdate, confirmRemoveDemoContent, dryRun, verifyBuild, background, restoreFromVersion, restoreSchema }) {
+      async function updateWebsiteTemplateTool({ filesUrl, filesSubdirectory, id, name, icon, description, files, changedFiles, deletedFiles, schema, published, expectedVersion, deployDemo, confirmSharedUpdate, confirmRemoveDemoContent, dryRun, verifyBuild, background, restoreFromVersion, restoreSchema }) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (published === true && !dryRun) {
@@ -607,6 +631,12 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           // eslint-disable-next-line prefer-rest-params
           const args = arguments[0]
           return runToolInBackground("update_website_template", () => updateWebsiteTemplateTool({ ...args, background: false }) as Promise<ToolResult>)
+        }
+
+        if (filesUrl) {
+          const loaded = await loadFilesFromUrl(filesUrl, filesSubdirectory, files !== undefined || changedFiles !== undefined || deletedFiles !== undefined || restoreFromVersion !== undefined)
+          if (!loaded.ok) return loaded.response
+          files = loaded.files
         }
 
         if (files !== undefined && (changedFiles !== undefined || deletedFiles !== undefined)) {

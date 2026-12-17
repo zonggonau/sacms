@@ -1,3 +1,4 @@
+import { registerWorkspaceDeveloperTools } from "@/lib/mcp/workspace/developer-source"
 import { createMcpHandler } from "mcp-handler"
 import { z } from "zod"
 import { registerWorkspacePreviews } from "@/lib/infrastructure/mcp-preview"
@@ -56,6 +57,7 @@ function getHandlerForProfile(profile: WorkspaceMcpProfile): McpHandlerFn {
     registerPlatformTools(gated)
     registerBuildTools(gated)
     registerDeployTools(gated)
+    registerWorkspaceDeveloperTools(gated)
     registerAgentTeamTools(gated, "workspace", () => {
       const auth = authContext.getStore()
       if (!auth) return undefined

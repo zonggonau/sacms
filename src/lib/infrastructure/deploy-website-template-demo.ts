@@ -1,3 +1,4 @@
+import { toRouteCheck, type PreviewRoutePath } from "./preview-route-paths"
 import "server-only"
 
 import { db } from "@/lib/database"
@@ -85,13 +86,16 @@ async function waitForBuildTerminal(deploymentId: string, maxAttempts = BUILD_PO
 
 /** Exported for get_website_template_demo_status — a fresh, on-demand
  *  check of a demo's CURRENT state, independent of redeploying it. */
-export async function verifyDemoUrl(url: string, maxRetries = 1, explicitPath = false): Promise<{ verified: boolean; status?: number; error?: string }> {
+export async function verifyDemoUrl(url: string, maxRetries = 1, explicitPath = false, expectStatus?: number): Promise<{ verified: boolean; status?: number; error?: string }> {
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), 10000)
     try {
       const res = await fetch(url, { method: "GET", ...(explicitPath ? { redirect: "manual" as const } : {}), signal: controller.signal, headers: { "User-Agent": "SaCMS-Template-Demo-Verify/1.0" } })
       const html = await res.text().catch(() => "")
+      // A status the caller expects is a pass, whatever the page looks like.
+      if (expectStatus !== undefined && res.status === expectStatus) return { verified: true, status: res.status }
+      if (expectStatus !== undefined) return { verified: false, status: res.status, error: `HTTP ${res.status}, diharapkan ${expectStatus}` }
       if (!res.ok) return { verified: false, status: res.status, error: `HTTP ${res.status}` }
       if (LOOKS_LIKE_ERROR_PAGE_RE.test(html)) return { verified: false, status: res.status, error: "Response looks like a deployment error/protection page, not the actual site." }
       return { verified: true, status: res.status }
@@ -162,7 +166,7 @@ export async function verifyDemoRoutes(
      *  to actually start routing right after deploy — only worth the
      *  retry cost right after a deploy, not on an on-demand status check
      *  of an already-settled domain. */
-    paths?: string[]
+    paths?: PreviewRoutePath[]
     includeHttpStatus?: boolean
     retryHomepage?: boolean
   } = {},
@@ -170,23 +174,26 @@ export async function verifyDemoRoutes(
   const origin = baseUrl.replace(/\/+$/, "")
   const routes: RouteCheckResult[] = []
 
-  let home = await verifyDemoUrl(origin)
+  const requested = opts.paths?.map(toRouteCheck)
+  const homeStatus = requested?.find((route) => route.path === "/")?.expectStatus
+  let home = await verifyDemoUrl(origin, 1, false, homeStatus)
   if (opts.retryHomepage) {
     for (let attempt = 0; !home.verified && attempt < 2; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 2500))
-      home = await verifyDemoUrl(origin)
+      home = await verifyDemoUrl(origin, 1, false, homeStatus)
     }
   }
   routes.push({ path: "/", ...(opts.paths || opts.includeHttpStatus ? { status: home.status ?? 0 } : {}), verified: home.verified, error: home.error })
 
-  const extraPaths = opts.paths ? [...new Set(opts.paths.filter(path => path !== "/"))] : await fetch(`${origin}/sitemap.xml`, { signal: AbortSignal.timeout(8000) })
+  const extraPaths: { path: string; expectStatus?: number }[] = requested ? [...new Map(requested.filter((route) => route.path !== "/").map((route) => [route.path, route])).values()] : await fetch(`${origin}/sitemap.xml`, { signal: AbortSignal.timeout(8000) })
     .then((res) => (res.ok ? res.text() : ""))
     .then((xml) => (xml ? extractSitemapPaths(xml, MAX_SITEMAP_ROUTES_CHECKED) : []))
-    .catch(() => [] as string[])
+    .then((paths) => paths.map((path) => ({ path, expectStatus: undefined })))
+    .catch(() => [] as { path: string; expectStatus?: number }[])
 
-  for (const path of extraPaths) {
+  for (const { path, expectStatus } of extraPaths) {
     // Allow retry for transient failures on extra routes (but homepage already retried)
-    const result = await verifyDemoUrl(`${origin}${path}`, 1, !!opts.paths)
+    const result = await verifyDemoUrl(`${origin}${path}`, 1, !!opts.paths, expectStatus)
     routes.push({ path, ...(opts.paths || opts.includeHttpStatus ? { status: result.status ?? 0 } : {}), verified: result.verified, error: result.error })
   }
 

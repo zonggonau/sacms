@@ -317,6 +317,7 @@ export async function resolveOwnProjectId(
 }
 
 export interface HttpCheckInput {
+  expectStatus?: number
   path?: string
   expectedText?: string
   expectedContentType?: string
@@ -412,7 +413,7 @@ export async function runHttpChecks(baseUrl: string, checks: HttpCheckInput[]): 
       // design — that's a route the caller itself built and should check
       // with its own expectedText instead.
       const looksLikeErrorPage = /DEPLOYMENT_NOT_FOUND|This deployment is protected|Authentication Required/i.test(html)
-      const ok = res.ok && !looksLikeErrorPage
+      const ok = (check.expectStatus === undefined ? res.ok : res.status === check.expectStatus) && !looksLikeErrorPage
         && (containsExpectedText ?? true) && (contentTypeOk ?? true) && (signatureOk ?? true) && (checksumOk ?? true)
       return { path: check.path || "/", url: targetUrl, status: res.status, ok, htmlLength: html.length, containsExpectedText, looksLikeErrorPage, contentType, contentTypeOk, signatureOk, checksumOk }
     } catch {
