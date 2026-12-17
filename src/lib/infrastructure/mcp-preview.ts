@@ -17,6 +17,11 @@ const lifetime = 30 * 60_000
 const INSTALL_LOG = "/tmp/sacms-install.log"
 const DEV_LOG = "/tmp/sacms-dev.log"
 const LOG_TAIL_BYTES = 8_000
+// The preview proxy and relay carry plain HTTP only. Next 16 dev sends React debug data over a
+// WebSocket by default and the page never hydrates without it, so the default is switched off in
+// the sandbox's copy of Next. Saved template files are not touched.
+const disableDebugChannel = `const fs=require("fs");for(const f of ["node_modules/next/dist/server/config-shared.js","node_modules/next/dist/esm/server/config-shared.js"]){try{fs.writeFileSync(f,fs.readFileSync(f,"utf8").replace(/reactDebugChannel:\\s*true/g,"reactDebugChannel: false"))}catch{}}`
+
 const parseFiles = (value: unknown) => websiteTemplateFilesSchema.parse(value)
 export const active = (s: McpPreviewSession) => s.expiresAt.getTime() > Date.now() && ["ready", "starting", "editing"].includes(s.status)
 // An expired session that still holds unsaved edits stays visible as "expired", so it gets saved or resumed.
@@ -198,6 +203,7 @@ async function startPreviewCore(t: PreviewTarget) {
     await db.apiToken.create({ data: { name: "Template preview " + id, tenantId: demo.id,
       type: "preview", permissions: ["read"], token: createHash("sha256").update(demoKey).digest("hex"), expiresAt: s.expiresAt } })
     const devEnv = await buildPreviewDevEnv(demo.id, demo.slug, demoKey)
+    await box.runCommand("node", ["-e", disableDebugChannel])
     await box.runCommand({ cmd: "sh", args: ["-c", `npm run dev -- --hostname 127.0.0.1 --port 3000 > ${DEV_LOG} 2>&1`], detached: true, env: devEnv })
     const probe = await box.runCommand("node", ["-e", "async function ready(){for(let i=0;i<60;i++){try{if((await fetch('http://localhost:3000')).ok)return}catch{}await new Promise(r=>setTimeout(r,1000))}process.exit(1)}ready()"])
     if (probe.exitCode !== 0) throw Error("Preview server did not become ready:\n" + (await tailLog(box, DEV_LOG, 4_000)).log)
@@ -476,6 +482,7 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
           // Use bracket trick `[n]ext dev` so pkill never matches its own `sh -c` subshell
           await box.runCommand({ cmd: "sh", args: ["-c", "pkill -f '[n]ext dev' || true; sleep 1"] }).catch(() => {})
           const restartEnv = await buildPreviewDevEnv(demoId, demoSlug, demoKey)
+          await box.runCommand("node", ["-e", disableDebugChannel])
           await box.runCommand({
             cmd: "sh",
             args: ["-c", `npm run dev -- --hostname 127.0.0.1 --port 3000 >> ${DEV_LOG} 2>&1`],

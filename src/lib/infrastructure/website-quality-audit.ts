@@ -33,6 +33,30 @@ export interface WebsiteQualityAuditResult {
   checks: QualityAuditCheck[]
 }
 
+const SANITIZER = /(DOMPurify|sanitize)/i
+
+type CodeFile = { path: string; content: string }
+
+/** True when `from` imports `target` through a relative or `@/` path. */
+function imports(from: CodeFile, target: CodeFile) {
+  const wanted = target.path.replace(/\.[^./]+$/, "").replace(/\/index$/, "")
+  return [...from.content.matchAll(/(?:from\s+|import\s*\(\s*)["']((?:\.|@\/)[^"']*)["']/g)].some(([, spec]) => {
+    const parts = spec.startsWith("@/") ? [] : from.path.split("/").slice(0, -1)
+    for (const part of spec.replace(/^@\//, "").split("/")) {
+      if (part === "..") parts.pop()
+      else if (part !== ".") parts.push(part)
+    }
+    const resolved = parts.join("/")
+    return wanted === resolved || wanted === `src/${resolved}`
+  })
+}
+
+/** HTML is often sanitized in a helper the component imports, or in the page that passes it down. */
+function sanitizedNearby(file: CodeFile, all: CodeFile[]) {
+  return SANITIZER.test(file.content) ||
+    all.some((other) => other !== file && SANITIZER.test(other.content) && (imports(file, other) || imports(other, file)))
+}
+
 const PLACEHOLDER_PATTERNS = [
   /\blorem\s+ipsum\b/i,
   /\bdolor\s+sit\s+amet\b/i,
@@ -197,7 +221,7 @@ export function auditWebsiteQuality(input: {
     ) {
       secBlockers.push(`Paparan secret/SACMS_API_KEY di client component: ${f.path}`)
     }
-    if (/dangerouslySetInnerHTML/.test(f.content) && !/(DOMPurify|sanitize|isomorphic-dompurify|sanitizeHtml)/i.test(f.content)) {
+    if (/dangerouslySetInnerHTML/.test(f.content) && !sanitizedNearby(f, codeFiles)) {
       secBlockers.push(`dangerouslySetInnerHTML tanpa sanitizer di: ${f.path}`)
     }
   }

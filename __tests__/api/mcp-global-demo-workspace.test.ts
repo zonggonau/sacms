@@ -173,9 +173,9 @@ describe("Global MCP starter schema and demo workspace", () => {
     // The Global Component catalog is opt-in for templates (audit: merging
     // it wholesale bloated every template with ~100 unrelated components
     // that could never be removed afterward).
-    expect(result.structuredContent.schema.components).toEqual([starter.components[0]])
+    expect(result.structuredContent.schema.components.map(({ slug }: { slug: string }) => slug)).toEqual([starter.components[0].slug])
     expect(mocks.listComponents).not.toHaveBeenCalled()
-    expect(mocks.materialize).toHaveBeenCalledWith(mocks.tx, workspace.id, result.structuredContent.schema)
+    expect(mocks.materialize).toHaveBeenCalledWith(mocks.tx, workspace.id, expect.objectContaining({ components: [starter.components[0]] }))
     expect(mocks.tx.schemaTemplate.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ demoTenantId: workspace.id }) }))
   })
 
@@ -183,7 +183,7 @@ describe("Global MCP starter schema and demo workspace", () => {
     mocks.listComponents.mockResolvedValue([{ name: "CTA", slug: "cta", fields: [field] }])
     const result = await call("create_schema_template", { name: "Contoh", category: "Website", includeGlobalComponents: ["cta"] })
     expect(mocks.listComponents).toHaveBeenCalledWith({ where: { published: true, slug: { in: ["cta"] } } })
-    expect(result.structuredContent.schema.components).toEqual([starter.components[0], { name: "CTA", slug: "cta", fields: [field] }])
+    expect(result.structuredContent.schema.components.map(({ slug }: { slug: string }) => slug)).toEqual([starter.components[0].slug, "cta"])
   })
 
   it("rejects an includeGlobalComponents slug that isn't a published Global Component", async () => {

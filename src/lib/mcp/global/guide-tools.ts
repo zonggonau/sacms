@@ -11,6 +11,8 @@ import { DEMO_MEDIA_MAX_BYTES, DEMO_MEDIA_TYPES, DemoContentError, getDemoSingle
 import { listDesignPresets, getDesignPreset } from "@/lib/mcp/design-presets"
 import { EMBEDDED_SKILL_RULES, WORKFLOW_PHASES, buildWorkflowEnvelope } from "@/lib/mcp/workflow-orchestrator"
 import { McpServer, authContext, UNAUTHORIZED, notFound, APPROVAL_OUTPUT, DEMO_IDENTITY, DEMO_SINGLE_ENTRY, DEMO_COLLECTION_ENTRY, DEMO_TEMPLATE_INPUT, DEMO_SINGLE_INPUT, DEMO_COLLECTION_INPUT, DEMO_ENTRY_DATA, demoFailure, runDemoOperation, describeSchemaDemoWorkspace, SCHEMA_TEMPLATE_OUTPUT_SHAPE, serializeSchemaTemplate, requiresPublishScope, queueApprovals, approvalNote, invalidSchema, warningsNote, referenceIssuesResponse, dedupeSlug, readWebsiteWorkflow, buildFieldTypeReference, buildBuilderGuide } from "./context"
+import { rankCatalog } from "./catalog-match"
+import { SCHEMA_PARTS_INPUT, appendSchemaParts, outlineSchema } from "./schema-parts"
 
 export function registerGuideTools(server: McpServer) {
     // ── get_builder_guide ──────────────────────────────────────────────────
@@ -75,20 +77,23 @@ export function registerGuideTools(server: McpServer) {
         if (!authContext.getStore()) return UNAUTHORIZED
 
         const searchHint = (templateName || category || brief).trim().slice(0, 80)
-        const [matchingWebsiteTemplates, matchingSchemaTemplates] = await Promise.all([
+        const [websiteCatalog, schemaCatalog] = await Promise.all([
           db.websiteTemplate.findMany({
             where: { deletedAt: null },
             select: { id: true, name: true, slug: true, description: true },
             orderBy: { updatedAt: "desc" },
-            take: 8,
+            take: 200,
           }),
           db.schemaTemplate.findMany({
             where: { deletedAt: null },
             select: { id: true, name: true, slug: true, category: true },
             orderBy: { updatedAt: "desc" },
-            take: 8,
+            take: 200,
           }),
         ])
+        const query = [brief, templateName, category].filter(Boolean).join(" ")
+        const matchingWebsiteTemplates = rankCatalog(websiteCatalog, query)
+        const matchingSchemaTemplates = rankCatalog(schemaCatalog, query)
 
         const presets = listDesignPresets(category || searchHint).slice(0, 3)
         const recommendedPresets = (presets.length > 0 ? presets : listDesignPresets().slice(0, 3)).map((p) => ({
@@ -490,7 +495,7 @@ export function registerGuideTools(server: McpServer) {
             include: { demoTenant: { select: { id: true, slug: true } } },
           })
           if (already?.demoTenant) {
-            const structured = { ...serializeSchemaTemplate(already), demoWorkspace: describeSchemaDemoWorkspace(already.demoTenant) }
+            const structured = { ...serializeSchemaTemplate(already), schema: outlineSchema(already.schema), demoWorkspace: describeSchemaDemoWorkspace(already.demoTenant) }
             return {
               content: [{ type: "text" as const, text: `🔁 Replay idempoten — Schema Template '${already.id}' sudah dibuat untuk idempotencyKey ini.\n${JSON.stringify(structured, null, 2)}` }],
               structuredContent: structured,
@@ -543,6 +548,7 @@ export function registerGuideTools(server: McpServer) {
         ])
         const structured = {
           ...serializeSchemaTemplate(template),
+          schema: outlineSchema(template.schema),
           demoWorkspace: describeSchemaDemoWorkspace(demo),
           ...(pendingApprovals.length ? { pendingApprovals } : {}),
         }
@@ -558,7 +564,8 @@ export function registerGuideTools(server: McpServer) {
       {
         title: "Update Schema Template",
         description:
-          "Update an existing Schema Template's metadata, full schema, and/or published status. Passing " +
+          "Update an existing Schema Template's metadata, schema, and/or published status. To add models or fields, pass " +
+          "only the new parts in `add` instead of resending the schema. Passing " +
           "`schema` REPLACES the whole blob (contentTypes/singleTypes/components) — it is not merged field by " +
           "field, so include every model you want to keep. This Schema Template may be shared by more than one " +
           "Website Template (a second frontend skin reusing it via schemaTemplateId) — changing `schema` here " +
@@ -576,6 +583,9 @@ export function registerGuideTools(server: McpServer) {
             "same as create_schema_template — don't guess an options shape. Same `groups`/`group` convention " +
             "too (template-local slugs, Content Types only).",
           ),
+          add: SCHEMA_PARTS_INPUT.optional().describe(
+            "Append new groups/models, or fields to existing models, keeping everything already stored. Cannot be combined with `schema`.",
+          ),
           published: z.boolean().optional().describe("true REQUESTS publication: the item is saved as a draft and a super admin must approve it in the dashboard (returned in pendingApprovals; needs the publish scope). false unpublishes immediately."),
           isDefault: z.boolean().optional().describe(
             "true REQUESTS that this template seed every new workspace: a super admin must approve it in the dashboard (returned in pendingApprovals; needs the publish scope). Only one template is ever the default. false un-defaults it immediately.",
@@ -587,7 +597,7 @@ export function registerGuideTools(server: McpServer) {
         outputSchema: SCHEMA_TEMPLATE_OUTPUT_SHAPE,
         annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
       },
-      async ({ id, name, category, icon, description, schema, published, isDefault, expectedVersion, confirmSharedUpdate, confirmRemoveDemoContent }) => {
+      async ({ id, name, category, icon, description, schema: fullSchema, add, published, isDefault, expectedVersion, confirmSharedUpdate, confirmRemoveDemoContent }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (published === true || isDefault === true) {
@@ -611,6 +621,14 @@ export function registerGuideTools(server: McpServer) {
             structuredContent: { ok: false, code: "CONFLICT", currentVersion: existing.sourceVersion.toISOString(), message: "This template's schema was changed since expectedVersion was read." },
             isError: true,
           }
+        }
+
+        let schema: unknown = fullSchema
+        if (add) {
+          if (fullSchema !== undefined) return referenceIssuesResponse([{ path: "add", message: "Pass either `schema` or `add`, not both." }])
+          const appended = appendSchemaParts(existing.schema, add)
+          if (appended.issues.length) return referenceIssuesResponse(appended.issues)
+          schema = appended.schema
         }
 
         let schemaData: z.infer<typeof schemaTemplateBundleSchema> | undefined
@@ -690,6 +708,7 @@ export function registerGuideTools(server: McpServer) {
         ])
         const structured = {
           ...serializeSchemaTemplate(result.template),
+          schema: outlineSchema(result.template.schema),
           ...(result.demo ? { demoWorkspace: describeSchemaDemoWorkspace(result.demo) } : {}),
           ...(pendingApprovals.length ? { pendingApprovals } : {}),
         }
