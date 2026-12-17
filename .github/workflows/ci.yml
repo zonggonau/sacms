@@ -271,8 +271,18 @@ jobs:
             # reclaimed anything. The pull then hit "no space left on device"
             # (2026-11-26). Only dangling images and unused build cache are
             # removed; running containers and tagged images are untouched.
+            # Images pulled by digest are not "dangling", so `image prune` never
+            # removes them. They piled up until the disk was full (56 images,
+            # 2026-12-17). Keep the 3 newest (current plus rollback); older ones
+            # stay in GHCR. `rmi` without -f refuses images a container uses.
+            prune_old_app_images() {
+              docker images ghcr.io/zonggonau/sacms --format '{{.ID}}' | awk '!seen[$0]++' | tail -n +4 \
+                | xargs -r -n1 docker rmi >/dev/null 2>&1 || true
+            }
+
             echo "==> Disk before cleanup:"
             df -h / | tail -1
+            prune_old_app_images
             docker image prune -f >/dev/null 2>&1 || true
             docker builder prune -f >/dev/null 2>&1 || true
             echo "==> Disk after cleanup:"
@@ -379,6 +389,7 @@ jobs:
             fi
 
             echo "==> Cleaning up unused images..."
+            prune_old_app_images
             docker image prune -f
 
             echo "========================================================"
