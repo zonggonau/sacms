@@ -127,6 +127,11 @@ function generateSampleFieldValue(field: SampleField, index: number): unknown | 
   }
 }
 
+/** What a demo Single Type holds when seeded without author dummyData. */
+export function sampleSingleTypeData(fields: SampleField[]) {
+  return buildSampleData(fields, 0)
+}
+
 function buildSampleData(fields: SampleField[], index: number): Record<string, unknown> {
   const data: Record<string, unknown> = {}
   for (const field of fields) {

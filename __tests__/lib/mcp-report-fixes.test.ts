@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { rankCatalog } from "@/lib/mcp/global/catalog-match"
-import { appendSchemaParts, outlineSchema } from "@/lib/mcp/global/schema-parts"
+import { appendSchemaParts, coreSchemaOutline, outlineSchema } from "@/lib/mcp/global/schema-parts"
 import { auditWebsiteQuality } from "@/lib/infrastructure/website-quality-audit"
 
 describe("rankCatalog", () => {
@@ -68,5 +68,23 @@ describe("audit sanitizer check", () => {
       { path: "components/rich.tsx", content: render },
       { path: "lib/clean.ts", content: "export const sanitize = 1" },
     ])).toBe(true)
+  })
+})
+
+describe("coreSchemaOutline", () => {
+  const ref = (slug: string, componentSlug: string) => ({ slug, type: "component", options: { componentSlug } })
+
+  it("returns the used components, nested ones included, and only names the rest", () => {
+    const result = coreSchemaOutline(
+      [{ slug: "app-settings", fields: [ref("identity", "app-identity")] }],
+      [
+        { slug: "app-identity", fields: [ref("logo", "brand-logo")] },
+        { slug: "brand-logo", fields: [{ slug: "image", type: "media" }] },
+        { slug: "pricing-table", fields: [] },
+      ],
+    )
+    expect(result.singleTypes).toEqual([{ slug: "app-settings", fields: ["identity:component(app-identity)"] }])
+    expect(result.components.map((c) => c.slug)).toEqual(["app-identity", "brand-logo"])
+    expect(result.otherComponents).toEqual(["pricing-table"])
   })
 })

@@ -13,7 +13,7 @@ import { listDesignPresets, getDesignPreset } from "@/lib/mcp/design-presets"
 import { EMBEDDED_SKILL_RULES, WORKFLOW_PHASES, buildWorkflowEnvelope } from "@/lib/mcp/workflow-orchestrator"
 import { McpServer, authContext, UNAUTHORIZED, notFound, APPROVAL_OUTPUT, DEMO_IDENTITY, DEMO_SINGLE_ENTRY, DEMO_COLLECTION_ENTRY, DEMO_TEMPLATE_INPUT, DEMO_SINGLE_INPUT, DEMO_COLLECTION_INPUT, DEMO_ENTRY_DATA, demoFailure, runDemoOperation, describeSchemaDemoWorkspace, SCHEMA_TEMPLATE_OUTPUT_SHAPE, serializeSchemaTemplate, requiresPublishScope, queueApprovals, approvalNote, invalidSchema, warningsNote, referenceIssuesResponse, dedupeSlug, readWebsiteWorkflow, buildFieldTypeReference, buildBuilderGuide } from "./context"
 import { rankCatalog } from "./catalog-match"
-import { SCHEMA_PARTS_INPUT, appendSchemaParts, outlineSchema } from "./schema-parts"
+import { SCHEMA_PARTS_INPUT, appendSchemaParts, outlineSchema, coreSchemaOutline } from "./schema-parts"
 
 export function registerGuideTools(server: McpServer) {
     // ── get_builder_guide ──────────────────────────────────────────────────
@@ -61,7 +61,7 @@ export function registerGuideTools(server: McpServer) {
           matchingWebsiteTemplates: z.array(z.object({ id: z.string(), name: z.string(), slug: z.string(), description: z.string().nullable() })),
           matchingSchemaTemplates: z.array(z.object({ id: z.string(), name: z.string(), slug: z.string(), category: z.string().nullable() })),
           recommendedPresets: z.array(z.object({ id: z.string(), name: z.string(), category: z.string(), summary: z.string() })),
-          coreModels: z.object({ singleTypes: z.array(z.any()), components: z.array(z.any()) }),
+          coreModels: z.object({ singleTypes: z.array(z.any()), components: z.array(z.any()), otherComponents: z.array(z.string()) }),
           embeddedSkillRules: z.array(z.string()),
           phases: z.array(z.object({ id: z.string(), title: z.string(), tools: z.array(z.string()), goal: z.string() })),
           workflow: z.object({
@@ -99,7 +99,9 @@ export function registerGuideTools(server: McpServer) {
 
         const core = await composeTemplateStarterSchema({ groups: [], contentTypes: [], singleTypes: [], components: [] }, [])
           .catch(() => null)
-        const { singleTypes, components } = outlineSchema(core?.success ? core.data : {})
+        const coreModels = core?.success
+          ? coreSchemaOutline(core.data.singleTypes, core.data.components)
+          : coreSchemaOutline([], [])
 
         const presets = listDesignPresets(category || searchHint).slice(0, 3)
         const recommendedPresets = (presets.length > 0 ? presets : listDesignPresets().slice(0, 3)).map((p) => ({
@@ -132,7 +134,7 @@ export function registerGuideTools(server: McpServer) {
           matchingWebsiteTemplates,
           matchingSchemaTemplates,
           recommendedPresets,
-          coreModels: { singleTypes, components },
+          coreModels,
           embeddedSkillRules: EMBEDDED_SKILL_RULES.global,
           phases: WORKFLOW_PHASES.global,
           workflow: { ...workflow, scope: "global" as const },
@@ -677,11 +679,11 @@ export function registerGuideTools(server: McpServer) {
           schemaData = parsedSchema.data
         }
 
-        const { findSchemaDemoWorkspace, syncDraftDemoWorkspace } = await import("@/lib/infrastructure/demo-tenant")
+        const { findSchemaDemoWorkspace, syncDraftDemoWorkspace, sampleSingleTypeData } = await import("@/lib/infrastructure/demo-tenant")
         const storedSlugs = new Set(((existing.schema as SchemaBlob | null)?.contentTypes ?? []).map((model) => model.slug))
         if (!skipSingleTypeCheck && schemaData?.contentTypes.some((model) => !storedSlugs.has(model.slug))) {
           const demo = await findSchemaDemoWorkspace(db, existing)
-          const unfilled = demo ? await unfilledMainSingleTypes(db, demo.id) : []
+          const unfilled = demo ? await unfilledMainSingleTypes(db, demo.id, sampleSingleTypeData) : []
           if (unfilled.length) {
             return singleTypesFirstResponse(
               `Isi dulu data awal ${unfilled.join(", ")} dengan update_demo_single_type_entry, baru tambahkan Content Type. Jika pengguna memang hanya meminta Content Type, panggil lagi dengan skipSingleTypeCheck: true.`,

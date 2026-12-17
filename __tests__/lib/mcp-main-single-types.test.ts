@@ -22,3 +22,23 @@ describe("unfilledMainSingleTypes", () => {
     expect(await unfilledMainSingleTypes({ singleType: { findMany } }, "t1")).toEqual(["homepage"])
   })
 })
+
+describe("demo workspaces", () => {
+  const schemaFields = [{ slug: "title", name: "Judul", type: "text", required: false }]
+  const sampleData = () => ({ title: "Contoh Judul" })
+  const run = (entry: { data: unknown; draftData?: unknown }) =>
+    unfilledMainSingleTypes(
+      { singleType: { findMany: vi.fn().mockResolvedValue([{ slug: "homepage", schemaFields, tenants: [entry] }]) } },
+      "demo",
+      sampleData,
+    )
+
+  it("does not count seeded placeholder content as filled", async () => {
+    expect(await run({ data: { title: "Contoh Judul" } })).toEqual(["homepage"])
+  })
+
+  it("counts real content, saved as draft or published", async () => {
+    expect(await run({ data: { title: "Warung Mie Nabire" } })).toEqual([])
+    expect(await run({ data: { title: "Contoh Judul" }, draftData: { title: "Warung Mie Nabire" } })).toEqual([])
+  })
+})
