@@ -669,7 +669,8 @@ export async function enforceUserAiCredits(
   userId: string,
   cost: number = 1
 ): Promise<{ allowed: boolean; remaining: number; max: number; current: number; planSlug: string; message: string }> {
-  if (!Number.isFinite(cost) || cost <= 0) {
+  // cost 0 only reads the balance (never "allowed"); spending needs cost > 0.
+  if (!Number.isFinite(cost) || cost < 0) {
     return { allowed: false, remaining: 0, max: 0, current: 0, planSlug: "unknown", message: "Invalid credit cost" }
   }
   // Instance-wide license (self-hosted install, LICENSE_KEY env var) stays
@@ -706,7 +707,7 @@ export async function enforceUserAiCredits(
   const currentUsage = user?.aiCreditsUsed || 0
   const remaining = Math.max(0, effectiveMax - currentUsage)
 
-  const allowed = remaining >= cost
+  const allowed = cost > 0 && remaining >= cost
 
   return {
     allowed,

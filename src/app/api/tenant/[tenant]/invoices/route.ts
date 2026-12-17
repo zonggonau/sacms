@@ -29,10 +29,15 @@ function sanitizePayUrl(rawUrl: unknown): string | null {
   }
 }
 
-export const GET = withStaffAuth(async (_request, _context, { access }) => {
+export const GET = withStaffAuth(async (_request, _context, { access, session }) => {
   const subscriptions = await db.subscription.findMany({ where: { tenantId: access.tenantId } })
   const subscriptionIds = subscriptions.map((s) => s.id)
   const currentPlanFor = (id?: string | null) => subscriptions.find((s) => s.id === id)?.plan || "unknown"
+  // AI credits belong to the account, so their orders carry no workspace.
+  const accountSubscriptionIds = (
+    await db.subscription.findMany({ where: { userId: session.user.id, tenantId: null }, select: { id: true } })
+  ).map((s) => s.id)
+  const ownCreditOrders = { subscriptionId: { in: accountSubscriptionIds }, orderId: { startsWith: "AIC-" } }
 
   // Transactions are matched by tenant too: a template purchase has no subscription
   // link, so a subscription-only filter would hide its pending and cancelled orders.
@@ -40,15 +45,23 @@ export const GET = withStaffAuth(async (_request, _context, { access }) => {
     OR: [
       { subscriptionId: { in: subscriptionIds } },
       { rawResponse: { path: ["tenantId"], equals: access.tenantId } },
+      ownCreditOrders,
     ],
   }
   // Unpaid orders past the payment window are expired before they are listed.
   await expireStalePendingPayments(ownTransactions)
 
   const [invoices, transactions] = await Promise.all([
-    subscriptionIds.length > 0
-      ? db.invoice.findMany({ where: { subscriptionId: { in: subscriptionIds } }, orderBy: { createdAt: "desc" }, take: 100 })
-      : Promise.resolve([]),
+    db.invoice.findMany({
+      where: {
+        OR: [
+          { subscriptionId: { in: subscriptionIds } },
+          { subscriptionId: { in: accountSubscriptionIds }, midtransInvoiceId: { startsWith: "AIC-" } },
+        ],
+      },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    }),
     db.paymentTransaction.findMany({
       where: { status: { in: ["pending", "cancelled", "expired", "failed"] }, ...ownTransactions },
       orderBy: { createdAt: "desc" },

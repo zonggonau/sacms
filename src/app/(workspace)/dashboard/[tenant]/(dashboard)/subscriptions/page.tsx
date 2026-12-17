@@ -104,6 +104,13 @@ export default function TenantSubscriptionsPage() {
   const { toast } = useToast()
 
   const tabParam = searchParams?.get('tab')
+  const [aiBalance, setAiBalance] = useState<{ remaining: number; total: number; isUnlimited: boolean } | null>(null)
+  useEffect(() => {
+    fetch("/api/ai/account-credits", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => data && setAiBalance({ remaining: data.creditsRemaining, total: data.creditsTotal, isUnlimited: data.isUnlimited }))
+      .catch(() => {})
+  }, [])
   const initialSection: 'plans' | 'storage' | 'addons' | 'ai-plans' =
     tabParam === 'storage'
       ? 'storage'
@@ -704,6 +711,15 @@ export default function TenantSubscriptionsPage() {
                 <h2 className="text-xl lg:text-2xl font-black tracking-tight text-foreground">Top Up AI Credits</h2>
                 <p className="text-xs sm:text-sm text-muted-foreground">Saldo AI Credits berlaku untuk akun Anda secara keseluruhan, bukan hanya workspace ini.</p>
               </div>
+              {aiBalance && (
+                <div className="flex items-center gap-2 rounded-2xl border border-border/80 bg-card p-4">
+                  <Bot className="h-4 w-4 text-primary" />
+                  <span className="text-xs text-muted-foreground">Sisa kredit Anda:</span>
+                  <span className="text-sm font-black tabular-nums text-foreground">
+                    {aiBalance.isUnlimited ? "Tidak terbatas" : `${aiBalance.remaining.toLocaleString("id-ID")} dari ${aiBalance.total.toLocaleString("id-ID")}`}
+                  </span>
+                </div>
+              )}
               {aiCreditPlans.length === 0 ? (
                 <div className="text-center py-16 text-muted-foreground border border-dashed border-border/60 rounded-2xl">
                   <Bot className="h-8 w-8 mx-auto mb-2 text-muted-foreground/30" />

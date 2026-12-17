@@ -100,6 +100,20 @@ describe("Account-Level AI Credit Quota & Standalone Top-Up Packs", () => {
     expect(result.message).toContain("top up")
   })
 
+  // User-reported bug: the balance is read with cost 0, which used to return
+  // 0 remaining for everyone, even right after a successful top-up.
+  it("reports the real balance when asked with cost 0", async () => {
+    vi.mocked(db.user.findUnique).mockResolvedValue({
+      id: "user-1", role: "user", plan: "free", aiCreditsUsed: 0, aiCreditsExtra: 300,
+    } as any)
+    vi.mocked(db.customPlanOverride.findUnique).mockResolvedValue(null)
+
+    const result = await enforceUserAiCredits("user-1", 0)
+    expect(result.remaining).toBe(310)
+    expect(result.max).toBe(310)
+    expect(result.allowed).toBe(false)
+  })
+
   // User-reported bug: getUserEffectiveMax's "ai_credits" case never
   // actually read planConfig.max_ai_credits at all — every account
   // without a purchased Enterprise License got the exact same flat 50

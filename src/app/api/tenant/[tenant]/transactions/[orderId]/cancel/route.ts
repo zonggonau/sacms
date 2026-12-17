@@ -31,14 +31,16 @@ export const POST = withStaffAuth(
 
     const transaction = await db.paymentTransaction.findUnique({
       where: { orderId },
-      select: { id: true, status: true, subscriptionId: true, rawResponse: true },
+      select: { id: true, status: true, subscriptionId: true, rawResponse: true, subscription: { select: { userId: true, tenantId: true } } },
     })
     if (!transaction) return apiError("not_found", { message: "Transaksi tidak ditemukan." })
 
     const subscriptions = await db.subscription.findMany({ where: { tenantId }, select: { id: true } })
     const raw = transaction.rawResponse as { tenantId?: string } | null
+    const isOwnCreditOrder =
+      orderId.startsWith("AIC-") && transaction.subscription?.tenantId === null && transaction.subscription.userId === session.user.id
     const belongsToTenant =
-      raw?.tenantId === tenantId || (!!transaction.subscriptionId && subscriptions.some((s) => s.id === transaction.subscriptionId))
+      isOwnCreditOrder || raw?.tenantId === tenantId || (!!transaction.subscriptionId && subscriptions.some((s) => s.id === transaction.subscriptionId))
     if (!belongsToTenant) return apiError("not_found", { message: "Transaksi tidak ditemukan." })
 
     if (transaction.status !== "pending") {
