@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { isUnfilled, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
+import { isUnfilled, requiredSingleTypes, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 
 describe("isUnfilled", () => {
   it("ignores what SaCMS fills in by itself on site-settings", () => {
@@ -41,4 +41,11 @@ describe("demo workspaces", () => {
     expect(await run({ data: { title: "Warung Mie Nabire" } })).toEqual([])
     expect(await run({ data: { title: "Contoh Judul" }, draftData: { title: "Warung Mie Nabire" } })).toEqual([])
   })
+})
+
+it("requires app settings only for a project with a mobile app", () => {
+  const unfilled = ["homepage", "app-settings"]
+  expect(requiredSingleTypes(unfilled, "website profil warung mie")).toEqual(["homepage"])
+  expect(requiredSingleTypes(unfilled, "aplikasi web kasir")).toEqual(["homepage"])
+  expect(requiredSingleTypes(unfilled, "situs dan aplikasi Android untuk gereja")).toEqual(unfilled)
 })

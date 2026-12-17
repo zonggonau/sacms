@@ -1,7 +1,7 @@
 // Workspace MCP — Planning, Starter/Catalog Discovery, Infrastructure Status,
 // Schema Migration Safety, Member RBAC Introspection & Release Readiness Gate.
 import { coreSchemaOutline } from "@/lib/mcp/global/schema-parts"
-import { unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
+import { requiredSingleTypes, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
 import { db, getTenantDb, getOwnerMasterInfra } from "@/lib/database"
 import {
@@ -182,7 +182,7 @@ export function registerPlanningTools(server: McpServer) {
       }))
 
       const workflow = buildWorkflowEnvelope("workspace", "begin_website_project")!
-      const unfilled = await unfilledMainSingleTypes(tenantDb, auth.tenantId)
+      const unfilled = requiredSingleTypes(await unfilledMainSingleTypes(tenantDb, auth.tenantId), brief)
       const structured = {
         scope: "workspace" as const,
         runId: run.id,

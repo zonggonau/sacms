@@ -1,5 +1,5 @@
 // registerGuideTools — Global MCP tools (split out of route.ts; see context.ts).
-import { singleTypesFirstResponse, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
+import { requiredSingleTypes, singleTypesFirstResponse, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
 import { db } from "@/lib/database"
 import { join } from "node:path"
@@ -683,7 +683,12 @@ export function registerGuideTools(server: McpServer) {
         const storedSlugs = new Set(((existing.schema as SchemaBlob | null)?.contentTypes ?? []).map((model) => model.slug))
         if (!skipSingleTypeCheck && schemaData?.contentTypes.some((model) => !storedSlugs.has(model.slug))) {
           const demo = await findSchemaDemoWorkspace(db, existing)
-          const unfilled = demo ? await unfilledMainSingleTypes(db, demo.id, sampleSingleTypeData) : []
+          const unfilled = demo
+            ? requiredSingleTypes(
+                await unfilledMainSingleTypes(db, demo.id, sampleSingleTypeData),
+                [name ?? existing.name, description ?? existing.description, category ?? existing.category].join(" "),
+              )
+            : []
           if (unfilled.length) {
             return singleTypesFirstResponse(
               `Isi dulu data awal ${unfilled.join(", ")} dengan update_demo_single_type_entry, baru tambahkan Content Type. Jika pengguna memang hanya meminta Content Type, panggil lagi dengan skipSingleTypeCheck: true.`,

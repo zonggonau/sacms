@@ -1,8 +1,8 @@
 // registerSchemaTools — Workspace MCP tools (split out of route.ts; see context.ts).
-import { singleTypesFirstResponse, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
+import { requiredSingleTypes, singleTypesFirstResponse, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
 import { getOperation } from "@/lib/infrastructure/global-mcp-operations"
-import { getTenantDb } from "@/lib/database"
+import { db, getTenantDb } from "@/lib/database"
 import { FIELD_TYPES, FIELD_CATEGORIES, VALID_FIELD_TYPES } from "@/lib/field-types"
 import { FIELD_TYPE_GUIDE } from "@/lib/field-type-guide"
 import { getFullSchemaForTenant, listContentTypesForTenant, getContentTypeForTenant } from "@/lib/cms-introspection"
@@ -234,7 +234,13 @@ export function registerSchemaTools(server: McpServer) {
         }
 
         if (!skipSingleTypeCheck) {
-          const unfilled = await unfilledMainSingleTypes(tenantDb, auth.tenantId)
+          let unfilled = await unfilledMainSingleTypes(tenantDb, auth.tenantId)
+          if (unfilled.length) {
+            const run = await db.mcpBuildRun
+              ?.findFirst({ where: { tenantId: auth.tenantId }, orderBy: { createdAt: "desc" }, select: { plan: true } })
+              .catch(() => null)
+            unfilled = requiredSingleTypes(unfilled, (run?.plan as { systemGoal?: string } | null)?.systemGoal)
+          }
           if (unfilled.length) {
             return singleTypesFirstResponse(
               `Isi dulu data awal ${unfilled.join(", ")} dengan update_single_type_content, baru buat Content Type. Jika pengguna memang hanya meminta Content Type, panggil lagi dengan skipSingleTypeCheck: true.`,

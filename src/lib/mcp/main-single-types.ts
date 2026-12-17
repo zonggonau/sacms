@@ -7,8 +7,16 @@ export const MAIN_SINGLE_TYPES = ["site-settings", "app-settings", "app-setting"
 
 export const SCHEMA_ORDER_RULE =
   "Schema order: (1) analyze the existing Single Types and Components and decide which page uses each field; " +
-  "(2) fill `site-settings`, app settings and `homepage` with real initial data; " +
+  "(2) fill `site-settings` and `homepage` with real initial data, plus `app-settings` when the project includes a mobile app; " +
   "(3) only then design Content Types for what is still missing, reusing those Components and never duplicating a default model."
+
+const APP_SINGLE_TYPES = ["app-settings", "app-setting"]
+const APP_PROJECT = /\b(android|ios|apk|flutter|react native|mobile app|aplikasi (android|ios|mobile|seluler|hp|ponsel))\b/i
+
+/** App settings only matter for a project that ships a mobile app, judged from its brief. */
+export function requiredSingleTypes(unfilled: string[], brief: string | null | undefined): string[] {
+  return APP_PROJECT.test(brief ?? "") ? unfilled : unfilled.filter((slug) => !APP_SINGLE_TYPES.includes(slug))
+}
 
 // `brand-name` is filled with the workspace name automatically, so it says nothing about the agent's work.
 const AUTOMATIC: Record<string, unknown> = { ...DEFAULT_SITE_SETTINGS_DATA, "brand-name": undefined }
