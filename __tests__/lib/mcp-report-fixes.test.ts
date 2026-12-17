@@ -88,3 +88,13 @@ describe("coreSchemaOutline", () => {
     expect(result.otherComponents).toEqual(["pricing-table"])
   })
 })
+
+it("names the selectable section blocks without expanding them", () => {
+  const result = coreSchemaOutline(
+    [{ slug: "homepage", fields: [{ slug: "sections", type: "repeater", options: { allowedComponents: ["hero-section"] } }] }],
+    [{ slug: "hero-section", fields: [{ slug: "title", type: "text" }] }, { slug: "cta-banner", fields: [] }],
+  )
+  expect(result.singleTypes[0].fields).toEqual(["sections:repeater(hero-section)"])
+  expect(result.components).toEqual([])
+  expect(result.otherComponents).toEqual(["cta-banner"])
+})

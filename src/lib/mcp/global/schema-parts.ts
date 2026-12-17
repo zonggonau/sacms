@@ -61,38 +61,50 @@ export function appendSchemaParts(
   return { schema, issues }
 }
 
-/** Components a field points to (one component, or the choices of a dynamic section list). */
-function componentRefs(field: Field): string[] {
-  const { componentSlug, componentSlugs, allowedComponents } = field.options ?? {}
-  return [componentSlug ?? field.componentSlug, ...(componentSlugs ?? []), ...(allowedComponents ?? [])].filter(
-    (slug): slug is string => typeof slug === "string" && slug.length > 0,
-  )
+const isSlug = (slug: unknown): slug is string => typeof slug === "string" && slug.length > 0
+
+/** The component a field is built from. */
+function embeddedRefs(field: Field): string[] {
+  return [field.options?.componentSlug ?? field.componentSlug].filter(isSlug)
+}
+
+/** The blocks an editor may choose from in a mixed section list. */
+function choiceRefs(field: Field): string[] {
+  const { componentSlugs, allowedComponents } = field.options ?? {}
+  return [...(componentSlugs ?? []), ...(allowedComponents ?? [])].filter(isSlug)
 }
 
 const outlineField = (field: Field) => {
-  const refs = componentRefs(field)
+  const refs = [...embeddedRefs(field), ...choiceRefs(field)]
   return `${field.slug}:${field.type}${refs.length ? `(${refs.join("|")})` : ""}`
 }
 
 /**
- * The Single Types with the Components they actually use, followed through nested
- * components. The rest of the catalog is listed by slug only, to keep the response small.
+ * The Single Types with the Components they are built from, followed through nested
+ * components. Selectable blocks are named on their field but not expanded, and the
+ * rest of the catalog is listed by slug only, to keep the response small.
  */
 export function coreSchemaOutline(singleTypes: Model[], components: Model[]) {
   const bySlug = new Map(components.map((component) => [component.slug, component]))
   const used = new Set<string>()
-  const queue = singleTypes.flatMap((model) => (model.fields ?? []).flatMap(componentRefs))
-  for (let slug = queue.shift(); slug !== undefined; slug = queue.shift()) {
-    const component = bySlug.get(slug)
-    if (!component || used.has(slug)) continue
-    used.add(slug)
-    queue.push(...(component.fields ?? []).flatMap(componentRefs))
+  const choices = new Set<string>()
+  const queue = singleTypes.flatMap((model) => model.fields ?? [])
+  for (let field = queue.shift(); field !== undefined; field = queue.shift()) {
+    for (const slug of choiceRefs(field)) choices.add(slug)
+    for (const slug of embeddedRefs(field)) {
+      const component = bySlug.get(slug)
+      if (!component || used.has(slug)) continue
+      used.add(slug)
+      queue.push(...(component.fields ?? []))
+    }
   }
   const outline = (model: Model) => ({ slug: model.slug, fields: (model.fields ?? []).map(outlineField) })
   return {
     singleTypes: singleTypes.map(outline),
     components: components.filter((component) => used.has(component.slug)).map(outline),
-    otherComponents: components.filter((component) => !used.has(component.slug)).map((component) => component.slug),
+    otherComponents: components
+      .filter((component) => !used.has(component.slug) && !choices.has(component.slug))
+      .map((component) => component.slug),
   }
 }
 
