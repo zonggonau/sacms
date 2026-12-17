@@ -12,10 +12,11 @@ interface RateLimitEntry {
 }
 
 const store = new Map<string, RateLimitEntry>()
+const MAX_MEMORY_ENTRIES = 50_000
 
 // Cleanup stale entries periodically
 if (typeof window === "undefined") {
-  setInterval(() => {
+  const cleanupTimer = setInterval(() => {
     const now = Date.now()
     for (const [key, entry] of store) {
       if (entry.resetAt < now) {
@@ -23,6 +24,9 @@ if (typeof window === "undefined") {
       }
     }
   }, 60_000)
+  if (typeof cleanupTimer === "object" && "unref" in cleanupTimer && typeof cleanupTimer.unref === "function") {
+    cleanupTimer.unref()
+  }
 }
 
 interface RateLimitConfig {
@@ -53,14 +57,21 @@ export async function rateLimit(
     try {
       const redisKey = `cf:rl:${identifier}`
       
-      // Atomic INCR + EXPIRE using pipeline
-      const p = redis.pipeline()
-      p.incr(redisKey)
-      p.expire(redisKey, config.windowSeconds)
-      const results = await p.exec()
-      
-      const count = results[0] as number
-      const resetAt = Date.now() + config.windowSeconds * 1000
+      // Fixed-window INCR: set EXPIRE only on the first hit (or heal if TTL missing)
+      // so blocked retry loops cannot extend the lockout window indefinitely.
+      const count = await redis.incr(redisKey)
+      let ttlSeconds = config.windowSeconds
+      if (count === 1) {
+        await redis.expire(redisKey, config.windowSeconds)
+      } else if (typeof redis.ttl === "function") {
+        const currentTtl = await redis.ttl(redisKey)
+        if (typeof currentTtl === "number" && currentTtl > 0) {
+          ttlSeconds = currentTtl
+        } else {
+          await redis.expire(redisKey, config.windowSeconds)
+        }
+      }
+      const resetAt = Date.now() + ttlSeconds * 1000
 
       return {
         success: count <= config.limit,
@@ -90,7 +101,17 @@ function rateLimitMemory(
   const entry = store.get(key)
 
   if (!entry || entry.resetAt < now) {
-    // New window
+    // New window — bound in-memory map size to prevent OOM under IP-flooding
+    if (store.size >= MAX_MEMORY_ENTRIES && !store.has(key)) {
+      for (const [k, v] of store) {
+        if (v.resetAt < now) store.delete(k)
+      }
+      while (store.size >= MAX_MEMORY_ENTRIES) {
+        const oldestKey = store.keys().next().value
+        if (oldestKey === undefined) break
+        store.delete(oldestKey)
+      }
+    }
     const resetAt = now + config.windowSeconds * 1000
     store.set(key, { count: 1, resetAt })
     return {

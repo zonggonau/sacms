@@ -14,9 +14,9 @@ import { Input } from "@/components/ui/input"
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table"
-import { toast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 import { getSingleTypesAction } from "@/actions/single-types"
+import { isPlatformStaff } from "@/lib/platform-roles"
 
 interface SingleType {
   id: string
@@ -25,39 +25,59 @@ interface SingleType {
   description: string | null
   fields: any[]
   publishedAt: string | null
-  updatedAt: string
+  hasPendingDraft?: boolean
+  updatedAt: string | null
 }
 
 export default function CMSSingleTypesPage() {
-  const { data: session } = useSession()
+  const { data: session, status } = useSession()
   const router = useRouter()
   const params = useParams()
   const tenantSlug = params?.tenant as string
 
   const [singleTypes, setSingleTypes] = useState<SingleType[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [searchTerm, setSearchTerm] = useState("")
 
-  const fetchSingleTypes = async () => {
-    if (!tenantSlug) return
-    try {
-      const response = await getSingleTypesAction(tenantSlug)
-      if (response.singleTypes) {
-        setSingleTypes(response.singleTypes)
-      } else if (response.error) {
-        toast({ variant: "destructive", title: "Terjadi Kesalahan", description: response.error })
-      }
-    } catch (error) {
-      console.error(error)
-      toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal memuat daftar halaman" })
-    } finally {
-      setLoading(false)
-    }
-  }
+  // Halaman Statis is meant to be entered by the owner/admin only — a
+  // regular member reaching this URL directly gets bounced back to the CMS
+  // home instead of seeing the list. The server actions enforce the same
+  // rule independently (see isStaticPageManager in actions/single-types.ts).
+  const tenantMembership = session?.user?.tenants?.find((t) => t.slug === tenantSlug || t.id === tenantSlug)
+  const effectiveRole = isPlatformStaff(session?.user?.role)
+    ? "owner"
+    : (tenantMembership?.role || "viewer")
+  const canManageStaticPages = effectiveRole === "owner" || effectiveRole === "admin"
 
   useEffect(() => {
-    if (session?.user?.id) fetchSingleTypes()
-  }, [tenantSlug, session?.user?.id])
+    if (status === "unauthenticated") {
+      router.replace("/auth/login")
+      return
+    }
+    if (status === "authenticated" && !canManageStaticPages) {
+      router.replace(`/dashboard/${tenantSlug}/cms`)
+    }
+  }, [status, canManageStaticPages, router, tenantSlug])
+
+  useEffect(() => {
+    if (!tenantSlug || !session?.user?.id || !canManageStaticPages) return
+    let ignore = false
+    setLoading(true)
+    setLoadError(false)
+
+    void getSingleTypesAction(tenantSlug, "studio")
+      .then((response) => {
+        if (ignore) return
+        if (response.singleTypes) setSingleTypes(response.singleTypes)
+        else setLoadError(true)
+      })
+      .catch(() => { if (!ignore) setLoadError(true) })
+      .finally(() => { if (!ignore) setLoading(false) })
+
+    return () => { ignore = true }
+  }, [tenantSlug, session?.user?.id, canManageStaticPages, loadAttempt])
 
   const filteredSingleTypes = useMemo(() => {
     return singleTypes.filter(st => 
@@ -66,7 +86,7 @@ export default function CMSSingleTypesPage() {
     )
   }, [singleTypes, searchTerm])
 
-  if (loading && singleTypes.length === 0) {
+  if (loading) {
     return (
       <div className="min-h-[80vh] flex items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -110,7 +130,14 @@ export default function CMSSingleTypesPage() {
         </div>
       </div>
 
-      {filteredSingleTypes.length === 0 ? (
+      {loadError ? (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-destructive/40 p-4">
+          <p className="text-sm text-destructive">Daftar halaman statis gagal dimuat.</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => setLoadAttempt(value => value + 1)}>
+            Coba lagi
+          </Button>
+        </div>
+      ) : filteredSingleTypes.length === 0 ? (
         <Card className="border border-dashed border-border/80 shadow-xs bg-card rounded-2xl overflow-hidden py-16 text-center">
           <CardContent className="flex flex-col items-center justify-center">
             <div className="w-12 h-12 rounded-2xl border border-border/60 bg-muted/60 flex items-center justify-center mb-3">
@@ -157,18 +184,25 @@ export default function CMSSingleTypesPage() {
                       <code className="text-[10px] font-mono font-bold bg-muted/60 px-2 py-0.5 rounded-lg text-muted-foreground border border-border/60">/{st.slug}</code>
                     </TableCell>
                     <TableCell>
-                      <Badge className={cn(
-                        "rounded-full px-2.5 py-0.5 text-[9px] font-bold uppercase border shadow-none",
-                        st.publishedAt 
-                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20" 
-                          : "bg-muted text-muted-foreground border-border/60"
-                      )}>
-                        <span className={cn("mr-1.5 h-1.5 w-1.5 rounded-full inline-block", st.publishedAt ? "bg-emerald-500" : "bg-muted-foreground/50")} />
-                        {st.publishedAt ? "Terbit" : "Draft"}
-                      </Badge>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Badge className={cn(
+                          "rounded-full px-2.5 py-0.5 text-[9px] font-bold uppercase border shadow-none",
+                          st.publishedAt 
+                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20" 
+                            : "bg-muted text-muted-foreground border-border/60"
+                        )}>
+                          <span className={cn("mr-1.5 h-1.5 w-1.5 rounded-full inline-block", st.publishedAt ? "bg-emerald-500" : "bg-muted-foreground/50")} />
+                          {st.publishedAt ? "Terbit" : "Draft"}
+                        </Badge>
+                        {st.publishedAt && st.hasPendingDraft && (
+                          <Badge variant="outline" className="rounded-full px-2 py-0.5 text-[9px] font-bold text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10">
+                            Draft perubahan
+                          </Badge>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground font-mono">
-                      {new Date(st.updatedAt).toLocaleDateString('id-ID')}
+                      {st.updatedAt ? new Date(st.updatedAt).toLocaleDateString('id-ID') : "—"}
                     </TableCell>
                     <TableCell className="text-right pr-5">
                       <Button 

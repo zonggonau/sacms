@@ -1,8 +1,13 @@
 "use client"
 
 import { useEffect } from "react"
+import { useParams } from "next/navigation"
 import { AlertTriangle, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import {
+  WorkspaceDbUnavailable,
+  isTenantDbUnavailableError,
+} from "@/components/dashboard/workspace-db-unavailable"
 
 export default function DashboardError({
   error,
@@ -11,9 +16,19 @@ export default function DashboardError({
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  const params = useParams()
+  const tenantSlug = typeof params?.tenant === "string" ? params.tenant : undefined
+  const isDbOutage = isTenantDbUnavailableError(error)
+
   useEffect(() => {
-    console.error(error)
-  }, [error])
+    if (!isDbOutage) {
+      console.error(error)
+    }
+  }, [error, isDbOutage])
+
+  if (isDbOutage) {
+    return <WorkspaceDbUnavailable tenantSlug={tenantSlug} onRetry={reset} />
+  }
 
   return (
     <div className="flex-1 flex flex-col items-center justify-center w-full min-h-[50vh] p-6 text-center">

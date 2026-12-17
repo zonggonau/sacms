@@ -1,17 +1,32 @@
 import { NextResponse } from "next/server"
 import { db } from "@/lib/database"
-import { withStaffAuth } from "@/lib/api/route-helpers"
+import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
+import { rateLimit } from "@/lib/rate-limit"
+
+function boundedInt(raw: string | null, fallback: number, min: number, max: number): number {
+  const parsed = Number(raw ?? fallback)
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) return fallback
+  return Math.min(max, Math.max(min, parsed))
+}
 
 /** GET /api/tenant/[tenant]/audit-logs — workspace audit trail (admin/owner only). */
 export const GET = withStaffAuth(
-  async (request, _context, { access }) => {
+  async (request, _context, { access, session }) => {
+    const rl = await rateLimit(`tenant-audit-logs:${access.tenantId}:${session.user.id}`, {
+      limit: 60,
+      windowSeconds: 60,
+    })
+    if (!rl.success) {
+      return apiError("rate_limited", { message: "Terlalu banyak permintaan log audit. Coba lagi sebentar lagi." })
+    }
+
     const { searchParams } = new URL(request.url)
-    const page = parseInt(searchParams.get("page") || "1")
-    const limit = Math.min(parseInt(searchParams.get("limit") || "50"), 100)
-    const action = searchParams.get("action")
-    const entity = searchParams.get("entity")
-    const userId = searchParams.get("userId")
-    const search = searchParams.get("search")?.trim()
+    const page = boundedInt(searchParams.get("page"), 1, 1, 100_000)
+    const limit = boundedInt(searchParams.get("limit"), 50, 1, 100)
+    const action = searchParams.get("action")?.trim().slice(0, 100) || null
+    const entity = searchParams.get("entity")?.trim().slice(0, 100) || null
+    const userId = searchParams.get("userId")?.trim().slice(0, 100) || null
+    const search = searchParams.get("search")?.trim().slice(0, 100) || null
 
     const where: Record<string, unknown> = { tenantId: access.tenantId }
     if (action) where.action = action
@@ -19,12 +34,17 @@ export const GET = withStaffAuth(
     if (userId) where.userId = userId
 
     if (search) {
-      // AuditLog has no Prisma relation to User, so a name/email match has
-      // to be resolved to userIds first, then OR'd in alongside the
-      // action/entity text match below.
+      // Scope actor search strictly to members of this tenant (prevents global user-table scan).
       const matchingUsers = await db.user.findMany({
-        where: { OR: [{ name: { contains: search, mode: "insensitive" } }, { email: { contains: search, mode: "insensitive" } }] },
+        where: {
+          tenants: { some: { tenantId: access.tenantId } },
+          OR: [
+            { name: { contains: search, mode: "insensitive" } },
+            { email: { contains: search, mode: "insensitive" } },
+          ],
+        },
         select: { id: true },
+        take: 100,
       })
       where.OR = [
         { action: { contains: search, mode: "insensitive" } },
@@ -45,20 +65,26 @@ export const GET = withStaffAuth(
 
     // AuditLog has no Prisma relation to User — hydrate manually.
     const userIds = Array.from(new Set(logs.map((log) => log.userId).filter(Boolean))) as string[]
-    const users = await db.user.findMany({
-      where: { id: { in: userIds } },
-      select: { id: true, name: true, email: true, image: true },
-    })
+    const users =
+      userIds.length > 0
+        ? await db.user.findMany({
+            where: { id: { in: userIds } },
+            select: { id: true, name: true, email: true, image: true },
+          })
+        : []
     const userMap = new Map(users.map((u) => [u.id, u]))
     const logsWithUser = logs.map((log) => ({
       ...log,
       user: log.userId ? userMap.get(log.userId) || null : null,
     }))
 
-    return NextResponse.json({
-      logs: logsWithUser,
-      meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
-    })
+    return NextResponse.json(
+      {
+        logs: logsWithUser,
+        meta: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+      },
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
   },
   { minRole: "admin" },
 )

@@ -14,6 +14,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { toast } from "@/hooks/use-toast"
+import { useConfirm } from "@/components/ui/confirm-dialog"
+import { isPlatformStaff } from "@/lib/platform-roles"
 
 interface Member {
   id: string
@@ -43,14 +45,15 @@ interface ReviewerAssignmentProps {
 
 export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisionComplete }: ReviewerAssignmentProps) {
   const { data: session } = useSession()
+  const { confirm, dialog: confirmDialog } = useConfirm()
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [comment, setComment] = useState("")
   const [members, setMembers] = useState<Member[]>([])
   const [reviewers, setReviewers] = useState<Reviewer[]>([])
 
-  const tenantMembership = session?.user?.tenants?.find((tenant) => tenant.slug === tenantSlug)
-  const effectiveRole = session?.user?.role === "super_admin" ? "owner" : tenantMembership?.role
+  const tenantMembership = session?.user?.tenants?.find((tenant) => tenant.slug === tenantSlug || tenant.id === tenantSlug)
+  const effectiveRole = isPlatformStaff(session?.user?.role) ? "owner" : tenantMembership?.role
   const canManageReviewers =
     (effectiveRole === "owner" || effectiveRole === "admin") &&
     ["DRAFT", "IN_REVIEW"].includes(entryStatus)
@@ -62,14 +65,18 @@ export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisio
     currentReviewer?.reviewerId === session?.user?.id
 
   useEffect(() => {
+    const controller = new AbortController()
     const fetchData = async () => {
       try {
         const [membersRes, reviewersRes] = await Promise.all([
-          fetch(`/api/tenant/${tenantSlug}/members`),
-          fetch(`/api/tenant/${tenantSlug}/workflow/reviewers?entryId=${entryId}`)
+          canManageReviewers
+            ? fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/members`, { signal: controller.signal })
+            : Promise.resolve(null),
+          fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/workflow/reviewers?entryId=${encodeURIComponent(entryId)}`, { signal: controller.signal }),
         ])
 
-        if (membersRes.ok) {
+        if (controller.signal.aborted) return
+        if (membersRes && membersRes.ok) {
           const data = await membersRes.json()
           setMembers(data.members || [])
         }
@@ -77,14 +84,20 @@ export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisio
           const data = await reviewersRes.json()
           setReviewers(data.reviewers || [])
         }
+        if (!reviewersRes.ok) {
+          toast({ variant: "destructive", title: "Gagal Memuat Peninjau", description: "Tidak dapat mengambil daftar peninjau." })
+        }
       } catch (err) {
+        if (controller.signal.aborted) return
         console.error("Failed to load workflow data:", err)
+        toast({ variant: "destructive", title: "Gagal Memuat Alur Peninjauan" })
       } finally {
-        setLoading(false)
+        if (!controller.signal.aborted) setLoading(false)
       }
     }
-    fetchData()
-  }, [tenantSlug, entryId])
+    void fetchData()
+    return () => controller.abort()
+  }, [tenantSlug, entryId, canManageReviewers])
 
   const handleAddReviewer = async (member: Member) => {
     if (reviewers.some(r => r.reviewerId === member.userId)) {
@@ -123,10 +136,20 @@ export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisio
     }
   }
 
-  const handleRemoveReviewer = async (reviewerId: string) => {
+  const handleRemoveReviewer = async (reviewer: Reviewer) => {
+    if (
+      !(await confirm({
+        title: `Hapus ${reviewer.reviewerName || "peninjau"} dari daftar peninjau?`,
+        description: "Urutan peninjauan yang tersisa akan disesuaikan secara otomatis.",
+        confirmLabel: "Hapus Peninjau",
+        variant: "destructive",
+      }))
+    ) {
+      return
+    }
     setSaving(true)
     try {
-      const updatedReviewers = reviewers.filter(r => r.reviewerId !== reviewerId)
+      const updatedReviewers = reviewers.filter(r => r.reviewerId !== reviewer.reviewerId)
         .map((r, idx) => ({ ...r, order: idx }))
 
       const res = await fetch(`/api/tenant/${tenantSlug}/workflow/reviewers`, {
@@ -182,7 +205,13 @@ export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisio
 
   if (loading) return <div className="p-4 flex justify-center"><Loader2 className="h-4 w-4 animate-spin" /></div>
 
+  const availableMembers = members.filter(
+    (m) => m.role !== "viewer" && !reviewers.some((r) => r.reviewerId === m.userId),
+  )
+
   return (
+    <>
+    {confirmDialog}
     <Card className="border border-border/80 shadow-xs bg-card rounded-2xl overflow-hidden">
       <CardHeader className="p-4 pb-2">
         <div className="flex items-center justify-between">
@@ -191,16 +220,22 @@ export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisio
           </CardTitle>
           {canManageReviewers && <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-7 w-7 rounded-xl hover:bg-muted" disabled={saving}>
+              <Button variant="ghost" size="icon" aria-label="Tambah peninjau" className="h-7 w-7 rounded-xl hover:bg-muted" disabled={saving}>
                 <UserPlus className="h-3.5 w-3.5" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48 rounded-xl border border-border bg-card shadow-lg">
-              {members.filter(m => m.role !== 'viewer').map(m => (
-                <DropdownMenuItem key={m.id} onClick={() => handleAddReviewer(m)} className="text-xs font-semibold rounded-lg hover:bg-muted">
-                  {m.user.name || m.user.email}
-                </DropdownMenuItem>
-              ))}
+            <DropdownMenuContent align="end" className="w-52 rounded-xl border border-border bg-card shadow-lg">
+              {availableMembers.length === 0 ? (
+                <div className="px-3 py-2 text-xs text-muted-foreground italic">
+                  Semua anggota yang memenuhi syarat sudah ditugaskan.
+                </div>
+              ) : (
+                availableMembers.map((m) => (
+                  <DropdownMenuItem key={m.id} onClick={() => handleAddReviewer(m)} className="text-xs font-semibold rounded-lg hover:bg-muted cursor-pointer">
+                    {m.user.name || m.user.email}
+                  </DropdownMenuItem>
+                ))
+              )}
             </DropdownMenuContent>
           </DropdownMenu>}
         </div>
@@ -229,8 +264,9 @@ export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisio
                   {canManageReviewers && <Button
                     variant="ghost"
                     size="icon"
-                    className="h-5 w-5 rounded-lg opacity-0 group-hover:opacity-100 hover:text-destructive transition-opacity"
-                    onClick={() => handleRemoveReviewer(r.reviewerId)}
+                    aria-label={`Hapus peninjau ${r.reviewerName || ""}`}
+                    className="h-5 w-5 rounded-lg opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 hover:text-destructive transition-opacity"
+                    onClick={() => handleRemoveReviewer(r)}
                     disabled={saving}
                   >
                     <X className="h-3 w-3" />
@@ -276,5 +312,6 @@ export function ReviewerAssignment({ tenantSlug, entryId, entryStatus, onDecisio
         )}
       </CardContent>
     </Card>
+    </>
   )
 }

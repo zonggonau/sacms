@@ -1,5 +1,12 @@
 import { db, type PrismaClient } from "@/lib/database"
-import { checkVercelProjectExists } from "@/lib/vercel-client"
+import { checkVercelProjectExists, ensureBrandedSubdomain, getProjectPrimaryDomain } from "@/lib/vercel-client"
+import { ROOT_DOMAIN } from "@/lib/portal-urls"
+
+// Mirrors vercel-client.ts's own (unexported) BRANDED_SUBDOMAIN_ROOT —
+// used here only to detect whether a stored URL is already the branded
+// one, not to construct it (ensureBrandedSubdomain/getProjectPrimaryDomain
+// own that).
+const BRANDED_SUBDOMAIN_ROOT = `sites.${ROOT_DOMAIN}`
 
 export interface TenantHostingStatus {
   deployed: boolean
@@ -33,6 +40,13 @@ export async function resolveTenantHostingStatus(
    *  — write the clear-out back to the same one the caller read from,
    *  defaulting to the shared master `db`. */
   client: PrismaClient = db,
+  /** Needed only for the branded-subdomain self-heal below — omit to skip
+   *  it (status still resolves correctly, just without the upgrade). The
+   *  caller decides what this is: a tenant's own publicSubdomainToken when
+   *  it has one, else its plain slug — same `|| ` fallback used at deploy
+   *  time (see deployTenantFrontend), so the self-heal never "upgrades" a
+   *  tenant onto a slug-based subdomain it was never meant to have. */
+  subdomainLabel?: string | null,
 ): Promise<TenantHostingStatus> {
   if (!vercelDeploymentUrl || !vercelProjectId) {
     return { deployed: false, url: null, projectId: null }
@@ -53,6 +67,31 @@ export async function resolveTenantHostingStatus(
         .catch(() => {}),
     ])
     return { deployed: false, url: null, projectId: null, wasCleared: true }
+  }
+
+  // Self-heal: only retry attaching the branded `<label>.sites.<root>` subdomain
+  // when the stored URL is still a raw `.vercel.app` alias — tenants already on
+  // a verified custom domain (e.g. `https://mybrand.com`) must NOT trigger 2
+  // extra Vercel API calls on every status read.
+  const isRawVercelAppUrl = /\.vercel\.app(?:[:/?#]|$)/i.test(vercelDeploymentUrl)
+  if (subdomainLabel && isRawVercelAppUrl && !vercelDeploymentUrl.includes(`.${BRANDED_SUBDOMAIN_ROOT}`)) {
+    await ensureBrandedSubdomain(vercelProjectId, subdomainLabel).catch(() => null)
+    const healedUrl = await getProjectPrimaryDomain(vercelProjectId).catch(() => null)
+    if (healedUrl && healedUrl !== vercelDeploymentUrl) {
+      await Promise.all([
+        client.tenant
+          .update({ where: { id: tenantId }, data: { vercelDeploymentUrl: healedUrl } })
+          .catch((err) => console.warn(`[hosting-status] Failed to persist healed Vercel URL for tenant ${tenantId}:`, err)),
+        db.setting
+          .upsert({
+            where: { key: `${tenantId}_vercelDeploymentUrl` },
+            update: { value: healedUrl },
+            create: { tenantId, key: `${tenantId}_vercelDeploymentUrl`, value: healedUrl },
+          })
+          .catch(() => {}),
+      ])
+      return { deployed: true, url: healedUrl, projectId: vercelProjectId }
+    }
   }
 
   return { deployed: true, url: vercelDeploymentUrl, projectId: vercelProjectId }

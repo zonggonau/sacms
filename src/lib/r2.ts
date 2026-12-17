@@ -12,10 +12,13 @@ import {
 } from "@aws-sdk/client-s3"
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
 import sharp from "sharp"
+import crypto from "crypto"
 import fs from "fs"
 import path from "path"
 import { db } from "./database"
 import { createS3Client } from "./s3-client"
+import { resolveWithinBase } from "./safe-url"
+import { decryptValueIfNeeded } from "./ssh-crypto"
 
 export interface StorageConfig {
   endpoint: string
@@ -26,33 +29,48 @@ export interface StorageConfig {
 }
 
 // ─── Dedicated enterprise storage ────────────────────────────────────────
-// A tenant's own S3-compatible bucket, provisioned by SaCMS's own ops team
-// as part of the paid "Database & Storage" managed infra add-on (see
-// lib/billing/managed-infra.ts) — not something a tenant configures from
-// outside. Every other workspace uses the platform's own MinIO below.
+// tenant.storageConfig has no active writer anymore (kept only for
+// backward compatibility with any historical row) — the real dedicated
+// storage path for an Enterprise-licensed account is the owner-level
+// fallback below (auto-provisioned on license activation, see
+// getOwnerMasterInfra() in database.ts). Every other workspace uses the
+// platform's own MinIO below.
 
-async function getTenantStorageConfig(tenantSlug: string): Promise<StorageConfig | null> {
+async function getTenantStorageConfig(tenantIdOrSlug: string): Promise<StorageConfig | null> {
   try {
-    const tenant = await db.tenant.findUnique({
-      where: { slug: tenantSlug },
-      select: { storageConfig: true }
+    const tenant = await db.tenant.findFirst({
+      where: { OR: [{ id: tenantIdOrSlug }, { slug: tenantIdOrSlug }] },
+      select: { id: true, storageConfig: true }
     })
     if (tenant?.storageConfig) {
       const config = tenant.storageConfig as unknown as StorageConfig
       if (config.endpoint && config.accessKey && config.secretKey && config.bucket) {
-        return config
+        return {
+          ...config,
+          secretKey: decryptValueIfNeeded(config.secretKey),
+        }
+      }
+    }
+    // Fall back to the owner's account-level master storage config (set
+    // once at /dashboard, applies to every workspace that doesn't have its
+    // own override) — see getOwnerMasterInfra() in database.ts.
+    if (tenant) {
+      const { getOwnerMasterInfra } = await import("./database")
+      const master = await getOwnerMasterInfra(tenant.id)
+      if (master.storageConfig) {
+        return master.storageConfig as unknown as StorageConfig
       }
     }
   } catch (error) {
-    console.error(`Failed to fetch storage config for ${tenantSlug}`, error)
+    console.error(`Failed to fetch storage config for ${tenantIdOrSlug}`, error)
   }
   return null
 }
 
 /**
  * Where a workspace's media goes:
- *   - its own dedicated bucket (`tenant.storageConfig`, the managed enterprise
- *     infra add-on) — keys `<tenantId>/<ext>/...`;
+ *   - its owning account's dedicated bucket, if Enterprise-licensed
+ *     (`getOwnerMasterInfra`) — keys `<tenantId>/<ext>/...`;
  *   - otherwise its own auto-provisioned bucket on the platform's MinIO
  *     (`sacms-tenant-<tenantId>`, see getTenantObjectStorage) — same key
  *     layout;
@@ -149,13 +167,19 @@ async function ensureBucketExists(s3: S3Client, bucket: string): Promise<void> {
   }
 }
 
-/** A workspace's own MinIO bucket, auto-created on first use. Returns null
- * only when MinIO itself isn't configured at all. */
-export async function getTenantObjectStorage(tenantId: string): Promise<{ s3: S3Client; bucket: string } | null> {
+/** A workspace's own MinIO bucket, optionally auto-created on first write.
+ * Read and delete paths should pass `{ createIfMissing: false }` so probing
+ * arbitrary keys never creates empty public-read buckets. */
+export async function getTenantObjectStorage(
+  tenantId: string,
+  options: { createIfMissing?: boolean } = {},
+): Promise<{ s3: S3Client; bucket: string } | null> {
   const platform = getPlatformStorage()
   if (!platform) return null
   const bucket = getTenantBucketName(tenantId)
-  await ensureBucketExists(platform.s3, bucket)
+  if (options.createIfMissing !== false) {
+    await ensureBucketExists(platform.s3, bucket)
+  }
   return { s3: platform.s3, bucket }
 }
 
@@ -203,9 +227,27 @@ const EXTENSION_BY_MIME: Record<string, string> = {
   "application/msword": "doc",
   "application/zip": "zip",
   "application/x-zip-compressed": "zip",
+  "text/plain": "txt",
+  "application/json": "json",
 }
 
-/** Platform-bucket key for a workspace file: `<tenantId>/<ext>/<name>_<timestamp>.<ext>`. */
+const ATTACHMENT_MIME_TYPES = new Set([
+  "image/svg+xml",
+  "text/html",
+  "application/xhtml+xml",
+  "text/xml",
+  "application/xml",
+  "application/zip",
+  "application/x-zip-compressed",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "text/plain",
+  "application/json",
+])
+
+const SHARP_PIXEL_LIMIT = 25_000_000
+
+/** Platform-bucket key for a workspace file: `<tenantId>/<ext>/<name>_<timestamp>_<rand>.<ext>`. */
 export function generateTenantMediaKey(tenantId: string, filename: string, mimeType?: string): string {
   return generateStorageKey(tenantId, filename, mimeType).replace(/^upload\//, "")
 }
@@ -213,25 +255,23 @@ export function generateTenantMediaKey(tenantId: string, filename: string, mimeT
 /**
  * Generate a storage key for a file. `mimeType`, when given, picks the
  * extension from EXTENSION_BY_MIME instead of trusting the filename's own
- * extension — falls back to the filename only for types with no map entry
- * (e.g. application/octet-stream never reaches here unvalidated any more,
- * but third-party callers might still omit mimeType).
+ * extension — falls back to a sanitized alphanumeric filename extension only
+ * for types with no map entry. Includes a cryptographic random suffix to
+ * prevent collisions across concurrent same-millisecond uploads.
  */
-function generateStorageKey(tenantSlug: string, filename: string, mimeType?: string): string {
-  const parts = filename.split(".")
-  const filenameExt = parts.pop()?.toLowerCase() || "bin"
-  const ext = (mimeType && EXTENSION_BY_MIME[mimeType]) || filenameExt
-  const baseName = parts.join(".").replace(/[^a-z0-9]/gi, "_").toLowerCase()
+export function generateStorageKey(tenantSlug: string, filename: string, mimeType?: string): string {
+  const safeTenant = tenantSlug.replace(/[^a-z0-9_-]/gi, "_").replace(/^_+|_+$/g, "") || "default"
+  const basename = path.basename(filename || "file")
+  const parts = basename.split(".")
+  const rawExt = parts.length > 1 ? parts.pop()?.toLowerCase() ?? "" : ""
+  const safeFilenameExt = /^[a-z0-9]{1,8}$/.test(rawExt) ? rawExt : "bin"
+  const ext = (mimeType && EXTENSION_BY_MIME[mimeType]) || safeFilenameExt
+  const baseName =
+    parts.join(".").replace(/[^a-z0-9]/gi, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 80) ||
+    "file"
   const timestamp = Date.now()
-  // The per-extension folder is deliberately NOT dot-prefixed (it used to be
-  // `.${ext}`, e.g. a literal `.jpg/` directory) — a hidden/dotfile path
-  // segment is routinely blocked or given special handling by CDNs, WAFs,
-  // and static file servers (nginx's default `location ~ /\.` deny rule is
-  // the classic example), which can make a perfectly-written local upload
-  // 404/403 at the edge even though the file exists on disk. Existing keys
-  // already stored with the old dot-prefixed folder keep resolving fine —
-  // this only changes what NEW uploads generate.
-  return `upload/${tenantSlug}/${ext}/${baseName}_${timestamp}.${ext}`
+  const rand = crypto.randomBytes(6).toString("hex")
+  return `upload/${safeTenant}/${ext}/${baseName}_${timestamp}_${rand}.${ext}`
 }
 
 /**
@@ -301,13 +341,43 @@ export async function uploadTenantMedia(
   filename: string,
   mimeType: string,
 ): Promise<UploadResult> {
-  if (await isTenantStorageConfigured(tenant.slug)) return uploadToSharedStorage(tenant.slug, buffer, filename, mimeType)
+  if (await isTenantStorageConfigured(tenant.slug)) {
+    const { s3, bucket, publicUrl, isCustom } = await getSharedS3Client(tenant.slug)
+    return putWithVariants(
+      s3,
+      bucket,
+      publicUrl,
+      isCustom,
+      generateTenantMediaKey(tenant.id, filename, mimeType),
+      buffer,
+      mimeType,
+    )
+  }
 
   const tenantStorage = await getTenantObjectStorage(tenant.id)
   if (tenantStorage) {
     return putWithVariants(tenantStorage.s3, tenantStorage.bucket, "", false, generateTenantMediaKey(tenant.id, filename, mimeType), buffer, mimeType)
   }
   return uploadToLocal(tenant.slug, buffer, filename, mimeType)
+}
+
+/**
+ * Upload platform-wide, non-tenant-scoped media (e.g. blog cover images
+ * and other images picked from /admin/cms, which has no real Tenant row to
+ * anchor a Media record to — the retired "SaCMS Global" tenant left none
+ * behind). Goes straight to the shared platform bucket (or local disk in
+ * dev, same as every other tenant's own fallback) under a literal "global"
+ * key prefix — no Media row is created, since Media.tenantId is a required
+ * FK; callers get back a plain URL to store directly (e.g. as a CMS
+ * section's `image` field value), same pattern as avatar/backup uploads.
+ */
+export async function uploadGlobalMedia(
+  buffer: Buffer,
+  filename: string,
+  mimeType: string,
+): Promise<UploadResult> {
+  if (isObjectStorageConfigured()) return uploadToSharedStorage("global", buffer, filename, mimeType)
+  return uploadToLocal("global", buffer, filename, mimeType)
 }
 
 async function putWithVariants(
@@ -320,12 +390,15 @@ async function putWithVariants(
   mimeType: string,
 ): Promise<UploadResult> {
 
+  const contentDisposition = ATTACHMENT_MIME_TYPES.has(mimeType) ? "attachment" : undefined
+
   await s3.send(
     new PutObjectCommand({
       Bucket: bucket,
       Key: storageKey,
       Body: buffer,
       ContentType: mimeType,
+      ...(contentDisposition ? { ContentDisposition: contentDisposition } : {}),
     })
   )
 
@@ -337,13 +410,13 @@ async function putWithVariants(
 
   if (mimeType.startsWith("image/") && mimeType !== "image/svg+xml") {
     try {
-      const metadata = await sharp(buffer).metadata()
+      const metadata = await sharp(buffer, { limitInputPixels: SHARP_PIXEL_LIMIT }).metadata()
       width = metadata.width ?? null
       height = metadata.height ?? null
 
       // Thumbnail (150px)
       const thumbKey = storageKey.replace(/(\.[^.]+)$/, "_thumb$1")
-      const thumbBuffer = await sharp(buffer)
+      const thumbBuffer = await sharp(buffer, { limitInputPixels: SHARP_PIXEL_LIMIT })
         .resize(150, undefined, { withoutEnlargement: true })
         .toBuffer()
       await s3.send(new PutObjectCommand({ Bucket: bucket, Key: thumbKey, Body: thumbBuffer, ContentType: mimeType }))
@@ -352,7 +425,7 @@ async function putWithVariants(
 
       // Medium (600px)
       const medKey = storageKey.replace(/(\.[^.]+)$/, "_medium$1")
-      const medBuffer = await sharp(buffer)
+      const medBuffer = await sharp(buffer, { limitInputPixels: SHARP_PIXEL_LIMIT })
         .resize(600, undefined, { withoutEnlargement: true })
         .toBuffer()
       await s3.send(new PutObjectCommand({ Bucket: bucket, Key: medKey, Body: medBuffer, ContentType: mimeType }))
@@ -376,7 +449,9 @@ export async function uploadToLocal(
   mimeType: string
 ): Promise<UploadResult> {
   const storageKey = generateStorageKey(tenantSlug, filename, mimeType)
-  const fullPath = path.join(process.cwd(), "public", storageKey)
+  const uploadRoot = path.join(process.cwd(), "public", "upload")
+  const relKey = storageKey.replace(/^upload\//, "")
+  const fullPath = resolveWithinBase(uploadRoot, relKey)
   fs.mkdirSync(path.dirname(fullPath), { recursive: true })
   fs.writeFileSync(fullPath, buffer)
 
@@ -387,12 +462,14 @@ export async function uploadToLocal(
 
   if (mimeType.startsWith("image/") && mimeType !== "image/svg+xml") {
     try {
-      const metadata = await sharp(buffer).metadata()
+      const metadata = await sharp(buffer, { limitInputPixels: SHARP_PIXEL_LIMIT }).metadata()
       width = metadata.width ?? null
       height = metadata.height ?? null
       const thumbKey = storageKey.replace(/(\.[^.]+)$/, "_thumb$1")
-      const thumbPath = path.join(process.cwd(), "public", thumbKey)
-      const thumbBuffer = await sharp(buffer).resize(150, undefined, { withoutEnlargement: true }).toBuffer()
+      const thumbPath = resolveWithinBase(uploadRoot, thumbKey.replace(/^upload\//, ""))
+      const thumbBuffer = await sharp(buffer, { limitInputPixels: SHARP_PIXEL_LIMIT })
+        .resize(150, undefined, { withoutEnlargement: true })
+        .toBuffer()
       fs.writeFileSync(thumbPath, thumbBuffer)
       thumbnailUrl = `/${thumbKey}`
       variantBytes += thumbBuffer.length
@@ -401,7 +478,13 @@ export async function uploadToLocal(
     }
   }
 
-  return { url: `/${storageKey}`, storageKey, thumbnailUrl, mediumUrl: null, width, height, variantBytes }
+  // Serve tenant-scoped SVGs through the hardened proxy (strict CSP + attachment) even on local disk
+  const publicPath =
+    mimeType === "image/svg+xml" && tenantSlug !== "global" && tenantSlug !== "avatars"
+      ? `/api/media/serve?key=${storageKey}`
+      : `/${storageKey}`
+
+  return { url: publicPath, storageKey, thumbnailUrl, mediumUrl: null, width, height, variantBytes }
 }
 
 /**
@@ -413,9 +496,10 @@ export async function uploadToLocal(
 export async function deleteFromStorage(storageKey: string, tenantId?: string): Promise<void> {
   if (!isPlatformStorageKey(storageKey)) {
     const tenantSlug = extractTenantSlug(storageKey)
-    const { s3, bucket, isCustom } = await getSharedS3Client(tenantSlug || undefined)
-    if (isCustom) {
-      await deleteKeyAndVariants(s3, bucket, storageKey)
+    const customConfig = tenantSlug ? await getTenantStorageConfig(tenantSlug).catch(() => null) : null
+    if (customConfig) {
+      const s3 = createS3Client(customConfig.endpoint, customConfig.accessKey, customConfig.secretKey)
+      await deleteKeyAndVariants(s3, customConfig.bucket, storageKey)
     } else {
       deleteLocalKeyAndVariants(storageKey)
     }
@@ -436,7 +520,7 @@ export async function deleteFromStorage(storageKey: string, tenantId?: string): 
   // legacy shared bucket — harmless no-op wherever the key doesn't exist.
   const attempts: Promise<void>[] = []
   if (keyTenantId) {
-    const tenantStorage = await getTenantObjectStorage(keyTenantId).catch(() => null)
+    const tenantStorage = await getTenantObjectStorage(keyTenantId, { createIfMissing: false }).catch(() => null)
     if (tenantStorage) attempts.push(deleteKeyAndVariants(tenantStorage.s3, tenantStorage.bucket, storageKey))
   }
   const platform = getPlatformStorage()
@@ -457,9 +541,11 @@ async function deleteKeyAndVariants(s3: S3Client, bucket: string, storageKey: st
 
 function deleteLocalKeyAndVariants(storageKey: string): void {
   try {
-    const fullPath = path.join(process.cwd(), "public", storageKey)
+    const uploadRoot = path.join(process.cwd(), "public", "upload")
+    const relKey = storageKey.replace(/^upload\//, "")
+    const fullPath = resolveWithinBase(uploadRoot, relKey)
     if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath)
-    const thumbPath = path.join(process.cwd(), "public", storageKey.replace(/(\.[^.]+)$/, "_thumb$1"))
+    const thumbPath = resolveWithinBase(uploadRoot, relKey.replace(/(\.[^.]+)$/, "_thumb$1"))
     if (fs.existsSync(thumbPath)) fs.unlinkSync(thumbPath)
   } catch (e) {
     console.error("Local delete failed:", e)
@@ -485,21 +571,28 @@ export async function deleteTenantStorage(tenant: { id: string; slug: string }):
     await deleteS3Prefix(platform.s3, platform.bucket, `${tenant.id}/`, tenant.slug)
   }
 
-  await deleteLegacyTenantStorage(tenant.slug)
+  await deleteLegacyTenantStorage(tenant.slug, dedicated)
+}
+
+function isMissingBucket(error: unknown) {
+  return !!error && typeof error === "object" &&
+    ("name" in error && ["NotFound", "NoSuchBucket"].includes(String(error.name)) ||
+     "$metadata" in error && (error.$metadata as { httpStatusCode?: number })?.httpStatusCode === 404)
 }
 
 /** Empties and removes a workspace's own MinIO bucket entirely. */
 async function deleteAndRemoveBucket(s3: S3Client, bucket: string, label: string): Promise<void> {
   try {
     await s3.send(new HeadBucketCommand({ Bucket: bucket }))
-  } catch {
-    return // Bucket never existed — nothing to clean up.
+  } catch (error) {
+    if (isMissingBucket(error)) return
+    throw error
   }
   await deleteS3Prefix(s3, bucket, "", label)
   try {
     await s3.send(new DeleteBucketCommand({ Bucket: bucket }))
-  } catch (e) {
-    console.error(`[Storage] Failed to delete bucket ${bucket} for tenant ${label}:`, e)
+  } catch (error) {
+    if (!isMissingBucket(error)) throw error
   }
 }
 
@@ -510,23 +603,23 @@ async function deleteS3Prefix(s3: S3Client, bucket: string, prefix: string, labe
     do {
       const list: any = await s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: continuationToken }))
       if (list.Contents && list.Contents.length > 0) {
-        await s3.send(new DeleteObjectsCommand({
+        const deleted = await s3.send(new DeleteObjectsCommand({
           Bucket: bucket,
           Delete: { Objects: list.Contents.map((obj: any) => ({ Key: obj.Key })), Quiet: true },
         }))
+        if (deleted.Errors?.length) throw new Error("Some workspace assets could not be removed.")
         totalDeleted += list.Contents.length
       }
       continuationToken = list.NextContinuationToken
     } while (continuationToken)
     if (totalDeleted > 0) console.log(`[Storage] Deleted ${totalDeleted} objects from ${bucket} for tenant: ${label}`)
-  } catch (e) {
-    console.error(`[Storage] S3 cleanup failed for tenant ${label} (bucket ${bucket}):`, e)
+  } catch (error) {
+    if (!isMissingBucket(error)) throw error
   }
 }
 
-async function deleteLegacyTenantStorage(tenantSlug: string): Promise<void> {
+async function deleteLegacyTenantStorage(tenantSlug: string, dedicated: StorageConfig | null): Promise<void> {
   const prefix = `upload/${tenantSlug}/`
-  const dedicated = await getTenantStorageConfig(tenantSlug)
 
   if (dedicated) {
     const s3 = createS3Client(dedicated.endpoint, dedicated.accessKey, dedicated.secretKey)
@@ -534,15 +627,9 @@ async function deleteLegacyTenantStorage(tenantSlug: string): Promise<void> {
     return
   }
 
-  try {
-    const tenantPath = path.join(process.cwd(), "public", "upload", tenantSlug)
-    if (fs.existsSync(tenantPath)) {
-      fs.rmSync(tenantPath, { recursive: true, force: true })
-      console.log(`[Storage] Deleted local directory for tenant: ${tenantSlug}`)
-    }
-  } catch (e) {
-    console.error(`[Storage] Local cleanup failed for tenant ${tenantSlug}:`, e)
-  }
+  if (!/^[a-z0-9_-]+$/i.test(tenantSlug)) throw new Error("Invalid workspace slug for legacy media cleanup.")
+  const tenantPath = path.join(process.cwd(), "public", "upload", tenantSlug)
+  fs.rmSync(tenantPath, { recursive: true, force: true })
 }
 
 /**
@@ -555,12 +642,21 @@ async function deleteLegacyTenantStorage(tenantSlug: string): Promise<void> {
 export async function readFromStorage(storageKey: string, tenantId?: string): Promise<{ buffer: Buffer; contentType?: string } | null> {
   if (!isPlatformStorageKey(storageKey)) {
     const tenantSlug = extractTenantSlug(storageKey)
-    const { s3, bucket, isCustom } = await getSharedS3Client(tenantSlug || undefined)
-    if (isCustom) return getObjectBuffer(s3, bucket, storageKey)
+    const customConfig = tenantSlug ? await getTenantStorageConfig(tenantSlug).catch(() => null) : null
+    if (customConfig) {
+      const s3 = createS3Client(customConfig.endpoint, customConfig.accessKey, customConfig.secretKey)
+      return getObjectBuffer(s3, customConfig.bucket, storageKey)
+    }
 
-    const fullPath = path.join(process.cwd(), "public", storageKey)
-    if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) return null
-    return { buffer: fs.readFileSync(fullPath) }
+    try {
+      const uploadRoot = path.join(process.cwd(), "public", "upload")
+      const relKey = storageKey.replace(/^upload\//, "")
+      const fullPath = resolveWithinBase(uploadRoot, relKey)
+      if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) return null
+      return { buffer: fs.readFileSync(fullPath) }
+    } catch {
+      return null
+    }
   }
 
   const keyTenantId = tenantId || extractTenantIdFromPlatformKey(storageKey)
@@ -571,7 +667,7 @@ export async function readFromStorage(storageKey: string, tenantId?: string): Pr
   }
 
   if (keyTenantId) {
-    const tenantStorage = await getTenantObjectStorage(keyTenantId).catch(() => null)
+    const tenantStorage = await getTenantObjectStorage(keyTenantId, { createIfMissing: false }).catch(() => null)
     if (tenantStorage) {
       const fromTenantBucket = await getObjectBuffer(tenantStorage.s3, tenantStorage.bucket, storageKey)
       if (fromTenantBucket) return fromTenantBucket

@@ -5,36 +5,73 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
   directUrl = env("DIRECT_URL")
 }
 
 model User {
-  id                  String         @id @default(cuid())
-  email               String         @unique
+  id                  String          @id @default(cuid())
+  email               String          @unique
   name                String?
   password            String?
   image               String?
-  role                String         @default("owner")
-  ownerSlug           String?        @unique
+  role                String          @default("owner")
+  ownerSlug           String?         @unique
   emailVerified       DateTime?
-  createdAt           DateTime       @default(now())
-  updatedAt           DateTime       @updatedAt
-  plan                String         @default("free")
-  aiCreditsUsed       Int            @default(0)
-  aiCreditsExtra      Int            @default(0)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+  plan                String          @default("free")
+  // Lifetime flag, set once and never cleared — true the first time ANY
+  // workspace this user owns is created on (or switched back to) the Free
+  // workspace plan. Deliberately NOT derived from "does the user currently
+  // own a tenant with plan=free", since upgrading or deleting that
+  // workspace would silently reset the allowance. One free workspace per
+  // account, ever — see createTenantAction and subscription/cancel/route.ts.
+  freeWorkspaceUsed   Boolean         @default(false)
+  aiCreditsUsed       Int             @default(0)
+  aiCreditsExtra      Int             @default(0)
   masterDatabaseUrl   String?
   masterStorageConfig Json?
+  serverNode          UserServerNode?
   accounts            Account[]
   sessions            Session[]
   subscriptions       Subscription[]
   tenants             TenantMember[]
-  ownedTenants        Tenant[]       @relation("OwnerTenants")
+  ownedTenants        Tenant[]        @relation("OwnerTenants")
   aiQuotaLedgers      AiQuotaLedger[]
   supportTickets      SupportTicket[]
+  proposalsAssigned   Proposal[]      @relation("ProposalAssignee")
+  proposalsCreated    Proposal[]      @relation("ProposalCreator")
+  proposalActivities  ProposalActivity[]
 
   @@map("users")
+}
+
+model UserServerNode {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  host            String
+  sshPort         Int       @default(22)
+  sshUser         String    @default("root")
+  authMethod      String    @default("KEY") // "KEY" (SSH Private Key only)
+  encryptedSecret String?   @db.Text
+  status          String    @default("CONNECTED") // "CONNECTED" | "PROVISIONING" | "READY" | "FAILED"
+  osInfo          String?
+  cpuCores        Int?
+  ramTotalMb      Int?
+  diskTotalGb     Int?
+  dbPort          Int       @default(5432)
+  storagePort     Int       @default(9000)
+  storageConsole  Int       @default(9001)
+  lastProvisionAt DateTime?
+  provisionLogs   String?   @db.Text
+  errorMessage    String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@map("user_server_nodes")
 }
 
 model Account {
@@ -76,43 +113,80 @@ model VerificationToken {
 }
 
 model Tenant {
-  id                     String                        @id @default(cuid())
-  name                   String
-  slug                   String                        @unique
-  description            String?
-  logo                   String?
-  plan                   String                        @default("free")
-  status                 String                        @default("active")
-  createdAt              DateTime                      @default(now())
-  updatedAt              DateTime                      @updatedAt
-  ownerId                String?
-  owner                  User?                         @relation("OwnerTenants", fields: [ownerId], references: [id], onDelete: SetNull)
-  brandLogo              String?
-  brandName              String?
-  customDomain           String?                       @unique
-  customDomainStatus     String?
-  customDomainVerifiedAt DateTime?
-  customEmailSender      String?
-  databaseUrl            String?
-  licenseKey             String?                       @unique
-  faviconUrl             String?
-  primaryColor           String?
-  storageConfig          Json?
-  hostingStatus          String?                       @default("trial")
-  hostingExpiresAt       DateTime?
-  vercelProjectId        String?
-  vercelDeploymentUrl    String?
-  aiTokensUsed           Int                           @default(0)
-  aiCreditsExtra         Int                           @default(0)
+  id                              String                        @id @default(cuid())
+  name                            String
+  slug                            String                        @unique
+  description                     String?
+  logo                            String?
+  plan                            String                        @default("free")
+  status                          String                        @default("active")
+  createdAt                       DateTime                      @default(now())
+  updatedAt                       DateTime                      @updatedAt
+  ownerId                         String?
+  owner                           User?                         @relation("OwnerTenants", fields: [ownerId], references: [id], onDelete: SetNull)
+  brandLogo                       String?
+  brandName                       String?
+  customDomain                    String?                       @unique
+  customDomainStatus              String?
+  customDomainVerifiedAt          DateTime?
+  customEmailSender               String?
+  databaseUrl                     String?
+  licenseKey                      String?                       @unique
+  faviconUrl                      String?
+  primaryColor                    String?
+  storageConfig                   Json?
+  hostingStatus                   String?                       @default("trial")
+  hostingExpiresAt                DateTime?
+  vercelProjectId                 String?
+  vercelDeploymentUrl             String?
+  // Random 16-hex-char identifier for this tenant's public
+  // `*.sites.sacms.cloud` subdomain label, generated once at tenant
+  // creation (ensurePublicSubdomainToken) and persisted — decouples the
+  // PUBLIC domain label from `slug` (which can be long/descriptive, e.g.
+  // "profil-dinas-pemberdayaan-perempuan-...") so `<label>.sites.sacms.cloud`
+  // never risks exceeding Vercel's SSL certificate issuer's 64-character
+  // Common Name limit (confirmed live: a long slug-based demo subdomain
+  // failed cert issuance outright). Deliberately left null for every
+  // tenant created BEFORE this field existed — they keep using their
+  // existing slug-based subdomain exactly as before (see
+  // ensureBrandedSubdomain's own call sites' `|| tenantSlug` fallback);
+  // only brand-new tenants (and, since it's purely internal with nothing
+  // external to break, every demo tenant via self-heal) get one. No
+  // uniqueness enforced at the DB level — same reasoning as
+  // SchemaTemplate.idempotencyKey: a new unique constraint on this
+  // already-populated table trips `db push`'s data-loss guard, which the
+  // production deploy hook runs non-interactively with no
+  // --accept-data-loss flag. Enforced at the application level instead
+  // (ensurePublicSubdomainToken checks-before-generate); collision odds at
+  // 64 bits of randomness are astronomically low regardless.
+  publicSubdomainToken            String?
+  // Which Website Template (if any) this workspace's current hosting
+  // deployment was cloned from — set on "Terapkan", cleared the moment the
+  // workspace deploys its own files via deploy_to_sacms/the dashboard's own
+  // deploy action, since it's no longer the unmodified template at that
+  // point. Purely informational (Hosting tab banner) — never gates anything.
+  sourceWebsiteTemplateId          String?
+  sourceWebsiteTemplate            WebsiteTemplate?             @relation(fields: [sourceWebsiteTemplateId], references: [id], onDelete: SetNull)
+  websiteTemplatePurchases         WebsiteTemplatePurchase[]
+  // Back-relation only (no column here) — set when this tenant IS the
+  // internal demo tenant for a SchemaTemplate (see SchemaTemplate.demoTenantId).
+  // Plural/list because demoTenantId isn't @unique at the DB level (see
+  // its own comment) — Prisma requires the non-FK side of a relation to
+  // be a list whenever the FK side isn't constrained unique. App code
+  // (ensureDemoTenantForSchemaTemplate) guarantees this is really 1:1 in
+  // practice; this field itself is never read anywhere.
+  demoForSchemaTemplates            SchemaTemplate[]              @relation("SchemaTemplateDemoTenant")
+  aiTokensUsed                    Int                           @default(0)
+  aiCreditsExtra                  Int                           @default(0)
   /// No longer read: storage add-ons live in StorageAddon and expire monthly.
-  storageExtraBytes      BigInt                        @default(0)
-  apiCallsExtra          Int                           @default(0)
+  storageExtraBytes               BigInt                        @default(0)
+  apiCallsExtra                   Int                           @default(0)
   // Headless member auth policy
-  allowMemberRegistration        Boolean               @default(true)
-  requireMemberEmailVerification Boolean               @default(false)
+  allowMemberRegistration         Boolean                       @default(true)
+  requireMemberEmailVerification  Boolean                       @default(true)
   /// Exact origins allowed to call the credential-issuing auth endpoints with CORS.
   /// Empty = fall back to the tenant's own domains (+ localhost in dev).
-  allowedAuthOrigins             String[]              @default([])
+  allowedAuthOrigins              String[]                      @default([])
   /// Where the member email-verification link should point (the developer's own
   /// frontend). The one-time code is appended as `?code=<token>`. Empty = use the
   /// SaCMS-hosted fallback confirmation page.
@@ -120,34 +194,54 @@ model Tenant {
   /// Where the member password-reset link should point. `?code=<token>` is
   /// appended. Empty = SaCMS-hosted fallback reset page.
   memberPasswordResetRedirect     String?
-  apiKeys                ApiKey[]
-  apiRequests            ApiRequest[]
-  apiTokens              ApiToken[]
-  auditLogs              AuditLog[]
-  components             Component[]
-  contentEntries         ContentEntry[]
-  contentTypes           ContentType[]
-  media                  Media[]
-  mediaFolders           MediaFolder[]
-  settings               Setting[]
-  singleTypes            SingleType[]
-  subscriptions          Subscription[]
-  componentAssignments   TenantComponentAssignment[]
-  contentTypeAssignments TenantContentTypeAssignment[]
-  locales                TenantLocale[]
-  members                TenantMember[]
-  singleTypeAssignments  TenantSingleTypeAssignment[]
-  webhooks               Webhook[]
-  aiQuotaLedgers         AiQuotaLedger[]
-  customDomains          CustomDomain[]
-  oauthClients           OAuthClient[]
-  oauthCodes             OAuthCode[]
-  oauthTokens            OAuthToken[]
-  supportTickets         SupportTicket[]
-  storageAddons          StorageAddon[]
-  managedInfraService    ManagedInfraService?
-  appMembers             Member[]
-  memberRoles            MemberRole[]
+  /// Draft/final toggle for the tenant's CMS schema (null = draft/editable,
+  /// set = finalized/locked). Only enforced on dashboard-facing schema
+  /// mutations — see src/lib/schema-lock.ts for why MCP bypasses this.
+  schemaFinalizedAt               DateTime?
+  /// Whether this workspace inherits its owner's "Infrastruktur Sendiri"
+  /// (BYODB/BYOS, set at /dashboard/infrastructure) — see
+  /// getOwnerMasterInfra() in src/lib/database.ts. Default true preserves
+  /// automatic inheritance; an owner can flip individual workspaces to
+  /// false to keep them on SaCMS's dedicated DB / Enterprise storage pool.
+  useOwnerInfra                   Boolean                       @default(true)
+  /// Whether this tenant's deployed public frontend (its sites.sacms.cloud
+  /// subdomain and verified custom domain, if any) currently has a Vercel
+  /// domain-level redirect pointing visitors to /suspended — kept in sync
+  /// by the enforce-site-lock cron so it only calls the Vercel API on an
+  /// actual state transition, not on every run. See src/lib/tenant-lock.ts.
+  siteLockRedirectActive          Boolean                       @default(false)
+  apiKeys                         ApiKey[]
+  apiRequests                     ApiRequest[]
+  locales                         TenantLocale[]
+  apiTokens                       ApiToken[]
+  mcpBuildRuns                    McpBuildRun[]
+  mcpDeploymentSources            McpDeploymentSource[]
+  workspaceReleases               WorkspaceRelease[]
+  auditLogs                       AuditLog[]
+  components                      Component[]
+  contentEntries                  ContentEntry[]
+  contentTypes                    ContentType[]
+  contentTypeGroups               ContentTypeGroup[]
+  media                           Media[]
+  mediaFolders                    MediaFolder[]
+  settings                        Setting[]
+  singleTypes                     SingleType[]
+  subscriptions                   Subscription[]
+  componentAssignments            TenantComponentAssignment[]
+  contentTypeAssignments          TenantContentTypeAssignment[]
+  members                         TenantMember[]
+  singleTypeAssignments           TenantSingleTypeAssignment[]
+  webhooks                        Webhook[]
+  aiQuotaLedgers                  AiQuotaLedger[]
+  customDomains                   CustomDomain[]
+  oauthClients                    OAuthClient[]
+  oauthCodes                      OAuthCode[]
+  oauthTokens                     OAuthToken[]
+  supportTickets                  SupportTicket[]
+  storageAddons                   StorageAddon[]
+  enterpriseStorageAllocation     EnterpriseStorageAllocation?
+  appMembers                      Member[]
+  memberRoles                     MemberRole[]
 
   @@map("tenants")
 }
@@ -175,7 +269,6 @@ model CustomPlanOverride {
   maxContentEntries Int?
   maxTeamMembers    Int?
   maxStorage        Int?
-  maxLocales        Int?
   maxApiCalls       Int?
   maxAiTokens       Int?
   maxAiCredits      Int?
@@ -204,39 +297,71 @@ model ContentType {
   // type. Plain tag, no FK (cleanup is explicit in the template delete
   // route), kept out of the normal list actions via `draftTemplateId: null`.
   draftTemplateId String?
+  // Optional sidebar grouping — see ContentTypeGroup. groupOrder positions
+  // this content type among siblings sharing the same groupId (ignored
+  // while groupId is null; ungrouped items keep their existing
+  // `updatedAt desc` ordering instead).
+  groupId         String?
+  groupOrder      Int                           @default(0)
   entries         ContentEntry[]
   schemaFields    SchemaField[]
   tenant          Tenant?                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  group           ContentTypeGroup?             @relation(fields: [groupId], references: [id], onDelete: SetNull)
   tenants         TenantContentTypeAssignment[]
 
   @@unique([tenantId, slug])
   @@index([tenantId])
   @@index([draftTemplateId])
+  @@index([groupId])
   @@map("content_types")
 }
 
+/// A named, optionally-nested (up to 3 levels, enforced in
+/// src/actions/content-type-groups.ts) folder for organizing a tenant's
+/// Content Types in the CMS sidebar — e.g. a group "Artikel" containing the
+/// "Artikel" and "Kategori Artikel" content types. Deleting a group cascades
+/// to its child groups, but only orphans (SetNull) any ContentType.groupId
+/// that pointed to it — content types themselves are never deleted.
+model ContentTypeGroup {
+  id           String             @id @default(cuid())
+  tenantId     String
+  name         String
+  parentId     String?
+  order        Int                @default(0)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  parent       ContentTypeGroup?  @relation("ContentTypeGroupHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children     ContentTypeGroup[] @relation("ContentTypeGroupHierarchy")
+  contentTypes ContentType[]
+
+  @@index([tenantId])
+  @@index([parentId])
+  @@map("content_type_groups")
+}
+
 model SchemaField {
-  id            String      @id @default(cuid())
-  name          String
-  slug          String
-  type          String
-  required      Boolean     @default(false)
-  unique        Boolean     @default(false)
-  order         Int         @default(0)
-  jsonPath      String?
-  localizable   Boolean     @default(true)
-  relationSlug  String?
-  options       Json?
+  id           String  @id @default(cuid())
+  name         String
+  slug         String
+  type         String
+  required     Boolean @default(false)
+  unique       Boolean @default(false)
+  order        Int     @default(0)
+  jsonPath     String?
+  localizable  Boolean @default(true)
+  relationSlug String?
+  options      Json?
 
   // Polymorphic relations
   contentTypeId String?
   contentType   ContentType? @relation(fields: [contentTypeId], references: [id], onDelete: Cascade)
-  
-  singleTypeId  String?
-  singleType    SingleType?  @relation(fields: [singleTypeId], references: [id], onDelete: Cascade)
-  
-  componentId   String?
-  component     Component?   @relation(fields: [componentId], references: [id], onDelete: Cascade)
+
+  singleTypeId String?
+  singleType   SingleType? @relation(fields: [singleTypeId], references: [id], onDelete: Cascade)
+
+  componentId String?
+  component   Component? @relation(fields: [componentId], references: [id], onDelete: Cascade)
 
   @@unique([contentTypeId, slug])
   @@unique([singleTypeId, slug])
@@ -245,17 +370,17 @@ model SchemaField {
 }
 
 model AiQuotaLedger {
-  id          String   @id @default(cuid())
-  tenantId    String?
-  userId      String?
-  action      String
-  tokens      Int      @default(0)
-  credits     Int      @default(0)
-  words       Int      @default(0)
-  model       String?
-  createdAt   DateTime @default(now())
-  tenant      Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user        User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id        String   @id @default(cuid())
+  tenantId  String?
+  userId    String?
+  action    String
+  tokens    Int      @default(0)
+  credits   Int      @default(0)
+  words     Int      @default(0)
+  model     String?
+  createdAt DateTime @default(now())
+  tenant    Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
   @@index([userId])
@@ -285,23 +410,26 @@ model ContentEntry {
   createdAt         DateTime                  @default(now())
   updatedAt         DateTime                  @updatedAt
   archivedAt        DateTime?
-  locale            String                    @default("id")
+  deletedAt         DateTime?
   reviewComment     String?
   scheduledAt       DateTime?
   status            ContentStatus             @default(DRAFT)
   searchVector      Unsupported("tsvector")?
   data              Json
   documentId        String?
+  locale            String                    @default("id")
   contentType       ContentType               @relation(fields: [contentTypeId], references: [id], onDelete: Cascade)
   tenant            Tenant?                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   reviewAssignments ContentReviewAssignment[]
   versions          ContentVersion[]
 
   @@index([documentId])
-  @@index([tenantId, contentTypeId, status])
   @@index([tenantId, locale])
+  @@index([tenantId, contentTypeId, status])
   @@index([status, scheduledAt])
   @@index([tenantId, status])
+  @@index([tenantId, contentTypeId, deletedAt])
+  @@index([deletedAt])
   @@map("content_entries")
 }
 
@@ -342,20 +470,20 @@ model ContentReviewAssignment {
 }
 
 model SingleType {
-  id          String                       @id @default(cuid())
-  name        String
-  slug        String
-  description String?
-  createdAt   DateTime                     @default(now())
-  updatedAt   DateTime                     @updatedAt
-  isPublished Boolean                      @default(false)
-  showInCms   Boolean                      @default(true)
-  tenantId    String?
+  id              String                       @id @default(cuid())
+  name            String
+  slug            String
+  description     String?
+  createdAt       DateTime                     @default(now())
+  updatedAt       DateTime                     @updatedAt
+  isPublished     Boolean                      @default(false)
+  showInCms       Boolean                      @default(true)
+  tenantId        String?
   // See ContentType.draftTemplateId — same draft-tag convention.
   draftTemplateId String?
-  schemaFields SchemaField[]
-  tenant      Tenant?                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  tenants     TenantSingleTypeAssignment[]
+  schemaFields    SchemaField[]
+  tenant          Tenant?                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenants         TenantSingleTypeAssignment[]
 
   @@unique([tenantId, slug])
   @@index([draftTemplateId])
@@ -366,33 +494,40 @@ model TenantSingleTypeAssignment {
   id           String     @id @default(cuid())
   tenantId     String?
   singleTypeId String
+  locale       String     @default("id")
   enabled      Boolean    @default(true)
   publishedAt  DateTime?
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
-  locale       String     @default("id")
+  // The published payload (or legacy data). Pending edits stay in draftData.
   data         Json?
+  draftData    Json?
   singleType   SingleType @relation(fields: [singleTypeId], references: [id], onDelete: Cascade)
   tenant       Tenant?    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, singleTypeId, locale])
+  @@index([tenantId, singleTypeId])
   @@map("tenant_single_type_assignments")
 }
 
 model Component {
-  id          String                      @id @default(cuid())
-  name        String
-  slug        String
-  description String?
-  category    String?
-  createdAt   DateTime                    @default(now())
-  updatedAt   DateTime                    @updatedAt
-  tenantId    String?
+  id              String                      @id @default(cuid())
+  name            String
+  slug            String
+  description     String?
+  category        String?
+  createdAt       DateTime                    @default(now())
+  updatedAt       DateTime                    @updatedAt
+  tenantId        String?
   // See ContentType.draftTemplateId — same draft-tag convention.
   draftTemplateId String?
-  schemaFields SchemaField[]
-  tenant      Tenant?                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  tenants     TenantComponentAssignment[]
+  // Soft delete: component marked for deletion but not yet purged, allowing
+  // recovery within grace period (similar to ContentEntry.deletedAt). Once set,
+  // component is hidden from UI and not available for schema operations.
+  deletedAt       DateTime?
+  schemaFields    SchemaField[]
+  tenant          Tenant?                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenants         TenantComponentAssignment[]
 
   @@unique([tenantId, slug])
   @@index([draftTemplateId])
@@ -428,10 +563,15 @@ model ApiKey {
 
 model Subscription {
   id                     String               @id @default(cuid())
-  userId                 String
+  userId                 String?
   tenantId               String?
   plan                   String
   status                 String               @default("active")
+  billingInterval        String?
+  recurringAmount        Float?
+  tenantNameSnapshot     String?
+  tenantSlugSnapshot     String?
+  userNameSnapshot       String?
   currentPeriodStart     DateTime?
   currentPeriodEnd       DateTime?
   cancelAtPeriodEnd      Boolean              @default(false)
@@ -441,8 +581,8 @@ model Subscription {
   midtransSubscriptionId String?
   invoices               Invoice[]
   paymentTransactions    PaymentTransaction[]
-  tenant                 Tenant?              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user                   User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant                 Tenant?              @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  user                   User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@map("subscriptions")
 }
@@ -470,6 +610,7 @@ model PaymentTransaction {
   paymentMethod   String?
   amount          Float
   status          String
+  fulfillmentStatus String?
   transactionId   String?
   transactionTime DateTime?
   fraudStatus     String?
@@ -478,7 +619,119 @@ model PaymentTransaction {
   rawResponse     Json?
   subscription    Subscription? @relation(fields: [subscriptionId], references: [id])
 
+  @@index([status, fulfillmentStatus])
   @@map("payment_transactions")
+}
+
+// ── Pricing (platform-level, not tenant content) ──────────────────────────
+//
+// Previously modeled as CMS Content Entries under the "SaCMS Global" tenant
+// (sacms-account-pricing / sacms-workspace-pricing / sacms-ai-pricing /
+// sacms-addons content types) — at least 4 independent, hand-written
+// readers existed across the codebase (getDynamicWorkspacePrices/
+// getDynamicAccountPrices in midtrans.ts, plus separate direct ContentEntry
+// queries in checkout, subscriptions/plans, tenant-plan.ts, public/plans,
+// the account dashboard/billing pages, and public-api.ts's landing-page
+// aggregator — which additionally fell back to a THIRD, hardcoded copy in
+// default-landing-page.ts when the CMS entries were empty). None of them
+// agreed on the fallback/parsing rule, so admin edits could silently not
+// reach every consumer. These four tables are the single, type-safe source
+// of truth each kind of pricing needed — one table per kind rather than one
+// wide table with a category discriminator, since their real field sets
+// are mostly disjoint (an AI credit pack has no `maxTeamMembers`, an addon
+// has no `credits`), not variations of one shape.
+//
+// Landing-page content (hero, FAQ, testimonials, etc.) stays as regular CMS
+// content under the Global tenant — unaffected, and correctly CMS-shaped.
+
+model AccountPlan {
+  id            String   @id @default(cuid())
+  slug          String   @unique
+  name          String
+  description   String?
+  price         Float
+  yearlyPrice   Float?
+  maxWorkspaces Int
+  features      Json?
+  isPopular     Boolean  @default(false)
+  ctaText       String?
+  ctaHref       String?
+  isActive      Boolean  @default(true)
+  order         Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("account_plans")
+}
+
+model WorkspacePlan {
+  id                 String   @id @default(cuid())
+  slug               String   @unique
+  name               String
+  description        String?
+  price              Float
+  yearlyPrice        Float?
+  maxContentTypes    Int
+  maxContentEntries  Int
+  maxTeamMembers     Int
+  maxStorageMb       Int
+  maxApiCalls        Int
+  // Informational fair-use figure for shared-hosting plans — not literally
+  // metered (see the equivalent field's comment in the old CMS seed data);
+  // the quota actually enforced is maxApiCalls.
+  fairUseBandwidthGb Int?
+  features           Json?
+  isActive           Boolean  @default(true)
+  order              Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@map("workspace_plans")
+}
+
+model AiCreditPack {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  description String?
+  credits     Int
+  priceUsd    Float
+  price       Float
+  badge       String?
+  features    Json?
+  isActive    Boolean  @default(true)
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("ai_credit_packs")
+}
+
+model Addon {
+  id            String   @id @default(cuid())
+  slug          String   @unique
+  name          String
+  description   String?
+  icon          String?
+  price         Float?
+  priceLabel    String?
+  unit          String?
+  featureKey    String?
+  // Top-up-specific fields (e.g. storage tiers) — null for a plain
+  // feature-flag addon that doesn't grant a metered quota.
+  checkoutAlias String?
+  yearlyPrice   Float?
+  isTopup       Boolean  @default(false)
+  quotaType     String?
+  amountUnits   BigInt?
+  billingPeriod String?
+  features      Json?
+  isActive      Boolean  @default(true)
+  order         Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("addons")
 }
 
 model AuditLog {
@@ -584,11 +837,13 @@ model Media {
   @@map("media")
 }
 
-
-
 model ApiToken {
   id          String    @id @default(cuid())
-  tenantId    String
+  // Nullable only for the platform-level "mcp-global-schema" token type
+  // (src/app/api/mcp/global-schema) — it authenticates against the Website/
+  // SchemaTemplate catalog, which has no tenant owner at all, not a specific
+  // workspace. Every other token type still always sets this.
+  tenantId    String?
   name        String
   description String?
   token       String    @unique
@@ -599,9 +854,95 @@ model ApiToken {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   permissions Json?
-  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant      Tenant?   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@map("api_tokens")
+}
+
+// Persistent MCP "build run" — the resumable work unit behind
+// start_website_build/get_build_run. Lets an agent that loses its
+// conversation mid-flow (ChatGPT session ends, context gets summarized)
+// pick back up via runId instead of guessing from scratch: deploy_to_sacms
+// and verify_deployment_url advance a run's stage/deploymentId when called
+// with a runId, so get_build_run always reflects the real last-known state.
+model McpBuildRun {
+  id               String    @id @default(cuid())
+  tenantId         String
+  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  intent           String // "create" | "update"
+  stage            String    @default("discover") // discover|deploying|staged|verifying|done|failed
+  hostingProjectId String?
+  deploymentId     String?
+  sourceRevision   String?
+  plan             Json?
+  lastError        String?
+  // Caller-supplied dedup key for deploy_to_sacms/deploy_website_patch
+  // (chatgpt2.md P1): if a submit's response never arrives, retrying with
+  // the SAME key must resolve to the SAME deployment rather than creating
+  // a second one. Nullable + a compound unique index — Postgres treats
+  // every NULL as distinct, so callers that never pass a key never collide
+  // with each other.
+  idempotencyKey   String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([tenantId, createdAt])
+  @@unique([tenantId, idempotencyKey])
+  @@map("mcp_build_runs")
+}
+
+// Persisted snapshot of a deploy_to_sacms/deploy_website_patch/
+// rollback_website payload — the fix for chatgpt1.md's P0 finding that
+// get_deployment_source (reading straight from Vercel's own files API)
+// silently skipped lockfiles and mislabeled binary content as "utf-8",
+// so an agent "reusing" a revision's source could redeploy a subtly
+// different byte stream than what's actually live. Vercel is no longer the
+// source of truth for round-tripping a workspace's source: every successful
+// deploy saves its own full file set + a per-file checksum manifest here,
+// scoped to the tenant, so get_website source reads and deploy_website_patch's
+// `baseSourceRevision` conflict check are both answered from SaCMS's own
+// data instead of re-derived from Vercel each time. Pruned to the most
+// recent rows per tenant on write (see mcp-deployment-source.ts) — this is
+// a rolling window for agent round-tripping, not a permanent archive.
+model McpDeploymentSource {
+  schemaSnapshot Json?
+  id           String   @id @default(cuid())
+  tenantId     String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  deploymentId String
+  projectId    String?
+  manifest     Json // [{ path, size, encoding, checksum }]
+  files        Json // [{ name, content, encoding }] — full snapshot, same shape deployToVercel/deploy_to_sacms take
+  createdAt    DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@map("mcp_deployment_sources")
+}
+
+// Coupled semantic-versioned system release for a workspace: binds a saved
+// frontend sourceRevision + schemaSnapshot + upstream starter/template identity
+// together so upgrades (v1.0.0 -> v1.1.0 -> v2.0.0) and rollbacks stay safe.
+model WorkspaceRelease {
+  id                    String    @id @default(cuid())
+  tenantId              String
+  tenant                Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  version               String
+  title                 String
+  releaseNotes          String    @db.Text
+  sourceRevisionId      String
+  schemaSnapshot        Json
+  starterRepo           String?
+  starterCommit         String?
+  sourceTemplateId      String?
+  sourceTemplateVersion Int?
+  status                String    @default("draft") // draft | staging | production | archived
+  deployedAt            DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([tenantId, version])
+  @@index([tenantId, createdAt])
+  @@map("workspace_releases")
 }
 
 // Platform-wide schema template catalog, authored in the SaCMS Global
@@ -622,8 +963,263 @@ model SchemaTemplate {
   createdBy   String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  // chatgpt.md P1: `updatedAt` is bumped by Prisma on ANY update — including
+  // ensureDemoTenantForSchemaTemplate's one-time demoTenantId write — not
+  // just a genuine `schema` content change. expectedVersion/CONFLICT checks
+  // compare against THIS field instead, which is only ever set explicitly
+  // when `schema` itself actually changes (see update_schema_template).
+  sourceVersion DateTime @default(now())
+
+  // At most one SchemaTemplate is ever isDefault: true (enforced in app
+  // code, not a DB constraint — see setAsDefaultSchemaTemplate). The
+  // isDefault one's `schema` (Content Types/Single Types/Components) is
+  // auto-materialized into every NEW workspace at creation time, alongside
+  // every PUBLISHED GlobalComponent — see seedDefaultTenantSchema. Existing
+  // workspaces are never touched retroactively.
+  isDefault Boolean @default(false)
+
+  websiteTemplates WebsiteTemplate[]
+
+  // Internal, owner-less tenant (see Tenant.demoForSchemaTemplates) seeded
+  // with sample content matching this schema, lazily created the first
+  // time any of its WebsiteTemplates deploys a live demo. Shared by every
+  // WebsiteTemplate of this SchemaTemplate — never a real customer tenant.
+  // Deliberately NOT @unique at the DB level — a unique constraint add
+  // trips Prisma's "data loss" guard on `db push`, which the production
+  // deploy hook runs non-interactively with no --accept-data-loss flag
+  // (confirmed live: it aborted the deploy). One-demo-tenant-per-schema is
+  // already guaranteed by ensureDemoTenantForSchemaTemplate's own
+  // get-or-create check — the DB constraint was only defense in depth.
+  demoTenantId String?
+  demoTenant   Tenant? @relation("SchemaTemplateDemoTenant", fields: [demoTenantId], references: [id], onDelete: SetNull)
+
+  // Caller-supplied dedup key for create_schema_template, same rationale as
+  // WebsiteTemplate.idempotencyKey below — this tool now provisions a real
+  // demo workspace inside its transaction too, so a lost response's retry
+  // should resolve to the SAME template instead of creating a second
+  // orphaned one (template row + demo workspace). Deliberately NOT @unique
+  // (same reasoning as demoTenantId's own comment above) — a unique
+  // constraint added to this already-populated table trips `db push`'s
+  // data-loss guard, which the production deploy hook runs non-interactively
+  // with no --accept-data-loss flag (confirmed live, same as demoTenantId).
+  // Enforced at the application level instead (an explicit lookup before
+  // every create) — defense in depth, not a hard guarantee against an
+  // extremely rare concurrent-retry race, which is an acceptable trade-off
+  // for how narrow that window is.
+  idempotencyKey String?
+  // Soft delete: template marked for deletion. Published templates require
+  // approval before soft deletion; unpublished templates are soft-deleted
+  // immediately. Within grace period, templates can be restored.
+  deletedAt       DateTime?
 
   @@map("schema_templates")
+}
+
+// A frontend source bundle built by SaCMS's own IT team (via ChatGPT
+// connected to the SaCMS Global "Schema Template" MCP server) that follows
+// one SchemaTemplate's structure. One SchemaTemplate can have many
+// WebsiteTemplates (different frontend "skins" for the same structure).
+// Same platform-catalog visibility rule as SchemaTemplate above — gated by
+// access.isGlobal in the API routes, always queried via the plain shared
+// `db` client.
+model WebsiteTemplate {
+  id               String   @id @default(cuid())
+  name             String
+  slug             String   @unique
+  schemaTemplateId String
+  schemaTemplate   SchemaTemplate @relation(fields: [schemaTemplateId], references: [id], onDelete: Cascade)
+  icon             String   @default("🖥️")
+  description      String?
+  // [{ path: string, content: string }, ...] — text/code source files only
+  // (no binary assets in v1). Validated by websiteTemplateFilesSchema.
+  files            Json
+  published        Boolean  @default(false)
+  // The SaCMS Next.js starter: free for every plan, never purchased (see website-template-access.ts).
+  isStarter        Boolean  @default(false)
+  createdBy        String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  // chatgpt.md P1: `updatedAt` is bumped by Prisma on ANY update, including
+  // deployWebsiteTemplateDemo's own demo*/metadata-only writes on every
+  // redeploy — so a redeploy with no source change (or redeploy_website_
+  // template_demo, which never touches files/schema at all) silently
+  // invalidated any expectedVersion an agent had just read, rejecting its
+  // next genuine edit as CONFLICT. sourceVersion is only ever set explicitly
+  // when `files`/`schema` actually changes (see update_website_template) —
+  // expectedVersion/CONFLICT checks compare against THIS field instead.
+  sourceVersion    DateTime @default(now())
+
+  deployedTenants  Tenant[]
+  versions         WebsiteTemplateVersion[]
+
+  // Live demo deployment on demo.<ROOT_DOMAIN> — a dedicated Vercel
+  // project per WebsiteTemplate, redeployed automatically on every
+  // create/update-with-files from the SaCMS Global MCP server. Purely
+  // for the SaCMS team (and as a preview for customers) — never a
+  // customer's own hosting.
+  demoVercelProjectId String?
+  demoUrl             String?
+  demoDeployedAt      DateTime?
+  // The Vercel deploymentId from the demo's most recent deploy — lets a
+  // future status/log check target the exact build instead of only the
+  // "latest" one (same distinction the per-workspace MCP server's
+  // get_deployment_status/get_deployment_build_logs rely on).
+  demoSourceVersion   DateTime?
+  demoDeploymentId    String?
+  // SHA256 hash of the last verified routes (homepage + sitemap paths),
+  // for drift detection — if the demo domain changes (old → new), routes
+  // at the new domain will hash differently. Used by audit tooling to
+  // detect when demoUrl metadata no longer matches actual routing.
+  demoRoutesHash      String?
+  // Caller-supplied dedup key for create_website_template (chatgpt7.md
+  // P0): if a create response never arrives, retrying with the SAME key
+  // must resolve to the SAME template instead of creating a duplicate
+  // (and, when `schema` was given, a second orphaned backing
+  // SchemaTemplate). Nullable + unique — every caller that never passes
+  // one stays NULL, and Postgres treats every NULL as distinct so they
+  // never collide with each other. No tenant scoping needed here (unlike
+  // McpBuildRun.idempotencyKey) — this catalog has no tenant dimension.
+  idempotencyKey      String?  @unique
+  // Soft delete: template marked for deletion. Published templates require
+  // approval before soft deletion; unpublished templates are soft-deleted
+  // immediately. When deleted, related demo/deployment records are cleaned up,
+  // but the backing SchemaTemplate may persist (for audit + restore capability).
+  deletedAt           DateTime?
+  // One-time, lifetime price in IDR. Standard, Pro, and Business workspaces buy
+  // each priced template. Enterprise workspaces get unpriced templates free and
+  // buy priced ones (one-time, lifetime). Null price = not for sale to non-Enterprise plans.
+  price               Int?
+  purchases           WebsiteTemplatePurchase[]
+
+  @@index([schemaTemplateId])
+  @@map("website_templates")
+}
+
+// A paid, permanent right for one workspace to apply one Website Template.
+// Written only by payment fulfillment (order prefix TPL-), never at checkout.
+model WebsiteTemplatePurchase {
+  id                String          @id @default(cuid())
+  tenantId          String
+  websiteTemplateId String
+  orderId           String          @unique
+  amount            Float
+  createdAt         DateTime        @default(now())
+  tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  websiteTemplate   WebsiteTemplate @relation(fields: [websiteTemplateId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, websiteTemplateId])
+  @@map("website_template_purchases")
+}
+
+// A reusable CMS schema field definition — e.g. "Testimonial" (name, role,
+// photo, quote) or "Pricing Tier" — built via the SaCMS Global "Schema
+// Template" MCP server and, once `published`, readable by EVERY
+// workspace's own per-workspace MCP server (see list_global_components/
+// get_global_component there) so an agent can reuse/adapt a ready-made
+// field shape instead of designing every Component from scratch each
+// time. Schema only, deliberately no frontend code bundle — a workspace
+// that wants to use one reads `fields` here, then calls its own
+// create_component with that same array to materialize a real Component
+// in its own schema. Same platform-catalog visibility rule as
+// WebsiteTemplate/SchemaTemplate (gated by access.isGlobal, always
+// queried via the plain shared `db` client) — a separate catalog-level
+// row from the tenant's own `Component` model (a real, already-applied
+// field-group in ONE workspace's schema), which this deliberately avoids
+// sharing a name with.
+model GlobalComponent {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  icon        String   @default("🧩")
+  description String?
+  category    String?
+  // [{ name, slug, type, required?, unique?, relationSlug?, componentSlug?, options? }, ...]
+  // — the same per-field shape as one SchemaTemplate bundle component's
+  // own `fields` (schemaTemplateFieldSchema/validateGlobalComponentFields).
+  // Schema only, deliberately no frontend code bundle — a workspace that
+  // wants to use this calls get_global_component for `fields`, then its
+  // own create_component with that same array.
+  fields      Json
+  published   Boolean  @default(false)
+  createdBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("global_components")
+}
+
+// Snapshot of a Website Template's files (and its backing Schema
+// Template's schema) after every source change, so a bad edit can be
+// inspected and rolled back (audit: a template was silently rewritten by
+// someone else and only discovered on download — nothing recorded who
+// changed what). Restored through update_website_template's own
+// `restoreFromVersion`, so every existing guard still applies. Capped at
+// the most recent versions per template (see template-versions.ts).
+model WebsiteTemplateVersion {
+  id                String          @id @default(cuid())
+  websiteTemplateId String
+  websiteTemplate   WebsiteTemplate @relation(fields: [websiteTemplateId], references: [id], onDelete: Cascade)
+  version           Int
+  files             Json
+  schema            Json?
+  summary           String
+  changedBy         String?
+  tokenId           String?
+  createdAt         DateTime        @default(now())
+
+  @@unique([websiteTemplateId, version])
+  @@map("website_template_versions")
+}
+
+// A sensitive change an MCP agent ASKED for but can't apply itself:
+// publishing a Schema/Website Template or Global Component, making a Schema
+// Template the default for every new workspace, or a cascade delete. A
+// super admin approves or rejects it in /admin/developer/approvals; only an
+// approval applies it (audit: confirm*/published/isDefault flags could be
+// set by the agent itself with no human ever involved).
+model McpApprovalRequest {
+  id                 String    @id @default(cuid())
+  action             String
+  targetId           String
+  targetName         String
+  details            Json?
+  status             String    @default("pending") // pending | processing | approved | rejected | failed
+  requestedByTokenId String?
+  requestedByName    String?
+  decidedBy          String?
+  decidedAt          DateTime?
+  resultMessage      String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@map("mcp_approval_requests")
+}
+
+// A long-running SaCMS Global MCP call (create/update/redeploy a Website
+// Template, or a dryRun's sandbox build) run in the background so the MCP
+// request returns an operationId immediately instead of holding the
+// connection open through a multi-minute Vercel build (audit: the
+// synchronous call dropped with ECONNRESET while the template had in fact
+// been created). Polled via get_operation_status. The app runs as one
+// long-lived Node process, so the background promise outlives the request;
+// a row still "running" long past any realistic budget means the process
+// restarted mid-run and is reported as interrupted on read.
+model GlobalMcpOperation {
+  tenantId String?
+  id         String    @id @default(cuid())
+  kind       String
+  status     String    @default("running") // running | succeeded | failed
+  tokenId    String?
+  result     Json?
+  error      String?
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([status, startedAt])
+  @@map("global_mcp_operations")
 }
 
 model Webhook {
@@ -682,21 +1278,6 @@ model WebhookDeadLetter {
   @@map("webhook_dead_letters")
 }
 
-model TenantLocale {
-  id        String  @id @default(cuid())
-  tenantId  String?
-  locale    String
-  name      String
-  isDefault Boolean @default(false)
-  isEnabled Boolean @default(true)
-  tenant    Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-
-  @@unique([tenantId, locale])
-  @@map("tenant_locales")
-}
-
-
-
 enum ContentStatus {
   DRAFT
   IN_REVIEW
@@ -710,28 +1291,98 @@ enum ContentStatus {
 // ─── Enterprise Self-Hosting ────────────────────────────────────────────
 
 model EnterpriseLicense {
-  id              String   @id @default(cuid())
-  licenseKey      String   @unique
+  id              String              @id @default(cuid())
+  licenseKey      String              @unique
   customerName    String
   customerEmail   String?
   customerPhone   String?
   organization    String?
-  type            String   @default("enterprise") // enterprise | partner | trial
-  features        Json?    // ["self-host", "unlimited-workspaces", ...]
-  maxInstances    Int      @default(1)
-  issuedAt        DateTime @default(now())
+  type            String              @default("enterprise") // enterprise | partner | trial
+  features        Json? // ["self-host", "unlimited-workspaces", ...]
+  /// Pooled storage grant (GB) for an ACCOUNT-level license (shared across
+  /// every workspace the license holder owns — see isEnterpriseTenant(userId)
+  /// usage in plan-enforcement.ts). Null for licenses that don't grant pooled
+  /// storage (e.g. a self-hosted instance-wide license, which stays fully
+  /// unmetered via a separate mechanism). Admin-editable here independent of
+  /// the signed key itself — see validateLicense()'s dbRecord override.
+  storageGb       Int?
+  /// AI credit grant for the license's validity period (account-level only,
+  /// same bypass as storageGb — see enforceUserAiCredits() in
+  /// plan-enforcement.ts). Bounded, not unlimited: once used up, the holder
+  /// renews/upgrades rather than getting free unlimited AI generation.
+  aiCredits       Int?
+  /// Workspace-count entitlement for an ACCOUNT-level license (bounded, like
+  /// storageGb/aiCredits above) — see getUserWorkspaceLicense() in
+  /// plan-enforcement.ts. null = this license grants no workspace
+  /// entitlement at all (falls back to the account's normal plan limit); a
+  /// specific number = hard cap enforced at that count; 999999 is the
+  /// reserved "Unlimited" sentinel already used elsewhere in this codebase
+  /// for "practically unbounded".
+  maxWorkspaces   Int?
+  /// Contract value in IDR for this license (admin-entered at generation,
+  /// editable after) — purely a sales/record-keeping field, never consulted
+  /// by validateLicense()/enforcement. Printed on the generated contract PDF.
+  priceIdr        Int?
+  /// How many distinct accounts may hold this license at once — enforced by
+  /// POST /api/user/license/activate via the LicenseActivation rows below.
+  /// Defaults to 1, i.e. "one license, one account": the first account to
+  /// activate the key binds it, and every other account is rejected until
+  /// an admin raises this (or an activation row is removed).
+  maxInstances    Int                 @default(1)
+  activations     LicenseActivation[]
+  issuedAt        DateTime            @default(now())
   expiresAt       DateTime
   lastValidatedAt DateTime?
-  validatedCount  Int      @default(0)
-  status          String   @default("active")  // active | expired | revoked
+  validatedCount  Int                 @default(0)
+  status          String              @default("active") // active | expired | revoked
   metadata        Json?
   createdBy       String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
 
   @@index([licenseKey, status])
   @@index([expiresAt])
   @@map("enterprise_licenses")
+}
+
+/// One row per account that has ever activated a given license — see
+/// maxInstances above. Lets POST /api/user/license/activate tell "the same
+/// account re-activating" (fine) apart from "a different account trying to
+/// use an already-bound key" (rejected once the count hits maxInstances).
+model LicenseActivation {
+  id          String            @id @default(cuid())
+  licenseId   String
+  license     EnterpriseLicense @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+  userId      String
+  userEmail   String?
+  activatedAt DateTime          @default(now())
+
+  @@unique([licenseId, userId])
+  @@index([licenseId])
+  @@map("license_activations")
+}
+
+/// Owner's explicit slice of their own pooled EnterpriseLicense.storageGb
+/// grant, assigned to one specific owned workspace — see
+/// getOwnerStorageAllocationPlan() in plan-enforcement.ts. One row per
+/// tenant that has been EXPLICITLY assigned a figure; a tenant with no row
+/// here gets an equal share of the pool's remainder, computed live on every
+/// read — there is no "auto" row/sentinel stored anywhere, so creating or
+/// deleting a workspace, or changing another workspace's allocation, is
+/// reflected immediately with no backfill/migration step.
+model EnterpriseStorageAllocation {
+  id          String   @id @default(cuid())
+  ownerId     String
+  tenantId    String   @unique
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// Always > 0 — to hand a workspace back to the auto-split pool, delete
+  /// this row rather than writing 0.
+  allocatedGb Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([ownerId])
+  @@map("enterprise_storage_allocations")
 }
 
 model LicenseCache {
@@ -741,6 +1392,13 @@ model LicenseCache {
   customerEmail   String?
   type            String
   features        Json?
+  /// Cached copy of EnterpriseLicense.storageGb (or the signed payload's
+  /// value when no local EnterpriseLicense row exists) — see license.ts.
+  storageGb       Int?
+  /// Cached copy of EnterpriseLicense.aiCredits — see license.ts.
+  aiCredits       Int?
+  /// Cached copy of EnterpriseLicense.maxWorkspaces — see license.ts.
+  maxWorkspaces   Int?
   issuedAt        DateTime
   expiresAt       DateTime
   lastValidatedAt DateTime
@@ -766,7 +1424,6 @@ model CustomDomain {
   @@map("custom_domains")
 }
 
-
 // ─── OAuth 2.0 ─────────────────────────────────────────────────────────
 
 model OAuthClient {
@@ -786,9 +1443,11 @@ model OAuthClient {
 
 model OAuthCode {
   id                  String   @id @default(cuid())
+  // SHA-256 of the authorization code. The plain code is only sent to the client's redirect.
   code                String   @unique
   clientId            String
   tenantId            String
+  userId              String
   redirectUri         String?
   codeChallenge       String?
   codeChallengeMethod String?
@@ -800,17 +1459,22 @@ model OAuthCode {
   @@map("oauth_codes")
 }
 
+// Refresh tokens only. Access tokens are ordinary `mcp` ApiToken rows, so the
+// MCP route verifies them like any other MCP token. Only hashes are stored.
 model OAuthToken {
-  id           String   @id @default(cuid())
-  accessToken  String   @unique
-  refreshToken String?  @unique
-  clientId     String
-  tenantId     String
-  expiresAt    DateTime
-  createdAt    DateTime @default(now())
+  id               String    @id @default(cuid())
+  refreshTokenHash String
+  clientId         String
+  tenantId         String
+  userId           String
+  accessTokenId    String?
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
   tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([refreshTokenHash])
   @@map("oauth_tokens")
 }
 
@@ -845,79 +1509,40 @@ model RolePermission {
 
 /// Storage bought on top of a workspace's plan quota, valid for one month (lib/billing/storage-addon.ts).
 model StorageAddon {
-  id        String   @id @default(cuid())
-  tenantId  String
-  bytes     BigInt
+  id               String    @id @default(cuid())
+  tenantId         String
+  bytes            BigInt
   /// Payment order that bought it; unique so a payment is never granted twice.
-  orderId   String   @unique
-  startsAt  DateTime @default(now())
-  expiresAt DateTime
+  orderId          String    @unique
+  startsAt         DateTime  @default(now())
+  expiresAt        DateTime
   /// The add-on this purchase continues: it starts when that one expires.
-  renewsAddonId    String?  @unique
+  renewsAddonId    String?   @unique
   reminder7dSentAt DateTime?
   reminder1dSentAt DateTime?
-  createdAt DateTime @default(now())
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt        DateTime  @default(now())
+  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, expiresAt])
   @@map("storage_addons")
 }
 
-/// Own database and/or storage for a workspace, set up and connected by the SaCMS IT team
-/// after the customer pays (lib/billing/managed-infra.ts). One per workspace.
-model ManagedInfraService {
-  id               String                @id @default(cuid())
-  tenantId         String                @unique
-  status           String                @default("awaiting_setup") // awaiting_setup | active | expired | cancelled
-  paidUntil        DateTime
-  requestedById    String?
-  /// Support ticket the IT team works the setup from.
-  ticketId         String?
-  activatedAt      DateTime?
-  expiredAt        DateTime?
-  reminder7dSentAt DateTime?
-  reminder1dSentAt DateTime?
-  createdAt        DateTime              @default(now())
-  updatedAt        DateTime              @updatedAt
-  tenant           Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  payments         ManagedInfraPayment[]
-
-  @@index([status, paidUntil])
-  @@map("managed_infra_services")
-}
-
-model ManagedInfraPayment {
-  id          String              @id @default(cuid())
-  serviceId   String
-  /// Payment order; unique so a payment is never applied twice.
-  orderId     String              @unique
-  kind        String // setup | monthly
-  amount      Int
-  periodStart DateTime
-  periodEnd   DateTime
-  createdAt   DateTime            @default(now())
-  service     ManagedInfraService @relation(fields: [serviceId], references: [id], onDelete: Cascade)
-
-  @@index([serviceId])
-  @@map("managed_infra_payments")
-}
-
 // ─── Customer Support & IT Helpdesk ───────────────────────────────────
 
 model SupportTicket {
-  id           String           @id @default(cuid())
-  tenantId     String?
-  userId       String
-  subject      String
-  category     String           @default("general") // general | billing | technical | infrastructure | domain
-  priority     String           @default("normal")  // low | normal | high | urgent
-  status       String           @default("open")    // open | in_progress | resolved | closed
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
-  
-  tenant       Tenant?          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages     SupportMessage[]
+  id        String   @id @default(cuid())
+  tenantId  String?
+  userId    String
+  subject   String
+  category  String   @default("general") // general | billing | technical | infrastructure | domain
+  priority  String   @default("normal") // low | normal | high | urgent
+  status    String   @default("open") // open | in_progress | resolved | closed
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant   Tenant?          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages SupportMessage[]
 
   @@index([tenantId, status])
   @@index([userId])
@@ -925,41 +1550,103 @@ model SupportTicket {
 }
 
 model SupportMessage {
-  id          String        @id @default(cuid())
+  id          String   @id @default(cuid())
   ticketId    String
   senderId    String
-  senderRole  String        @default("user") // user | admin | system
-  message     String        @db.Text
-  attachments Json?         // Array of file metadata or URLs
-  isRead      Boolean       @default(false)
-  createdAt   DateTime      @default(now())
+  senderRole  String   @default("user") // user | admin | system
+  message     String   @db.Text
+  attachments Json? // Array of file metadata or URLs
+  isRead      Boolean  @default(false)
+  createdAt   DateTime @default(now())
 
-  ticket      SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
   @@index([ticketId])
   @@map("support_messages")
 }
 
+// ─── Sales Pipeline: Penawaran (institutional proposals/offers) ────
+
+model Proposal {
+  id              String    @id @default(cuid())
+  institutionName String
+  /// Free text, not a fixed enum — "UMKM", "Sekolah", "Pemerintah",
+  /// "Perusahaan", or anything else the sales staff types.
+  institutionType String?
+  contactName     String?
+  contactEmail    String?
+  contactPhone    String?
+  /// Pipeline stage — see PROPOSAL_STAGES in src/lib/proposal-stages.ts.
+  stage           String    @default("draft") // draft | sent | negotiation | won | lost
+  estimatedValueIdr Int?
+  notes           String?   @db.Text
+  lostReason      String?
+  /// Short, sellable feature list shown as the offer item's description on
+  /// the proposal PDF (e.g. "Pendaftaran Online, Rekam Medis Digital, ...").
+  /// Staff-editable; optionally AI-suggested based on institutionName/Type
+  /// via POST /api/admin/proposals/suggest-features. Falls back to a plain
+  /// generic description when unset.
+  featuresText    String?   @db.Text
+  /// Live preview URL of a demo website the SaCMS team already built for
+  /// this prospect (e.g. a Vercel preview deployment, before any custom
+  /// domain) — embedded as a QR code on the generated proposal PDF so the
+  /// prospect can scan it and see the actual site. Only for sites SaCMS
+  /// itself built; the underlying workspace is handed over to the
+  /// prospect's own account once the deal closes.
+  demoUrl         String?
+  assignedToId    String?
+  createdById     String?
+  closedAt        DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  assignedTo User?              @relation("ProposalAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy  User?              @relation("ProposalCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  activities ProposalActivity[]
+
+  @@index([stage])
+  @@index([assignedToId])
+  @@map("proposals")
+}
+
+model ProposalActivity {
+  id         String   @id @default(cuid())
+  proposalId String
+  authorId   String?
+  /// "note" | "status_change" | "call" | "email" | "meeting"
+  type       String
+  message    String?  @db.Text
+  fromStage  String?
+  toStage    String?
+  createdAt  DateTime @default(now())
+
+  proposal Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  author   User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([proposalId])
+  @@map("proposal_activities")
+}
+
 // ─── Multi-Tenant End-User Members & Headless Auth ──────────────────
 
 model Member {
-  id            String          @id @default(cuid())
-  tenantId      String
-  email         String
-  passwordHash  String
-  name          String?
-  avatar        String?
-  role          String          @default("authenticated") // slug of MemberRole (public | authenticated | custom slugs)
-  status        String          @default("active") // active | suspended | pending_verification
-  emailVerified DateTime?
-  metadata      Json?           // Custom attributes (e.g. phone, address, preferences)
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
-  lastLoginAt   DateTime?
-  passwordResetToken   String?  @unique
+  id                   String          @id @default(cuid())
+  tenantId             String
+  email                String
+  passwordHash         String
+  name                 String?
+  avatar               String?
+  role                 String          @default("authenticated") // slug of MemberRole (public | authenticated | custom slugs)
+  status               String          @default("active") // active | suspended | pending_verification
+  emailVerified        DateTime?
+  metadata             Json? // Custom attributes (e.g. phone, address, preferences)
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+  lastLoginAt          DateTime?
+  passwordResetToken   String?         @unique
   passwordResetExpires DateTime?
-  tenant        Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  sessions      MemberSession[]
+  tenant               Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sessions             MemberSession[]
 
   @@unique([tenantId, email])
   @@index([tenantId, status])
@@ -991,8 +1678,8 @@ model MemberSession {
 model MemberRole {
   id          String                 @id @default(cuid())
   tenantId    String
-  name        String                 // Human label e.g. "VIP Member"
-  slug        String                 // Identifier e.g. "vip-member"
+  name        String // Human label e.g. "VIP Member"
+  slug        String // Identifier e.g. "vip-member"
   description String?
   isSystem    Boolean                @default(false) // true = public | authenticated (cannot delete)
   createdAt   DateTime               @default(now())
@@ -1008,17 +1695,49 @@ model MemberRole {
 /// Granular permission granted to a MemberRole for a content-type and action
 /// action: find | findOne | create | update | delete
 model MemberRolePermission {
-  id            String     @id @default(cuid())
-  memberRoleId  String
-  contentTypeSlug String   // slug of ContentType, or "*" = all
-  action        String     // find | findOne | create | update | delete
-  granted       Boolean    @default(true)
-  conditions    Json?      // Optional: field-level or ownership conditions
-  createdAt     DateTime   @default(now())
-  memberRole    MemberRole @relation(fields: [memberRoleId], references: [id], onDelete: Cascade)
+  id              String     @id @default(cuid())
+  memberRoleId    String
+  contentTypeSlug String // slug of ContentType, or "*" = all
+  action          String // find | findOne | create | update | delete
+  granted         Boolean    @default(true)
+  conditions      Json? // Optional: field-level or ownership conditions
+  createdAt       DateTime   @default(now())
+  memberRole      MemberRole @relation(fields: [memberRoleId], references: [id], onDelete: Cascade)
 
   @@unique([memberRoleId, contentTypeSlug, action])
   @@index([memberRoleId])
   @@map("member_role_permissions")
 }
 
+model McpPreviewSession {
+  vercelProjectId String?
+  vercelTeamId    String?
+  id            String @id
+  scope         String
+  targetId      String
+  target        String
+  sandbox       String?
+  upstream      String?
+  status        String
+  revision      Int @default(0)
+  dirty         Boolean @default(false)
+  sourceVersion String
+  files         Json
+  expiresAt     DateTime
+
+  @@unique([scope, targetId])
+  @@map("mcp_preview_sessions")
+}
+
+model TenantLocale {
+  id        String  @id @default(cuid())
+  tenantId  String
+  code      String
+  name      String
+  isDefault Boolean @default(false)
+  isEnabled Boolean @default(true)
+  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, code])
+  @@map("tenant_locales")
+}

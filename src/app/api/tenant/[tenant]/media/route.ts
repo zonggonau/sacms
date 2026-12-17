@@ -1,25 +1,71 @@
 import { NextResponse } from "next/server"
+import crypto from "crypto"
 import { db, getTenantDb } from "@/lib/database"
 import { roleHasPermission, PERMISSIONS } from "@/lib/rbac/staff"
 import { isAllowedMimeType, isAllowedFileSize, validateMagicBytes, sniffMimeTypeFromBuffer, MAX_FILE_SIZE } from "@/lib/validations"
-import { uploadTenantMedia } from "@/lib/r2"
+import { deleteFromStorage, uploadTenantMedia, type UploadResult } from "@/lib/r2"
 import type { Media } from "@/lib/database"
 import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
+import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
 import { triggerWebhooks, WebhookEvents } from "@/lib/webhooks"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 
-// GET - list media for a workspace
-export const GET = withStaffAuth(async (_request, context, { access }) => {
+// GET - list media for a workspace (supports optional q, mime, folderId, page, pageSize)
+export const GET = withStaffAuth(async (request, context, { access }) => {
   if (!roleHasPermission(access.role, PERMISSIONS.MEDIA_READ)) {
     return apiError("forbidden", { message: "Missing media.read permission" })
   }
   const { tenant: tenantSlug } = await context.params
   const tenantDb = await getTenantDb(tenantSlug)
+  const { searchParams } = new URL(request.url)
 
-  const media = await tenantDb.media
-    .findMany({ where: { tenantId: access.tenantId }, orderBy: { createdAt: "desc" } })
-    .catch(() => [])
-  return NextResponse.json({ media })
+  const q = searchParams.get("q")?.trim().slice(0, 120) || ""
+  const mime = searchParams.get("mime")?.trim() || ""
+  const folderIdParam = searchParams.get("folderId")
+  const rawPage = parseInt(searchParams.get("page") || "0", 10)
+  const rawPageSize = parseInt(searchParams.get("pageSize") || "0", 10)
+  const usePagination = Number.isFinite(rawPage) && rawPage > 0
+  const page = usePagination ? Math.max(1, rawPage) : 1
+  const pageSize = usePagination ? Math.min(100, Math.max(1, rawPageSize || 48)) : 500
+
+  const where: Record<string, unknown> = { tenantId: access.tenantId }
+  if (mime && mime !== "all") {
+    where.mimeType = { startsWith: mime }
+  }
+  if (folderIdParam === "root") {
+    where.folderId = null
+  } else if (folderIdParam && folderIdParam !== "all") {
+    where.folderId = folderIdParam
+  }
+  if (q) {
+    where.OR = [
+      { name: { contains: q, mode: "insensitive" } },
+      { originalName: { contains: q, mode: "insensitive" } },
+      { alt: { contains: q, mode: "insensitive" } },
+      { caption: { contains: q, mode: "insensitive" } },
+    ]
+  }
+
+  const [media, total] = await Promise.all([
+    tenantDb.media.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+    tenantDb.media.count({ where }),
+  ])
+
+  return NextResponse.json({
+    media,
+    meta: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
+    permissions: {
+      upload: roleHasPermission(access.role, PERMISSIONS.MEDIA_UPLOAD),
+      delete: roleHasPermission(access.role, PERMISSIONS.MEDIA_DELETE),
+    },
+  }, {
+    headers: { "Cache-Control": "private, no-store" },
+  })
 })
 
 // POST - upload media
@@ -31,118 +77,164 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
   const tenantId = access.tenantId
   const userId = session.user.id
 
-    const formData = await request.formData()
-    const filesRaw = (formData.getAll("files") as File[]).concat(formData.getAll("file") as File[])
-    const singleFile = formData.get("file") as File | null
-    const files = filesRaw.filter((f) => f && typeof f === "object" && typeof f.arrayBuffer === "function")
+  const rl = await rateLimit(`media:upload:${tenantId}:${userId}`, RATE_LIMITS.api)
+  if (rl && !rl.success) {
+    return apiError("rate_limited", { message: "Too many media uploads. Please slow down." })
+  }
 
-    if (files.length === 0 && singleFile && typeof singleFile.arrayBuffer === "function") {
-      files.push(singleFile)
+  const formData = await request.formData()
+  const rawFolderId = formData.get("folderId")
+  const folderId = typeof rawFolderId === "string" && rawFolderId.trim() && rawFolderId !== "all" && rawFolderId !== "root"
+    ? rawFolderId.trim()
+    : null
+  const files = [...formData.getAll("files"), ...formData.getAll("file")]
+    .filter((value): value is File => typeof value !== "string")
+
+  if (files.length === 0) return apiError("validation", { message: "No files provided" })
+  if (files.length > 20) {
+    return apiError("validation", { message: "Maximum 20 files per upload batch" })
+  }
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
+  if (totalBytes > 50 * 1024 * 1024) {
+    return apiError("validation", { message: "Total upload batch exceeds 50 MB limit" })
+  }
+
+  const { checkStorageUpload } = await import("@/lib/plan-enforcement")
+  const storage = await checkStorageUpload(tenantId, totalBytes)
+  if (!storage.allowed) return apiError("plan_limit", { message: storage.message })
+
+  // Validate the entire request before touching storage or creating any records.
+  const validatedFiles: Array<{ file: File; buffer: Buffer; mimeType: string }> = []
+  for (const file of files) {
+    if (!isAllowedFileSize(file.size)) {
+      return apiError("validation", { message: `${file.name}: file size must be between 1 byte and ${MAX_FILE_SIZE / 1024 / 1024} MB` })
     }
-
-    if (!files || files.length === 0) return apiError("validation", { message: "No files provided" })
-
-    const tenantDb = await getTenantDb(tenantSlug)
-    const uploadedMedia: Media[] = []
-
-    // Storage quota of this workspace, counted in bytes including the files being uploaded.
-    // Applies to every uploader, super admins included.
-    const { checkStorageUpload } = await import("@/lib/plan-enforcement")
-    const newFilesSizeBytes = files.reduce((acc, file) => acc + file.size, 0)
-    const storage = await checkStorageUpload(tenantId, newFilesSizeBytes)
-    if (!storage.allowed) {
-      return apiError("plan_limit", { message: storage.message })
+    const buffer = Buffer.from(await file.arrayBuffer())
+    let mimeType = file.type || "application/octet-stream"
+    if (mimeType === "application/octet-stream") {
+      mimeType = file.name.toLowerCase().endsWith(".docx")
+        ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        : sniffMimeTypeFromBuffer(buffer) ?? ""
     }
+    if (!mimeType) {
+      return apiError("validation", { message: `${file.name}: unrecognized or corrupted file` })
+    }
+    if (!isAllowedMimeType(mimeType) || !validateMagicBytes(buffer, mimeType)) {
+      return apiError("validation", { message: `${file.name}: unsupported file type or invalid file signature (${mimeType})` })
+    }
+    validatedFiles.push({ file, buffer, mimeType })
+  }
 
-    for (const file of files) {
-      let mimeType = file.type || "application/octet-stream"
-      if (file.name.endsWith(".docx") && (mimeType === "application/octet-stream" || !mimeType)) {
-        mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  const tenantDb = await getTenantDb(tenantSlug)
+  const tenant = await db.tenant.findUnique({ where: { id: tenantId }, select: { id: true, slug: true } })
+
+  // Validate folder ownership if provided
+  let resolvedFolderId: string | null = null
+  if (folderId && tenantDb.mediaFolder?.findFirst) {
+    try {
+      const folder = await tenantDb.mediaFolder.findFirst({
+        where: { id: folderId, tenantId },
+        select: { id: true },
+      })
+      if (folder) resolvedFolderId = folder.id
+    } catch {
+      resolvedFolderId = null
+    }
+  }
+
+  const uploadedMedia: Media[] = []
+  const failures: Array<{ name: string; error: string }> = []
+  const duplicates: Array<{ name: string; existingName: string }> = []
+
+  for (const { file, buffer, mimeType } of validatedFiles) {
+    // Lightweight duplicate check by size + originalName (warns user without blocking upload)
+    const contentHash = crypto.createHash("sha256").update(buffer).digest("hex").slice(0, 16)
+    try {
+      const existingSame = await tenantDb.media.findFirst({
+        where: { tenantId, size: file.size, originalName: file.name },
+        select: { originalName: true },
+      })
+      if (existingSame) {
+        duplicates.push({ name: file.name, existingName: existingSame.originalName })
       }
+    } catch {
+      // Non-blocking duplicate detection
+    }
 
-      if (!isAllowedFileSize(file.size)) return NextResponse.json({ error: `File too large. Max size: ${MAX_FILE_SIZE / 1024 / 1024}MB` }, { status: 400 })
+    let upload: UploadResult
+    try {
+      upload = await uploadTenantMedia(tenant ?? { id: tenantId, slug: tenantSlug }, buffer, file.name, mimeType)
+    } catch (error) {
+      console.error("[media POST] Failed to write object:", error)
+      failures.push({ name: file.name, error: "Failed to upload file to storage" })
+      continue
+    }
 
-      const bytes = await file.arrayBuffer()
-      const buffer = Buffer.from(bytes)
-
-      // A client-declared "application/octet-stream" is also what an
-      // attacker gets by just not setting a Content-Type on the file part —
-      // it used to sail through both the whitelist (explicitly listed) and
-      // the signature check (no case for it, defaulted to true). Resolve it
-      // from the real bytes instead of trusting the label; reject outright
-      // if nothing recognizable matches rather than accepting it as-is.
-      if (mimeType === "application/octet-stream") {
-        const sniffed = sniffMimeTypeFromBuffer(buffer)
-        if (!sniffed) {
-          return NextResponse.json({ error: "Could not verify file content — unrecognized or corrupted file." }, { status: 400 })
+    let media: Media | null
+    const baseRecordData = {
+      tenantId,
+      name: file.name.replace(/\.[^/.]+$/, ""),
+      originalName: file.name,
+      mimeType,
+      size: file.size,
+      ...upload,
+      uploadedBy: userId,
+      ...(resolvedFolderId ? { folderId: resolvedFolderId } : {}),
+    }
+    try {
+      media = await tenantDb.media.create({ data: baseRecordData })
+    } catch (error: any) {
+      // Legacy BYODB fallback: if `variantBytes` column does not exist yet on dedicated DB, retry without it
+      const msg = String(error?.message || "")
+      if (msg.includes("variantBytes")) {
+        try {
+          const { variantBytes: _omit, ...legacyData } = baseRecordData
+          media = await tenantDb.media.create({ data: legacyData as any })
+        } catch (retryErr) {
+          console.error("[media POST] Legacy retry failed:", retryErr)
+          media = null
         }
-        mimeType = sniffed
+      } else {
+        console.error("[media POST] Failed to record uploaded media:", error)
+        media = null
       }
-
-      if (!isAllowedMimeType(mimeType)) return NextResponse.json({ error: `File type not allowed: ${mimeType}` }, { status: 400 })
-
-      if (!validateMagicBytes(buffer, mimeType)) return NextResponse.json({ error: `Invalid file signature for type: ${mimeType}` }, { status: 400 })
-
-      let url: string
-      let storageKey: string | null = null
-      let thumbnailUrl: string | null = null
-      let mediumUrl: string | null = null
-      let width: number | null = null
-      let height: number | null = null
-      let variantBytes = 0
-
-      try {
-        const tenantRow = await db.tenant.findUnique({ where: { id: tenantId }, select: { id: true, slug: true } })
-        const result = await uploadTenantMedia(tenantRow ?? { id: tenantId, slug: tenantSlug }, buffer, file.name, mimeType)
-        url = result.url
-        storageKey = result.storageKey
-        thumbnailUrl = result.thumbnailUrl
-        mediumUrl = result.mediumUrl
-        width = result.width
-        height = result.height
-        variantBytes = result.variantBytes
-      } catch (error: any) {
-        return NextResponse.json({ error: error.message || "Failed to upload file to storage" }, { status: 503 })
+      if (!media) {
+        try {
+          media = await tenantDb.media.findFirst({ where: { tenantId, storageKey: upload.storageKey } })
+          if (!media) await deleteFromStorage(upload.storageKey, tenantId)
+        } catch (cleanupError) {
+          console.error("[media POST] Failed to reconcile uploaded object:", cleanupError)
+        }
+        if (!media) {
+          failures.push({ name: file.name, error: "Failed to save media record" })
+          continue
+        }
       }
-
-      // Create record in the tenant-specific database
-      const media = await tenantDb.media.create({
-        data: {
-          tenantId: tenantId,
-          name: file.name.replace(/\.[^/.]+$/, ""),
-          originalName: file.name,
-          mimeType,
-          size: file.size,
-          url,
-          storageKey,
-          thumbnailUrl,
-          mediumUrl,
-          width,
-          height,
-          variantBytes,
-          uploadedBy: userId,
-        },
-      })
-
-      uploadedMedia.push(media)
-
-      triggerWebhooks(tenantId, WebhookEvents.MEDIA_UPLOADED, {
-        media: { id: media.id, name: media.name, mimeType: media.mimeType, size: media.size, url: media.url },
-      }).catch(() => {})
-
-      logAudit({
-        tenantId,
-        userId,
-        action: AuditAction.MEDIA_UPLOADED,
-        entity: "Media",
-        entityId: media.id,
-        data: { name: media.name, mimeType: media.mimeType, size: media.size },
-      })
     }
 
-    return NextResponse.json({
-      media: uploadedMedia,
-      url: uploadedMedia[0]?.url,
-      file: uploadedMedia[0],
+    uploadedMedia.push(media)
+    triggerWebhooks(tenantId, WebhookEvents.MEDIA_UPLOADED, {
+      media: { id: media.id, name: media.name, mimeType: media.mimeType, size: media.size, url: media.url },
+    }).catch(() => {})
+    logAudit({
+      tenantId,
+      userId,
+      action: AuditAction.MEDIA_UPLOADED,
+      entity: "Media",
+      entityId: media.id,
+      data: { name: media.name, mimeType: media.mimeType, size: media.size, sha256Prefix: contentHash },
     })
+  }
+
+  return NextResponse.json({
+    media: uploadedMedia,
+    url: uploadedMedia[0]?.url,
+    file: uploadedMedia[0],
+    failures,
+    duplicates,
+    error: uploadedMedia.length === 0 ? failures[0]?.error : undefined,
+  }, {
+    status: uploadedMedia.length > 0 ? 200 : 503,
+    headers: { "Cache-Control": "private, no-store" },
+  })
 })

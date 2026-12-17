@@ -1,5 +1,3 @@
-"use client"
-
 import type { AboutData } from "../types"
 import { sanitizeHtml } from "@/lib/sanitize-html"
 
@@ -8,10 +6,10 @@ export function AboutSection({ about }: { about: AboutData | null }) {
   const description = about?.description || `<p>SaCMS (Smart Content Management System) lahir dengan misi: 'Build smarter. Manage easier. Scale faster.' Kami mendemokratisasi teknologi enterprise-grade untuk seluruh pengembang, bisnis, dan instansi.</p><p class="mt-3">Dibangun dengan arsitektur headless modern, kami memastikan setiap data terkelola dengan aman, terisolasi, dan berkinerja maksimal.</p>`
 
   return (
-    <section id="about" className="py-24 sm:py-32 relative bg-background border-t border-border/50 overflow-hidden">
+    <section id="about" className="py-24 sm:py-32 relative bg-background border-t border-border/50 scroll-mt-24 overflow-hidden">
       {/* Background Effect */}
       <div className="absolute top-1/2 right-0 w-[600px] h-[600px] opacity-10 pointer-events-none">
-        <div className="absolute inset-0 bg-gradient-to-l from-primary/30 to-blue-500/20 blur-3xl rounded-full translate-x-1/2 -translate-y-1/2" />
+        <div className="absolute inset-0 bg-gradient-to-l from-primary/20 to-primary/5 blur-3xl rounded-full translate-x-1/2 -translate-y-1/2" />
       </div>
 
       <div className="container px-6 max-w-6xl mx-auto flex flex-col lg:flex-row items-center gap-12 lg:gap-16 relative z-10">
@@ -32,7 +30,7 @@ export function AboutSection({ about }: { about: AboutData | null }) {
           
           {about?.mission && (
             <blockquote className="relative p-5 rounded-2xl bg-card/40 backdrop-blur-md border border-border/50 shadow-md group hover:border-primary/30 transition-colors">
-              <div className="absolute top-0 left-0 w-1.5 h-full bg-gradient-to-b from-primary to-blue-500 rounded-l-2xl" />
+              <div className="absolute top-0 left-0 w-1.5 h-full bg-primary rounded-l-2xl" />
               <p className="text-sm sm:text-base italic text-foreground font-medium leading-relaxed ml-2">
                 &quot;{about.mission}&quot;
               </p>
@@ -43,13 +41,13 @@ export function AboutSection({ about }: { about: AboutData | null }) {
         <div className="flex-1 w-full grid grid-cols-2 gap-4 sm:gap-6">
           {[
             { label: "Didirikan", value: about?.founded || "2026", icon: "🚀" },
-            { label: "Arsitektur", value: "Multi-Tenant", icon: "🏢" },
-            { label: "Protokol API", value: "REST + GraphQL", icon: "⚡" },
-            { label: "Penyimpanan", value: "MinIO Self-Hosted", icon: "☁️" },
+            { label: about?.metric2_label || "Arsitektur", value: about?.metric2_value || "Hybrid Multi-Tenant", icon: "🏢" },
+            { label: about?.metric3_label || "Protokol API & AI", value: about?.metric3_value || "REST, GraphQL & MCP", icon: "⚡" },
+            { label: about?.metric4_label || "Penyimpanan", value: about?.metric4_value || "R2 / S3 / MinIO (BYOS)", icon: "☁️" },
           ].map((item, i) => (
             <div 
               key={item.label} 
-              className={`group relative p-6 rounded-3xl bg-card/40 backdrop-blur-xl border border-border/50 shadow-md hover:shadow-xl hover:shadow-primary/10 hover:-translate-y-1 transition-all duration-300 overflow-hidden ${i === 1 || i === 2 ? 'lg:translate-y-6' : ''}`}
+              className={`group relative p-6 rounded-3xl bg-card/40 backdrop-blur-xl border border-border/50 shadow-md hover:shadow-xl hover:shadow-primary/10 hover:-translate-y-1 transition-all duration-300 overflow-hidden ${i === 1 || i === 3 ? 'lg:translate-y-6' : ''}`}
             >
               {/* Subtle hover gradient */}
               <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none">

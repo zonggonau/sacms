@@ -16,16 +16,20 @@ import {
   serviceErrorStatus,
   type PublicApiActor,
 } from "@/lib/public-api-actor"
+import { resolvePopulate, applyPopulate } from "@/lib/public-populate"
 import {
   updateContentEntry,
   deleteContentEntry,
   type ContentActor,
 } from "@/lib/content/entry-service"
+import { rewritePublicMediaUrls } from "@/lib/public-media-url"
 
 /**
- * A member role may opt into owner-scoping via `conditions.owner === true` on the
- * granted permission. When it does, translate the member actor into one the
- * service treats as ownership-required.
+ * Resolve ownership requirement for member `update` / `delete` actions.
+ *
+ * Fail-safe default (anti-IDOR): end-user members may ONLY modify or delete
+ * entries they themselves created (`ownershipRequired: true`) unless the
+ * matched permission explicitly sets `conditions.owner === false`.
  */
 async function buildContentActor(
   actor: PublicApiActor,
@@ -38,17 +42,37 @@ async function buildContentActor(
   // MemberRole/MemberRolePermission live in the tenant's own database for
   // dedicated-DB tenants — resolve the same client Member lookups use.
   const tenantDb = await getTenantDb(actor.tenantId)
-  const perm = await tenantDb.memberRolePermission.findFirst({
-    where: {
-      memberRole: { tenantId: actor.tenantId, slug: actor.roleSlug },
-      OR: [{ contentTypeSlug }, { contentTypeSlug: "*" }],
-      action,
-      granted: true,
-    },
-    orderBy: { contentTypeSlug: "desc" }, // specific ("posts") before wildcard ("*")
-  })
+  const perms =
+    typeof tenantDb.memberRolePermission.findMany === "function"
+      ? await tenantDb.memberRolePermission.findMany({
+          where: {
+            memberRole: { tenantId: actor.tenantId, slug: actor.roleSlug },
+            OR: [{ contentTypeSlug }, { contentTypeSlug: "*" }],
+            action,
+            granted: true,
+          },
+          select: { contentTypeSlug: true, conditions: true },
+        })
+      : [
+          await tenantDb.memberRolePermission.findFirst({
+            where: {
+              memberRole: { tenantId: actor.tenantId, slug: actor.roleSlug },
+              OR: [{ contentTypeSlug }, { contentTypeSlug: "*" }],
+              action,
+              granted: true,
+            },
+            orderBy: { contentTypeSlug: "desc" },
+          }),
+        ].filter(Boolean)
+
+  // Specific contentTypeSlug rule always wins over wildcard "*"
+  const perm =
+    perms.find((p) => p?.contentTypeSlug === contentTypeSlug) ??
+    perms.find((p) => p?.contentTypeSlug === "*") ??
+    perms[0] ??
+    null
   const conditions = (perm?.conditions ?? null) as { owner?: boolean } | null
-  return { kind: "member", memberId: actor.memberId, ownershipRequired: !!conditions?.owner }
+  return { kind: "member", memberId: actor.memberId, ownershipRequired: conditions?.owner !== false }
 }
 
 async function writeHandler(
@@ -110,6 +134,7 @@ async function writeHandler(
         tenantId: actor.tenantId,
         OR: [{ id: entryIdOrDocId }, { documentId: entryIdOrDocId }],
         contentType: { slug: contentTypeSlug },
+        deletedAt: null,
       },
       select: { id: true },
     })
@@ -162,7 +187,6 @@ async function writeHandler(
             id: updated.id,
             documentId: updated.documentId,
             ...updatedData,
-            locale: updated.locale,
             status: updated.status,
             updatedAt: updated.updatedAt,
           },
@@ -178,14 +202,13 @@ async function writeHandler(
 }
 
 /**
- * Public API - Get single entry by ID or documentId with relation population and locale fallback.
+ * Public API - Get single entry by ID or documentId with relation population.
  *
  * Route: GET /api/public/[tenant]/content/[contentType]/[id]
  *
  * Query params:
  *   ?fields=title,slug       — Field selection
  *   ?populate=author,tags    — Relation expansion
- *   ?locale=id               — Locale request
  */
 export async function GET(
   request: NextRequest,
@@ -298,20 +321,21 @@ export async function GET(
 
     // 7. Parse parameters
     const { searchParams } = new URL(request.url)
-    const requestedLocale = searchParams.get("locale")
 
-    const tenantDefaultLocale = await tenantDb.tenantLocale.findFirst({
-      where: { tenantId: tenantId, isDefault: true },
-      select: { locale: true },
-    })
-    const defaultLocale = tenantDefaultLocale?.locale ?? "id"
-    const locale = requestedLocale ?? defaultLocale
-
-    // 8. Cache check — members and anonymous callers share a cache entry per
-    // URL (both only ever see PUBLISHED content); full-access tokens get
-    // their own scope since they may see non-published content.
-    const cacheScope = apiTokenType === "full-access" ? apiTokenId : "public"
-    const cacheKey = `public_api_single:${tenantSlug}:${contentTypeSlug}:${entryIdOrDocId}:${cacheScope}:${fullUrl}`
+    // 8. Cache check — partition strictly by actor class to prevent cross-actor cache poisoning.
+    const cacheScope =
+      actor.kind === "api-token"
+        ? apiTokenType === "full-access"
+          ? `full:${apiTokenId}`
+          : "token-ro"
+        : actor.kind === "member"
+          ? `member:${actor.roleSlug}`
+          : "public"
+    const cacheControl =
+      cacheScope === "public"
+        ? "public, max-age=0, s-maxage=60, stale-while-revalidate=300"
+        : "private, no-store"
+    const cacheKey = `public_api_single:${actor.tenantSlug}:${contentTypeSlug}:${entryIdOrDocId}:${cacheScope}:${fullUrl}`
     const cachedResponse = await getCache(cacheKey)
     if (cachedResponse) {
       return logResponse(NextResponse.json(cachedResponse, {
@@ -320,7 +344,8 @@ export async function GET(
           "X-RateLimit-Remaining": String(rateLimitResult.remaining),
           "X-RateLimit-Reset": String(Math.ceil(rateLimitResult.resetAt / 1000)),
           "X-Cache": "HIT",
-          "Cache-Control": "private, max-age=0, s-maxage=60, stale-while-revalidate=300",
+          "Cache-Control": cacheControl,
+          "Vary": "Authorization, X-API-Key",
         },
       }))
     }
@@ -330,7 +355,7 @@ export async function GET(
       where: {
         contentTypeId: contentType.id,
         tenantId: tenantId,
-        locale: locale,
+        deletedAt: null,
         OR: [
           { id: entryIdOrDocId },
           { documentId: entryIdOrDocId },
@@ -339,50 +364,22 @@ export async function GET(
       },
     })
 
-    // Locale fallback if requested locale is missing data for documentId
-    if (!entry && requestedLocale && requestedLocale !== defaultLocale) {
-      entry = await tenantDb.contentEntry.findFirst({
-        where: {
-          contentTypeId: contentType.id,
-          tenantId: tenantId,
-          locale: defaultLocale,
-          documentId: entryIdOrDocId,
-          ...(apiTokenType === "full-access" ? {} : { status: "PUBLISHED" as const }),
-        },
-      })
-    }
-
     if (!entry) {
       return logResponse(NextResponse.json({ error: "Entry not found" }, { status: 404 }))
     }
 
-    // 10. Available locales for documentId
-    const documentId = entry.documentId
-    const localeVariants = documentId
-      ? await tenantDb.contentEntry.findMany({
-          where: {
-            documentId: documentId,
-            contentTypeId: contentType.id,
-            tenantId: tenantId,
-            ...(apiTokenType === "full-access" ? {} : { status: "PUBLISHED" as const }),
-          },
-          select: { locale: true },
-        })
-      : []
-    const availableLocales = localeVariants.map(v => v.locale)
-
-    // 11. Relation population & Field selection
-    const allowedFieldNames = new Set(contentType.schemaFields.map((f) => f.slug))
+    // 11. Relation population & Field selection (never expose password fields)
+    const passwordFieldSlugs = new Set(contentType.schemaFields.filter((f) => f.type === "password").map((f) => f.slug))
+    const allowedFieldNames = new Set(contentType.schemaFields.filter((f) => f.type !== "password").map((f) => f.slug))
     const selectedFields = parseFieldSelection(searchParams, allowedFieldNames)
     const populateParam = parsePopulate(searchParams)
     const relationFields = contentType.schemaFields.filter(f => f.type === "relation")
 
-    let fieldsToPopulate: string[] = []
-    if (populateParam === "*") {
-      fieldsToPopulate = relationFields.map(f => f.slug)
-    } else if (Array.isArray(populateParam)) {
-      fieldsToPopulate = populateParam.filter(p => relationFields.some(rf => rf.slug === p))
-    }
+    const requestedPopulate = populateParam === "*"
+      ? relationFields
+      : Array.isArray(populateParam)
+        ? relationFields.filter(f => populateParam.includes(f.slug))
+        : []
 
     let parsedData: Record<string, unknown> = {}
     try {
@@ -391,69 +388,21 @@ export async function GET(
       parsedData = {}
     }
 
-    const populatedData = { ...parsedData }
-
-    if (fieldsToPopulate.length > 0) {
-      const relatedIds = new Set<string>()
-      for (const fieldSlug of fieldsToPopulate) {
-        const val = parsedData[fieldSlug]
-        if (typeof val === "string" && val.length > 10) {
-          relatedIds.add(val)
-        } else if (Array.isArray(val)) {
-          val.forEach(id => { if (typeof id === "string") relatedIds.add(id) })
-        }
-      }
-
-      if (relatedIds.size > 0) {
-        const relatedEntries = await tenantDb.contentEntry.findMany({
-          where: {
-            id: { in: Array.from(relatedIds) },
-            tenantId: tenantId,
-            ...(apiTokenType === "full-access" ? {} : { status: "PUBLISHED" as const }),
-          },
-          select: { id: true, data: true, locale: true, status: true },
-        })
-
-        const relatedEntriesMap = new Map<string, any>()
-        relatedEntries.forEach(re => {
-          let rd: any = {}
-          try {
-            rd = typeof re.data === "string" ? JSON.parse(re.data) : re.data
-          } catch { rd = {} }
-
-          relatedEntriesMap.set(re.id, {
-            id: re.id,
-            ...rd,
-            locale: re.locale,
-            status: re.status,
-          })
-        })
-
-        // Relation fields targeting Member resolve from a different table —
-        // see the matching fallback in the list route's GET handler.
-        const stillMissing = Array.from(relatedIds).filter(id => !relatedEntriesMap.has(id))
-        if (stillMissing.length > 0) {
-          const relatedMembers = await tenantDb.member.findMany({
-            where: { id: { in: stillMissing }, tenantId },
-            select: { id: true, name: true, email: true, avatar: true, role: true, status: true, createdAt: true },
-          })
-          relatedMembers.forEach(m => relatedEntriesMap.set(m.id, m))
-        }
-
-        for (const fieldSlug of fieldsToPopulate) {
-          const val = parsedData[fieldSlug]
-          if (typeof val === "string") {
-            populatedData[fieldSlug] = relatedEntriesMap.get(val) || val
-          } else if (Array.isArray(val)) {
-            populatedData[fieldSlug] = val.map(id =>
-              typeof id === "string" ? (relatedEntriesMap.get(id) || id) : id
-            )
-          }
-        }
-      }
+    const populated = await resolvePopulate({
+      tenantDb, tenantId, actor, fields: requestedPopulate, rows: [parsedData],
+      publishedOnly: apiTokenType !== "full-access",
+    })
+    const populatedData = { ...applyPopulate(parsedData, populated.expanded, populated.byId) }
+    for (const pwSlug of passwordFieldSlugs) {
+      delete populatedData[pwSlug]
     }
 
     const shapedData = applyFieldSelection(populatedData, selectedFields)
+    // Only rewrite embedded media URLs to the public, unauthenticated form
+    // when this specific entry is actually PUBLISHED — a full-access token
+    // can fetch a DRAFT entry through this same code path, and a draft's
+    // media must not become fetchable without a login.
+    const publicShapedData = entry.status === "PUBLISHED" ? rewritePublicMediaUrls(shapedData) : shapedData
 
     // 12. Update token last used — only applies to API-token actors
     if (actor.kind === "api-token") {
@@ -468,9 +417,7 @@ export async function GET(
       data: {
         id: entry.id,
         documentId: entry.documentId,
-        ...shapedData,
-        locale: entry.locale,
-        availableLocales: availableLocales.length > 0 ? availableLocales : [entry.locale],
+        ...publicShapedData,
         status: entry.status,
         publishedAt: entry.publishedAt,
         createdAt: entry.createdAt,
@@ -491,7 +438,8 @@ export async function GET(
       "X-RateLimit-Remaining": String(rateLimitResult.remaining),
       "X-RateLimit-Reset": String(Math.ceil(rateLimitResult.resetAt / 1000)),
       "X-Cache": "MISS",
-      "Cache-Control": "private, max-age=0, s-maxage=60, stale-while-revalidate=300",
+      "Cache-Control": cacheControl,
+      "Vary": "Authorization, X-API-Key",
     })
 
     return logResponse(NextResponse.json(responsePayload, { headers }))

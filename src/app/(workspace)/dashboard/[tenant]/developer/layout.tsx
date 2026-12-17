@@ -6,6 +6,7 @@ import { db } from "@/lib/database"
 import { redirect } from "next/navigation"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { isEnterpriseTenant } from "@/lib/license"
+import { isPlatformStaff } from "@/lib/platform-roles"
 import { SubscriptionGate } from "../(dashboard)/subscription-gate"
 
 export async function generateMetadata({
@@ -33,11 +34,19 @@ export default async function DeveloperLayout({
   params: Promise<{ tenant: string }>
 }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant } = await params
   const access = await getTenantAccess(session, tenant)
   if (!access) redirect("/dashboard")
+
+  const isDeveloperAllowed =
+    access.role === "owner" ||
+    access.role === "admin" ||
+    isPlatformStaff(session.user.role)
+  if (!isDeveloperAllowed) {
+    redirect(`/dashboard/${encodeURIComponent(access.tenant.slug || access.tenant.id)}/cms`)
+  }
 
   const tenantId = access.tenantId
   const enterprise = await isEnterpriseTenant(tenantId, session.user.id)
@@ -60,11 +69,9 @@ export default async function DeveloperLayout({
   }
 
   return (
-    <div className="flex min-h-screen w-full">
-      <div className="sticky top-0 h-screen shrink-0">
-        <DeveloperSidebar tenantId={tenant} isGlobal={access.isGlobal} />
-      </div>
-      <div className="flex-1 min-w-0">
+    <div className="flex h-dvh w-full flex-col overflow-hidden md:flex-row">
+      <DeveloperSidebar tenantId={tenant} />
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <SubscriptionGate isExpired={isExpired} tenantId={tenantId}>
           {children}
         </SubscriptionGate>

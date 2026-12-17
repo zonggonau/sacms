@@ -4,29 +4,25 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { cn } from "@/lib/utils"
 import {
-  Key, Webhook, Play, BookOpen, Plug,
-  Bot, DatabaseIcon, FileText, Puzzle, Sparkles, ArrowRight, Globe, LayoutTemplate,
-  Terminal
+  Key, Webhook, Plug,
+  DatabaseIcon, FileText, Puzzle, Sparkles, ArrowRight,
+  Terminal, Network
 } from "lucide-react"
 import { NestedSidebarHeader } from "@/components/dashboard/nested-sidebar-header"
+import { MobilePortalMenu } from "@/components/dashboard/mobile-portal-menu"
 
 interface DeveloperSidebarProps {
   tenantId: string
-  /** Only the SaCMS Global workspace sees the Schema Template nav item. */
-  isGlobal?: boolean
 }
 
-export function DeveloperSidebar({ tenantId, isGlobal = false }: DeveloperSidebarProps) {
+export function DeveloperSidebar({ tenantId }: DeveloperSidebarProps) {
   const pathname = usePathname()
 
   const builderNavItems = [
-    { title: "AI Schema Generator", href: `/dashboard/${tenantId}/developer/aischema`, icon: Bot, badge: "AI" },
+    { title: "Diagram Schema", href: `/dashboard/${tenantId}/developer/schema`, icon: Network, badge: "AI" },
     { title: "Content Types", href: `/dashboard/${tenantId}/developer/content-types`, icon: DatabaseIcon },
     { title: "Single Types", href: `/dashboard/${tenantId}/developer/single-types`, icon: FileText },
     { title: "Components", href: `/dashboard/${tenantId}/developer/components`, icon: Puzzle },
-    ...(isGlobal
-      ? [{ title: "Schema Template", href: `/dashboard/${tenantId}/developer/schematemplate`, icon: LayoutTemplate, badge: "Global" }]
-      : []),
   ]
 
   const toolNavItems = [
@@ -36,12 +32,12 @@ export function DeveloperSidebar({ tenantId, isGlobal = false }: DeveloperSideba
     { title: "API Explorer & Docs", href: `/dashboard/${tenantId}/developer/api`, icon: Terminal, badge: "REST & GQL" },
   ]
 
-  return (
-    <div className="w-64 border-r border-border/80 bg-card shrink-0 flex flex-col justify-between h-full">
+  const navigation = (
+    <nav aria-label="Navigasi Developer" className="flex h-full flex-col justify-between border-r border-border/80 bg-card">
       <div className="overflow-y-auto">
         <NestedSidebarHeader 
           tenantId={tenantId} 
-          logoHref={`/dashboard/${tenantId}/developer/aischema`}
+          logoHref={`/dashboard/${tenantId}/developer/schema`}
           portalBadge="Developer & AI" 
         />
         
@@ -120,7 +116,7 @@ export function DeveloperSidebar({ tenantId, isGlobal = false }: DeveloperSideba
         <p className="px-1 text-[10px] font-black tracking-widest text-muted-foreground/60 uppercase">
           Quick Navigation
         </p>
-        <Link href={`/dashboard/${tenantId}/cms`}>
+        <Link href={`/dashboard/${tenantId}/cms`} target="_blank" rel="noopener noreferrer">
           <div className="flex items-center gap-2.5 rounded-xl p-2.5 text-xs font-bold transition-all bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 border border-emerald-500/30 group shadow-xs">
             <Sparkles className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 group-hover:rotate-12 transition-transform" />
             <div className="min-w-0 flex-1">
@@ -133,6 +129,16 @@ export function DeveloperSidebar({ tenantId, isGlobal = false }: DeveloperSideba
           </div>
         </Link>
       </div>
-    </div>
+    </nav>
+  )
+
+  return (
+    <>
+      <div className="flex shrink-0 items-center gap-3 border-b border-border bg-card px-4 py-2 md:hidden">
+        <MobilePortalMenu portal="Developer Portal">{navigation}</MobilePortalMenu>
+        <span className="text-sm font-semibold">Developer Portal</span>
+      </div>
+      <aside className="hidden w-64 shrink-0 md:block">{navigation}</aside>
+    </>
   )
 }

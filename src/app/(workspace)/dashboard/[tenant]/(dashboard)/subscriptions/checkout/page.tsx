@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
+import { resolveYearlyPrice } from "@/lib/billing/plan-price"
 import { getGlobalWorkspaceIdAction } from "@/actions/tenant"
 
 export default function CheckoutPage() {
@@ -79,11 +80,12 @@ export default function CheckoutPage() {
   )
 
   useEffect(() => {
-    if (status === "unauthenticated") router.push("/login")
+    if (status === "unauthenticated") router.push("/auth/login")
     if (status === "authenticated") setInitializing(false)
   }, [status, router])
 
   useEffect(() => {
+    const controller = new AbortController()
     async function fetchData() {
       if (!tenantSlug || !planId) {
         setLoadingPlan(false)
@@ -92,13 +94,14 @@ export default function CheckoutPage() {
       setLoadingPlan(true)
       try {
         const [plansRes, prorateRes, usageRes, globalId] = await Promise.all([
-          fetch(`/api/tenant/${tenantSlug}/subscriptions/plans`),
+          fetch(`/api/tenant/${tenantSlug}/subscriptions/plans`, { signal: controller.signal }),
           fetch(`/api/tenant/${tenantSlug}/subscription/prorate`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ newPlan: planId })
+            body: JSON.stringify({ newPlan: planId, interval }),
+            signal: controller.signal,
           }),
-          fetch(`/api/tenant/${tenantSlug}/billing/usage`),
+          fetch(`/api/tenant/${tenantSlug}/billing/usage`, { signal: controller.signal }),
           getGlobalWorkspaceIdAction(),
         ])
 
@@ -121,14 +124,16 @@ export default function CheckoutPage() {
         }
 
         setGlobalTenantId(globalId)
-      } catch (error) {
+      } catch (error: unknown) {
+        if ((error as { name?: string })?.name === "AbortError") return
         console.error("Failed to fetch checkout data", error)
       } finally {
-        setLoadingPlan(false)
+        if (!controller.signal.aborted) setLoadingPlan(false)
       }
     }
     fetchData()
-  }, [tenantSlug, planId])
+    return () => controller.abort()
+  }, [tenantSlug, planId, interval])
 
   // Reliable Midtrans Snap Loader
   const ensureSnapLoaded = (): Promise<any> => {
@@ -139,7 +144,11 @@ export default function CheckoutPage() {
       }
 
       const snapScript = process.env.NEXT_PUBLIC_MIDTRANS_SNAP_URL || "https://app.sandbox.midtrans.com/snap/snap.js"
-      const clientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || "SB-Mid-client-iJwnVpDaskjQe2Z2"
+      const clientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || ""
+      if (!clientKey) {
+        console.warn("NEXT_PUBLIC_MIDTRANS_CLIENT_KEY is not configured.")
+        return resolve(null)
+      }
 
       let script = document.getElementById("midtrans-snap-script") as HTMLScriptElement
       if (!script) {
@@ -172,7 +181,7 @@ export default function CheckoutPage() {
 
   const handleCheckout = async () => {
     const isAccount = tenantSlug === "account"
-    const isSystemTenant = tenantSlug === globalTenantId
+    const isSystemTenant = Boolean(globalTenantId && (currentTenant?.id === globalTenantId || tenantSlug === globalTenantId))
     if (!currentTenant && !isAccount && !isSystemTenant) {
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Informasi workspace tidak ditemukan." })
       return
@@ -183,6 +192,7 @@ export default function CheckoutPage() {
     }
     
     const isAiPack = plan.id?.startsWith("ai_pack_") || plan.type === "ai_plan"
+    const resolvedTenantId = (isAccount || isAiPack) ? undefined : (currentTenant?.id || tenantSlug)
 
     setLoading(true)
     try {
@@ -191,14 +201,14 @@ export default function CheckoutPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           planId: plan.id,
-          tenantId: (isAccount || isAiPack) ? null : (currentTenant?.id || tenantSlug),
+          ...(resolvedTenantId ? { tenantId: resolvedTenantId } : {}),
           interval: interval,
           type: isAiPack ? "ai_credits" : (isAccount ? "account" : "workspace"),
           ...(renewsAddonId ? { renewsAddonId } : {}),
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
 
       if (!res.ok) {
         throw new Error(data.error || "Inisialisasi checkout gagal.")
@@ -339,7 +349,7 @@ export default function CheckoutPage() {
   const isAiPack = plan.id?.startsWith("ai_pack_") || plan.type === "ai_plan"
   const basePrice = isAiPack || plan.isTopup 
     ? plan.price 
-    : interval === 'year' ? (plan.yearlyPrice !== undefined ? plan.yearlyPrice : plan.price * 10) : plan.price
+    : interval === 'year' ? resolveYearlyPrice(plan.price, plan.yearlyPrice) : plan.price
   const credit = proration?.credit || 0
   const subtotal = Math.max(0, basePrice - credit)
   const tax = Math.round(subtotal * 0.11)
@@ -356,6 +366,7 @@ export default function CheckoutPage() {
               <Button 
                 variant="outline" 
                 size="icon" 
+                aria-label="Kembali ke Katalog Paket"
                 onClick={() => router.push(`/dashboard/${tenantSlug}/subscriptions${isAiPack ? '?tab=ai-plans' : ''}`)} 
                 className="rounded-xl h-9 w-9 border-border/80"
               >
@@ -393,7 +404,7 @@ export default function CheckoutPage() {
                   }`}
                 >
                   <span>Tahunan</span>
-                  <span className="text-[9px] bg-emerald-500 text-white px-1.5 py-0.2 rounded-full font-extrabold uppercase">
+                  <span className="text-[9px] bg-emerald-700 text-white dark:bg-emerald-500 dark:text-black px-1.5 py-0.2 rounded-full font-extrabold uppercase">
                     Hemat 17%
                   </span>
                 </button>
@@ -565,13 +576,19 @@ export default function CheckoutPage() {
                   
                   <Separator />
                   
+                  {proration?.isDowngrade && proration?.isActive && (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                      <strong>Downgrade belum tersedia:</strong> Paket langganan Anda saat ini masih aktif ({proration.currentPlan}). Anda dapat beralih ke paket lebih rendah setelah periode aktif berakhir.
+                    </div>
+                  )}
+
                   <Button 
                     className="w-full h-11 bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-sm rounded-xl shadow-xs"
                     onClick={handleCheckout}
                     disabled={loading || (proration?.isDowngrade && proration?.isActive)}
                   >
                     {loading ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-white" />
+                      <Loader2 className="h-4 w-4 animate-spin text-primary-foreground" />
                     ) : (
                       <><CreditCard className="mr-2 h-4 w-4" /> BAYAR SEKARANG</>
                     )}

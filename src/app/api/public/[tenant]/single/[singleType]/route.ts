@@ -2,10 +2,21 @@ import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/database"
 import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
 import { resolveContentData } from "@/lib/content-resolver"
+import { rewritePublicMediaUrls } from "@/lib/public-media-url"
 import { logApiRequest } from "@/lib/monitoring"
-import { getCache, setCache, invalidatePattern } from "@/lib/cache"
+import { getCache, setCache } from "@/lib/cache"
+import {
+  invalidateSingleTypePublication,
+  readSingleTypeAssignment,
+  singleTypeContentWrite,
+} from "@/lib/single-type-publication"
 import { createHash } from "crypto"
 import { checkApiCallQuota } from "@/lib/plan-enforcement"
+import { getClientIp } from "@/lib/client-ip"
+import { validateContentEntry } from "@/lib/content-validations"
+import { processAutoSlugs } from "@/lib/slug"
+import { hashPasswordFieldsRecursive, redactPasswordFields } from "@/lib/content/password-redaction"
+import { logAudit } from "@/lib/audit-log"
 
 interface ResolvedAuth {
   tenantId: string
@@ -31,10 +42,13 @@ async function resolvePublicToken(request: NextRequest, tenantSlug: string): Pro
     if (request.method === "GET") {
       const tenant = await db.tenant.findFirst({
         where: { OR: [{ id: tenantSlug }, { slug: tenantSlug }] },
-        select: { id: true, slug: true },
+        select: { id: true, slug: true, status: true },
       })
       if (!tenant) {
         return { error: "Tenant not found", status: 404 }
+      }
+      if (tenant.status && tenant.status !== "active") {
+        return { error: "Workspace is suspended or unavailable", status: 403 }
       }
       return {
         auth: {
@@ -63,6 +77,9 @@ async function resolvePublicToken(request: NextRequest, tenantSlug: string): Pro
     if (apiKey.expiresAt && apiKey.expiresAt < new Date()) {
       return { error: "API token expired", status: 401 }
     }
+    if (apiKey.tenant.status && apiKey.tenant.status !== "active") {
+      return { error: "Workspace is suspended or unavailable", status: 403 }
+    }
     const isMatching = apiKey.tenantId === tenantSlug || apiKey.tenant.slug === tenantSlug
     if (!isMatching) {
       return { error: "Token does not match workspace", status: 403 }
@@ -90,15 +107,21 @@ async function resolvePublicToken(request: NextRequest, tenantSlug: string): Pro
   })
 
   if (apiToken?.tenant) {
+    if (apiToken.type === "mcp" || apiToken.type === "mcp-global-schema") {
+      return { error: "MCP tokens cannot be used on the public REST API", status: 403 }
+    }
     if (apiToken.expiresAt && apiToken.expiresAt < new Date()) {
       return { error: "API token expired", status: 401 }
+    }
+    if (apiToken.tenant.status && apiToken.tenant.status !== "active") {
+      return { error: "Workspace is suspended or unavailable", status: 403 }
     }
     const isMatching = apiToken.tenantId === tenantSlug || apiToken.tenant.slug === tenantSlug
     if (!isMatching) {
       return { error: "Token does not match workspace", status: 403 }
     }
 
-    // Permissions check
+    // Permissions check — never treat unknown token types as write-capable
     let perms: string[] = []
     if (Array.isArray(apiToken.permissions)) {
       perms = apiToken.permissions as string[]
@@ -106,14 +129,20 @@ async function resolvePublicToken(request: NextRequest, tenantSlug: string): Pro
       try { perms = JSON.parse(apiToken.permissions) } catch { perms = [] }
     }
 
-    const isFullAccess = apiToken.type === "full-access" || perms.includes("write") || perms.includes("all") || perms.includes("*")
+    const hasExplicitPerms = perms.length > 0
+    const isFullAccess = hasExplicitPerms
+      ? perms.includes("write") || perms.includes("all") || perms.includes("*")
+      : apiToken.type === "full-access"
 
     // Update lastUsedAt async
     db.apiToken.update({ where: { id: apiToken.id }, data: { lastUsedAt: new Date() } }).catch(() => {})
 
     return {
       auth: {
-        tenantId: apiToken.tenantId,
+        // apiToken.tenant is already confirmed non-null above (the `if
+        // (apiToken?.tenant)` guard), so .tenant.id is the same value as
+        // .tenantId without the nullable type ApiToken.tenantId now carries.
+        tenantId: apiToken.tenant.id,
         tenantSlug: apiToken.tenant.slug,
         apiTokenType: apiToken.type,
         apiTokenId: apiToken.id,
@@ -156,9 +185,12 @@ export async function GET(
 
     resolvedTenantId = auth.tenantId
 
-    // Rate limit
-    const hashedKey = createHash("sha256").update(auth.apiTokenId).digest("hex")
-    const rateLimitResult = await rateLimit(`public:${hashedKey}`, RATE_LIMITS.publicApi)
+    // Rate limit (scope anonymous traffic per tenant + client IP, never one shared global bucket)
+    const rateLimitKey =
+      auth.apiTokenId === "public_anon"
+        ? `public:single:anon:${auth.tenantId}:${getClientIp(request)}`
+        : `public:${createHash("sha256").update(auth.apiTokenId).digest("hex")}`
+    const rateLimitResult = await rateLimit(rateLimitKey, RATE_LIMITS.publicApi)
     if (!rateLimitResult.success) {
       return logResponse(NextResponse.json(
         { error: "Rate limit exceeded. Try again later." },
@@ -175,23 +207,11 @@ export async function GET(
     }
 
     const { searchParams } = new URL(request.url)
-    const defaultLocale = (await db.tenantLocale.findFirst({
-      where: { tenantId: auth.tenantId, isDefault: true },
-      select: { locale: true },
-    }))?.locale || "id"
-    const locale = searchParams.get("locale") || defaultLocale
-
-    // CACHE CHECK
-    const cacheKey = `single:${auth.tenantId}:${singleTypeSlug}:${locale}:${auth.apiTokenType}`
-    const cached = await getCache(cacheKey)
-    if (cached) {
-      return logResponse(NextResponse.json(cached, {
-        headers: {
-          "X-RateLimit-Limit": String(rateLimitResult.limit),
-          "X-RateLimit-Remaining": String(rateLimitResult.remaining),
-          "X-Cache": "HIT",
-          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
-        }
+    const readDraft = searchParams.get("draft") === "true"
+    if (readDraft && !auth.hasWriteAccess) {
+      return logResponse(NextResponse.json({ error: "Draft preview requires write access" }, {
+        status: 403,
+        headers: { "Cache-Control": "private, no-store" },
       }))
     }
 
@@ -202,6 +222,7 @@ export async function GET(
     const singleType = await tenantDb.singleType.findFirst({
       where: {
         slug: singleTypeSlug,
+        draftTemplateId: null,
         OR: [
           { tenantId: auth.tenantId },
           { tenantId: null }
@@ -221,16 +242,32 @@ export async function GET(
       return logResponse(NextResponse.json({ error: `Single type '${singleTypeSlug}' not found` }, { status: 404 }))
     }
 
-    // Check if single type is assigned to tenant
-    const assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
+    const requestedLocaleRaw = (request.nextUrl.searchParams.get("locale") || "id").trim().toLowerCase()
+    const requestedLocale = /^[a-z0-9_-]{2,20}$/.test(requestedLocaleRaw) ? requestedLocaleRaw : "id"
+    const allowFallback = request.nextUrl.searchParams.get("fallback") !== "false"
+
+    // Check if single type is assigned to tenant for requested locale (with fallback to "id")
+    let assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
       where: {
         tenantId_singleTypeId_locale: {
           tenantId: auth.tenantId,
           singleTypeId: singleType.id,
-          locale,
+          locale: requestedLocale,
         },
       },
     })
+
+    if ((!assignment || !assignment.enabled || (!readDraft && !assignment.publishedAt)) && requestedLocale !== "id" && allowFallback) {
+      assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
+        where: {
+          tenantId_singleTypeId_locale: {
+            tenantId: auth.tenantId,
+            singleTypeId: singleType.id,
+            locale: "id",
+          },
+        },
+      })
+    }
 
     if (!assignment || !assignment.enabled) {
       return logResponse(NextResponse.json(
@@ -239,50 +276,58 @@ export async function GET(
       ))
     }
 
-    if (auth.apiTokenType !== "full-access" && !assignment.publishedAt) {
+    if (!readDraft && !assignment.publishedAt) {
       return logResponse(NextResponse.json(
         { error: `Single type '${singleTypeSlug}' is not published` },
         { status: 404 }
       ))
     }
 
-    // Return content
-    let rawData: any = {}
-    if (assignment.data) {
-      rawData = typeof assignment.data === 'string' ? JSON.parse(assignment.data) : assignment.data
+    const cacheKey = !readDraft && assignment.publishedAt
+      ? `single:${auth.tenantId}:${singleTypeSlug}:${assignment.locale}:published:${assignment.publishedAt.getTime()}`
+      : null
+    const responseHeaders = {
+      "X-RateLimit-Limit": String(rateLimitResult.limit),
+      "X-RateLimit-Remaining": String(rateLimitResult.remaining),
+      "Cache-Control": readDraft ? "private, no-store" : "public, max-age=0, must-revalidate",
+      Vary: "Authorization, X-API-Key",
     }
-    
-    // Resolve dynamic data (Relations and Components)
+    const cached = cacheKey ? await getCache(cacheKey) : null
+    if (cached) {
+      return logResponse(NextResponse.json(cached, { headers: { ...responseHeaders, "X-Cache": "HIT" } }))
+    }
+
+    const snapshot = readSingleTypeAssignment(assignment, readDraft)
     const resolvedData = await resolveContentData(
       auth.tenantId,
-      rawData,
-      singleType.schemaFields
+      snapshot.data,
+      singleType.schemaFields,
+      { client: tenantDb, includeUnpublished: readDraft, includeSingleTypeDraft: readDraft },
     )
+    const sanitizedData = redactPasswordFields(
+      resolvedData as Record<string, unknown>,
+      singleType.schemaFields,
+    )
+    const responseData = readDraft ? sanitizedData : rewritePublicMediaUrls(sanitizedData)
 
     const responsePayload = {
       data: {
-        ...resolvedData,
+        ...responseData,
         publishedAt: assignment.publishedAt,
-        updatedAt: assignment.updatedAt,
+        updatedAt: snapshot.updatedAt,
       },
       meta: {
         singleType: {
           name: singleType.name,
           slug: singleType.slug,
         },
-        locale,
       },
     }
 
-    await setCache(cacheKey, responsePayload, 300)
+    if (cacheKey) await setCache(cacheKey, responsePayload, 300)
 
     return logResponse(NextResponse.json(responsePayload, {
-      headers: {
-        "X-RateLimit-Limit": String(rateLimitResult.limit),
-        "X-RateLimit-Remaining": String(rateLimitResult.remaining),
-        "X-Cache": "MISS",
-        "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
-      }
+      headers: { ...responseHeaders, "X-Cache": readDraft ? "BYPASS" : "MISS" },
     }))
   } catch (error) {
     console.error("Error fetching single type:", error)
@@ -336,6 +381,14 @@ export async function PUT(
 
     resolvedTenantId = auth.tenantId
 
+    const putRl = await rateLimit(
+      `public:single:write:${createHash("sha256").update(auth.apiTokenId).digest("hex")}`,
+      RATE_LIMITS.publicApi
+    )
+    if (!putRl.success) {
+      return logResponse(NextResponse.json({ error: "Rate limit exceeded. Try again later." }, { status: 429 }))
+    }
+
     const quota = await checkApiCallQuota(auth.tenantId)
     if (!quota.allowed) {
       return logResponse(NextResponse.json(
@@ -345,11 +398,6 @@ export async function PUT(
     }
 
     const { searchParams } = new URL(request.url)
-    const defaultLocale = (await db.tenantLocale.findFirst({
-      where: { tenantId: auth.tenantId, isDefault: true },
-      select: { locale: true },
-    }))?.locale || "id"
-    const locale = searchParams.get("locale") || defaultLocale
 
     const { getTenantDb } = await import("@/lib/database")
     const tenantDb = await getTenantDb(auth.tenantId)
@@ -358,10 +406,14 @@ export async function PUT(
     const singleType = await tenantDb.singleType.findFirst({
       where: { 
         slug: singleTypeSlug,
+        draftTemplateId: null,
         OR: [
           { tenantId: auth.tenantId },
           { tenantId: null }
         ]
+      },
+      include: {
+        schemaFields: { orderBy: { order: "asc" } },
       },
       orderBy: {
         tenantId: { sort: 'desc', nulls: 'last' }
@@ -372,13 +424,16 @@ export async function PUT(
       return logResponse(NextResponse.json({ error: `Single type '${singleTypeSlug}' not found` }, { status: 404 }))
     }
 
+    const putLocaleRaw = (request.nextUrl.searchParams.get("locale") || "id").trim().toLowerCase()
+    const putLocale = /^[a-z0-9_-]{2,20}$/.test(putLocaleRaw) ? putLocaleRaw : "id"
+
     // Check assignment
     const assignment = await tenantDb.tenantSingleTypeAssignment.findUnique({
       where: {
         tenantId_singleTypeId_locale: {
           tenantId: auth.tenantId,
           singleTypeId: singleType.id,
-          locale,
+          locale: putLocale,
         },
       },
     })
@@ -391,24 +446,64 @@ export async function PUT(
     }
 
     // Get request body
-    const body = await request.json()
-    const { data, publish } = body
+    let content: Record<string, unknown>
+    let publish: boolean
+    try {
+      const body = await request.json()
+      const data = typeof body.data === "string" ? JSON.parse(body.data) : body.data
+      if (!data || typeof data !== "object" || Array.isArray(data) || (body.publish !== undefined && typeof body.publish !== "boolean")) {
+        throw new Error("Invalid Single Type payload")
+      }
+      content = data
+      publish = body.publish === true
+    } catch {
+      return logResponse(NextResponse.json({ error: "Expected a data object and an optional publish boolean" }, { status: 400 }))
+    }
+
+    // Validate against schema fields, generate auto-slugs, and hash any password fields
+    const schemaFields = singleType.schemaFields.map((f) => {
+      let opts = f.options
+      if (typeof opts === "string") {
+        try { opts = JSON.parse(opts) } catch { opts = {} }
+      }
+      return { ...f, options: (opts as Record<string, unknown>) || {} }
+    })
+    const validation = await validateContentEntry(schemaFields, content, { enforceRequired: publish })
+    if (!validation.success) {
+      return logResponse(NextResponse.json({ error: "Validation failed", details: validation.errors }, { status: 400 }))
+    }
+
+    const existingData = readSingleTypeAssignment(assignment, true).data
+    const slugged = await processAutoSlugs(
+      auth.tenantId,
+      singleType.id,
+      schemaFields,
+      content,
+      undefined,
+      "single",
+      tenantDb,
+    )
+    const processed = await hashPasswordFieldsRecursive(slugged, existingData, schemaFields)
 
     // Update assignment
     const updated = await tenantDb.tenantSingleTypeAssignment.update({
       where: { id: assignment.id },
-      data: {
-        data: typeof data === 'object' ? data : JSON.parse(data || "{}"),
-        publishedAt: publish ? new Date() : assignment.publishedAt,
-        updatedAt: new Date(),
-      },
+      data: singleTypeContentWrite(processed, publish),
     })
 
-    await invalidatePattern(`single:${auth.tenantId}:${singleTypeSlug}:${locale}:*`)
+    if (publish) await invalidateSingleTypePublication(auth.tenantId, singleType.slug)
+
+    logAudit({
+      tenantId: auth.tenantId,
+      action: publish ? "api.single_type.publish" : "api.single_type.update",
+      entity: "SingleType",
+      entityId: singleType.id,
+      data: { slug: singleType.slug, apiTokenId: auth.apiTokenId, publish },
+    })
 
     return logResponse(NextResponse.json({
       data: {
-        ...data,
+        ...redactPasswordFields(processed, schemaFields),
         publishedAt: updated.publishedAt,
         updatedAt: updated.updatedAt,
       },
@@ -417,7 +512,6 @@ export async function PUT(
           name: singleType.name,
           slug: singleType.slug,
         },
-        locale,
       }
     }))
   } catch (error) {

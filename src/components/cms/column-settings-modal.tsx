@@ -22,9 +22,18 @@ import {
   RotateCcw,
   Layers,
   Link2,
-  Sparkles,
   Check,
+  Settings2,
+  ArrowUp,
+  ArrowDown,
+  X,
 } from "lucide-react"
+import { resolveRelationTargetSlug } from "@/lib/relation-labels"
+import {
+  SYSTEM_COLUMNS,
+  getFieldTypeLabel,
+  isFieldTableEligible,
+} from "@/lib/cms/table-columns"
 
 export interface ColumnDefinition {
   key: string
@@ -32,6 +41,7 @@ export interface ColumnDefinition {
   group: "primary" | "relation" | "system"
   groupLabel?: string
   type?: string
+  typeLabel?: string
   relationSlug?: string
   subField?: string
 }
@@ -58,48 +68,44 @@ export function ColumnSettingsModal({
   const [searchTerm, setSearchTerm] = useState("")
   const [selectedKeys, setSelectedKeys] = useState<string[]>(visibleColumns)
 
-  // Sync selected keys when modal opens or visibleColumns prop changes
-  React.useEffect(() => {
-    if (isOpen) {
-      setSelectedKeys(visibleColumns)
-      setSearchTerm("")
-    }
-  }, [isOpen, visibleColumns])
-
-  // Build full list of available columns (Primary Fields + Extra Relation Details)
+  // Build full list of available columns (Primary Fields + Extra Relation Details + Optional System Columns)
   const allColumns = useMemo<ColumnDefinition[]>(() => {
     const list: ColumnDefinition[] = []
-    const primaryFields = contentType?.fields || []
-    const mainGroupLabel = `Kolom Tabel Utama (${contentType?.name || "Utama"})`
+    const primaryFields = (contentType?.fields || []).filter(isFieldTableEligible)
+    const mainGroupLabel = `Kolom Utama (${contentType?.name || "Koleksi"})`
 
-    // 1. All Fields from the main model
+    // 1. All eligible fields from the main model
     for (const f of primaryFields) {
+      const isMemberRel = f.options?.targetModel === "member"
       list.push({
         key: f.slug,
         label: f.name,
         group: "primary",
         groupLabel: mainGroupLabel,
         type: f.type,
-        relationSlug: f.relationSlug || f.options?.targetSlug,
+        typeLabel: getFieldTypeLabel(f.type),
+        relationSlug: isMemberRel ? "__member__" : resolveRelationTargetSlug(f),
       })
     }
 
-    // 2. Extra Sub-fields from Related Models
+    // 2. Extra Sub-fields from Related Models (including Member targets)
     for (const f of primaryFields) {
       const fieldType = (f.type || "").toLowerCase()
       if (fieldType === "relation" || f.relationSlug) {
-        const targetSlug = f.relationSlug || f.options?.targetSlug
-        const targetSchema = targetSlug ? relatedSchemas[targetSlug] : null
+        const isMemberRel = f.options?.targetModel === "member"
+        const targetKey = isMemberRel ? "__member__" : resolveRelationTargetSlug(f)
+        const targetSchema = targetKey ? relatedSchemas[targetKey] : null
         if (targetSchema && targetSchema.fields?.length > 0) {
           const relGroupLabel = `Detail Relasi: ${f.name} (${targetSchema.name})`
-          for (const rf of targetSchema.fields) {
+          for (const rf of targetSchema.fields.filter(isFieldTableEligible)) {
             list.push({
               key: `${f.slug}.${rf.slug}`,
               label: `${f.name} ➔ ${rf.name}`,
               group: "relation",
               groupLabel: relGroupLabel,
               type: rf.type,
-              relationSlug: targetSlug,
+              typeLabel: getFieldTypeLabel(rf.type),
+              relationSlug: targetKey,
               subField: rf.slug,
             })
           }
@@ -107,8 +113,34 @@ export function ColumnSettingsModal({
       }
     }
 
+    // 3. Optional System Columns (ID, Bahasa/Locale, Tanggal Sistem — off by default)
+    for (const sys of SYSTEM_COLUMNS) {
+      list.push({
+        key: sys.key,
+        label: sys.label,
+        group: "system",
+        groupLabel: "Kolom Sistem (Opsional)",
+        type: "system",
+        typeLabel: sys.typeLabel,
+      })
+    }
+
     return list
   }, [contentType, relatedSchemas])
+
+  const columnByKey = useMemo(
+    () => new Map(allColumns.map((col) => [col.key, col])),
+    [allColumns],
+  )
+
+  // Sync & prune selected keys when modal opens or visibleColumns prop changes
+  React.useEffect(() => {
+    if (isOpen) {
+      const valid = visibleColumns.filter((key) => columnByKey.has(key))
+      setSelectedKeys(valid)
+      setSearchTerm("")
+    }
+  }, [isOpen, visibleColumns, columnByKey])
 
   // Filtered by search
   const filteredColumns = useMemo(() => {
@@ -118,6 +150,7 @@ export function ColumnSettingsModal({
       (c) =>
         c.label.toLowerCase().includes(q) ||
         c.key.toLowerCase().includes(q) ||
+        (c.typeLabel && c.typeLabel.toLowerCase().includes(q)) ||
         (c.groupLabel && c.groupLabel.toLowerCase().includes(q))
     )
   }, [allColumns, searchTerm])
@@ -142,20 +175,32 @@ export function ColumnSettingsModal({
     }
   }
 
+  const handleMoveSelected = (index: number, direction: -1 | 1) => {
+    const target = index + direction
+    if (target < 0 || target >= selectedKeys.length) return
+    setSelectedKeys((prev) => {
+      const next = [...prev]
+      const [moved] = next.splice(index, 1)
+      next.splice(target, 0, moved)
+      return next
+    })
+  }
+
   const handleSelectAll = () => {
-    const allKeys = allColumns.map((c) => c.key)
-    setSelectedKeys(allKeys)
+    // Select all primary + relation columns (leave optional technical system columns unchecked unless chosen)
+    const keys = allColumns.filter((c) => c.group !== "system").map((c) => c.key)
+    setSelectedKeys(keys.length > 0 ? keys : allColumns.slice(0, 1).map((c) => c.key))
   }
 
   const handleDeselectAll = () => {
-    // Keep first column
     if (allColumns.length > 0) {
       setSelectedKeys([allColumns[0].key])
     }
   }
 
   const handleApply = () => {
-    onChangeVisibleColumns(selectedKeys)
+    const valid = selectedKeys.filter((k) => columnByKey.has(k))
+    onChangeVisibleColumns(valid.length > 0 ? valid : allColumns.slice(0, 1).map((c) => c.key))
     onOpenChange(false)
   }
 
@@ -166,11 +211,11 @@ export function ColumnSettingsModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[580px] p-0 rounded-2xl border-border bg-card shadow-2xl overflow-hidden">
-        <DialogHeader className="p-5 pb-3 border-b border-border/80 bg-muted/20">
-          <div className="flex items-center justify-between">
+      <DialogContent className="sm:max-w-[620px] max-h-[90vh] flex flex-col p-0 rounded-2xl border-border bg-card shadow-2xl overflow-hidden">
+        <DialogHeader className="p-5 pb-3 pr-12 border-b border-border/80 bg-muted/20 shrink-0">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
+              <div className="w-8 h-8 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
                 <Columns className="h-4 w-4" />
               </div>
               <div>
@@ -178,11 +223,11 @@ export function ColumnSettingsModal({
                   Pengaturan Kolom Tabel
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-                  Sesuaikan field utama dan data relasi yang ingin ditampilkan pada tabel.
+                  Pilih, urutkan, dan sesuaikan data yang ditampilkan di tabel entri.
                 </DialogDescription>
               </div>
             </div>
-            <Badge variant="outline" className="text-xs font-mono font-bold py-1 px-2.5 rounded-lg bg-background">
+            <Badge variant="outline" className="text-xs font-mono font-bold py-1 px-2.5 rounded-lg bg-background shrink-0">
               {selectedKeys.length} / {allColumns.length} Aktif
             </Badge>
           </div>
@@ -191,7 +236,7 @@ export function ColumnSettingsModal({
           <div className="relative mt-3">
             <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
             <Input
-              placeholder="Cari field atau relasi..."
+              placeholder="Cari kolom, relasi, atau tipe data..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="pl-9 h-9 text-xs rounded-xl bg-background border-border/80"
@@ -200,8 +245,8 @@ export function ColumnSettingsModal({
         </DialogHeader>
 
         {/* Quick batch selectors */}
-        <div className="flex items-center justify-between px-5 py-2.5 bg-muted/40 border-b border-border/60 text-xs">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 bg-muted/40 border-b border-border/60 text-xs shrink-0">
+          <div className="flex items-center gap-1.5">
             <Button
               type="button"
               variant="ghost"
@@ -209,7 +254,7 @@ export function ColumnSettingsModal({
               className="h-7 text-xs font-bold px-2 rounded-lg text-primary hover:bg-primary/10 cursor-pointer"
               onClick={handleSelectAll}
             >
-              <CheckSquare className="h-3.5 w-3.5 mr-1" /> Pilih Semua
+              <CheckSquare className="h-3.5 w-3.5 mr-1" /> Pilih Semua Field
             </Button>
             <Button
               type="button"
@@ -218,7 +263,7 @@ export function ColumnSettingsModal({
               className="h-7 text-xs font-bold px-2 rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
               onClick={handleDeselectAll}
             >
-              <Square className="h-3.5 w-3.5 mr-1" /> Sembunyikan Semua
+              <Square className="h-3.5 w-3.5 mr-1" /> Minimal (1 Kolom)
             </Button>
           </div>
           <Button
@@ -228,23 +273,76 @@ export function ColumnSettingsModal({
             className="h-7 text-xs font-bold px-2 rounded-lg text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 cursor-pointer"
             onClick={handleReset}
           >
-            <RotateCcw className="h-3 w-3 mr-1" /> Reset Default
+            <RotateCcw className="h-3 w-3 mr-1" /> Reset Bawaan
           </Button>
         </div>
 
+        {/* Active Column Order Strip */}
+        {selectedKeys.length > 0 && (
+          <div className="px-5 py-2.5 border-b border-border/60 bg-background/60 shrink-0 space-y-1.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              Urutan Kolom Aktif ({selectedKeys.length})
+            </p>
+            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+              {selectedKeys.map((key, idx) => {
+                const col = columnByKey.get(key)
+                if (!col) return null
+                return (
+                  <div
+                    key={key}
+                    className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary/5 pl-2 pr-1 py-0.5 text-[11px] font-semibold text-foreground"
+                  >
+                    <span className="truncate max-w-[140px]">{col.label}</span>
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      aria-label={`Geser kolom ${col.label} ke kiri`}
+                      onClick={() => handleMoveSelected(idx, -1)}
+                      className="h-4 w-4 rounded hover:bg-muted disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                    >
+                      <ArrowUp className="h-2.5 w-2.5 -rotate-90" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === selectedKeys.length - 1}
+                      aria-label={`Geser kolom ${col.label} ke kanan`}
+                      onClick={() => handleMoveSelected(idx, 1)}
+                      className="h-4 w-4 rounded hover:bg-muted disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                    >
+                      <ArrowDown className="h-2.5 w-2.5 -rotate-90" />
+                    </button>
+                    {selectedKeys.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Sembunyikan kolom ${col.label}`}
+                        onClick={() => handleToggle(key)}
+                        className="h-4 w-4 rounded hover:bg-destructive/15 hover:text-destructive flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Column Checkboxes List */}
-        <ScrollArea className="max-h-[360px] p-5">
+        <ScrollArea className="flex-1 min-h-0 max-h-[340px] p-5">
           {Object.keys(groupedColumns).length === 0 ? (
             <div className="text-center py-10 text-xs text-muted-foreground">
-              Tidak ada kolom yang cocok dengan "{searchTerm}"
+              Tidak ada kolom yang cocok dengan &quot;{searchTerm}&quot;
             </div>
           ) : (
             <div className="space-y-5">
               {Object.entries(groupedColumns).map(([groupTitle, cols]) => (
                 <div key={groupTitle} className="space-y-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                    {groupTitle.startsWith("Detail Relasi:") || groupTitle.startsWith("Relasi:") ? (
+                    {groupTitle.startsWith("Detail Relasi:") ? (
                       <Link2 className="h-3.5 w-3.5 text-primary" />
+                    ) : groupTitle.startsWith("Kolom Sistem") ? (
+                      <Settings2 className="h-3.5 w-3.5 text-muted-foreground" />
                     ) : (
                       <Layers className="h-3.5 w-3.5 text-muted-foreground" />
                     )}
@@ -257,8 +355,16 @@ export function ColumnSettingsModal({
                       return (
                         <div
                           key={col.key}
+                          role="button"
+                          tabIndex={0}
                           onClick={() => handleToggle(col.key)}
-                          className={`flex items-center gap-2.5 p-2.5 rounded-xl border transition-all cursor-pointer ${
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault()
+                              handleToggle(col.key)
+                            }
+                          }}
+                          className={`flex items-center gap-2.5 p-2.5 rounded-xl border transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                             isChecked
                               ? "bg-primary/5 border-primary/40 text-foreground font-semibold shadow-2xs"
                               : "bg-background/60 border-border/70 text-muted-foreground hover:border-border hover:bg-muted/30"
@@ -266,13 +372,15 @@ export function ColumnSettingsModal({
                         >
                           <Checkbox
                             checked={isChecked}
+                            tabIndex={-1}
+                            onClick={(e) => e.stopPropagation()}
                             onCheckedChange={() => handleToggle(col.key)}
                             className="rounded-md"
                           />
                           <div className="flex flex-col min-w-0 flex-1">
                             <span className="text-xs truncate">{col.label}</span>
-                            <span className="text-[10px] text-muted-foreground font-mono truncate">
-                              {col.key} {col.type ? `• ${col.type}` : ""}
+                            <span className="text-[10px] text-muted-foreground truncate">
+                              {col.typeLabel || "Teks"}
                             </span>
                           </div>
                         </div>
@@ -286,7 +394,7 @@ export function ColumnSettingsModal({
         </ScrollArea>
 
         {/* Footer */}
-        <DialogFooter className="p-4 border-t border-border/80 bg-muted/20 flex items-center justify-between sm:justify-between">
+        <DialogFooter className="p-4 border-t border-border/80 bg-muted/20 flex items-center justify-between sm:justify-between shrink-0">
           <p className="text-[11px] text-muted-foreground">
             Preferensi kolom disimpan otomatis di peramban Anda.
           </p>

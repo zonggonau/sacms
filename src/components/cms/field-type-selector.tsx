@@ -38,18 +38,22 @@ export function FieldTypeSelector({
   isOpen,
   onOpenChange,
   onSelect,
-  title = "Select a field for your collection type",
-  description = "Choose the type of attribute you want to add."
+  title = "Pilih Tipe Field",
+  description = "Pilih jenis atribut yang ingin ditambahkan ke skema."
 }: FieldTypeSelectorProps) {
   const [search, setSearch] = useState("")
 
   const filteredCategories = useMemo(() => {
-    const s = search.toLowerCase()
+    const s = search.trim().toLowerCase()
     return FIELD_CATEGORIES.map(category => {
+      const catMatch = s.length > 0 && category.toLowerCase().includes(s)
       const types = FIELD_TYPES.filter(ft => 
         ft.category === category && 
-        (ft.label.toLowerCase().includes(s) || 
-         ft.description.toLowerCase().includes(s))
+        (!s ||
+          catMatch ||
+          ft.label.toLowerCase().includes(s) || 
+          ft.description.toLowerCase().includes(s) ||
+          ft.type.toLowerCase().includes(s))
       )
       return { category, types }
     }).filter(c => c.types.length > 0)
@@ -57,7 +61,7 @@ export function FieldTypeSelector({
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl sm:max-w-3xl max-h-[85vh] overflow-hidden flex flex-col p-0 border border-border/80 shadow-lg rounded-2xl bg-card text-foreground">
+      <DialogContent className="max-w-3xl sm:max-w-3xl max-h-[85vh] overflow-hidden flex flex-col p-0 border-border/80 shadow-2xl rounded-2xl bg-card text-foreground">
         
         {/* Header */}
         <DialogHeader className="px-6 py-4.5 bg-card border-b border-border/60 shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4 pr-12">

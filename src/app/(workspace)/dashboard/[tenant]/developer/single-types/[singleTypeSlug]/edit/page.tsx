@@ -3,6 +3,8 @@ import { authOptions } from "@/lib/auth"
 import { redirect } from "next/navigation"
 import EditSingleTypeClient from "./edit-single-type-client"
 import { getSingleTypeBySlugAction } from "@/actions/single-types"
+import { getTenantAccess } from "@/lib/tenant-access"
+import { isSchemaFinalized } from "@/lib/schema-lock"
 
 export default async function EditSingleTypePage({
   params,
@@ -67,12 +69,16 @@ export default async function EditSingleTypePage({
     redirect(`/dashboard/${tenantSlug}/developer/single-types`)
   }
 
+  const access = await getTenantAccess(session, tenantSlug)
+  const schemaFinalized = access ? await isSchemaFinalized(access.tenantId) : false
+
   return (
     <EditSingleTypeClient
       tenantSlug={tenantSlug}
       singleTypeSlug={singleTypeSlug}
       initialSingleType={initialSingleType}
       initialFields={initialFields}
+      schemaFinalized={schemaFinalized}
     />
   )
 }

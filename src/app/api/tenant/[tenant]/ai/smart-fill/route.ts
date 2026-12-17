@@ -1,130 +1,115 @@
 import { NextResponse } from "next/server"
 import { z } from "zod/v4"
-import { withStaffAuth, readJson } from "@/lib/api/route-helpers"
+import { withStaffAuth, readJson, apiError } from "@/lib/api/route-helpers"
+import { getFieldAiMode, SMART_FILL_CREDIT_COST, smartFillFields } from "@/lib/content/field-ai"
+import { aiFormContextSchema, aiFormTargetSchema, filterAiContext, isAiQuotaError, loadAiFormSchema, normalizeGeneratedField } from "@/lib/content/ai-form-schema"
+import { formatBrandVoicePrompt, getTenantBrandVoice } from "@/lib/content/brand-voice"
+import { rateLimit } from "@/lib/rate-limit"
+
+const DEFAULT_SMART_FILL_MODEL = "google/gemini-2.5-flash"
 
 const smartFillSchema = z.object({
-  prompt: z.string().min(1),
-  contentType: z.string(),
-  schema: z.array(
-    z.object({
-      slug: z.string(),
-      name: z.string(),
-      type: z.string(),
-      required: z.boolean().optional(),
-      options: z.any().optional(),
-    })
-  ),
-  tone: z.string().optional().default("Professional"),
-  language: z.string().optional().default("Indonesian"),
+  form: aiFormTargetSchema,
+  fieldSlugs: z.array(z.string().min(1).max(128)).min(1).max(64),
+  prompt: z.string().trim().max(4000).default(""),
+  context: aiFormContextSchema.default({}),
+  model: z.string().trim().min(1).max(120).optional(),
 })
 
-export const POST = withStaffAuth(async (request, _context, { access }) => {
-    const parsed = await readJson(request, smartFillSchema)
-    if (!parsed.ok) return parsed.response
+const factsRule = "Use only facts explicitly supplied in the brief or the existing content. Never invent prices, dates, places, provenance, names or certification. Omit a field if there is insufficient information."
 
-    const { prompt, contentType, schema, tone, language } = parsed.data
+export const POST = withStaffAuth(async (request, _context, { access, session }) => {
+  const rl = await rateLimit(`ai:smart-fill:${session.user.id}`, { limit: 15, windowSeconds: 60 })
+  if (!rl.success) {
+    return apiError("rate_limited", { message: "Terlalu banyak permintaan Smart Fill. Tunggu sebentar lalu coba lagi." })
+  }
 
-    // 1. Try the Vercel AI Gateway if configured
-    try {
-      const schemaDescription = schema
-        .map(
-          (f) =>
-            `- "${f.slug}" (${f.name}, type: ${f.type}${f.required ? ", required" : ""})`
-        )
-        .join("\n")
+  const parsed = await readJson(request, smartFillSchema)
+  if (!parsed.ok) return parsed.response
+  const { form, fieldSlugs, prompt, model: requestedModel } = parsed.data
+  const definition = await loadAiFormSchema(form, access)
+  if (!definition) return apiError("not_found", { message: "Formulir tidak tersedia untuk Smart Fill." })
 
-      const systemPrompt = `You are an expert Headless CMS Content Creator.
-You will receive a user draft prompt and a schema of fields for a content type named "${contentType}".
-Generate a strictly valid JSON object where keys match the exact field slugs provided.
-Follow the tone "${tone}" and output language "${language}".
-Do NOT wrap the output in markdown codeblocks (no \`\`\`json). Output pure raw JSON only.
+  const requested = new Set(fieldSlugs)
+  const fields = smartFillFields(definition.fields, form).filter((field) => requested.has(field.slug))
+  if (fields.length === 0) return apiError("validation", { message: "Tidak ada field penulisan yang dapat diisi." })
 
-Field Types Guide:
-- text / string: A clean single-line title or phrase.
-- slug: URL-friendly lowercase kebab-case string (e.g. "panduan-lengkap-ai-2026").
-- rich-text / markdown / textarea: Detailed, well-formatted paragraph or markdown content.
-- tags: Array of short strings (e.g. ["ai", "teknologi", "cms"]).
-- seo: JSON object with { "metaTitle": string (max 60 chars), "metaDescription": string (max 155 chars), "keywords": string[] }.
-- number / percent / rating / currency: Numeric values appropriate to the context (e.g. rating 1-5, percent 0-100).
-- boolean: boolean (true/false).
-- date / datetime: ISO 8601 date string (e.g. "${new Date().toISOString().split("T")[0]}").
-- location: JSON object with { "lat": number, "lng": number, "address": string }.
-- icon: Lucide icon name (e.g. "Sparkles", "FileText", "Rocket", "Globe").
-- code: JSON object with { "code": string, "language": string }.
+  const context = filterAiContext(
+    definition.fields.filter((field) => getFieldAiMode(field, form) !== "off"),
+    parsed.data.context,
+  )
+  if (!prompt && Object.keys(context).length === 0) {
+    return apiError("validation", { message: "Tambahkan informasi sumber sebelum menjalankan Smart Fill." })
+  }
 
-Fields in Schema:
-${schemaDescription}`
+  const brandVoice = await getTenantBrandVoice(access.tenantId)
+  const brandVoiceRule = formatBrandVoicePrompt(brandVoice)
 
-      const { safeGenerateContent } = await import("@/lib/ai")
-      const result = await safeGenerateContent(systemPrompt, `User Prompt: ${prompt}`, {
-        responseFormat: "json_object",
-        tenantId: access.tenantId,
-        action: "smart_fill",
-        maxTokens: 2500,
-      })
-
-      const parsedContent = JSON.parse(result.text)
-      return NextResponse.json({ success: true, content: parsedContent })
-    } catch (err) {
-      console.warn("AI Gateway Smart Fill error, using intelligent fallback generator:", err)
-    }
-
-    // 2. Intelligent Mock Generator (when the Gateway is unavailable or not configured)
-    const isIndonesian = language.toLowerCase().includes("indonesia") || language.toLowerCase() === "id"
-    const slugified = prompt
-      .toLowerCase()
-      .replace(/[^a-z0-9\s-]/g, "")
-      .trim()
-      .replace(/\s+/g, "-")
-      .slice(0, 50) || "draf-konten-baru"
-
-    const fallbackContent: Record<string, any> = {}
-
-    for (const field of schema) {
-      const slugLower = field.slug.toLowerCase()
-      const typeLower = field.type.toLowerCase()
-
-      if (typeLower === "slug") {
-        fallbackContent[field.slug] = slugified
-      } else if (slugLower.includes("title") || slugLower.includes("judul") || slugLower.includes("name") || slugLower.includes("nama")) {
-        fallbackContent[field.slug] = prompt.length < 80 ? prompt : (isIndonesian ? "Panduan Lengkap: " + prompt.slice(0, 60) : "Comprehensive Guide: " + prompt.slice(0, 60))
-      } else if (typeLower === "tags" || slugLower.includes("tag") || slugLower.includes("kategori")) {
-        fallbackContent[field.slug] = isIndonesian ? ["inovasi", "teknologi", "panduan", "cms"] : ["innovation", "technology", "guide", "cms"]
-      } else if (typeLower === "seo" || slugLower.includes("seo")) {
-        fallbackContent[field.slug] = {
-          metaTitle: `${prompt.slice(0, 50)} | SaCMS`,
-          metaDescription: isIndonesian
-            ? `Temukan informasi mendalam mengenai ${prompt.slice(0, 80)}. Disajikan secara terstruktur dan praktis.`
-            : `Discover in-depth insights about ${prompt.slice(0, 80)}. Structured for developers and creators.`,
-          keywords: ["sacms", "content", "headless-cms"],
-        }
-      } else if (typeLower === "rich-text" || typeLower === "markdown" || typeLower === "textarea") {
-        if (isIndonesian) {
-          fallbackContent[field.slug] = `## Pendahuluan\n\n${prompt}\n\n### 1. Latar Belakang & Urgensi\nDalam era transformasi digital modern, pengelolaan konten yang efisien dan terstruktur menjadi pilar utama keberhasilan setiap platform digital.\n\n### 2. Manfaat & Implementasi Praktis\n- **Efisiensi Tinggi:** Mempercepat proses publikasi konten ke berbagai saluran sekaligus.\n- **Konsistensi Data:** Memastikan integritas struktur data sesuai skema yang telah didefinisikan.\n- **Fleksibilitas API:** Memudahkan integrasi dengan REST, GraphQL, maupun SDK kustom.\n\n### Kesimpulan\nDengan menerapkan pendekatan modern, organisasi dapat meningkatkan produktivitas tim dan menyajikan pengalaman terbaik bagi pengguna akhir.`
-        } else {
-          fallbackContent[field.slug] = `## Overview\n\n${prompt}\n\n### 1. Key Insights & Principles\nIn today's fast-moving digital landscape, scalable and automated content management is essential for modern applications.\n\n### 2. Main Advantages\n- **Maximum Agility:** Accelerate time-to-market across web and mobile endpoints.\n- **Schema Integrity:** Guarantee reliable type-safe data schemas.\n- **Omnichannel Delivery:** Seamless integration via REST, GraphQL, and TypeScript SDKs.\n\n### Conclusion\nAdopting modern headless CMS architectures unlocks high productivity and superior user experiences.`
-        }
-      } else if (typeLower === "number" || typeLower === "percent" || typeLower === "rating") {
-        if (typeLower === "rating") fallbackContent[field.slug] = 5
-        else if (typeLower === "percent") fallbackContent[field.slug] = 95
-        else fallbackContent[field.slug] = 100
-      } else if (typeLower === "boolean") {
-        fallbackContent[field.slug] = true
-      } else if (typeLower === "date" || typeLower === "datetime") {
-        fallbackContent[field.slug] = new Date().toISOString().split("T")[0]
-      } else if (typeLower === "location") {
-        fallbackContent[field.slug] = { lat: -6.2088, lng: 106.8456, address: "Jakarta, Indonesia" }
-      } else if (typeLower === "icon") {
-        fallbackContent[field.slug] = "Sparkles"
-      } else if (typeLower === "code") {
-        fallbackContent[field.slug] = {
-          language: "typescript",
-          code: `export async function fetchContent() {\n  const response = await fetch('/api/public/content/${contentType.toLowerCase()}');\n  return response.json();\n}`,
-        }
-      } else {
-        fallbackContent[field.slug] = isIndonesian ? `Konten terisi otomatis untuk ${field.name}` : `Smart filled content for ${field.name}`
+  try {
+    const aiMod = await import("@/lib/ai")
+    const { safeGenerateContent } = aiMod
+    let selectedModel = DEFAULT_SMART_FILL_MODEL
+    if (requestedModel && requestedModel !== DEFAULT_SMART_FILL_MODEL) {
+      const catalog = typeof aiMod.fetchGatewayLanguageModels === "function"
+        ? await aiMod.fetchGatewayLanguageModels().catch(() => [])
+        : []
+      const allowed = catalog.length === 0
+        ? requestedModel === DEFAULT_SMART_FILL_MODEL || requestedModel === "openai/gpt-4o" || requestedModel === "openai/gpt-4o-mini"
+        : catalog.some((m) => m.value === requestedModel)
+      if (!allowed) {
+        return apiError("validation", { message: "Model AI tidak dikenal. Pilih salah satu dari daftar model yang tersedia." })
       }
+      selectedModel = requestedModel
+    }
+    const fieldsGuide = fields.map((field) => ({
+      slug: field.slug,
+      label: field.name,
+      format: field.type === "seo"
+        ? "object with meta_title (max 60 chars) and meta_description (max 160 chars)"
+        : field.type === "richText" ? "simple HTML with paragraphs, headings and lists" : field.type === "text" ? "short single line" : field.type,
+    }))
+    const result = await safeGenerateContent(
+      [
+        "You assist a human CMS editor. Return a JSON object with only the requested field slugs as keys.",
+        factsRule,
+        brandVoiceRule,
+        "Keep existing editorial tone. Write in the language of the brief and the existing content. Do not include external links or embedded media.",
+      ].filter(Boolean).join(" "),
+      JSON.stringify({ model: definition.name, fields: fieldsGuide, source: context, brief: prompt }),
+      {
+        tenantId: access.tenantId,
+        userId: session.user.id,
+        creditsCost: SMART_FILL_CREDIT_COST,
+        refundOnFailure: true,
+        action: "smart_fill",
+        overrideModel: selectedModel,
+        responseFormat: "json_object",
+        maxTokens: 2500,
+      },
+    )
+
+    let generated: Record<string, unknown> | null = null
+    try {
+      generated = JSON.parse(result.text) as Record<string, unknown> | null
+    } catch {
+      generated = null
+    }
+    const content = Object.fromEntries(fields.flatMap((field) => {
+      const value = normalizeGeneratedField(field, generated?.[field.slug])
+      return value === null ? [] : [[field.slug, value]]
+    }))
+    if (Object.keys(content).length === 0) {
+      const { refundUserAiCredits } = await import("@/lib/plan-enforcement")
+      await refundUserAiCredits(session.user.id, SMART_FILL_CREDIT_COST).catch(() => {})
+      return apiError("validation", { message: "AI tidak menghasilkan saran yang sesuai. Tambahkan konteks yang lebih spesifik." })
     }
 
-    return NextResponse.json({ success: true, content: fallbackContent })
+    return NextResponse.json({ success: true, content })
+  } catch (error) {
+    if (isAiQuotaError(error)) {
+      return apiError("rate_limited", { message: "Kredit atau kuota AI tidak mencukupi." })
+    }
+    console.error("[Smart Fill] Generation failed", error instanceof Error ? error.name : "Unknown")
+    return apiError("internal", { status: 503, message: "Smart Fill sedang tidak tersedia. Isi formulir tetap seperti sebelumnya." })
+  }
 }, { minRole: "editor" })

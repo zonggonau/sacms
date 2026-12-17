@@ -1,10 +1,14 @@
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
-import { getTenantDb } from "@/lib/database"
+import { db, getTenantDb } from "@/lib/database"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { redirect, notFound } from "next/navigation"
 import { parseSchemaFieldOptions } from "@/actions/content-pipeline"
+import { redactPasswordFields } from "@/lib/content/password-redaction"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
+import { WorkspaceDbUnavailable } from "@/components/dashboard/workspace-db-unavailable"
+import { isWorkspaceAdmin } from "@/lib/rbac/staff"
 import CMSEditEntryClient from "./edit-entry-client"
 
 export default async function CMSEditEntryPage({
@@ -13,7 +17,7 @@ export default async function CMSEditEntryPage({
   params: Promise<{ tenant: string; slug: string; id: string }>
 }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant: tenantSlug, slug: contentTypeSlug, id: entryId } = await params
   const access = await getTenantAccess(session, tenantSlug)
@@ -22,7 +26,20 @@ export default async function CMSEditEntryPage({
   const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_READ)
   if (!rbac.allowed) redirect(`/dashboard/${tenantSlug}/cms`)
 
-  const tenantDb = await getTenantDb(tenantSlug)
+  let tenantDb: Awaited<ReturnType<typeof getTenantDb>>
+  try {
+    tenantDb = await getTenantDb(tenantSlug)
+  } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) {
+      return (
+        <WorkspaceDbUnavailable
+          tenantSlug={access.tenant.slug || tenantSlug}
+          canManageOwnerInfra={isWorkspaceAdmin(access.role)}
+        />
+      )
+    }
+    throw error
+  }
 
   const contentType = await tenantDb.contentType.findFirst({
     where: {
@@ -31,7 +48,6 @@ export default async function CMSEditEntryPage({
       OR: [
         { tenantId: access.tenantId },
         { tenantId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } },
-        ...(access.isGlobal ? [{ tenantId: null }] : [])
       ]
     },
     include: { schemaFields: { orderBy: { order: 'asc' } } },
@@ -45,67 +61,45 @@ export default async function CMSEditEntryPage({
     fields: formattedFields
   }
 
-  // Fetch entry
-  const entry = await tenantDb.contentEntry.findFirst({
-    where: {
-      id: entryId,
-      contentTypeId: contentType.id,
-      tenantId: access.tenantId,
-    }
-  })
+  const [entry, previewSetting] = await Promise.all([
+    tenantDb.contentEntry.findFirst({
+      where: {
+        id: entryId,
+        contentTypeId: contentType.id,
+        tenantId: access.tenantId,
+        deletedAt: null,
+      },
+    }),
+    db.setting.findUnique({
+      where: { key: `${access.tenantId}_previewUrl` },
+      select: { value: true },
+    }),
+  ])
 
   if (!entry) notFound()
 
-  let parsedData = entry.data
-  if (typeof entry.data === 'string') {
-    try { parsedData = JSON.parse(entry.data) } catch { parsedData = {} }
-  }
-
-  const initialEntry = {
+  const sanitizedEntry = {
     ...entry,
-    data: parsedData as Record<string, unknown>,
-    createdAt: entry.createdAt.toISOString(),
-    updatedAt: entry.updatedAt.toISOString(),
-    publishedAt: entry.publishedAt ? entry.publishedAt.toISOString() : null,
-    scheduledAt: entry.scheduledAt ? entry.scheduledAt.toISOString() : null,
-  }
-
-  // Fetch available locales
-  let availableLocales = [{ locale: "id", name: "Bahasa Indonesia" }]
-  try {
-    const dbLocales = await (tenantDb as any).locale?.findMany({
-      where: { tenantId: access.tenantId },
-      orderBy: { isDefault: 'desc' }
-    })
-    if (dbLocales && dbLocales.length > 0) {
-      availableLocales = dbLocales.map((l: any) => ({ locale: l.code, name: l.name }))
-    }
-  } catch {
-    // Fallback default
-  }
-
-  // Preview URL setting
-  let previewUrl: string | null = null
-  try {
-    const setting = await tenantDb.setting.findFirst({
-      where: { key: { in: [`${access.tenantId}_previewUrl`, "previewUrl"] } }
-    })
-    if (setting?.value) previewUrl = setting.value
-  } catch {
-    // Ignore setting fetch error
+    data: redactPasswordFields(
+      typeof entry.data === "string"
+        ? (() => { try { return JSON.parse(entry.data as string) } catch { return {} } })()
+        : entry.data,
+      formattedFields,
+    ),
   }
 
   return (
     <CMSEditEntryClient 
+      key={entry.id}
       tenantSlug={tenantSlug} 
       contentTypeSlug={contentTypeSlug} 
       entryId={entryId}
-      initialEntry={initialEntry as any}
+      initialEntry={sanitizedEntry}
       initialContentType={mappedContentType as any}
-      initialAvailableLocales={availableLocales}
-      initialPreviewUrl={previewUrl}
+      previewUrl={previewSetting?.value}
       userRole={access.role}
-      customPermissions={(access as any).customPermissions}
+      currentUserId={session.user.id}
+      customPermissions={access.customPermissions ?? null}
     />
   )
 }

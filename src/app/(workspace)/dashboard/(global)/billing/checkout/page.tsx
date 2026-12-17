@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { Skeleton } from "@/components/ui/skeleton"
 import { 
   Loader2, CreditCard, ArrowLeft, Building2, CheckCircle2, ShieldCheck, Lock, Check, Sparkles, Layers
 } from "lucide-react"
@@ -14,7 +15,7 @@ import Link from "next/link"
 import { getAccountPricingAction } from "@/actions/billing"
 
 function CheckoutContent() {
-  const { data: session, status } = useSafeSession()
+  const { data: session, status, update } = useSafeSession()
   const router = useRouter()
   const searchParams = useSearchParams()
   
@@ -28,7 +29,11 @@ function CheckoutContent() {
 
   useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/login")
+      router.push("/auth/login")
+    } else if (status === "authenticated" && !planId) {
+      setLoading(false)
+      toast({ variant: "destructive", title: "Paket Tidak Dipilih", description: "Silakan pilih paket langganan terlebih dahulu." })
+      router.replace("/dashboard/billing")
     } else if (status === "authenticated" && planId) {
       getAccountPricingAction(planId)
         .then(plan => {
@@ -56,7 +61,11 @@ function CheckoutContent() {
       }
 
       const snapScript = process.env.NEXT_PUBLIC_MIDTRANS_SNAP_URL || "https://app.sandbox.midtrans.com/snap/snap.js"
-      const clientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || "SB-Mid-client-iJwnVpDaskjQe2Z2"
+      const clientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || ""
+      if (!clientKey) {
+        console.warn("NEXT_PUBLIC_MIDTRANS_CLIENT_KEY is not configured.")
+        return resolve(null)
+      }
 
       let script = document.getElementById("midtrans-snap-script") as HTMLScriptElement
       if (!script) {
@@ -97,12 +106,12 @@ function CheckoutContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           planId: planData.id,
-          type: "account",
+          type: planData.isAiCredit ? "ai_credits" : "account",
           interval: interval
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
 
       if (!res.ok) {
         throw new Error(data.error || "Gagal memproses transaksi checkout")
@@ -114,15 +123,25 @@ function CheckoutContent() {
         if (snap && typeof snap.pay === "function") {
           try {
             snap.pay(data.token, {
-              onSuccess: () => {
+              onSuccess: async () => {
                 setCheckoutLoading(false)
                 toast({ title: "Pembayaran Berhasil!", description: "Akun Anda telah berhasil di-upgrade." })
+                // The NextAuth session's `plan` field is a JWT claim set at
+                // login — router.refresh() alone only re-fetches server
+                // component data, never the session itself, so the billing
+                // page's "Aktif" badge (session?.user?.plan === plan.id)
+                // kept showing the OLD plan even after a successful
+                // payment already updated User.plan in the DB. Same fix
+                // handleCheckStatus below already applies for a manually
+                // re-checked pending order.
+                await update?.()
                 router.push("/dashboard/billing")
                 router.refresh()
               },
-              onPending: () => {
+              onPending: async () => {
                 setCheckoutLoading(false)
                 toast({ title: "Menunggu Pembayaran", description: "Silakan selesaikan transaksi pembayaran Anda." })
+                await update?.()
                 router.push("/dashboard/billing")
                 router.refresh()
               },
@@ -135,10 +154,16 @@ function CheckoutContent() {
               }
             })
 
-            // Automatically reset button loading state once popup is active
-            setTimeout(() => {
-              setCheckoutLoading(false)
-            }, 2000)
+            // The four callbacks above already cover every way the Snap
+            // popup can resolve (paid, pending, errored, or manually
+            // closed) — a blind 2-second timeout used to reset
+            // checkoutLoading regardless of whether the popup was still
+            // open, letting the user click "Bayar Sekarang" again while
+            // the first snap.pay() overlay was still rendering. Calling
+            // snap.pay() a second time in quick succession makes Snap
+            // throw, which the catch block below then "resolves" by
+            // doing a full-page redirect to the hosted payment page
+            // instead of showing the modal — exactly the reported bug.
           } catch (snapErr) {
             console.warn("snap.pay error, redirecting to hosted payment page:", snapErr)
             if (data.redirect_url) {
@@ -166,27 +191,27 @@ function CheckoutContent() {
 
   if (status === "loading" || loading) {
     return (
-      <div className="w-full max-w-5xl mx-auto p-4 md:p-6 lg:p-8 space-y-6 animate-pulse">
+      <div className="w-full max-w-5xl mx-auto p-4 md:p-6 lg:p-8 space-y-6">
         <div className="flex items-center gap-3">
-          <div className="h-9 w-9 rounded-xl bg-muted" />
+          <Skeleton className="h-9 w-9 rounded-xl bg-muted" />
           <div className="space-y-1.5">
-            <div className="h-6 w-48 rounded-lg bg-muted" />
-            <div className="h-3.5 w-72 rounded-md bg-muted" />
+            <Skeleton className="h-6 w-48 rounded-lg bg-muted" />
+            <Skeleton className="h-3.5 w-72 rounded-md bg-muted" />
           </div>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-4">
             <Card className="rounded-2xl border border-border/80 bg-card p-6 space-y-4">
-              <div className="h-6 w-40 rounded-md bg-muted" />
-              <div className="h-20 w-full rounded-xl bg-muted" />
-              <div className="h-28 w-full rounded-xl bg-muted" />
+              <Skeleton className="h-6 w-40 rounded-md bg-muted" />
+              <Skeleton className="h-20 w-full rounded-xl bg-muted" />
+              <Skeleton className="h-28 w-full rounded-xl bg-muted" />
             </Card>
           </div>
           <div className="space-y-4">
             <Card className="rounded-2xl border border-border/80 bg-card p-6 space-y-4">
-              <div className="h-5 w-32 rounded-md bg-muted" />
-              <div className="h-10 w-full rounded-xl bg-muted" />
-              <div className="h-12 w-full rounded-xl bg-muted" />
+              <Skeleton className="h-5 w-32 rounded-md bg-muted" />
+              <Skeleton className="h-10 w-full rounded-xl bg-muted" />
+              <Skeleton className="h-12 w-full rounded-xl bg-muted" />
             </Card>
           </div>
         </div>
@@ -198,9 +223,12 @@ function CheckoutContent() {
     return null
   }
 
-  const subtotal = interval === "year" 
-    ? (planData.yearlyPrice !== undefined ? planData.yearlyPrice : planData.yearlyPriceAmount || planData.priceAmount * 10) 
-    : (planData.monthlyPriceAmount !== undefined ? planData.monthlyPriceAmount : planData.priceAmount)
+  const isAiCredit = Boolean(planData.isAiCredit)
+  const subtotal = isAiCredit
+    ? (planData.priceAmount ?? planData.monthlyPriceAmount ?? 0)
+    : interval === "year" 
+      ? (planData.yearlyPrice !== undefined ? planData.yearlyPrice : planData.yearlyPriceAmount || planData.priceAmount * 10) 
+      : (planData.monthlyPriceAmount !== undefined ? planData.monthlyPriceAmount : planData.priceAmount)
   const ppn = Math.round(subtotal * 0.11)
   const total = subtotal + ppn
 
@@ -216,6 +244,7 @@ function CheckoutContent() {
             variant="outline" 
             size="icon" 
             asChild 
+            aria-label="Kembali ke Billing"
             className="rounded-xl h-9 w-9 border-border/80 shadow-xs hover:bg-muted"
           >
             <Link href="/dashboard/billing">
@@ -223,37 +252,55 @@ function CheckoutContent() {
             </Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-black tracking-tight text-foreground">Checkout Paket Akun</h1>
-            <p className="text-xs text-muted-foreground mt-0.5">Tinjau rincian langganan dan selesaikan pembayaran.</p>
+            <h1 className="text-2xl font-black tracking-tight text-foreground">
+              {isAiCredit ? "Top Up AI Credits" : "Checkout Paket Akun"}
+            </h1>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {isAiCredit ? "Tinjau rincian paket AI Credits dan selesaikan pembayaran." : "Tinjau rincian langganan dan selesaikan pembayaran."}
+            </p>
           </div>
         </div>
 
         {/* Interval Toggle Switcher */}
-        <div className="flex items-center bg-muted/60 p-1 rounded-xl border border-border/60 w-fit">
-          <button
-            type="button"
-            onClick={() => setInterval("month")}
-            className={`px-3 py-1 text-xs font-bold rounded-lg transition-all ${
-              interval === "month"
-                ? "bg-background text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            Bulanan
-          </button>
-          <button
-            type="button"
-            onClick={() => setInterval("year")}
-            className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-lg transition-all ${
-              interval === "year"
-                ? "bg-primary text-primary-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <span>Tahunan</span>
-            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20 text-white font-black">Hemat</span>
-          </button>
-        </div>
+        {!isAiCredit ? (
+          <div className="flex items-center bg-muted/60 p-1 rounded-xl border border-border/60 w-fit">
+            <button
+              type="button"
+              onClick={() => setInterval("month")}
+              className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                interval === "month"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Bulanan
+            </button>
+            <button
+              type="button"
+              onClick={() => setInterval("year")}
+              className={`flex items-center gap-1.5 px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                interval === "year"
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <span>Tahunan</span>
+              <span
+                className={`text-[10px] px-1.5 py-0.2 rounded-full font-black ${
+                  interval === "year"
+                    ? "bg-primary-foreground/20 text-primary-foreground"
+                    : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                }`}
+              >
+                Hemat
+              </span>
+            </button>
+          </div>
+        ) : (
+          <Badge className="bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-xs font-bold px-3 py-1 rounded-xl">
+            Sekali Beli &bull; Saldo Tidak Hangus
+          </Badge>
+        )}
       </div>
       
       {/* 2-Column Responsive Grid matching other checkout pages */}
@@ -273,27 +320,29 @@ function CheckoutContent() {
                   </CardDescription>
                 </div>
                 <Badge className="bg-primary/10 text-primary border border-primary/20 text-xs font-bold px-2.5 py-1 rounded-lg">
-                  {interval === "year" ? "Billing Tahunan" : "Billing Bulanan"}
+                  {isAiCredit ? "Top Up Sekali Bayar" : interval === "year" ? "Billing Tahunan" : "Billing Bulanan"}
                 </Badge>
               </div>
             </CardHeader>
             <CardContent className="p-6 space-y-6">
               
               {/* Workspace Allowance Highlight */}
-              <div className="p-4 rounded-xl bg-primary/[0.03] border border-primary/15 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
-                    <Layers className="h-5 w-5" />
+              {!isAiCredit && (
+                <div className="p-4 rounded-xl bg-primary/[0.03] border border-primary/15 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
+                      <Layers className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-foreground">Batas Kuota Workspace</p>
+                      <p className="text-[11px] text-muted-foreground">Workspace mandiri yang dapat aktif bersamaan</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-xs font-bold text-foreground">Batas Kuota Workspace</p>
-                    <p className="text-[11px] text-muted-foreground">Workspace mandiri yang dapat aktif bersamaan</p>
-                  </div>
+                  <Badge variant="secondary" className="font-mono font-bold text-xs px-2.5 py-1">
+                    {planData.workspaces || planData.max_workspaces || 3} Workspace
+                  </Badge>
                 </div>
-                <Badge variant="secondary" className="font-mono font-bold text-xs px-2.5 py-1">
-                  {planData.workspaces || planData.max_workspaces || 3} Workspace
-                </Badge>
-              </div>
+              )}
 
               {/* Features Checklist */}
               {features.length > 0 && (
@@ -313,7 +362,7 @@ function CheckoutContent() {
               {/* Cost Breakdown */}
               <div className="space-y-3 pt-4 border-t border-border/60">
                 <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>Harga Langganan ({interval === "year" ? "1 Tahun" : "1 Bulan"})</span>
+                  <span>{isAiCredit ? "Harga Paket Top Up" : `Harga Langganan (${interval === "year" ? "1 Tahun" : "1 Bulan"})`}</span>
                   <span className="text-foreground font-semibold">
                     {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(subtotal)}
                   </span>

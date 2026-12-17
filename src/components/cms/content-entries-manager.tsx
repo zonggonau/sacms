@@ -6,10 +6,11 @@ import {
   ArrowLeft, Plus, Edit, Trash2, FileText, Eye, 
   Clock, CheckCircle2, Archive, Search, Filter,
   CheckSquare, Square, Download, MoreHorizontal, ImageIcon, AlertCircle,
-  Check, Layers, Sparkles, Code2, LayoutGrid, Table2, Kanban,
-  Columns, ChevronDown, X, Link2, FileDown, Loader2
+  Sparkles, Table2, Kanban,
+  Columns, ChevronDown, X, FileDown, Loader2,
+  ArrowUpDown, ArrowUp, ArrowDown, Copy, CalendarRange, FileSpreadsheet, RotateCcw,
+  ListFilter, User, Star
 } from "lucide-react"
-import { ApiSnippetDialog } from "@/components/cms/api-snippet-dialog"
 import {
   Dialog,
   DialogContent,
@@ -26,6 +27,7 @@ import {
   SelectValue as UiSelectValue,
 } from "@/components/ui/select"
 import { ContentKanbanBoard } from "@/components/cms/content-kanban-board"
+import { ContentCalendarView } from "@/components/cms/content-calendar-view"
 import { ColumnSettingsModal } from "@/components/cms/column-settings-modal"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -46,17 +48,38 @@ import {
   DropdownMenuRadioItem
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { toast } from "@/hooks/use-toast"
 import { useConfirm } from "@/components/ui/confirm-dialog"
 import { cn } from "@/lib/utils"
+import { copyToClipboard } from "@/lib/clipboard"
 import {
   bulkContentAction,
   deleteEntryAction,
   updateContentEntryStatusAction,
   getEntriesAction,
+  duplicateEntryAction,
+  restoreEntryAction,
+  permanentlyDeleteEntryAction,
 } from "@/actions/content"
-import { extractEntryLabel, extractEntrySubtitle, RelationLabelItem } from "@/lib/relation-labels"
-import { allowedUserTransitions, isWorkflowStatus, WorkflowStatus } from "@/lib/content-workflow-rules"
+import { extractEntryLabel, resolveRelationTargetSlug, RelationLabelItem } from "@/lib/relation-labels"
+import {
+  SYSTEM_COLUMNS,
+  SYSTEM_COLUMN_KEYS,
+  SYSTEM_COLUMN_LABEL_MAP,
+  isFieldTableEligible,
+  selectDefaultColumns,
+  sanitizeVisibleColumns,
+  formatCellTextValue,
+  resolveSelectLabel,
+} from "@/lib/cms/table-columns"
+import { allowedUserTransitions, CONTENT_STATUSES, isWorkflowStatus, WorkflowStatus } from "@/lib/content-workflow-rules"
+import { normalizeSelectOptions } from "@/lib/select-options"
+import { safeHrefOrUndefined } from "@/lib/safe-href"
+import { aiFormContext, SMART_FILL_CREDIT_COST, smartFillFields } from "@/lib/content/field-ai"
+import { updateEntryAction } from "@/actions/content"
+import { roleHasPermission, PERMISSIONS } from "@/lib/rbac/staff"
 
 const STATUS_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
   DRAFT:     { label: "Draft",      color: "bg-muted text-muted-foreground border-border/80", icon: FileText },
@@ -68,16 +91,53 @@ const STATUS_CONFIG: Record<string, { label: string; color: string; icon: any }>
   REJECTED:  { label: "Rejected",   color: "bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20", icon: AlertCircle },
 }
 
-function stripHtml(html: string) {
-  if (!html) return ""
-  return html.replace(/<[^>]*>?/gm, '').replace(/&nbsp;/g, ' ')
+// Mirrors TRASH_RESTORE_WINDOW_DAYS in entry-service.ts — kept as a literal
+// here rather than imported since that module pulls in server-only Prisma/DB
+// code that must never end up in the client bundle.
+const TRASH_RESTORE_WINDOW_DAYS = 30
+const ENTRIES_PAGE_SIZE = 100
+const EMPTY_RELATION_LABELS: Record<string, RelationLabelItem> = {}
+const BULK_EDITABLE_TYPES = new Set([
+  "text", "textarea", "richText", "markdown", "number", "currency", "percent",
+  "date", "datetime", "time", "select", "boolean", "email", "url", "phone", "uid", "rating", "color",
+])
+
+function entryPageForCount(count: number) {
+  return Math.max(1, Math.ceil(count / ENTRIES_PAGE_SIZE))
 }
 
-export function ContentEntriesManager({ 
-  contentType, 
+function localDateBoundary(value: string, offsetDays = 0) {
+  if (!value) return undefined
+  const date = new Date(`${value}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return undefined
+  if (offsetDays) date.setDate(date.getDate() + offsetDays)
+  return date.toISOString()
+}
+
+function parseEntryData(entry: any) {
+  if (typeof entry.data !== "string") return entry
+  try {
+    return { ...entry, data: JSON.parse(entry.data) }
+  } catch {
+    return { ...entry, data: {} }
+  }
+}
+
+export function sanitizeCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? "" : String(value)
+  // Neutralize spreadsheet formula injection (=, +, -, @, TAB, CR)
+  const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+  if (/[",\n\r]/.test(neutralized)) return `"${neutralized.replace(/"/g, '""')}"`
+  return neutralized
+}
+
+export function ContentEntriesManager({
+  contentType,
   initialEntries,
-  initialRelationLabels = {},
+  initialTotalCount,
+  initialRelationLabels = EMPTY_RELATION_LABELS,
   relatedSchemas = {},
+  authors = [],
   tenantSlug,
   contentTypeSlug,
   isLimitReached = false,
@@ -86,11 +146,13 @@ export function ContentEntriesManager({
   basePath,
   userRole = "owner",
   customPermissions = null,
-}: { 
-  contentType: any, 
+}: {
+  contentType: any,
   initialEntries: any[],
+  initialTotalCount?: number,
   initialRelationLabels?: Record<string, RelationLabelItem>,
   relatedSchemas?: Record<string, { name: string; slug: string; fields: any[] }>,
+  authors?: { id: string; name: string | null; email: string }[],
   tenantSlug: string,
   contentTypeSlug: string,
   isLimitReached?: boolean,
@@ -107,82 +169,174 @@ export function ContentEntriesManager({
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [searchQuery, setSearchQuery] = useState("")
   const [searchTargetField, setSearchTargetField] = useState<string>("all")
-  const [statusFilter, setStatusFilter] = useState<string[]>(["DRAFT", "PUBLISHED", "IN_REVIEW", "ARCHIVED", "APPROVED", "SCHEDULED", "REJECTED"])
-  const [isApiSnippetOpen, setIsApiSnippetOpen] = useState(false)
+  const [statusFilter, setStatusFilter] = useState<WorkflowStatus[]>([...CONTENT_STATUSES])
   const [isColumnModalOpen, setIsColumnModalOpen] = useState(false)
-  const [viewMode, setViewMode] = useState<"table" | "kanban">("table")
+  const [viewMode, setViewMode] = useState<"table" | "kanban" | "calendar">("table")
   const [relationLabelsMap, setRelationLabelsMap] = useState<Record<string, RelationLabelItem>>(initialRelationLabels)
 
-  // The server only hands us the first page (see cms/content/[slug]/page.tsx —
-  // capped at 200 for the initial render). Search/filter here run in-memory
-  // over whatever's in `entries`, which used to mean anything past that cap
-  // was silently unreachable — "Muat Lebih Banyak" below fetches further
-  // pages on demand via the same getEntriesAction the server uses, so large
-  // collections stay fully searchable rather than truncated.
+  const initialHasMore =
+    typeof initialTotalCount === "number"
+      ? initialEntries.length < initialTotalCount
+      : initialEntries.length >= 200
   const [entries, setEntries] = useState<any[]>(initialEntries)
-  const [entriesPage, setEntriesPage] = useState(1)
-  const [hasMoreEntries, setHasMoreEntries] = useState(initialEntries.length >= 200)
+  const [totalCount, setTotalCount] = useState<number>(initialTotalCount ?? initialEntries.length)
+  const [entriesPage, setEntriesPage] = useState(() => entryPageForCount(initialEntries.length))
+  const [hasMoreEntries, setHasMoreEntries] = useState(initialHasMore)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
-  const ENTRIES_PAGE_SIZE = 100
+  const [sortBy, setSortBy] = useState<"createdAt" | "updatedAt" | "status">("createdAt")
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
+  const [isServerSearching, setIsServerSearching] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
+  const [searchAttempt, setSearchAttempt] = useState(0)
+  const activeQuery = useRef<{ cancelled: boolean } | null>(null)
 
-  // router.refresh() after a delete/status-change/bulk action re-runs the
-  // server component and hands us a fresh `initialEntries` prop — but
-  // useState(initialEntries) only applies on mount, so without this the
-  // list would silently keep showing stale data (and any "loaded more"
-  // pages would be lost) on every such refresh. Reset pagination to page 1
-  // since the fresh prop is itself the first page.
+  const [dateField, setDateField] = useState<"createdAt" | "publishedAt">("createdAt")
+  const [dateFrom, setDateFrom] = useState("")
+  const [dateTo, setDateTo] = useState("")
+  const [authorFilter, setAuthorFilter] = useState("")
+  const hasDateFilter = Boolean(dateFrom || dateTo)
+
   useEffect(() => {
-    setEntries(initialEntries)
-    setEntriesPage(1)
-    setHasMoreEntries(initialEntries.length >= 200)
-  }, [initialEntries])
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 400)
+    return () => clearTimeout(timer)
+  }, [searchQuery])
 
-  const handleLoadMoreEntries = async () => {
-    setIsLoadingMore(true)
-    try {
-      const nextPage = entriesPage + 1
-      const result = await getEntriesAction(tenantSlug, contentTypeSlug, {
-        page: nextPage,
-        pageSize: ENTRIES_PAGE_SIZE,
-      })
-      if ("error" in result && result.error) {
-        toast({ variant: "destructive", title: "Gagal Memuat Data", description: result.error })
-        return
-      }
-      const newEntries = (result.entries || []).map((e: any) => {
-        let parsedData = e.data
-        if (typeof e.data === "string") {
-          try { parsedData = JSON.parse(e.data) } catch { parsedData = {} }
-        }
-        return { ...e, data: parsedData }
-      })
-      setEntries(prev => {
-        const existingIds = new Set(prev.map((e: any) => e.id))
-        return [...prev, ...newEntries.filter((e: any) => !existingIds.has(e.id))]
-      })
-      if (result.relationLabels) {
-        setRelationLabelsMap(prev => ({ ...prev, ...result.relationLabels }))
-      }
-      setEntriesPage(nextPage)
-      const total = result.meta?.pagination?.total ?? 0
-      setHasMoreEntries(nextPage * ENTRIES_PAGE_SIZE < total)
-    } catch (err: any) {
-      toast({ variant: "destructive", title: "Gagal Memuat Data", description: err.message || "Terjadi kesalahan" })
-    } finally {
-      setIsLoadingMore(false)
+  const query = useMemo(() => ({
+    search: debouncedSearch || undefined,
+    searchField: debouncedSearch ? searchTargetField : undefined,
+    statuses: statusFilter.length === CONTENT_STATUSES.length ? undefined : statusFilter,
+    sortBy,
+    sortOrder,
+    authorId: authorFilter || undefined,
+    dateField,
+    dateFrom: localDateBoundary(dateFrom),
+    dateBefore: localDateBoundary(dateTo, 1),
+  }), [debouncedSearch, searchTargetField, statusFilter, sortBy, sortOrder, authorFilter, dateField, dateFrom, dateTo])
+
+  const [isTrashView, setIsTrashView] = useState(false)
+
+  useEffect(() => {
+    if (isTrashView) return
+    const request = { cancelled: false }
+    activeQuery.current = request
+    const useInitial = !query.search && !query.statuses && !query.authorId && !query.dateFrom &&
+      !query.dateBefore && query.sortBy === "createdAt" && query.sortOrder === "desc"
+
+    setSearchError(null)
+    setIsLoadingMore(false)
+    setSelectedIds([])
+
+    if (useInitial) {
+      setEntries(initialEntries)
+      setTotalCount(initialTotalCount ?? initialEntries.length)
+      setRelationLabelsMap(initialRelationLabels)
+      setEntriesPage(entryPageForCount(initialEntries.length))
+      setHasMoreEntries(initialHasMore)
+      setIsServerSearching(false)
+    } else {
+      setIsServerSearching(true)
+      void getEntriesAction(tenantSlug, contentTypeSlug, { ...query, page: 1, pageSize: ENTRIES_PAGE_SIZE })
+        .then((result) => {
+          if (request.cancelled) return
+          if (result.error) {
+            setSearchError("Filter entri gagal dimuat.")
+            return
+          }
+          const newEntries = (result.entries || []).map(parseEntryData)
+          const total = result.meta?.pagination?.total ?? newEntries.length
+          setEntries(newEntries)
+          setTotalCount(total)
+          setRelationLabelsMap(result.relationLabels || {})
+          setEntriesPage(1)
+          setHasMoreEntries(newEntries.length < total)
+        })
+        .catch(() => {
+          if (!request.cancelled) setSearchError("Filter entri gagal dimuat.")
+        })
+        .finally(() => {
+          if (!request.cancelled) setIsServerSearching(false)
+        })
+    }
+
+    return () => { request.cancelled = true }
+  }, [query, tenantSlug, contentTypeSlug, initialEntries, initialTotalCount, initialRelationLabels, initialHasMore, searchAttempt, isTrashView])
+
+  const toggleSort = (column: "createdAt" | "updatedAt" | "status") => {
+    if (sortBy === column) {
+      setSortOrder(prev => (prev === "asc" ? "desc" : "asc"))
+    } else {
+      setSortBy(column)
+      setSortOrder("desc")
     }
   }
 
-  // Default visible columns: first 4 fields
+  const handleLoadMoreEntries = async () => {
+    if (isLoadingMore || isServerSearching || searchError || searchQuery.trim() !== debouncedSearch) return
+    const request = activeQuery.current
+    if (!request || request.cancelled) return
+    setIsLoadingMore(true)
+    try {
+      const nextPage = entriesPage + 1
+      const result = await getEntriesAction(tenantSlug, contentTypeSlug, { ...query, page: nextPage, pageSize: ENTRIES_PAGE_SIZE })
+      if (request.cancelled) return
+      if (result.error) {
+        toast({ variant: "destructive", title: "Gagal Memuat Data", description: result.error })
+        return
+      }
+
+      const newEntries = (result.entries || []).map(parseEntryData)
+      setEntries(prev => {
+        const existingIds = new Set(prev.map((entry) => entry.id))
+        return [...prev, ...newEntries.filter((entry) => !existingIds.has(entry.id))]
+      })
+      setRelationLabelsMap(prev => ({ ...prev, ...result.relationLabels }))
+      setEntriesPage(nextPage)
+      const total = result.meta?.pagination?.total
+      if (typeof total === "number") setTotalCount(total)
+      setHasMoreEntries(nextPage * ENTRIES_PAGE_SIZE < (total ?? 0))
+    } catch {
+      if (!request.cancelled) toast({ variant: "destructive", title: "Gagal Memuat Data" })
+    } finally {
+      if (!request.cancelled) setIsLoadingMore(false)
+    }
+  }
+
+  // Eligible non-password, CMS-visible fields & smart default columns (never showing technical ID by default)
+  const eligibleFields = useMemo(
+    () => (contentType?.fields || []).filter(isFieldTableEligible),
+    [contentType],
+  )
+
   const defaultColumns = useMemo(() => {
-    const fields = contentType?.fields || []
-    const keys = fields.slice(0, 4).map((f: any) => f.slug)
-    return keys.length > 0 ? keys : ["id"]
-  }, [contentType])
+    const selected = selectDefaultColumns(eligibleFields, 5)
+    return selected.length > 0 ? selected : [SYSTEM_COLUMN_KEYS.CREATED_AT]
+  }, [eligibleFields])
+
+  const validColumnKeys = useMemo(() => {
+    const valid = new Set<string>()
+    for (const f of eligibleFields) {
+      valid.add(f.slug)
+      const ft = String(f.type || "").toLowerCase()
+      if (ft === "relation" || f.relationSlug) {
+        const targetKey = f.options?.targetModel === "member" ? "__member__" : resolveRelationTargetSlug(f)
+        const relSchema = targetKey ? relatedSchemas[targetKey] : null
+        if (relSchema?.fields) {
+          for (const rf of relSchema.fields.filter(isFieldTableEligible)) {
+            valid.add(`${f.slug}.${rf.slug}`)
+          }
+        }
+      }
+    }
+    for (const sys of SYSTEM_COLUMNS) {
+      valid.add(sys.key)
+    }
+    return valid
+  }, [eligibleFields, relatedSchemas])
 
   const storageKey = `sacms_cols_${tenantSlug}_${contentTypeSlug}`
 
-  // Load visible columns from localStorage or use defaults
+  // Load visible columns from localStorage or use smart defaults
   const [visibleColumns, setVisibleColumns] = useState<string[]>(defaultColumns)
   const [downloadingDocxId, setDownloadingDocxId] = useState<string | null>(null)
 
@@ -232,6 +386,11 @@ export function ContentEntriesManager({
   const importFileInputRef = useRef<HTMLInputElement>(null)
   const [isExportingEntries, setIsExportingEntries] = useState(false)
   const [isImportingEntries, setIsImportingEntries] = useState(false)
+  const [importResult, setImportResult] = useState<{
+    imported: number
+    failed: number
+    failures: Array<{ index: number; error: string }>
+  } | null>(null)
 
   const handleExportEntries = async () => {
     setIsExportingEntries(true)
@@ -253,11 +412,89 @@ export function ContentEntriesManager({
       a.remove()
       URL.revokeObjectURL(url)
 
-      toast({ title: "Data Diekspor", description: `${payload.count} entri berhasil diunduh sebagai JSON.` })
+      toast({
+        title: payload.truncated ? "Data Diekspor (Terpotong)" : "Data Diekspor",
+        description: payload.truncated
+          ? `${payload.count} entri pertama diunduh sebagai JSON (sebagian data melebihi batas ekspor sekaligus).`
+          : `${payload.count} entri berhasil diunduh sebagai JSON.`,
+      })
     } catch (err: any) {
       toast({ variant: "destructive", title: "Gagal Mengekspor Data", description: err.message })
     } finally {
       setIsExportingEntries(false)
+    }
+  }
+
+  const csvCell = sanitizeCsvCell
+
+  const [isExportingCsv, setIsExportingCsv] = useState(false)
+
+  const handleExportEntriesCsv = async () => {
+    setIsExportingCsv(true)
+    try {
+      const res = await fetch(`/api/tenant/${tenantSlug}/content-types/slug/${contentTypeSlug}/entries/export`)
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}))
+        throw new Error(errJson.error || "Gagal mengekspor data")
+      }
+      const payload = await res.json()
+      const exportFields = (contentType?.fields || []).filter(
+        (f: any) => String(f.type || "").toLowerCase() !== "password",
+      )
+
+      const headers = ["id", "status", "locale", ...exportFields.map((f: any) => f.name || f.slug), "publishedAt", "createdAt"]
+      const rows = (payload.entries || []).map((e: any) => {
+        const row: unknown[] = [e.sourceId, e.status, e.locale || "id"]
+        for (const f of exportFields) {
+          const raw = e.data?.[f.slug]
+          if (raw === undefined || raw === null || raw === "") {
+            row.push("")
+          } else if (String(f.type || "").toLowerCase() === "relation" || f.relationSlug) {
+            const ids = Array.isArray(raw) ? raw : [raw]
+            const labels = ids
+              .map((item: unknown) => {
+                const id =
+                  typeof item === "string"
+                    ? item
+                    : item && typeof item === "object" && "id" in item
+                      ? String((item as any).id)
+                      : ""
+                if (!id) return ""
+                return relationLabelsMap[id]?.label || id
+              })
+              .filter(Boolean)
+            row.push(labels.join(", "))
+          } else {
+            const formatted = formatCellTextValue(raw, f.type, f.options, relationLabelsMap)
+            row.push(formatted === "-" ? "" : formatted)
+          }
+        }
+        row.push(e.publishedAt || "", e.createdAt || "")
+        return row
+      })
+
+      const csv = [headers, ...rows].map(row => row.map(csvCell).join(",")).join("\r\n")
+      // BOM so Excel detects UTF-8 instead of mangling non-ASCII (e.g. Indonesian diacritics).
+      const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = `sacms-entries-${contentTypeSlug}-${new Date().toISOString().slice(0, 10)}.csv`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+
+      toast({
+        title: payload.truncated ? "Data Diekspor (Terpotong)" : "Data Diekspor",
+        description: payload.truncated
+          ? `${rows.length} entri pertama diunduh sebagai CSV (sebagian data melebihi batas ekspor sekaligus).`
+          : `${rows.length} entri berhasil diunduh sebagai CSV.`,
+      })
+    } catch (err: any) {
+      toast({ variant: "destructive", title: "Gagal Mengekspor Data", description: err.message })
+    } finally {
+      setIsExportingCsv(false)
     }
   }
 
@@ -282,12 +519,12 @@ export function ContentEntriesManager({
       const data = await res.json()
       if (!res.ok) throw new Error(data?.error || "Gagal mengimpor data")
 
-      toast({
-        title: "Data Diimpor",
-        description: `${data.imported} entri baru ditambahkan sebagai draft.${data.failed > 0 ? ` ${data.failed} entri gagal (lihat konsol).` : ""}`,
-      })
-      if (data.failed > 0) console.warn("[Import Entries] Failures:", data.failures)
-      router.refresh()
+      if (data.failed > 0) {
+        setImportResult(data)
+      } else {
+        toast({ title: "Data Diimpor", description: `${data.imported} entri baru ditambahkan sebagai draf.` })
+      }
+      if (data.imported > 0) router.refresh()
     } catch (err: any) {
       toast({ variant: "destructive", title: "Gagal Mengimpor Data", description: err.message })
     } finally {
@@ -300,18 +537,21 @@ export function ContentEntriesManager({
       const saved = localStorage.getItem(storageKey)
       if (saved) {
         const parsed = JSON.parse(saved)
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setVisibleColumns(parsed)
-        }
+        setVisibleColumns(sanitizeVisibleColumns(parsed, validColumnKeys, defaultColumns))
+      } else {
+        setVisibleColumns(defaultColumns)
       }
-    } catch {}
-  }, [storageKey])
+    } catch {
+      setVisibleColumns(defaultColumns)
+    }
+  }, [storageKey, validColumnKeys, defaultColumns])
 
   const handleSaveVisibleColumns = (cols: string[]) => {
-    setVisibleColumns(cols)
+    const cleaned = sanitizeVisibleColumns(cols, validColumnKeys, defaultColumns)
+    setVisibleColumns(cleaned)
     try {
-      localStorage.setItem(storageKey, JSON.stringify(cols))
-      toast({ title: "Pengaturan Kolom Disimpan", description: `${cols.length} kolom aktif dipilih.` })
+      localStorage.setItem(storageKey, JSON.stringify(cleaned))
+      toast({ title: "Pengaturan Kolom Disimpan", description: `${cleaned.length} kolom aktif dipilih.` })
     } catch {}
   }
 
@@ -327,13 +567,13 @@ export function ContentEntriesManager({
   useEffect(() => {
     try {
       const saved = localStorage.getItem("sacms_cms_view_mode")
-      if (saved === "table" || saved === "kanban") {
+      if (saved === "table" || saved === "kanban" || saved === "calendar") {
         setViewMode(saved)
       }
     } catch {}
   }, [])
 
-  const handleViewModeChange = (mode: "table" | "kanban") => {
+  const handleViewModeChange = (mode: "table" | "kanban" | "calendar") => {
     setViewMode(mode)
     try {
       localStorage.setItem("sacms_cms_view_mode", mode)
@@ -343,14 +583,13 @@ export function ContentEntriesManager({
   // Available search target options
   const searchOptions = useMemo(() => {
     const opts = [{ value: "all", label: "Semua Kolom" }]
-    const fields = contentType?.fields || []
-    for (const f of fields) {
+    for (const f of eligibleFields) {
       opts.push({ value: f.slug, label: f.name })
-      // If relation, also add sub-fields
-      const targetSlug = f.relationSlug || f.options?.targetSlug
-      const relSchema = targetSlug ? relatedSchemas[targetSlug] : null
+      // If relation, also add eligible sub-fields (including Member targets)
+      const targetKey = f.options?.targetModel === "member" ? "__member__" : resolveRelationTargetSlug(f)
+      const relSchema = targetKey ? relatedSchemas[targetKey] : null
       if (relSchema && relSchema.fields?.length > 0) {
-        for (const rf of relSchema.fields) {
+        for (const rf of relSchema.fields.filter(isFieldTableEligible)) {
           opts.push({
             value: `${f.slug}.${rf.slug}`,
             label: `${f.name} ➔ ${rf.name}`
@@ -359,80 +598,9 @@ export function ContentEntriesManager({
       }
     }
     return opts
-  }, [contentType, relatedSchemas])
+  }, [eligibleFields, relatedSchemas])
 
-  // Filtered entries by query, target field, and workflow status
-  const filteredEntries = useMemo(() => {
-    return entries.filter(entry => {
-      const data = entry.data || {}
-      const matchesStatus = statusFilter.includes(entry.status)
-      if (!matchesStatus) return false
-
-      if (!searchQuery.trim()) return true
-      const q = searchQuery.toLowerCase()
-
-      if (searchTargetField === "all") {
-        // Search in main label/title
-        const mainLabel = extractEntryLabel(data, entry.id).toLowerCase()
-        if (mainLabel.includes(q)) return true
-        if (entry.id.toLowerCase().includes(q)) return true
-
-        // Search in all entry.data string values
-        for (const [key, val] of Object.entries(data)) {
-          if (val && typeof val === "string" && val.toLowerCase().includes(q)) return true
-          if (Array.isArray(val) && val.some(item => typeof item === "string" && item.toLowerCase().includes(q))) return true
-          // If val matches a relation label
-          if (typeof val === "string" && relationLabelsMap[val]) {
-            const relItem = relationLabelsMap[val]
-            if (relItem.label.toLowerCase().includes(q)) return true
-            if (relItem.subtitle && relItem.subtitle.toLowerCase().includes(q)) return true
-            if (relItem.data) {
-              for (const rVal of Object.values(relItem.data)) {
-                if (typeof rVal === "string" && rVal.toLowerCase().includes(q)) return true
-              }
-            }
-          }
-        }
-        return false
-      } else {
-        // Targeted Field Search
-        if (searchTargetField.includes(".")) {
-          const [relSlug, subSlug] = searchTargetField.split(".")
-          const relId = data[relSlug]
-          if (relId) {
-            const ids = Array.isArray(relId) ? relId : [relId]
-            return ids.some(id => {
-              const relData = relationLabelsMap[id]?.data
-              if (relData && relData[subSlug]) {
-                return String(relData[subSlug]).toLowerCase().includes(q)
-              }
-              return false
-            })
-          }
-          return false
-        } else {
-          const val = data[searchTargetField]
-          if (val === undefined || val === null) return false
-          if (typeof val === "string") {
-            if (val.toLowerCase().includes(q)) return true
-            if (relationLabelsMap[val]?.label.toLowerCase().includes(q)) return true
-            if (relationLabelsMap[val]?.subtitle?.toLowerCase().includes(q)) return true
-          } else if (Array.isArray(val)) {
-            return val.some(item => {
-              if (typeof item === "string") {
-                if (item.toLowerCase().includes(q)) return true
-                if (relationLabelsMap[item]?.label.toLowerCase().includes(q)) return true
-              }
-              return false
-            })
-          } else {
-            return String(val).toLowerCase().includes(q)
-          }
-          return false
-        }
-      }
-    })
-  }, [entries, searchQuery, searchTargetField, statusFilter, relationLabelsMap])
+  const filteredEntries = entries
 
   const handleToggleSelectAll = () => {
     if (selectedIds.length === filteredEntries.length) {
@@ -457,25 +625,112 @@ export function ContentEntriesManager({
   const [bulkEditFieldSlug, setBulkEditFieldSlug] = useState<string>("")
   const [bulkEditValue, setBulkEditValue] = useState<string>("")
   const [isBulkEditSubmitting, setIsBulkEditSubmitting] = useState(false)
+  const [isBulkAiEnriching, setIsBulkAiEnriching] = useState(false)
+  const [bulkAiProgress, setBulkAiProgress] = useState<{ done: number; total: number } | null>(null)
 
-  const BULK_EDITABLE_TYPES = new Set([
-    "text", "textarea", "richText", "markdown", "number", "currency", "percent",
-    "date", "datetime", "time", "select", "boolean", "email", "url", "phone", "uid", "rating", "color",
-  ])
   const bulkEditableFields = useMemo(
     () => (contentType?.fields || []).filter((f: any) => BULK_EDITABLE_TYPES.has(f.type)),
     [contentType]
   )
   const bulkEditField = bulkEditableFields.find((f: any) => f.slug === bulkEditFieldSlug)
+  const aiEnrichableFields = useMemo(
+    () => smartFillFields(contentType?.fields || [], { kind: "contentType", slug: contentTypeSlug }),
+    [contentType, contentTypeSlug],
+  )
+
+  const handleBulkAiEnrich = async () => {
+    if (selectedIds.length === 0 || aiEnrichableFields.length === 0) return
+    const targetEntries = entries.filter((e) => selectedIds.includes(e.id))
+    const estimatedCredits = targetEntries.length * SMART_FILL_CREDIT_COST
+    const confirmed = await confirm({
+      title: `Perkaya ${targetEntries.length} entri dengan AI?`,
+      description: `AI akan melengkapi field kosong (seperti SEO & ringkasan) dari konteks entri yang sudah ada. Perkiraan biaya: hingga ${estimatedCredits} kredit AI.`,
+      confirmLabel: "Jalankan AI Enrichment",
+    })
+    if (!confirmed) return
+
+    setIsBulkAiEnriching(true)
+    setBulkAiProgress({ done: 0, total: targetEntries.length })
+    const formTarget = { kind: "contentType", slug: contentTypeSlug } as const
+    let updatedCount = 0
+    let skippedCount = 0
+
+    try {
+      for (let i = 0; i < targetEntries.length; i++) {
+        const entry = targetEntries[i]
+        const data = (entry.data || {}) as Record<string, unknown>
+        const missingSlugs = aiEnrichableFields
+          .filter((f) => {
+            const v = data[f.slug]
+            if (f.type === "seo") {
+              const s = v as Record<string, unknown> | undefined
+              return !s?.meta_title || !s?.meta_description
+            }
+            return v === undefined || v === null || String(v).trim() === ""
+          })
+          .map((f) => f.slug)
+
+        if (missingSlugs.length === 0) {
+          skippedCount++
+          setBulkAiProgress({ done: i + 1, total: targetEntries.length })
+          continue
+        }
+
+        const context = aiFormContext(contentType?.fields || [], data, formTarget)
+        const res = await fetch(`/api/tenant/${encodeURIComponent(tenantSlug)}/ai/smart-fill`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            form: formTarget,
+            fieldSlugs: missingSlugs,
+            prompt: "Lengkapi field yang kosong secara ringkas, faktual, dan optimal untuk SEO.",
+            context,
+          }),
+        })
+        if (res.ok) {
+          const payload = await res.json().catch(() => ({}))
+          if (payload?.content && Object.keys(payload.content).length > 0) {
+            const saveRes = await updateEntryAction(tenantSlug, contentTypeSlug, entry.id, {
+              data: { ...data, ...payload.content },
+            })
+            if (saveRes?.success) updatedCount++
+          }
+        }
+        setBulkAiProgress({ done: i + 1, total: targetEntries.length })
+      }
+
+      toast({
+        title: "AI Enrichment Selesai",
+        description: `${updatedCount} entri diperkaya dengan AI${skippedCount ? `, ${skippedCount} sudah lengkap` : ""}.`,
+      })
+      setSelectedIds([])
+      router.refresh()
+    } catch {
+      toast({ variant: "destructive", title: "AI Enrichment Terhenti", description: "Sebagian entri gagal diproses." })
+    } finally {
+      setIsBulkAiEnriching(false)
+      setBulkAiProgress(null)
+    }
+  }
 
   const handleSubmitBulkEdit = async () => {
     if (!bulkEditField) return
+    let value: unknown = bulkEditValue
+    if (bulkEditField.type === "boolean") {
+      if (bulkEditValue !== "true" && bulkEditValue !== "false") {
+        toast({ variant: "destructive", title: "Nilai Wajib Dipilih", description: "Pilih Ya atau Tidak." })
+        return
+      }
+      value = bulkEditValue === "true"
+    } else if (["number", "currency", "percent", "rating"].includes(bulkEditField.type)) {
+      if (bulkEditValue.trim() === "" || Number.isNaN(Number(bulkEditValue))) {
+        toast({ variant: "destructive", title: "Angka Tidak Valid", description: "Masukkan nilai numerik yang valid." })
+        return
+      }
+      value = Number(bulkEditValue)
+    }
     setIsBulkEditSubmitting(true)
     try {
-      let value: unknown = bulkEditValue
-      if (bulkEditField.type === "boolean") value = bulkEditValue === "true"
-      else if (["number", "currency", "percent", "rating"].includes(bulkEditField.type)) value = Number(bulkEditValue)
-
       const res = await bulkContentAction(tenantSlug, contentTypeSlug, selectedIds, "setField", {
         slug: bulkEditField.slug,
         value,
@@ -502,17 +757,29 @@ export function ContentEntriesManager({
     }
   }
 
-  const handleBulkAction = async (action: "publish" | "draft" | "archive" | "delete") => {
+  const handleBulkAction = async (action: "publish" | "draft" | "delete") => {
     if (selectedIds.length === 0) return
-    if (
-      action === "delete" &&
-      !(await confirm({
-        title: `Hapus ${selectedIds.length} entri terpilih?`,
-        description: "Entri akan dihapus secara permanen.",
-        confirmLabel: "Hapus entri",
-        variant: "destructive",
-      }))
-    ) {
+    const confirmConfig =
+      action === "delete"
+        ? {
+            title: `Hapus ${selectedIds.length} entri terpilih?`,
+            description: `Entri akan dipindahkan ke Sampah dan masih bisa dipulihkan selama ${TRASH_RESTORE_WINDOW_DAYS} hari.`,
+            confirmLabel: "Hapus entri",
+            variant: "destructive" as const,
+          }
+        : action === "publish"
+          ? {
+              title: `Publikasikan ${selectedIds.length} entri terpilih?`,
+              description: "Entri yang dipilih akan segera tayang ke API publik dan website Anda.",
+              confirmLabel: "Publikasikan",
+            }
+          : {
+              title: `Kembalikan ${selectedIds.length} entri ke Draft?`,
+              description: "Entri yang sebelumnya tayang tidak lagi muncul di API publik.",
+              confirmLabel: "Jadikan Draft",
+            }
+
+    if (!(await confirm(confirmConfig))) {
       return
     }
 
@@ -525,7 +792,7 @@ export function ContentEntriesManager({
       } else {
         toast({ variant: "destructive", title: "Aksi Gagal", description: res.error })
       }
-    } catch (error) {
+    } catch {
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal memproses aksi massal" })
     }
   }
@@ -552,27 +819,167 @@ export function ContentEntriesManager({
     }
   }
 
-  const handleStatusChange = async (entryId: string, newStatus: string) => {
+  const [duplicatingEntryId, setDuplicatingEntryId] = useState<string | null>(null)
+
+  const handleDuplicateEntry = async (id: string) => {
+    setDuplicatingEntryId(id)
     try {
-      const res = await updateContentEntryStatusAction(tenantSlug, contentTypeSlug, entryId, newStatus)
+      const res = await duplicateEntryAction(tenantSlug, contentTypeSlug, id)
+      if (res.success && res.entry) {
+        toast({ title: "Entri Diduplikasi", description: "Salinan baru dibuat sebagai Draft." })
+        router.push(`${navBasePath}/content/${contentTypeSlug}/edit/${res.entry.id}`)
+      } else {
+        const detailMsg = res.details && typeof res.details === "object"
+          ? Object.values(res.details).filter(Boolean).join(", ")
+          : ""
+        toast({
+          variant: "destructive",
+          title: "Gagal Menduplikasi",
+          description: detailMsg ? `${res.error || "Validasi gagal"} (${detailMsg})` : res.error,
+        })
+      }
+    } catch (error: any) {
+      toast({ variant: "destructive", title: "Terjadi Kesalahan", description: error.message || "Gagal menduplikasi entri" })
+    } finally {
+      setDuplicatingEntryId(null)
+    }
+  }
+
+  // ── Trash (soft-delete restore window) ───────────────────────────────────
+  // "Hapus Entri" soft-deletes now (entry-service.ts's deleteContentEntry) —
+  // this toggles a separate view fetching those trashed rows via the same
+  // getEntriesAction, just with trashed: true, so Restore/Delete Forever has
+  // somewhere to live without duplicating the pagination/search plumbing.
+  const [trashedEntries, setTrashedEntries] = useState<any[]>([])
+  const [isLoadingTrash, setIsLoadingTrash] = useState(false)
+  const [restoringEntryId, setRestoringEntryId] = useState<string | null>(null)
+  const [purgingEntryId, setPurgingEntryId] = useState<string | null>(null)
+
+  const loadTrashedEntries = async () => {
+    setIsLoadingTrash(true)
+    try {
+      const result = await getEntriesAction(tenantSlug, contentTypeSlug, {
+        page: 1,
+        pageSize: 100,
+        trashed: true,
+        sortBy: "updatedAt",
+        sortOrder: "desc",
+      })
+      if ("error" in result && result.error) {
+        toast({ variant: "destructive", title: "Gagal Memuat Sampah", description: result.error })
+        return
+      }
+      setTrashedEntries((result.entries || []).map(parseEntryData))
+    } catch (err: any) {
+      toast({ variant: "destructive", title: "Gagal Memuat Sampah", description: err.message || "Terjadi kesalahan" })
+    } finally {
+      setIsLoadingTrash(false)
+    }
+  }
+
+  const handleToggleTrashView = () => {
+    const next = !isTrashView
+    setIsTrashView(next)
+    if (next) loadTrashedEntries()
+  }
+
+  const handleRestoreEntry = async (id: string) => {
+    setRestoringEntryId(id)
+    try {
+      const res = await restoreEntryAction(tenantSlug, contentTypeSlug, id)
+      if (res.success) {
+        toast({ title: "Entri Dipulihkan", description: "Entri telah dikembalikan sebagai Draft." })
+        setTrashedEntries(prev => prev.filter(e => e.id !== id))
+        router.refresh()
+      } else {
+        toast({ variant: "destructive", title: "Gagal Memulihkan", description: res.error })
+      }
+    } catch (error: any) {
+      toast({ variant: "destructive", title: "Terjadi Kesalahan", description: error.message || "Gagal memulihkan entri" })
+    } finally {
+      setRestoringEntryId(null)
+    }
+  }
+
+  const handlePermanentlyDeleteEntry = async (id: string) => {
+    if (
+      !(await confirm({
+        title: "Hapus permanen entri ini?",
+        description: "Tindakan ini tidak dapat dibatalkan — entri akan dihapus selamanya.",
+        confirmLabel: "Hapus Selamanya",
+        variant: "destructive",
+      }))
+    )
+      return
+    setPurgingEntryId(id)
+    try {
+      const res = await permanentlyDeleteEntryAction(tenantSlug, contentTypeSlug, id)
+      if (res.success) {
+        toast({ title: "Entri Dihapus Permanen" })
+        setTrashedEntries(prev => prev.filter(e => e.id !== id))
+      } else {
+        toast({ variant: "destructive", title: "Gagal Menghapus", description: res.error })
+      }
+    } catch (error: any) {
+      toast({ variant: "destructive", title: "Terjadi Kesalahan", description: error.message || "Gagal menghapus entri" })
+    } finally {
+      setPurgingEntryId(null)
+    }
+  }
+
+  const [scheduleTarget, setScheduleTarget] = useState<{ entryId: string; title: string } | null>(null)
+  const [scheduleValue, setScheduleValue] = useState("")
+  const [isSchedulingEntry, setIsSchedulingEntry] = useState(false)
+
+  const handleStatusChange = async (entryId: string, newStatus: string, scheduledAt?: string) => {
+    if (newStatus === "SCHEDULED" && !scheduledAt) {
+      const target = entries.find((e) => e.id === entryId)
+      const d = new Date(Date.now() + 60 * 60 * 1000)
+      const pad = (n: number) => String(n).padStart(2, "0")
+      setScheduleValue(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`)
+      setScheduleTarget({ entryId, title: target ? extractEntryLabel(target.data || {}, target.id, { relationLabels: relationLabelsMap }) : "entri ini" })
+      return
+    }
+    try {
+      const res = await updateContentEntryStatusAction(tenantSlug, contentTypeSlug, entryId, newStatus, scheduledAt)
       if ("entry" in res && res.entry) {
-        toast({ title: "Status Diperbarui", description: `Entri dipindahkan ke status ${newStatus}` })
+        const statusLabel = STATUS_CONFIG[newStatus]?.label || newStatus
+        toast({ title: "Status Diperbarui", description: `Entri dipindahkan ke status ${statusLabel}` })
         router.refresh()
       } else {
         toast({ variant: "destructive", title: "Gagal Mengubah Status", description: "error" in res ? (res as any).error : "Gagal mengubah status" })
       }
-    } catch (error) {
+    } catch {
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal memperbarui status entri" })
+    }
+  }
+
+  const handleConfirmScheduleEntry = async () => {
+    if (!scheduleTarget) return
+    const parsed = new Date(scheduleValue)
+    if (!scheduleValue || Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+      toast({ variant: "destructive", title: "Jadwal Tidak Valid", description: "Pilih tanggal & jam terbit di masa depan." })
+      return
+    }
+    setIsSchedulingEntry(true)
+    try {
+      await handleStatusChange(scheduleTarget.entryId, "SCHEDULED", parsed.toISOString())
+      setScheduleTarget(null)
+    } finally {
+      setIsSchedulingEntry(false)
     }
   }
 
   // Resolve column header title
   const getColumnHeader = (colKey: string): string => {
+    if (SYSTEM_COLUMN_LABEL_MAP[colKey]) {
+      return SYSTEM_COLUMN_LABEL_MAP[colKey]
+    }
     if (colKey.includes(".")) {
       const [relSlug, subSlug] = colKey.split(".")
       const relField = contentType?.fields.find((f: any) => f.slug === relSlug)
-      const targetSlug = relField?.relationSlug || relField?.options?.targetSlug
-      const relSchema = targetSlug ? relatedSchemas[targetSlug] : null
+      const targetKey = relField?.options?.targetModel === "member" ? "__member__" : resolveRelationTargetSlug(relField)
+      const relSchema = targetKey ? relatedSchemas[targetKey] : null
       const subField = relSchema?.fields.find((f: any) => f.slug === subSlug)
       return `${relField?.name || relSlug} ➔ ${subField?.name || subSlug}`
     }
@@ -580,12 +987,75 @@ export function ContentEntriesManager({
     return field?.name || colKey
   }
 
-  const canCreateEntry = userRole !== "subscriber" && userRole !== "viewer"
-  const canDeleteEntry = userRole !== "subscriber" && userRole !== "viewer"
+  const canCreateEntry = roleHasPermission(userRole, PERMISSIONS.CONTENT_CREATE)
+  const canEditEntry =
+    roleHasPermission(userRole, PERMISSIONS.CONTENT_UPDATE) ||
+    roleHasPermission(userRole, PERMISSIONS.CONTENT_UPDATE_OWN)
+  const canPublishEntry = roleHasPermission(userRole, PERMISSIONS.CONTENT_PUBLISH)
+  const canDeleteEntry =
+    roleHasPermission(userRole, PERMISSIONS.CONTENT_DELETE) ||
+    roleHasPermission(userRole, PERMISSIONS.CONTENT_DELETE_OWN)
+  const canUseAiEnrich = ["owner", "admin", "editor", "super_admin", "developer"].includes(userRole)
 
   return (
     <div className="flex flex-1 flex-col w-full">
       {confirmDialog}
+
+      <Dialog open={importResult !== null} onOpenChange={(open) => { if (!open) setImportResult(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Hasil Impor Data</DialogTitle>
+            <DialogDescription>
+              {importResult?.imported} entri ditambahkan sebagai draf. {importResult?.failed} entri gagal.
+            </DialogDescription>
+          </DialogHeader>
+          {importResult && (
+            <div className="max-h-64 space-y-2 overflow-y-auto text-sm">
+              <ul className="list-disc space-y-1 pl-5">
+                {importResult.failures.map(({ index, error }) => (
+                  <li key={index} className="break-words">Entri ke-{index + 1} — {error}</li>
+                ))}
+              </ul>
+              {importResult.failed > importResult.failures.length && (
+                <p className="text-muted-foreground">Ditampilkan {importResult.failures.length} kegagalan pertama.</p>
+              )}
+            </div>
+          )}
+          <DialogFooter>
+            <Button type="button" onClick={() => setImportResult(null)}>Tutup</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={scheduleTarget !== null} onOpenChange={(open) => { if (!open && !isSchedulingEntry) setScheduleTarget(null) }}>
+        <DialogContent className="sm:max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold">Jadwalkan Terbit</DialogTitle>
+            <DialogDescription className="text-xs">
+              Tentukan kapan <span className="font-semibold text-foreground">{scheduleTarget?.title}</span> otomatis dipublikasikan.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5 py-1">
+            <label htmlFor="table-schedule-at" className="text-xs font-bold text-foreground">Tanggal &amp; Jam Terbit</label>
+            <Input
+              id="table-schedule-at"
+              type="datetime-local"
+              value={scheduleValue}
+              onChange={(e) => setScheduleValue(e.target.value)}
+              className="h-10 rounded-xl text-sm"
+            />
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" className="rounded-xl text-xs" disabled={isSchedulingEntry} onClick={() => setScheduleTarget(null)}>
+              Batal
+            </Button>
+            <Button className="rounded-xl text-xs font-bold gap-1.5" disabled={isSchedulingEntry} onClick={handleConfirmScheduleEntry}>
+              {isSchedulingEntry ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Clock className="h-3.5 w-3.5" />}
+              Jadwalkan
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={isBulkEditOpen} onOpenChange={setIsBulkEditOpen}>
         <DialogContent className="sm:max-w-md rounded-2xl">
@@ -599,7 +1069,13 @@ export function ContentEntriesManager({
           <div className="space-y-3 py-2">
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-foreground">Field</label>
-              <UiSelect value={bulkEditFieldSlug} onValueChange={setBulkEditFieldSlug}>
+              <UiSelect
+                value={bulkEditFieldSlug}
+                onValueChange={(slug) => {
+                  setBulkEditFieldSlug(slug)
+                  setBulkEditValue("")
+                }}
+              >
                 <UiSelectTrigger className="h-9 rounded-xl text-xs">
                   <UiSelectValue placeholder="Pilih field..." />
                 </UiSelectTrigger>
@@ -620,8 +1096,8 @@ export function ContentEntriesManager({
                       <UiSelectValue placeholder="Pilih nilai..." />
                     </UiSelectTrigger>
                     <UiSelectContent>
-                      <UiSelectItem value="true" className="text-xs">True</UiSelectItem>
-                      <UiSelectItem value="false" className="text-xs">False</UiSelectItem>
+                      <UiSelectItem value="true" className="text-xs">Ya</UiSelectItem>
+                      <UiSelectItem value="false" className="text-xs">Tidak</UiSelectItem>
                     </UiSelectContent>
                   </UiSelect>
                 ) : bulkEditField.type === "select" ? (
@@ -630,8 +1106,8 @@ export function ContentEntriesManager({
                       <UiSelectValue placeholder="Pilih nilai..." />
                     </UiSelectTrigger>
                     <UiSelectContent>
-                      {(bulkEditField.options?.options || bulkEditField.options || []).map((opt: string, i: number) => (
-                        <UiSelectItem key={i} value={opt} className="text-xs">{opt}</UiSelectItem>
+                      {normalizeSelectOptions(bulkEditField.options).map((opt) => (
+                        <UiSelectItem key={opt.value} value={opt.value} className="text-xs">{opt.label}</UiSelectItem>
                       ))}
                     </UiSelectContent>
                   </UiSelect>
@@ -664,15 +1140,6 @@ export function ContentEntriesManager({
         </DialogContent>
       </Dialog>
 
-      <ApiSnippetDialog
-        open={isApiSnippetOpen} 
-        onOpenChange={setIsApiSnippetOpen} 
-        tenantSlug={tenantSlug} 
-        contentTypeSlug={contentTypeSlug} 
-        contentTypeName={contentType?.name}
-        fields={contentType?.fields}
-      />
-
       <ColumnSettingsModal
         isOpen={isColumnModalOpen}
         onOpenChange={setIsColumnModalOpen}
@@ -692,6 +1159,7 @@ export function ContentEntriesManager({
               <Button 
                 variant="outline" 
                 size="icon" 
+                aria-label="Kembali ke dashboard CMS"
                 className="h-9 w-9 rounded-xl border-border/80 hover:bg-muted shrink-0" 
                 onClick={() => router.push(navBasePath)}
               >
@@ -703,7 +1171,9 @@ export function ContentEntriesManager({
                     {contentType?.name || "Entri Konten"}
                   </h1>
                   <Badge variant="outline" className="text-[10px] font-mono rounded-md font-semibold">
-                    {filteredEntries.length} Entri
+                    {filteredEntries.length < totalCount
+                      ? `${filteredEntries.length} / ${totalCount} Entri`
+                      : `${totalCount} Entri`}
                   </Badge>
                   {hasDocxTemplate && (
                     <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20 text-[10px] font-bold rounded-md gap-1 px-2 py-0.5 shadow-2xs">
@@ -717,26 +1187,15 @@ export function ContentEntriesManager({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            {canCreateEntry && (
               <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setIsApiSnippetOpen(true)}
-                className="rounded-xl h-9 text-xs font-bold shadow-xs border-border/80 text-muted-foreground hover:text-foreground"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded-xl h-9 px-4 text-xs shadow-xs shrink-0 self-start sm:self-auto"
+                onClick={() => router.push(`${navBasePath}/content/${contentTypeSlug}/new`)}
+                disabled={isLimitReached}
               >
-                <Code2 className="mr-1.5 h-3.5 w-3.5 text-primary" /> API Snippet
+                <Plus className="mr-1.5 h-3.5 w-3.5" /> Buat Entri Baru
               </Button>
-
-              {canCreateEntry && (
-                <Button 
-                  className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded-xl h-9 px-4 text-xs shadow-xs shrink-0" 
-                  onClick={() => router.push(`${navBasePath}/content/${contentTypeSlug}/new`)}
-                  disabled={isLimitReached}
-                >
-                  <Plus className="mr-1.5 h-3.5 w-3.5" /> Buat Entri Baru
-                </Button>
-              )}
-            </div>
+            )}
           </div>
 
           {/* Limit Reached Warning Banner */}
@@ -750,222 +1209,506 @@ export function ContentEntriesManager({
           )}
 
           {/* Search, Targeted Search, Filter & Toolbar Bar */}
-          <Card className="rounded-2xl border-border/80 shadow-xs bg-card p-3">
-            <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-              
-              {/* Left Toolbar: Targeted Search & Status Filter */}
-              <div className="flex flex-wrap items-center gap-2 flex-1 max-w-2xl">
+          {isTrashView ? (
+            <Card className="rounded-2xl border-border/80 shadow-xs bg-card p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                    <Trash2 className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-foreground">Tampilan Sampah</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {trashedEntries.length} entri terhapus tersedia untuk dipulihkan
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={loadTrashedEntries}
+                    disabled={isLoadingTrash}
+                    className="h-8 rounded-xl text-xs font-semibold gap-1.5"
+                  >
+                    {isLoadingTrash ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                    Muat Ulang
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    onClick={handleToggleTrashView}
+                    className="h-8 rounded-xl text-xs font-bold gap-1.5"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" /> Kembali ke Entri Aktif
+                  </Button>
+                </div>
+              </div>
+            </Card>
+          ) : (
+            <Card className="rounded-2xl border-border/80 shadow-xs bg-card p-3">
+              <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
                 
-                {/* Search Target Selector */}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button 
-                      variant="outline" 
-                      size="sm" 
-                      className="h-9 rounded-xl border-border/80 text-xs font-bold shrink-0 bg-muted/20 hover:bg-muted/40 gap-1.5 max-w-[200px]"
-                    >
-                      <span className="text-muted-foreground font-normal text-[11px]">Cari di:</span>
-                      <span className="truncate text-foreground font-bold">
-                        {searchOptions.find(o => o.value === searchTargetField)?.label || "Semua Kolom"}
-                      </span>
-                      <ChevronDown className="h-3 w-3 opacity-50 shrink-0" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-56 max-h-[300px] overflow-y-auto rounded-xl border-border bg-card shadow-lg">
-                    <DropdownMenuLabel className="text-[10px] uppercase font-bold text-muted-foreground">Target Field Pencarian</DropdownMenuLabel>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuRadioGroup value={searchTargetField} onValueChange={setSearchTargetField}>
-                      {searchOptions.map((opt) => (
-                        <DropdownMenuRadioItem key={opt.value} value={opt.value} className="text-xs font-medium cursor-pointer rounded-lg">
-                          {opt.label}
-                        </DropdownMenuRadioItem>
-                      ))}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                {/* Left Toolbar: Targeted Search & Status Filter */}
+                <div className="flex flex-wrap items-center gap-2 flex-1 max-w-2xl">
+                  
+                  {/* Search Target Selector */}
+                  <DropdownMenu>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            aria-label="Pilih target field pencarian"
+                            className="h-9 w-9 rounded-xl border-border/80 shrink-0 bg-muted/20 hover:bg-muted/40"
+                          >
+                            <ListFilter className="h-3.5 w-3.5 text-primary" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        Cari di: {searchOptions.find(o => o.value === searchTargetField)?.label || "Semua Kolom"}
+                      </TooltipContent>
+                    </Tooltip>
+                    <DropdownMenuContent align="start" className="w-56 max-h-[300px] overflow-y-auto rounded-xl border-border bg-card shadow-lg">
+                      <DropdownMenuLabel className="text-[10px] uppercase font-bold text-muted-foreground">Target Field Pencarian</DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuRadioGroup value={searchTargetField} onValueChange={setSearchTargetField}>
+                        {searchOptions.map((opt) => (
+                          <DropdownMenuRadioItem key={opt.value} value={opt.value} className="text-xs font-medium cursor-pointer rounded-lg">
+                            {opt.label}
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
 
-                {/* Search Input */}
-                <div className="relative flex-1 min-w-[200px]">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                  <Input 
-                    placeholder={`Cari ${searchTargetField === 'all' ? 'semua data' : searchOptions.find(o => o.value === searchTargetField)?.label || 'data'}...`} 
-                    value={searchQuery}
-                    onChange={e => setSearchQuery(e.target.value)}
-                    className="pl-9 pr-8 h-9 bg-muted/30 border-border/80 rounded-xl text-xs"
-                  />
-                  {searchQuery && (
-                    <button 
-                      type="button" 
-                      onClick={() => setSearchQuery("")}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
+                  {/* Search Input */}
+                  <div className="relative flex-1 min-w-[200px]">
+                    {isServerSearching ? (
+                      <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground animate-spin" />
+                    ) : (
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                    )}
+                    <Input
+                      aria-label="Cari entri konten"
+                      placeholder={`Cari ${searchTargetField === 'all' ? 'semua data' : searchOptions.find(o => o.value === searchTargetField)?.label || 'data'}...`}
+                      value={searchQuery}
+                      onChange={e => setSearchQuery(e.target.value)}
+                      className="pl-9 pr-8 h-9 bg-muted/30 border-border/80 rounded-xl text-xs"
+                    />
+                    {searchQuery && (
+                      <button 
+                        type="button"
+                        aria-label="Hapus pencarian"
+                        onClick={() => setSearchQuery("")}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Status Filter */}
+                  <DropdownMenu>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="outline" size="icon" aria-label={`Filter status (${statusFilter.length} aktif)`} className="h-9 w-9 rounded-xl border-border/80 shrink-0 relative">
+                            <Filter className="h-3.5 w-3.5" />
+                            <Badge variant="secondary" className="absolute -top-1.5 -right-1.5 h-4 min-w-4 px-1 text-[9px] font-bold rounded-full flex items-center justify-center">
+                              {statusFilter.length}
+                            </Badge>
+                          </Button>
+                        </DropdownMenuTrigger>
+                      </TooltipTrigger>
+                      <TooltipContent>Status ({statusFilter.length})</TooltipContent>
+                    </Tooltip>
+                    <DropdownMenuContent align="end" className="w-48 rounded-xl border-border bg-card shadow-xs">
+                      {CONTENT_STATUSES.map(s => (
+                        <DropdownMenuCheckboxItem
+                          key={s}
+                          checked={statusFilter.includes(s)}
+                          onCheckedChange={(checked) => {
+                            setStatusFilter(prev => checked ? [...prev, s] : prev.filter(i => i !== s))
+                          }}
+                          className="text-xs font-medium rounded-lg"
+                        >
+                          {STATUS_CONFIG[s].label}
+                        </DropdownMenuCheckboxItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  {/* Author Filter */}
+                  {authors.length > 0 && (
+                    <DropdownMenu>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant={authorFilter ? "default" : "outline"} size="icon" aria-label="Filter berdasarkan penulis" className="h-9 w-9 rounded-xl shrink-0">
+                              <User className="h-3.5 w-3.5" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          {authorFilter
+                            ? `Penulis: ${authors.find(a => a.id === authorFilter)?.name || authors.find(a => a.id === authorFilter)?.email || "Penulis"}`
+                            : "Semua Penulis"}
+                        </TooltipContent>
+                      </Tooltip>
+                      <DropdownMenuContent align="end" className="w-56 max-h-[300px] overflow-y-auto rounded-xl border-border bg-card shadow-xs">
+                        <DropdownMenuLabel className="text-[10px] uppercase font-bold text-muted-foreground">Filter Berdasarkan Penulis</DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuRadioGroup value={authorFilter} onValueChange={setAuthorFilter}>
+                          <DropdownMenuRadioItem value="" className="text-xs font-medium cursor-pointer rounded-lg">
+                            Semua Penulis
+                          </DropdownMenuRadioItem>
+                          {authors.map((a) => (
+                            <DropdownMenuRadioItem key={a.id} value={a.id} className="text-xs font-medium cursor-pointer rounded-lg">
+                              {a.name || a.email}
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   )}
+
+                  {/* Date Range Filter */}
+                  <Popover>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <PopoverTrigger asChild>
+                          <Button variant={hasDateFilter ? "default" : "outline"} size="icon" aria-label="Filter berdasarkan tanggal" className="h-9 w-9 rounded-xl shrink-0">
+                            <CalendarRange className="h-3.5 w-3.5" />
+                          </Button>
+                        </PopoverTrigger>
+                      </TooltipTrigger>
+                      <TooltipContent>Tanggal{hasDateFilter ? " (aktif)" : ""}</TooltipContent>
+                    </Tooltip>
+                    <PopoverContent align="end" className="w-72 rounded-xl p-3 space-y-3">
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] uppercase font-bold text-muted-foreground">Berdasarkan</label>
+                        <UiSelect value={dateField} onValueChange={(v) => setDateField(v as "createdAt" | "publishedAt")}>
+                          <UiSelectTrigger className="h-8 text-xs rounded-lg">
+                            <UiSelectValue />
+                          </UiSelectTrigger>
+                          <UiSelectContent>
+                            <UiSelectItem value="createdAt" className="text-xs">Tanggal Dibuat</UiSelectItem>
+                            <UiSelectItem value="publishedAt" className="text-xs">Tanggal Dipublikasikan</UiSelectItem>
+                          </UiSelectContent>
+                        </UiSelect>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] uppercase font-bold text-muted-foreground">Dari</label>
+                          <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="h-8 text-xs rounded-lg" />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] uppercase font-bold text-muted-foreground">Sampai</label>
+                          <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="h-8 text-xs rounded-lg" />
+                        </div>
+                      </div>
+                      {hasDateFilter && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-xs font-bold w-full rounded-lg"
+                          onClick={() => { setDateFrom(""); setDateTo("") }}
+                        >
+                          <X className="h-3 w-3 mr-1" /> Reset Filter Tanggal
+                        </Button>
+                      )}
+                    </PopoverContent>
+                  </Popover>
                 </div>
 
-                {/* Status Filter */}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="sm" className="h-9 rounded-xl border-border/80 text-xs font-bold shrink-0">
-                      <Filter className="h-3.5 w-3.5 mr-1.5" /> Status ({statusFilter.length})
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-48 rounded-xl border-border bg-card shadow-xs">
-                    {Object.keys(STATUS_CONFIG).map(s => (
-                      <DropdownMenuCheckboxItem
-                        key={s}
-                        checked={statusFilter.includes(s)}
-                        onCheckedChange={(checked) => {
-                          setStatusFilter(prev => checked ? [...prev, s] : prev.filter(i => i !== s))
-                        }}
-                        className="text-xs font-medium rounded-lg"
+                {/* Right Toolbar: Trash, Export/Import, Column Configurator & View Switcher */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {/* Trash toggle */}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        aria-label="Buka sampah entri"
+                        onClick={handleToggleTrashView}
+                        className="h-9 w-9 rounded-xl shrink-0"
                       >
-                        {STATUS_CONFIG[s].label}
-                      </DropdownMenuCheckboxItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Sampah</TooltipContent>
+                  </Tooltip>
 
-              {/* Right Toolbar: Column Configurator, View Switcher & Bulk Actions */}
-              <div className="flex items-center gap-2 shrink-0">
-                {/* Bulk Actions (When Items Selected) */}
-                {selectedIds.length > 0 && (
-                  <div className="flex items-center gap-1.5 p-1 px-2.5 bg-muted/60 rounded-xl border border-border/80 animate-in fade-in">
-                    <span className="text-[11px] font-bold text-foreground mr-1.5">
-                      {selectedIds.length} Terpilih
-                    </span>
-                    <Button 
-                      size="sm" 
-                      variant="ghost" 
-                      className="h-7 text-xs font-bold rounded-lg" 
-                      onClick={() => handleBulkAction('publish')}
+                  {/* Export entries as JSON */}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        aria-label="Ekspor data sebagai JSON"
+                        onClick={handleExportEntries}
+                        disabled={isExportingEntries}
+                        className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40"
+                      >
+                        {isExportingEntries ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 text-primary" />}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Ekspor Data (JSON)</TooltipContent>
+                  </Tooltip>
+
+                  {/* Export entries as CSV (flattened report view, not for re-import) */}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        aria-label="Ekspor data sebagai CSV"
+                        onClick={handleExportEntriesCsv}
+                        disabled={isExportingCsv}
+                        className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40"
+                      >
+                        {isExportingCsv ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5 text-primary" />}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Ekspor Data (CSV)</TooltipContent>
+                  </Tooltip>
+
+                  {/* Import entries from JSON */}
+                  {canCreateEntry && (
+                    <>
+                      <input
+                        ref={importFileInputRef}
+                        type="file"
+                        accept="application/json"
+                        className="hidden"
+                        onChange={handleImportFileSelected}
+                      />
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            aria-label="Impor data dari JSON"
+                            onClick={() => importFileInputRef.current?.click()}
+                            disabled={isImportingEntries}
+                            className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40"
+                          >
+                            {isImportingEntries ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5 text-primary rotate-180" />}
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Impor Data (JSON)</TooltipContent>
+                      </Tooltip>
+                    </>
+                  )}
+
+                  {/* Column Visibility Manager Button */}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        aria-label={`Atur kolom tabel (${visibleColumns.length} aktif)`}
+                        onClick={() => setIsColumnModalOpen(true)}
+                        className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40 relative"
+                      >
+                        <Columns className="h-3.5 w-3.5 text-primary" />
+                        <Badge variant="secondary" className="absolute -top-1.5 -right-1.5 h-4 min-w-4 px-1 text-[9px] font-bold rounded-full flex items-center justify-center">
+                          {visibleColumns.length}
+                        </Badge>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Atur Kolom ({visibleColumns.length})</TooltipContent>
+                  </Tooltip>
+
+                  {/* View Mode Switcher (Table vs Kanban vs Calendar) */}
+                  <div className="flex items-center p-1 bg-muted/40 rounded-xl border border-border/80 shadow-xs gap-1" role="group" aria-label="Mode tampilan">
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Tampilan Tabel"
+                          aria-pressed={viewMode === "table"}
+                          className={cn(
+                            "h-7 w-7 rounded-lg transition-all border-none",
+                            viewMode === "table" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                          )}
+                          onClick={() => handleViewModeChange("table")}
+                        >
+                          <Table2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Tampilan Tabel</TooltipContent>
+                    </Tooltip>
+
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Tampilan Kanban"
+                          aria-pressed={viewMode === "kanban"}
+                          className={cn(
+                            "h-7 w-7 rounded-lg transition-all border-none",
+                            viewMode === "kanban" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                          )}
+                          onClick={() => handleViewModeChange("kanban")}
+                        >
+                          <Kanban className="h-3.5 w-3.5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Tampilan Kanban</TooltipContent>
+                    </Tooltip>
+
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Tampilan Kalender"
+                          aria-pressed={viewMode === "calendar"}
+                          className={cn(
+                            "h-7 w-7 rounded-lg transition-all border-none",
+                            viewMode === "calendar" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                          )}
+                          onClick={() => handleViewModeChange("calendar")}
+                        >
+                          <CalendarRange className="h-3.5 w-3.5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Tampilan Kalender</TooltipContent>
+                    </Tooltip>
+                  </div>
+                </div>
+
+              </div>
+            </Card>
+          )}
+
+          {/* Dedicated Contextual Bulk Actions Bar */}
+          {selectedIds.length > 0 && (canEditEntry || canPublishEntry || canDeleteEntry) && !isTrashView && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-primary/5 rounded-2xl border border-primary/25 shadow-xs animate-in fade-in">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-bold text-foreground mr-2">
+                  {selectedIds.length} Entri Terpilih
+                </span>
+                {canPublishEntry && (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs font-bold rounded-lg bg-background"
+                      onClick={() => handleBulkAction("publish")}
                     >
-                      <CheckCircle2 className="h-3 w-3 mr-1 text-emerald-500" /> Publish
+                      <CheckCircle2 className="h-3 w-3 mr-1 text-emerald-500" /> Publikasikan
                     </Button>
                     <Button
+                      type="button"
                       size="sm"
-                      variant="ghost"
-                      className="h-7 text-xs font-bold rounded-lg"
-                      onClick={() => handleBulkAction('draft')}
+                      variant="outline"
+                      className="h-7 text-xs font-bold rounded-lg bg-background"
+                      onClick={() => handleBulkAction("draft")}
                     >
                       <FileText className="h-3 w-3 mr-1 text-muted-foreground" /> Draft
                     </Button>
-                    {bulkEditableFields.length > 0 && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 text-xs font-bold rounded-lg"
-                        onClick={() => setIsBulkEditOpen(true)}
-                        title="Ubah nilai satu field di semua entri terpilih"
-                      >
-                        <Edit className="h-3 w-3 mr-1 text-primary" /> Edit Field
-                      </Button>
+                  </>
+                )}
+                {canEditEntry && bulkEditableFields.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs font-bold rounded-lg bg-background"
+                    onClick={() => setIsBulkEditOpen(true)}
+                    title="Ubah nilai satu field di semua entri terpilih"
+                  >
+                    <Edit className="h-3 w-3 mr-1 text-primary" /> Edit Field
+                  </Button>
+                )}
+                {canEditEntry && canUseAiEnrich && aiEnrichableFields.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isBulkAiEnriching}
+                    className="h-7 text-xs font-bold text-primary border-primary/30 bg-background hover:bg-primary/10 rounded-lg"
+                    onClick={handleBulkAiEnrich}
+                    title="Lengkapi field SEO & teks kosong menggunakan AI"
+                  >
+                    {isBulkAiEnriching ? (
+                      <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3 w-3 mr-1" />
                     )}
-                    <Separator orientation="vertical" className="h-4 bg-border" />
-                    <Button 
-                      size="sm" 
-                      variant="ghost" 
-                      className="h-7 text-xs font-bold text-red-600 hover:bg-red-500/10 rounded-lg" 
-                      onClick={() => handleBulkAction('delete')}
+                    {bulkAiProgress ? `AI (${bulkAiProgress.done}/${bulkAiProgress.total})` : "Perkaya AI"}
+                  </Button>
+                )}
+                {canDeleteEntry && (
+                  <>
+                    <Separator orientation="vertical" className="h-4 bg-border mx-0.5" />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs font-bold text-destructive hover:bg-destructive/10 hover:text-destructive rounded-lg"
+                      onClick={() => handleBulkAction("delete")}
                     >
                       <Trash2 className="h-3 w-3 mr-1" /> Hapus
                     </Button>
-                  </div>
-                )}
-
-                {/* Export entries as JSON */}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  onClick={handleExportEntries}
-                  disabled={isExportingEntries}
-                  className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40"
-                  title="Ekspor semua data entri content type ini sebagai JSON"
-                >
-                  {isExportingEntries ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 text-primary" />}
-                </Button>
-
-                {/* Import entries from JSON */}
-                {canCreateEntry && (
-                  <>
-                    <input
-                      ref={importFileInputRef}
-                      type="file"
-                      accept="application/json"
-                      className="hidden"
-                      onChange={handleImportFileSelected}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      onClick={() => importFileInputRef.current?.click()}
-                      disabled={isImportingEntries}
-                      className="h-9 w-9 rounded-xl border-border/80 shadow-xs hover:bg-muted/40"
-                      title="Impor entri dari berkas JSON (hasil Ekspor Data) — masuk sebagai draft"
-                    >
-                      {isImportingEntries ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5 text-primary rotate-180" />}
-                    </Button>
                   </>
                 )}
-
-                {/* Column Visibility Manager Button */}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsColumnModalOpen(true)}
-                  className="h-9 px-3 rounded-xl border-border/80 text-xs font-bold shadow-xs hover:bg-muted/40 flex items-center gap-1.5"
-                  title="Atur kolom utama dan relasi yang ditampilkan pada tabel"
-                >
-                  <Columns className="h-3.5 w-3.5 text-primary" />
-                  <span>Atur Kolom</span>
-                  <Badge variant="secondary" className="text-[10px] font-mono px-1.5 py-0 h-4 rounded-md ml-0.5">
-                    {visibleColumns.length}
-                  </Badge>
-                </Button>
-
-                {/* View Mode Switcher (Table vs Kanban) */}
-                <div className="flex items-center p-1 bg-muted/40 rounded-xl border border-border/80 shadow-xs gap-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className={cn(
-                      "h-7 px-2.5 rounded-lg text-xs font-bold transition-all gap-1.5 border-none",
-                      viewMode === "table" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                    )}
-                    onClick={() => handleViewModeChange("table")}
-                    title="Tampilan Tabel Data"
-                  >
-                    <Table2 className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Tabel</span>
-                  </Button>
-
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className={cn(
-                      "h-7 px-2.5 rounded-lg text-xs font-bold transition-all gap-1.5 border-none",
-                      viewMode === "kanban" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                    )}
-                    onClick={() => handleViewModeChange("kanban")}
-                    title="Tampilan Papan Kanban (Trello-style)"
-                  >
-                    <Kanban className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Kanban</span>
-                  </Button>
-                </div>
               </div>
-
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setSelectedIds([])}
+                className="h-7 text-xs text-muted-foreground hover:text-foreground rounded-lg"
+              >
+                <X className="h-3 w-3 mr-1" /> Batal Pilih
+              </Button>
             </div>
-          </Card>
+          )}
 
-          {/* Conditional View: Kanban Board vs Table */}
+          {isTrashView ? (
+            <TrashPanel
+              entries={trashedEntries}
+              isLoading={isLoadingTrash}
+              restoringEntryId={restoringEntryId}
+              purgingEntryId={purgingEntryId}
+              onRestore={handleRestoreEntry}
+              onPermanentlyDelete={handlePermanentlyDeleteEntry}
+              canDelete={canDeleteEntry}
+              restoreWindowDays={TRASH_RESTORE_WINDOW_DAYS}
+              relationLabels={relationLabelsMap}
+            />
+          ) : isServerSearching || searchQuery.trim() !== debouncedSearch ? (
+            <p role="status" className="py-6 text-center text-sm text-muted-foreground">Memuat entri…</p>
+          ) : searchError ? (
+            <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-destructive/40 p-4">
+              <p className="text-sm text-destructive">{searchError}</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => setSearchAttempt(value => value + 1)}>
+                Coba lagi
+              </Button>
+            </div>
+          ) : (
+          <>
+          {/* Conditional View: Kanban Board vs Table vs Calendar */}
           {viewMode === "kanban" ? (
             <div className="pt-1 animate-in fade-in duration-200">
               <ContentKanbanBoard
@@ -975,8 +1718,21 @@ export function ContentEntriesManager({
                 userRole={userRole}
                 customPermissions={customPermissions}
                 navBasePath={navBasePath}
+                relationLabels={relationLabelsMap}
+                visibleStatuses={statusFilter.length === CONTENT_STATUSES.length ? undefined : statusFilter}
                 onStatusChange={() => router.refresh()}
                 onDeleteEntry={() => router.refresh()}
+              />
+            </div>
+          ) : viewMode === "calendar" ? (
+            <div className="pt-1 animate-in fade-in duration-200">
+              <ContentCalendarView
+                entries={filteredEntries}
+                tenantSlug={tenantSlug}
+                contentTypeSlug={contentTypeSlug}
+                navBasePath={navBasePath}
+                relationLabels={relationLabelsMap}
+                fields={eligibleFields}
               />
             </div>
           ) : (
@@ -986,7 +1742,12 @@ export function ContentEntriesManager({
                 <TableHeader className="bg-muted/20 border-b border-border/60">
                   <TableRow className="hover:bg-transparent">
                     <TableHead className="w-[40px] pl-5">
-                      <button onClick={handleToggleSelectAll} className="focus:outline-none cursor-pointer flex items-center justify-center">
+                      <button
+                        type="button"
+                        aria-label="Pilih semua entri"
+                        onClick={handleToggleSelectAll}
+                        className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer flex items-center justify-center"
+                      >
                         {selectedIds.length === filteredEntries.length && filteredEntries.length > 0 ? (
                           <CheckSquare className="h-4 w-4 text-primary" />
                         ) : (
@@ -1002,8 +1763,34 @@ export function ContentEntriesManager({
                       </TableHead>
                     ))}
 
-                    <TableHead className="font-bold text-[10px] uppercase tracking-wider text-muted-foreground text-center py-3">Status</TableHead>
-                    <TableHead className="font-bold text-[10px] uppercase tracking-wider text-muted-foreground py-3">Terakhir Diubah</TableHead>
+                    <TableHead className="font-bold text-[10px] uppercase tracking-wider text-muted-foreground text-center py-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort("status")}
+                        className="inline-flex items-center gap-1 cursor-pointer hover:text-foreground"
+                      >
+                        Status
+                        {sortBy === "status" ? (
+                          sortOrder === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />
+                        ) : (
+                          <ArrowUpDown className="h-3 w-3 opacity-40" />
+                        )}
+                      </button>
+                    </TableHead>
+                    <TableHead className="font-bold text-[10px] uppercase tracking-wider text-muted-foreground py-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort("updatedAt")}
+                        className="inline-flex items-center gap-1 cursor-pointer hover:text-foreground"
+                      >
+                        Terakhir Diubah
+                        {sortBy === "updatedAt" ? (
+                          sortOrder === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />
+                        ) : (
+                          <ArrowUpDown className="h-3 w-3 opacity-40" />
+                        )}
+                      </button>
+                    </TableHead>
                     <TableHead className="text-right pr-5 font-bold text-[10px] uppercase tracking-wider text-muted-foreground py-3">Aksi</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -1023,9 +1810,16 @@ export function ContentEntriesManager({
                             variant="link" 
                             size="sm" 
                             className="text-primary text-xs font-bold mt-1" 
-                            onClick={() => { setSearchQuery(""); setSearchTargetField("all"); setStatusFilter(Object.keys(STATUS_CONFIG)) }}
+                            onClick={() => {
+                              setSearchQuery("")
+                              setSearchTargetField("all")
+                              setStatusFilter([...CONTENT_STATUSES])
+                              setAuthorFilter("")
+                              setDateFrom("")
+                              setDateTo("")
+                            }}
                           >
-                            Reset Filter Pencarian
+                            Reset Semua Filter
                           </Button>
                         </div>
                       </TableCell>
@@ -1045,22 +1839,92 @@ export function ContentEntriesManager({
                           )}
                         >
                           <TableCell className="pl-5">
-                            <button onClick={() => handleToggleSelect(entry.id)} className="focus:outline-none cursor-pointer flex items-center justify-center">
+                            <button
+                              type="button"
+                              aria-label={`Pilih entri ${extractEntryLabel(data, entry.id)}`}
+                              onClick={() => handleToggleSelect(entry.id)}
+                              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded cursor-pointer flex items-center justify-center"
+                            >
                               {selectedIds.includes(entry.id) ? (
                                 <CheckSquare className="h-4 w-4 text-primary" />
                               ) : (
-                                <Square className="h-4 w-4 text-muted-foreground opacity-40 group-hover:opacity-100" />
+                                <Square className="h-4 w-4 text-muted-foreground opacity-60 group-hover:opacity-100" />
                               )}
                             </button>
                           </TableCell>
                           
                           {/* Dynamic Cells Rendering */}
-                          {visibleColumns.map((colKey, colIdx) => {
+                          {visibleColumns.map((colKey) => {
+                            // 1. Optional System Columns
+                            if (colKey === SYSTEM_COLUMN_KEYS.LOCALE) {
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  <Badge variant="outline" className="text-[10px] font-mono uppercase rounded-md px-1.5 py-0.5">
+                                    {entry.locale || "id"}
+                                  </Badge>
+                                </TableCell>
+                              )
+                            }
+                            if (
+                              colKey === SYSTEM_COLUMN_KEYS.CREATED_AT ||
+                              colKey === SYSTEM_COLUMN_KEYS.PUBLISHED_AT ||
+                              colKey === SYSTEM_COLUMN_KEYS.SCHEDULED_AT
+                            ) {
+                              const rawDate =
+                                colKey === SYSTEM_COLUMN_KEYS.CREATED_AT
+                                  ? entry.createdAt
+                                  : colKey === SYSTEM_COLUMN_KEYS.PUBLISHED_AT
+                                    ? entry.publishedAt
+                                    : entry.scheduledAt
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs text-muted-foreground whitespace-nowrap" suppressHydrationWarning>
+                                  {rawDate ? formatCellTextValue(String(rawDate), "datetime") : "-"}
+                                </TableCell>
+                              )
+                            }
+                            if (colKey === SYSTEM_COLUMN_KEYS.ID) {
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  <div className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
+                                    <span title={entry.id}>{entry.id.substring(0, 10)}…</span>
+                                    <button
+                                      type="button"
+                                      aria-label="Salin ID entri"
+                                      onClick={() => {
+                                        copyToClipboard(entry.id)
+                                        toast({ title: "ID Entri Disalin" })
+                                      }}
+                                      className="p-0.5 rounded hover:bg-muted hover:text-foreground cursor-pointer"
+                                    >
+                                      <Copy className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                </TableCell>
+                              )
+                            }
+
+                            // 2. Nested Relation Sub-Field (e.g. "category.slug" or "author.email")
                             if (colKey.includes(".")) {
-                              // Nested Relation Field (e.g. "pejabat.jabatan")
                               const [relSlug, subSlug] = colKey.split(".")
-                              const relId = data[relSlug]
-                              const ids = Array.isArray(relId) ? relId : (relId ? [relId] : [])
+                              const relField = contentType?.fields.find((f: any) => f.slug === relSlug)
+                              const targetKey =
+                                relField?.options?.targetModel === "member"
+                                  ? "__member__"
+                                  : resolveRelationTargetSlug(relField)
+                              const relSchema = targetKey ? relatedSchemas[targetKey] : null
+                              const subFieldDef = relSchema?.fields?.find((f: any) => f.slug === subSlug)
+
+                              const relRaw = data[relSlug]
+                              const rawList = Array.isArray(relRaw) ? relRaw : relRaw ? [relRaw] : []
+                              const ids = rawList
+                                .map((item: unknown) =>
+                                  typeof item === "string"
+                                    ? item
+                                    : item && typeof item === "object" && "id" in item
+                                      ? String((item as any).id)
+                                      : "",
+                                )
+                                .filter(Boolean)
 
                               if (ids.length === 0) {
                                 return (
@@ -1070,16 +1934,165 @@ export function ContentEntriesManager({
                                 )
                               }
 
+                              const formattedValues = ids
+                                .map((id: string) => {
+                                  const relData = relationLabelsMap[id]?.data
+                                  const subVal = relData ? relData[subSlug] : undefined
+                                  return formatCellTextValue(subVal, subFieldDef?.type, subFieldDef?.options, relationLabelsMap)
+                                })
+                                .filter((v) => v && v !== "-")
+
                               return (
                                 <TableCell key={colKey} className="py-3 text-xs">
-                                  <div className="flex flex-wrap gap-1 max-w-[240px]">
-                                    {ids.map((id: string, i: number) => {
-                                      const relData = relationLabelsMap[id]?.data
-                                      const subVal = relData ? relData[subSlug] : undefined
+                                  {formattedValues.length === 0 ? (
+                                    <span className="text-muted-foreground">-</span>
+                                  ) : formattedValues.length === 1 ? (
+                                    <span className="font-medium text-foreground truncate max-w-[240px] block" title={formattedValues[0]}>
+                                      {formattedValues[0]}
+                                    </span>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-1 max-w-[240px]">
+                                      {formattedValues.map((v, i) => (
+                                        <Badge key={i} variant="outline" className="text-[11px] font-medium rounded-md px-1.5 py-0">
+                                          {v}
+                                        </Badge>
+                                      ))}
+                                    </div>
+                                  )}
+                                </TableCell>
+                              )
+                            }
+
+                            // 3. Primary Field Column (clean data per field type, no forced ID subtitle)
+                            const field = contentType?.fields.find((f: any) => f.slug === colKey)
+                            const val = data[colKey]
+                            const fieldType = (field?.type || "").toLowerCase()
+                            const isFile = fieldType === "file"
+                            const isMedia = ["media", "image", "mediamultiple", "media_multiple", "gallery", "picture"].includes(fieldType)
+                            const isRelation =
+                              fieldType === "relation" ||
+                              !!field?.relationSlug ||
+                              (typeof val === "string" && !!relationLabelsMap[val])
+
+                            if (isFile) {
+                              const rawFirst = Array.isArray(val) ? val[0] : val
+                              const fileUrl =
+                                typeof rawFirst === "string"
+                                  ? rawFirst
+                                  : rawFirst && typeof rawFirst === "object" && "url" in rawFirst
+                                    ? String((rawFirst as any).url || "")
+                                    : ""
+                              const fileName =
+                                rawFirst && typeof rawFirst === "object" && typeof (rawFirst as any).name === "string"
+                                  ? (rawFirst as any).name
+                                  : fileUrl
+                                    ? decodeURIComponent(fileUrl.split("/").pop()?.split("?")[0] || "Berkas")
+                                    : ""
+                              const extraCount = Array.isArray(val) && val.length > 1 ? val.length - 1 : 0
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  {fileName ? (
+                                    <div className="inline-flex items-center gap-1.5 max-w-[220px] rounded-lg border border-border/70 bg-muted/30 px-2 py-1">
+                                      <FileText className="h-3.5 w-3.5 text-primary shrink-0" />
+                                      <span className="truncate font-medium text-foreground" title={fileName}>
+                                        {fileName}
+                                      </span>
+                                      {extraCount > 0 && (
+                                        <span className="text-[10px] font-bold text-muted-foreground shrink-0">+{extraCount}</span>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="text-muted-foreground">-</span>
+                                  )}
+                                </TableCell>
+                              )
+                            }
+
+                            if (isMedia) {
+                              const rawList = Array.isArray(val) ? val : val ? [val] : []
+                              const rawFirst = rawList[0]
+                              const rawUrl =
+                                typeof rawFirst === "string"
+                                  ? rawFirst
+                                  : rawFirst && typeof rawFirst === "object" && "url" in rawFirst
+                                    ? (rawFirst as { url?: unknown }).url
+                                    : undefined
+                              const safeImg = safeHrefOrUndefined(rawUrl)
+                              const extraCount = rawList.length > 1 ? rawList.length - 1 : 0
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <div className="w-10 h-10 rounded-xl bg-muted/40 flex items-center justify-center overflow-hidden border border-border/80 shrink-0">
+                                      {safeImg ? (
+                                        <img
+                                          src={safeImg}
+                                          alt=""
+                                          className="w-full h-full object-cover"
+                                          onError={(e) => {
+                                            ;(e.target as HTMLImageElement).style.display = "none"
+                                          }}
+                                        />
+                                      ) : (
+                                        <ImageIcon className="h-4 w-4 text-muted-foreground/30" />
+                                      )}
+                                    </div>
+                                    {extraCount > 0 && (
+                                      <Badge variant="secondary" className="text-[10px] font-bold px-1.5 py-0 rounded-md">
+                                        +{extraCount}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                </TableCell>
+                              )
+                            }
+
+                            if (isRelation) {
+                              const rawList = Array.isArray(val) ? val : val ? [val] : []
+                              const ids = rawList
+                                .map((item: unknown) =>
+                                  typeof item === "string"
+                                    ? item
+                                    : item && typeof item === "object" && "id" in item
+                                      ? String((item as any).id)
+                                      : "",
+                                )
+                                .filter(Boolean)
+                              if (ids.length === 0) {
+                                return (
+                                  <TableCell key={colKey} className="py-3 text-xs text-muted-foreground">
+                                    -
+                                  </TableCell>
+                                )
+                              }
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  <div className="flex flex-wrap gap-1.5 max-w-[260px]">
+                                    {ids.map((id: string, idx: number) => {
+                                      const item = relationLabelsMap[id]
+                                      const isMissing = !item
+                                      const isDeleted = item?.label?.includes("(Terhapus)")
+                                      const label = item?.label || "Data tidak ditemukan"
+                                      const sub = item?.subtitle
+
                                       return (
-                                        <span key={i} className="font-medium text-foreground">
-                                          {subVal !== undefined && subVal !== null ? String(subVal) : "-"}
-                                        </span>
+                                        <Badge
+                                          key={`${id}-${idx}`}
+                                          variant="secondary"
+                                          title={isMissing ? "Data relasi tidak ditemukan atau telah dihapus" : label}
+                                          className={cn(
+                                            "text-xs font-semibold py-0.5 px-2.5 border inline-flex items-center gap-1 rounded-lg shadow-2xs",
+                                            isMissing || isDeleted
+                                              ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
+                                              : "bg-muted/50 hover:bg-muted/80 border-border/80 text-foreground",
+                                          )}
+                                        >
+                                          <span className="truncate max-w-[180px]">{label}</span>
+                                          {sub && (
+                                            <span className="text-[10px] text-muted-foreground font-normal ml-0.5 opacity-80 truncate max-w-[100px]">
+                                              • {sub}
+                                            </span>
+                                          )}
+                                        </Badge>
                                       )
                                     })}
                                   </div>
@@ -1087,74 +2100,130 @@ export function ContentEntriesManager({
                               )
                             }
 
-                            // Primary Field Column
-                            const field = contentType?.fields.find((f: any) => f.slug === colKey)
-                            const val = data[colKey]
-                            const fieldType = (field?.type || "").toLowerCase()
-                            const isMedia = ['media', 'image', 'file', 'mediamultiple', 'gallery', 'picture'].includes(fieldType)
-                            const isRichText = ['richtext', 'textarea', 'markdown', 'longtext'].includes(fieldType)
-                            const isRelation = fieldType === 'relation' || !!field?.relationSlug || (typeof val === 'string' && !!relationLabelsMap[val])
+                            if (fieldType === "boolean" || typeof val === "boolean") {
+                              const hasBool = val !== undefined && val !== null && val !== ""
+                              const isTrue = val === true || val === "true"
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  {!hasBool ? (
+                                    <span className="text-muted-foreground">-</span>
+                                  ) : (
+                                    <Badge
+                                      variant="outline"
+                                      className={cn(
+                                        "text-[11px] font-bold rounded-full px-2.5 py-0.5",
+                                        isTrue
+                                          ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25"
+                                          : "bg-muted text-muted-foreground border-border/80",
+                                      )}
+                                    >
+                                      {isTrue ? "Ya" : "Tidak"}
+                                    </Badge>
+                                  )}
+                                </TableCell>
+                              )
+                            }
 
+                            if (fieldType === "rating") {
+                              const num = Number(val)
+                              const hasRating = val !== undefined && val !== null && val !== "" && !Number.isNaN(num)
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  {hasRating ? (
+                                    <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-foreground">
+                                      <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                                      {formatCellTextValue(val, "rating", field?.options)}
+                                    </span>
+                                  ) : (
+                                    <span className="text-muted-foreground">-</span>
+                                  )}
+                                </TableCell>
+                              )
+                            }
+
+                            if (fieldType === "color") {
+                              const colorStr = typeof val === "string" ? val.trim() : ""
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  {colorStr ? (
+                                    <span className="inline-flex items-center gap-2 font-mono text-[11px] text-foreground">
+                                      <span
+                                        className="h-4 w-4 rounded-md border border-border shrink-0 shadow-2xs"
+                                        style={{ backgroundColor: colorStr }}
+                                      />
+                                      {colorStr}
+                                    </span>
+                                  ) : (
+                                    <span className="text-muted-foreground">-</span>
+                                  )}
+                                </TableCell>
+                              )
+                            }
+
+                            if (fieldType === "select") {
+                              const label = resolveSelectLabel(val, field?.options)
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  {label !== "-" ? (
+                                    <Badge variant="outline" className="text-[11px] font-medium rounded-lg px-2 py-0.5 bg-muted/30">
+                                      {label}
+                                    </Badge>
+                                  ) : (
+                                    <span className="text-muted-foreground">-</span>
+                                  )}
+                                </TableCell>
+                              )
+                            }
+
+                            if (fieldType === "multiselect" || fieldType === "tags") {
+                              const rawItems = Array.isArray(val)
+                                ? val
+                                : typeof val === "string"
+                                  ? val.split(",").map((s) => s.trim()).filter(Boolean)
+                                  : []
+                              const displayItems = rawItems
+                                .map((item) =>
+                                  fieldType === "multiselect"
+                                    ? resolveSelectLabel(item, field?.options)
+                                    : String(item),
+                                )
+                                .filter((s) => s && s !== "-")
+                              return (
+                                <TableCell key={colKey} className="py-3 text-xs">
+                                  {displayItems.length === 0 ? (
+                                    <span className="text-muted-foreground">-</span>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-1 max-w-[240px]">
+                                      {displayItems.slice(0, 3).map((item, idx) => (
+                                        <Badge key={idx} variant="secondary" className="text-[11px] font-medium rounded-md px-1.5 py-0">
+                                          {item}
+                                        </Badge>
+                                      ))}
+                                      {displayItems.length > 3 && (
+                                        <Badge variant="outline" className="text-[10px] font-bold rounded-md px-1.5 py-0">
+                                          +{displayItems.length - 3}
+                                        </Badge>
+                                      )}
+                                    </div>
+                                  )}
+                                </TableCell>
+                              )
+                            }
+
+                            const formatted = formatCellTextValue(val, field?.type, field?.options, relationLabelsMap)
+                            const isNumeric = ["currency", "percent", "number", "integer", "decimal", "float", "biginteger"].includes(fieldType)
                             return (
                               <TableCell key={colKey} className="py-3 text-xs">
-                                {isMedia ? (
-                                  <div className="w-10 h-10 rounded-xl bg-muted/40 flex items-center justify-center overflow-hidden border border-border/80">
-                                    {val ? (
-                                      <img 
-                                        src={Array.isArray(val) ? val[0] : String(val)} 
-                                        alt="" 
-                                        className="w-full h-full object-cover" 
-                                        onError={(e) => {
-                                          (e.target as HTMLImageElement).src = "";
-                                          (e.target as HTMLImageElement).className = "hidden";
-                                        }}
-                                      />
-                                    ) : (
-                                      <ImageIcon className="h-4 w-4 text-muted-foreground/30" />
-                                    )}
-                                  </div>
-                                ) : isRelation ? (
-                                  (() => {
-                                    const ids = Array.isArray(val) ? val : (val ? [val] : [])
-                                    if (ids.length === 0) return <span className="text-muted-foreground">-</span>
-
-                                    return (
-                                      <div className="flex flex-wrap gap-1.5 max-w-[260px]">
-                                        {ids.map((id: string, idx: number) => {
-                                          const item = relationLabelsMap[id]
-                                          const label = item?.label || (id.length > 12 ? id.substring(0, 8) : id)
-                                          const sub = item?.subtitle
-
-                                          return (
-                                            <Badge 
-                                              key={idx} 
-                                              variant="secondary" 
-                                              className="text-xs font-bold py-0.5 px-2.5 bg-muted/50 hover:bg-muted/80 border border-border/80 text-foreground inline-flex items-center gap-1 rounded-lg shadow-2xs"
-                                            >
-                                              <span>{label}</span>
-                                              {sub && (
-                                                <span className="text-[10px] text-muted-foreground font-normal ml-0.5 opacity-80">
-                                                  • {sub}
-                                                </span>
-                                              )}
-                                            </Badge>
-                                          )
-                                        })}
-                                      </div>
-                                    )
-                                  })()
-                                ) : (
-                                  <div className="flex flex-col gap-0.5">
-                                    <span className="font-semibold text-foreground truncate max-w-[240px]">
-                                      {val ? (isRichText ? stripHtml(String(val)) : String(val)) : "-"}
-                                    </span>
-                                    {colIdx === 0 && (
-                                      <span className="text-[10px] font-mono text-muted-foreground">
-                                        ID: {entry.id.substring(0, 10)}...
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
+                                <span
+                                  className={cn(
+                                    "font-semibold text-foreground truncate max-w-[240px] block",
+                                    isNumeric && "tabular-nums whitespace-nowrap",
+                                    formatted === "-" && "font-normal text-muted-foreground",
+                                  )}
+                                  title={formatted !== "-" ? formatted : undefined}
+                                >
+                                  {formatted}
+                                </span>
                               </TableCell>
                             )
                           })}
@@ -1251,6 +2320,7 @@ export function ContentEntriesManager({
                               <Button 
                                 variant="ghost" 
                                 size="icon" 
+                                aria-label="Edit entri"
                                 className="h-8 w-8 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground"
                                 onClick={() => router.push(`${navBasePath}/content/${contentTypeSlug}/edit/${entry.id}`)}
                                 title="Edit Entri"
@@ -1260,7 +2330,7 @@ export function ContentEntriesManager({
 
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
-                                  <Button variant="ghost" size="icon" className="h-8 w-8 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground">
+                                  <Button variant="ghost" size="icon" aria-label="Menu aksi entri" className="h-8 w-8 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground">
                                     <MoreHorizontal className="h-3.5 w-3.5" />
                                   </Button>
                                 </DropdownMenuTrigger>
@@ -1274,16 +2344,44 @@ export function ContentEntriesManager({
                                     </DropdownMenuItem>
                                   )}
 
-                                  <DropdownMenuItem 
+                                  <DropdownMenuItem
+                                    className="text-xs font-medium rounded-lg cursor-pointer gap-2 py-1.5"
+                                    onClick={() =>
+                                      window.open(
+                                        `/dashboard/${encodeURIComponent(tenantSlug)}/cms/preview/entry/${encodeURIComponent(entry.id)}`,
+                                        "_blank",
+                                        "noopener,noreferrer",
+                                      )
+                                    }
+                                  >
+                                    <Eye className="h-3.5 w-3.5 text-primary" /> Pratinjau
+                                  </DropdownMenuItem>
+
+                                  <DropdownMenuItem
                                     className="text-xs font-medium rounded-lg cursor-pointer gap-2 py-1.5"
                                     onClick={() => {
-                                      navigator.clipboard.writeText(JSON.stringify(entry.data, null, 2))
+                                      copyToClipboard(JSON.stringify(entry.data, null, 2))
                                       toast({ title: "JSON Disalin ke Clipboard" })
                                     }}
                                   >
                                     <Download className="h-3.5 w-3.5" /> Salin JSON
                                   </DropdownMenuItem>
-                                  
+
+                                  {canCreateEntry && (
+                                    <DropdownMenuItem
+                                      className="text-xs font-medium rounded-lg cursor-pointer gap-2 py-1.5"
+                                      disabled={duplicatingEntryId === entry.id}
+                                      onClick={() => handleDuplicateEntry(entry.id)}
+                                    >
+                                      {duplicatingEntryId === entry.id ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        <Copy className="h-3.5 w-3.5" />
+                                      )}
+                                      Duplikat Entri
+                                    </DropdownMenuItem>
+                                  )}
+
                                   {canDeleteEntry && (
                                     <>
                                       <DropdownMenuSeparator />
@@ -1314,7 +2412,7 @@ export function ContentEntriesManager({
               <Button
                 variant="outline"
                 onClick={handleLoadMoreEntries}
-                disabled={isLoadingMore}
+                disabled={isLoadingMore || isServerSearching || searchQuery.trim() !== debouncedSearch}
                 className="h-9 text-xs font-bold rounded-xl gap-1.5"
               >
                 {isLoadingMore ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
@@ -1322,9 +2420,133 @@ export function ContentEntriesManager({
               </Button>
             </div>
           )}
+          </>
+          )}
 
         </div>
       </div>
     </div>
+  )
+}
+
+function TrashPanel({
+  entries,
+  isLoading,
+  restoringEntryId,
+  purgingEntryId,
+  onRestore,
+  onPermanentlyDelete,
+  canDelete,
+  restoreWindowDays,
+  relationLabels = {},
+}: {
+  entries: any[]
+  isLoading: boolean
+  restoringEntryId: string | null
+  purgingEntryId: string | null
+  onRestore: (id: string) => void
+  onPermanentlyDelete: (id: string) => void
+  canDelete: boolean
+  restoreWindowDays: number
+  relationLabels?: Record<string, RelationLabelItem>
+}) {
+  const [trashSearch, setTrashSearch] = useState("")
+  const visibleTrash = useMemo(() => {
+    const q = trashSearch.trim().toLowerCase()
+    if (!q) return entries
+    return entries.filter((entry) =>
+      extractEntryLabel(entry.data, entry.id, { relationLabels }).toLowerCase().includes(q),
+    )
+  }, [entries, trashSearch, relationLabels])
+
+  return (
+    <Card className="rounded-2xl border-border/80 shadow-xs overflow-hidden bg-card animate-in fade-in duration-200">
+      <div className="px-4 py-3 border-b border-border/60 bg-amber-500/5 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-medium text-muted-foreground">
+          Entri di sini otomatis dihapus permanen setelah <span className="font-bold text-foreground">{restoreWindowDays} hari</span>. Pulihkan sebelum itu jika masih dibutuhkan.
+        </p>
+        {entries.length > 0 && (
+          <div className="relative w-full sm:w-60">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+            <Input
+              aria-label="Cari entri di sampah"
+              placeholder="Cari entri terhapus..."
+              value={trashSearch}
+              onChange={(e) => setTrashSearch(e.target.value)}
+              className="pl-8 h-8 text-xs rounded-lg bg-background"
+            />
+          </div>
+        )}
+      </div>
+      <CardContent className="p-0">
+        {isLoading ? (
+          <div className="flex items-center justify-center py-16">
+            <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+          </div>
+        ) : entries.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 py-16 text-muted-foreground">
+            <div className="w-12 h-12 rounded-2xl bg-muted/40 flex items-center justify-center border border-border/60">
+              <Trash2 className="h-5 w-5 text-muted-foreground" />
+            </div>
+            <p className="font-bold text-xs text-foreground mt-1">Sampah kosong</p>
+            <p className="text-[11px] text-muted-foreground">Entri yang dihapus akan muncul di sini.</p>
+          </div>
+        ) : visibleTrash.length === 0 ? (
+          <p className="py-12 text-center text-xs text-muted-foreground">
+            Tidak ada entri terhapus yang cocok dengan &quot;{trashSearch}&quot;.
+          </p>
+        ) : (
+          <Table>
+            <TableHeader className="bg-muted/20 border-b border-border/60">
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="font-bold text-[10px] uppercase tracking-wider text-muted-foreground py-3 pl-5">Entri</TableHead>
+                <TableHead className="font-bold text-[10px] uppercase tracking-wider text-muted-foreground py-3">Dihapus Pada</TableHead>
+                <TableHead className="text-right pr-5 font-bold text-[10px] uppercase tracking-wider text-muted-foreground py-3">Aksi</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {visibleTrash.map((entry) => (
+                <TableRow key={entry.id} className="hover:bg-muted/20 transition-colors border-b border-border/60 last:border-b-0">
+                  <TableCell className="pl-5 py-3 text-xs font-semibold text-foreground">
+                    {extractEntryLabel(entry.data, entry.id, { relationLabels })}
+                  </TableCell>
+                  <TableCell className="py-3 text-xs text-muted-foreground" suppressHydrationWarning>
+                    {entry.deletedAt ? new Date(entry.deletedAt).toLocaleString('id-ID') : "-"}
+                  </TableCell>
+                  <TableCell className="text-right pr-5 py-3">
+                    {canDelete ? (
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8 px-2.5 rounded-xl text-xs font-bold gap-1.5"
+                          disabled={restoringEntryId === entry.id}
+                          onClick={() => onRestore(entry.id)}
+                        >
+                          {restoringEntryId === entry.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                          Pulihkan
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 px-2.5 rounded-xl text-red-600 hover:bg-red-500/10 hover:text-red-700 text-xs font-bold gap-1.5"
+                          disabled={purgingEntryId === entry.id}
+                          onClick={() => onPermanentlyDelete(entry.id)}
+                        >
+                          {purgingEntryId === entry.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                          Hapus Permanen
+                        </Button>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-muted-foreground">Hanya baca</span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
   )
 }

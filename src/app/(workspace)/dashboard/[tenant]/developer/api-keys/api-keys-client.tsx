@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useTransition } from "react"
+import { copyToClipboard } from "@/lib/clipboard"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -10,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Switch } from "@/components/ui/switch"
 import { Separator } from "@/components/ui/separator"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import {
   Select,
   SelectContent,
@@ -37,15 +39,13 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Plus, Key, Copy, Check, Trash2, Loader2, ShieldCheck,
-  Save, Globe, Shield, Terminal, Settings2, Sliders, CheckCircle,
-  ExternalLink, Lock, Code2, AlertTriangle, Pencil, RefreshCw, Plug
+  Save, Terminal, Settings2, Sliders,
+  AlertTriangle, Pencil, Plug, RefreshCw
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 import { useConfirm } from "@/components/ui/confirm-dialog"
-import { createApiTokenAction, deleteApiTokenAction, updateApiTokenPermissionsAction, regenerateApiTokenAction } from "@/actions/api-keys"
-import { createMcpTokenAction, regenerateMcpTokenAction, deleteMcpTokenAction } from "@/actions/mcp-tokens"
-import { rememberMcpTokenPlain, forgetMcpTokenPlain } from "@/lib/mcp-token-storage"
+import { createApiTokenAction, deleteApiTokenAction, rotateApiTokenAction, updateApiTokenPermissionsAction } from "@/actions/api-keys"
 import { rememberApiTokenPlain, forgetApiTokenPlain } from "@/lib/api-token-storage"
 
 interface ApiToken {
@@ -60,7 +60,6 @@ interface ApiToken {
 
 interface ApiSettings {
   tenantId: string
-  apiVersion: string
   rateLimiting: boolean
   requestsPerMinute: string
   burstLimit: string
@@ -74,30 +73,20 @@ interface LegacyApiKey {
   expiresAt: Date | string | null
 }
 
-interface McpToken {
-  id: string
-  name: string
-  description: string | null
-  createdAt: Date | string
-  lastUsedAt: Date | string | null
-}
-
 interface ApiKeysClientProps {
   initialTokens: ApiToken[]
   legacyApiKeys?: LegacyApiKey[]
-  initialMcpTokens?: McpToken[]
   tenantSlug: string
   initialSettings: ApiSettings
 }
 
-export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTokens = [], tenantSlug, initialSettings }: ApiKeysClientProps) {
+export function ApiKeysClient({ initialTokens, legacyApiKeys = [], tenantSlug, initialSettings }: ApiKeysClientProps) {
   const { toast } = useToast()
   const { confirm, dialog: confirmDialog } = useConfirm()
   const [isPending, startTransition] = useTransition()
   
   // API Configuration state
   const [tenantId] = useState(initialSettings.tenantId || tenantSlug)
-  const [apiVersion, setApiVersion] = useState(initialSettings.apiVersion || "v1")
   const [rateLimiting, setRateLimiting] = useState(initialSettings.rateLimiting ?? true)
   const [requestsPerMinute, setRequestsPerMinute] = useState(String(initialSettings.requestsPerMinute || "60"))
   const [burstLimit, setBurstLimit] = useState(String(initialSettings.burstLimit || "100"))
@@ -111,28 +100,18 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [newTokenName, setNewTokenName] = useState("")
   const [newTokenPermissions, setNewTokenPermissions] = useState<string[]>(["read"])
+  const [newTokenExpiryDays, setNewTokenExpiryDays] = useState<string>("90")
   const [createdPlainToken, setCreatedPlainToken] = useState<string | null>(null)
   const [showTokenDialog, setShowTokenDialog] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   // Which token row `createdPlainToken` belongs to — the secret is only ever
   // held in this browser session's React state (the DB only has its hash),
   // so a row-level Copy button can only work for the one token just
-  // created/regenerated in this session, not for rows loaded from the server.
+  // created in this session, not for rows loaded from the server.
   const [revealedTokenId, setRevealedTokenId] = useState<string | null>(null)
 
-  // MCP token state & dialogs — a separate credential (type "mcp") used only
-  // by AI agents/IDEs over the Model Context Protocol, never interchangeable
-  // with the REST/GraphQL API keys above. A tenant may have at most one.
-  const [mcpTokensList, setMcpTokensList] = useState<McpToken[]>(initialMcpTokens)
-  const [showCreateMcpDialog, setShowCreateMcpDialog] = useState(false)
-  const [newMcpTokenName, setNewMcpTokenName] = useState("")
-  const [createdPlainMcpToken, setCreatedPlainMcpToken] = useState<string | null>(null)
-  const [showMcpTokenDialog, setShowMcpTokenDialog] = useState(false)
-  const [revealedMcpTokenId, setRevealedMcpTokenId] = useState<string | null>(null)
-
-  // Edit-permissions dialog — a tenant may only ever have one API key, so
-  // instead of deleting + recreating to change its scope, permissions can be
-  // adjusted in place at any time.
+  // Edit-permissions dialog — a key's scope can be adjusted in place without
+  // rotating its secret.
   const [editingToken, setEditingToken] = useState<ApiToken | null>(null)
   const [editPermissions, setEditPermissions] = useState<string[]>([])
   const [showEditDialog, setShowEditDialog] = useState(false)
@@ -140,7 +119,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
   const handleCopy = async (text: string, label: string = "Teks", id?: string) => {
     if (!text) return
     try {
-      await navigator.clipboard.writeText(text)
+      copyToClipboard(text)
       if (id) {
         setCopiedId(id)
         setTimeout(() => setCopiedId(null), 2000)
@@ -165,10 +144,9 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          apiVersion,
           rateLimiting,
-          requestsPerMinute: parseInt(requestsPerMinute) || 60,
-          burstLimit: parseInt(burstLimit) || 100,
+          requestsPerMinute: Number(requestsPerMinute),
+          burstLimit: Number(burstLimit),
           corsOrigins,
         }),
       })
@@ -210,12 +188,15 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
 
     const hasWriteOrDelete = newTokenPermissions.includes("write") || newTokenPermissions.includes("delete")
     const calculatedType = hasWriteOrDelete ? "full-access" : "read-only"
+    const days = Math.min(365, Math.max(1, Number(newTokenExpiryDays) || 90))
+    const expiresAtIso = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
 
     startTransition(async () => {
       const res = await createApiTokenAction(tenantSlug, {
         name: newTokenName.trim(),
         type: calculatedType,
-        permissions: newTokenPermissions,
+        permissions: newTokenPermissions as ("read" | "write" | "delete")[],
+        expiresAt: expiresAtIso,
       })
 
       if (res.error) {
@@ -228,6 +209,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
         setShowCreateDialog(false)
         setNewTokenName("")
         setNewTokenPermissions(["read"])
+        setNewTokenExpiryDays("90")
         setCreatedPlainToken(res.plainToken || null)
         if (res.token) {
           setTokensList(prev => [res.token as any, ...prev])
@@ -238,6 +220,41 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
         toast({
           title: "Berhasil",
           description: "API Key baru berhasil dibuat",
+        })
+      }
+    })
+  }
+
+  const handleRotateToken = async (token: ApiToken) => {
+    if (
+      !(await confirm({
+        title: `Putar API key "${token.name}"?`,
+        description: "Key lama akan langsung dicabut dan diganti key baru berlaku 90 hari. Perbarui .env aplikasi Anda segera setelah diputar.",
+        confirmLabel: "Putar API key",
+        variant: "destructive",
+      }))
+    )
+      return
+
+    startTransition(async () => {
+      const res = await rotateApiTokenAction(tenantSlug, token.id)
+      if (res.error) {
+        toast({
+          variant: "destructive",
+          title: "Terjadi Kesalahan",
+          description: res.error,
+        })
+      } else {
+        if (res.token) {
+          setTokensList(prev => prev.map(t => (t.id === token.id ? (res.token as any) : t)))
+          setRevealedTokenId(res.token.id)
+          if (res.plainToken) rememberApiTokenPlain(tenantId, res.token.id, res.plainToken)
+        }
+        setCreatedPlainToken(res.plainToken || null)
+        setShowTokenDialog(true)
+        toast({
+          title: "API Key Diputar",
+          description: "Key lama sudah tidak berlaku. Salin key baru sekarang.",
         })
       }
     })
@@ -264,46 +281,14 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
         })
       } else {
         setTokensList(prev => prev.filter(t => t.id !== tokenId))
-        setRevealedTokenId(prev => (prev === tokenId ? null : prev))
+        if (revealedTokenId === tokenId) {
+          setRevealedTokenId(null)
+          setCreatedPlainToken(null)
+        }
         forgetApiTokenPlain(tenantId, tokenId)
         toast({
           title: "Berhasil",
           description: "API key berhasil dihapus",
-        })
-      }
-    })
-  }
-
-  const handleRegenerateToken = async (token: ApiToken) => {
-    if (
-      !(await confirm({
-        title: "Generate ulang API key ini?",
-        description: `Key lama untuk "${token.name}" langsung berhenti berfungsi — aplikasi yang masih memakainya akan kehilangan akses sampai Anda pasang key baru.`,
-        confirmLabel: "Generate Ulang",
-        variant: "destructive",
-      }))
-    )
-      return
-
-    startTransition(async () => {
-      const res = await regenerateApiTokenAction(tenantSlug, token.id)
-      if (res.error) {
-        toast({
-          variant: "destructive",
-          title: "Terjadi Kesalahan",
-          description: res.error,
-        })
-      } else {
-        setCreatedPlainToken(res.plainToken || null)
-        if (res.token) {
-          setTokensList(prev => prev.map(t => (t.id === token.id ? { ...t, ...(res.token as any) } : t)))
-        }
-        setRevealedTokenId(token.id)
-        if (res.plainToken) rememberApiTokenPlain(tenantId, token.id, res.plainToken)
-        setShowTokenDialog(true)
-        toast({
-          title: "Berhasil",
-          description: "API Key berhasil di-generate ulang",
         })
       }
     })
@@ -371,112 +356,6 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
     }
   }
 
-  const handleCreateMcpToken = () => {
-    if (!newMcpTokenName.trim()) {
-      toast({
-        variant: "destructive",
-        title: "Nama Token Wajib",
-        description: "Masukkan nama deskriptif untuk token MCP Anda (misal: VS Code Dev)",
-      })
-      return
-    }
-
-    startTransition(async () => {
-      const res = await createMcpTokenAction(tenantSlug, {
-        name: newMcpTokenName.trim(),
-        description: `MCP Server Access for ${tenantSlug}`,
-      })
-
-      if (res.error) {
-        toast({
-          variant: "destructive",
-          title: "Gagal Membuat Token",
-          description: res.error,
-        })
-      } else {
-        setShowCreateMcpDialog(false)
-        setNewMcpTokenName("")
-        setCreatedPlainMcpToken(res.plainToken || null)
-        if (res.token) {
-          setMcpTokensList(prev => [res.token as any, ...prev])
-          setRevealedMcpTokenId(res.token.id)
-          if (res.plainToken) rememberMcpTokenPlain(tenantId, res.token.id, res.plainToken)
-        }
-        setShowMcpTokenDialog(true)
-        toast({
-          title: "Berhasil",
-          description: "Token MCP baru berhasil dibuat",
-        })
-      }
-    })
-  }
-
-  const handleRegenerateMcpToken = async (token: McpToken) => {
-    if (
-      !(await confirm({
-        title: "Generate ulang token MCP ini?",
-        description: `Token lama untuk "${token.name}" langsung berhenti berfungsi — AI agent/editor yang masih memakainya akan kehilangan akses sampai Anda pasang token baru.`,
-        confirmLabel: "Generate Ulang",
-        variant: "destructive",
-      }))
-    )
-      return
-
-    startTransition(async () => {
-      const res = await regenerateMcpTokenAction(tenantSlug, token.id)
-      if (res.error) {
-        toast({
-          variant: "destructive",
-          title: "Terjadi Kesalahan",
-          description: res.error,
-        })
-      } else {
-        setCreatedPlainMcpToken(res.plainToken || null)
-        if (res.token) {
-          setMcpTokensList(prev => prev.map(t => (t.id === token.id ? { ...t, ...(res.token as any) } : t)))
-        }
-        setRevealedMcpTokenId(token.id)
-        if (res.plainToken) rememberMcpTokenPlain(tenantId, token.id, res.plainToken)
-        setShowMcpTokenDialog(true)
-        toast({
-          title: "Berhasil",
-          description: "Token MCP berhasil di-generate ulang",
-        })
-      }
-    })
-  }
-
-  const handleDeleteMcpToken = async (tokenId: string) => {
-    if (
-      !(await confirm({
-        title: "Hapus token MCP ini?",
-        description: "AI agent atau editor yang menggunakan token ini akan kehilangan akses ke workspace.",
-        confirmLabel: "Hapus token",
-        variant: "destructive",
-      }))
-    )
-      return
-
-    startTransition(async () => {
-      const res = await deleteMcpTokenAction(tenantSlug, tokenId)
-      if (res.error) {
-        toast({
-          variant: "destructive",
-          title: "Terjadi Kesalahan",
-          description: res.error,
-        })
-      } else {
-        setMcpTokensList(prev => prev.filter(t => t.id !== tokenId))
-        setRevealedMcpTokenId(prev => (prev === tokenId ? null : prev))
-        forgetMcpTokenPlain(tenantId, tokenId)
-        toast({
-          title: "Berhasil",
-          description: "Token MCP berhasil dihapus",
-        })
-      }
-    })
-  }
-
   const formatDate = (dateString: Date | string | null) => {
     if (!dateString) return "Belum Pernah"
     return new Date(dateString).toLocaleDateString("id-ID", {
@@ -520,13 +399,11 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
               </Button>
 
               <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
-                {tokensList.length === 0 && (
-                  <DialogTrigger asChild>
-                    <Button className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded-xl h-9 px-4 text-xs shadow-xs">
-                      <Plus className="mr-1.5 h-3.5 w-3.5" /> Buat API Key Baru
-                    </Button>
-                  </DialogTrigger>
-                )}
+                <DialogTrigger asChild>
+                  <Button className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded-xl h-9 px-4 text-xs shadow-xs">
+                    <Plus className="mr-1.5 h-3.5 w-3.5" /> Buat API Key Baru
+                  </Button>
+                </DialogTrigger>
                 <DialogContent className="sm:max-w-md rounded-2xl border-border/80 bg-card">
                   <DialogHeader>
                     <DialogTitle className="text-base font-bold text-foreground">Buat API Key Baru</DialogTitle>
@@ -547,37 +424,51 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
                     </div>
                     <div className="space-y-2">
                       <Label className="text-xs font-semibold text-foreground">Izin Hak Akses</Label>
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         {[
                           { id: "read", label: "Read (Baca)", desc: "GET" },
                           { id: "write", label: "Write (Tulis)", desc: "POST / PUT" },
                           { id: "delete", label: "Delete (Hapus)", desc: "DELETE" }
                         ].map((perm) => (
-                          <div 
-                            key={perm.id} 
-                            className="flex items-center gap-2 p-2.5 rounded-xl border border-border/80 bg-muted/20 hover:bg-muted/40 cursor-pointer"
-                            onClick={() => {
-                              if (newTokenPermissions.includes(perm.id)) {
-                                if (newTokenPermissions.length > 1) {
-                                  setNewTokenPermissions(newTokenPermissions.filter(p => p !== perm.id))
-                                }
-                              } else {
-                                setNewTokenPermissions([...newTokenPermissions, perm.id])
-                              }
-                            }}
+                          <label
+                            key={perm.id}
+                            htmlFor={`create-perm-${perm.id}`}
+                            className="flex items-center gap-2 p-2.5 rounded-xl border border-border/80 bg-muted/20 hover:bg-muted/40 cursor-pointer focus-within:ring-2 focus-within:ring-ring"
                           >
                             <Checkbox
-                              id={perm.id}
+                              id={`create-perm-${perm.id}`}
                               checked={newTokenPermissions.includes(perm.id)}
-                              className="pointer-events-none"
+                              onCheckedChange={(checked) => {
+                                if (!checked) {
+                                  if (newTokenPermissions.length > 1) {
+                                    setNewTokenPermissions(newTokenPermissions.filter(p => p !== perm.id))
+                                  }
+                                } else if (!newTokenPermissions.includes(perm.id)) {
+                                  setNewTokenPermissions([...newTokenPermissions, perm.id])
+                                }
+                              }}
                             />
                             <div className="text-xs">
                               <p className="font-bold text-foreground">{perm.label}</p>
                               <p className="text-[10px] text-muted-foreground">{perm.desc}</p>
                             </div>
-                          </div>
+                          </label>
                         ))}
                       </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold text-foreground">Masa Berlaku Token</Label>
+                      <Select value={newTokenExpiryDays} onValueChange={setNewTokenExpiryDays}>
+                        <SelectTrigger className="rounded-xl h-9 text-xs bg-background border-border/80">
+                          <SelectValue placeholder="Pilih masa berlaku" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="30">30 Hari</SelectItem>
+                          <SelectItem value="90">90 Hari (Direkomendasikan)</SelectItem>
+                          <SelectItem value="180">180 Hari</SelectItem>
+                          <SelectItem value="365">365 Hari (Maksimal)</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
                   </div>
                   <DialogFooter className="gap-2 sm:gap-0 pt-2">
@@ -686,14 +577,10 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
 
           {/* Main Layout Tabs */}
           <Tabs defaultValue="keys" className="space-y-6">
-            <TabsList className="bg-muted/40 border border-border/80 p-1 rounded-2xl grid grid-cols-3 max-w-xl h-auto gap-1">
+            <TabsList className="bg-muted/40 border border-border/80 p-1 rounded-2xl grid grid-cols-2 max-w-md h-auto gap-1">
               <TabsTrigger value="keys" className="rounded-xl font-bold text-xs py-2 text-muted-foreground hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs">
                 <Key className="h-3.5 w-3.5 mr-1.5" />
                 API Key ({tokensList.length})
-              </TabsTrigger>
-              <TabsTrigger value="mcp" className="rounded-xl font-bold text-xs py-2 text-muted-foreground hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs">
-                <Plug className="h-3.5 w-3.5 mr-1.5" />
-                MCP Token ({mcpTokensList.length})
               </TabsTrigger>
               <TabsTrigger value="config" className="rounded-xl font-bold text-xs py-2 text-muted-foreground hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs">
                 <Sliders className="h-3.5 w-3.5 mr-1.5" />
@@ -712,9 +599,9 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
                     </CardTitle>
                     <CardDescription className="text-xs text-muted-foreground mt-0.5">
                       Gunakan pada header <code className="font-mono bg-muted px-1 py-0.5 rounded text-[10px]">Authorization: Bearer &lt;KEY&gt;</code>.
-                      Setiap workspace hanya boleh punya satu API Key aktif — dibuat sekali, izinnya bisa diubah kapan saja lewat tombol Edit.
-                      {" "}Ini <strong>terpisah</strong> dari token MCP (dipakai AI agent seperti Claude/ChatGPT/Codex) — kelola token MCP di tab{" "}
-                      <strong>MCP Token</strong> di atas.
+                      Buat key terpisah untuk setiap aplikasi atau integrasi, supaya satu key bisa dihapus tanpa memutus yang lain. Nilai key hanya ditampilkan sekali saat dibuat.
+                      {" "}Ini <strong>terpisah</strong> dari token MCP (dipakai AI agent seperti Claude/ChatGPT/Codex) — kelola token MCP di{" "}
+                      <a href={`/dashboard/${tenantSlug}/developer/mcp`} className="text-primary hover:underline font-semibold">Developer &gt; MCP</a>.
                     </CardDescription>
                   </div>
                 </CardHeader>
@@ -727,7 +614,8 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
                         Klik <strong>Buat API Key Baru</strong> untuk membuat token.
                       </p>
                       <p className="text-[11px] text-muted-foreground mt-2">
-                        Mencari token untuk AI agent (Claude/ChatGPT/Codex)? Itu token MCP — dikelola terpisah di tab <strong>MCP Token</strong> di atas, bukan di sini.
+                        Mencari token untuk AI agent (Claude/ChatGPT/Codex)? Itu token MCP — dikelola terpisah di{" "}
+                        <a href={`/dashboard/${tenantSlug}/developer/mcp`} className="text-primary hover:underline font-semibold">Developer &gt; MCP</a>, bukan di sini.
                       </p>
                     </div>
                   ) : (
@@ -737,7 +625,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
                           <TableHead className="font-bold text-xs pl-6">Nama Kunci</TableHead>
                           <TableHead className="font-bold text-xs">Token</TableHead>
                           <TableHead className="font-bold text-xs">Hak Akses</TableHead>
-                          <TableHead className="font-bold text-xs">Dibuat</TableHead>
+                          <TableHead className="font-bold text-xs">Masa Berlaku</TableHead>
                           <TableHead className="font-bold text-xs">Terakhir Dipakai</TableHead>
                           <TableHead className="text-right pr-6 font-bold text-xs">Aksi</TableHead>
                         </TableRow>
@@ -775,7 +663,22 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
                               </div>
                             </TableCell>
                             <TableCell className="text-xs text-muted-foreground py-3">
-                              {formatDate(apiKey.createdAt)}
+                              {(() => {
+                                const expired = !!apiKey.expiresAt && new Date(apiKey.expiresAt) < new Date()
+                                return (
+                                  <div className="flex flex-col gap-0.5">
+                                    <div className="flex items-center gap-1.5">
+                                      <span>{apiKey.expiresAt ? formatDate(apiKey.expiresAt) : "Tidak terbatas"}</span>
+                                      {expired && (
+                                        <Badge variant="outline" className="text-[9px] border-destructive/40 text-destructive px-1.5 py-0">
+                                          Kedaluwarsa
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    <span className="text-[10px] text-muted-foreground/70">Dibuat {formatDate(apiKey.createdAt)}</span>
+                                  </div>
+                                )
+                              })()}
                             </TableCell>
                             <TableCell className="text-xs text-muted-foreground py-3">
                               {formatDate(apiKey.lastUsedAt)}
@@ -785,24 +688,43 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
                                 {(() => {
                                   const canCopy = apiKey.id === revealedTokenId && !!createdPlainToken
                                   return (
-                                    <Button
-                                      variant="ghost"
-                                      size="icon"
-                                      onClick={() => canCopy && handleCopy(createdPlainToken!, "API Key", apiKey.id)}
-                                      disabled={!canCopy}
-                                      className={cn(
-                                        "h-7 w-7 rounded-lg hover:bg-muted",
-                                        canCopy ? "text-muted-foreground hover:text-foreground" : "text-muted-foreground/40 cursor-not-allowed hover:bg-transparent"
-                                      )}
-                                      title={canCopy ? "Salin API Key" : "Token hanya ditampilkan sekali saat dibuat/di-generate ulang. Klik Generate Ulang untuk mendapat salinan baru."}
-                                    >
-                                      {copiedId === apiKey.id ? <Check className="h-3.5 w-3.5 text-primary" /> : <Copy className="h-3.5 w-3.5" />}
-                                    </Button>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <span tabIndex={0} className="inline-flex">
+                                          <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            aria-label={`Salin API Key ${apiKey.name}`}
+                                            onClick={() => canCopy && handleCopy(createdPlainToken!, "API Key", apiKey.id)}
+                                            disabled={!canCopy}
+                                            className={cn(
+                                              "h-7 w-7 rounded-lg hover:bg-muted",
+                                              canCopy ? "text-muted-foreground hover:text-foreground" : "text-muted-foreground/40 cursor-not-allowed hover:bg-transparent"
+                                            )}
+                                          >
+                                            {copiedId === apiKey.id ? <Check className="h-3.5 w-3.5 text-primary" /> : <Copy className="h-3.5 w-3.5" />}
+                                          </Button>
+                                        </span>
+                                      </TooltipTrigger>
+                                      <TooltipContent>{canCopy ? "Salin API Key" : "Token hanya ditampilkan sekali saat dibuat atau diputar."}</TooltipContent>
+                                    </Tooltip>
                                   )
                                 })()}
                                 <Button
                                   variant="ghost"
                                   size="icon"
+                                  aria-label={`Putar kunci API ${apiKey.name}`}
+                                  onClick={() => handleRotateToken(apiKey)}
+                                  className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
+                                  disabled={isPending}
+                                  title="Putar Kunci API (Ganti Secret)"
+                                >
+                                  <RefreshCw className="h-3.5 w-3.5" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  aria-label={`Edit izin API key ${apiKey.name}`}
                                   onClick={() => handleOpenEditPermissions(apiKey)}
                                   className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
                                   disabled={isPending}
@@ -813,16 +735,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  onClick={() => handleRegenerateToken(apiKey)}
-                                  className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
-                                  disabled={isPending}
-                                  title="Generate Ulang API Key"
-                                >
-                                  <RefreshCw className="h-3.5 w-3.5" />
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
+                                  aria-label={`Hapus API key ${apiKey.name}`}
                                   onClick={() => handleDeleteToken(apiKey.id)}
                                   className="h-7 w-7 rounded-lg text-destructive hover:bg-destructive/10"
                                   disabled={isPending}
@@ -841,134 +754,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
               </Card>
             </TabsContent>
 
-            {/* TAB 2: MCP TOKEN */}
-            <TabsContent value="mcp" className="space-y-6">
-              <Card className="rounded-2xl border-border/80 shadow-xs bg-card overflow-hidden">
-                <CardHeader className="p-5 pb-3 border-b border-border/60 bg-muted/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <CardTitle className="text-sm font-bold text-foreground flex items-center gap-2">
-                      <Plug className="h-4 w-4 text-primary" />
-                      Token MCP (Model Context Protocol)
-                    </CardTitle>
-                    <CardDescription className="text-xs text-muted-foreground mt-0.5">
-                      Dipakai AI agent/editor (Claude, ChatGPT, Codex, Antigravity, VS Code, dll.) untuk membaca &amp; mengubah skema, konten, dan webhook workspace ini secara langsung lewat protokol MCP.
-                      {" "}Ini <strong>terpisah</strong> dari API Key REST/GraphQL di tab <strong>API Key</strong>.
-                      Setiap workspace hanya boleh punya satu token MCP aktif. Untuk panduan koneksi per-platform (Claude Desktop, VS Code, dll.), lihat{" "}
-                      <a href={`/dashboard/${tenantSlug}/developer/mcp`} className="text-primary hover:underline font-semibold">
-                        Developer &gt; MCP
-                      </a>.
-                    </CardDescription>
-                  </div>
-                  {mcpTokensList.length === 0 && (
-                    <Button
-                      onClick={() => setShowCreateMcpDialog(true)}
-                      className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded-xl h-9 px-4 text-xs shadow-xs shrink-0"
-                    >
-                      <Plus className="mr-1.5 h-3.5 w-3.5" /> Generate Token MCP Baru
-                    </Button>
-                  )}
-                </CardHeader>
-                <CardContent className="p-0">
-                  {mcpTokensList.length === 0 ? (
-                    <div className="text-center py-16 text-muted-foreground">
-                      <Plug className="h-8 w-8 mx-auto mb-2 text-muted-foreground/30" />
-                      <p className="font-bold text-xs text-foreground">Belum ada token MCP</p>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Klik <strong>Generate Token MCP Baru</strong> untuk menghubungkan AI agent atau editor Anda.
-                      </p>
-                    </div>
-                  ) : (
-                    <Table>
-                      <TableHeader className="bg-muted/30 border-b border-border/60">
-                        <TableRow>
-                          <TableHead className="font-bold text-xs pl-6">Nama Token</TableHead>
-                          <TableHead className="font-bold text-xs">Token</TableHead>
-                          <TableHead className="font-bold text-xs">Dibuat</TableHead>
-                          <TableHead className="font-bold text-xs">Terakhir Dipakai</TableHead>
-                          <TableHead className="text-right pr-6 font-bold text-xs">Aksi</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {mcpTokensList.map((mcpToken) => (
-                          <TableRow key={mcpToken.id} className="hover:bg-muted/40 border-b border-border/60 transition-colors">
-                            <TableCell className="pl-6 py-3">
-                              <div className="flex items-center gap-2">
-                                <Plug className="h-3.5 w-3.5 text-primary shrink-0" />
-                                <span className="text-xs font-bold text-foreground">{mcpToken.name}</span>
-                              </div>
-                            </TableCell>
-                            <TableCell className="py-3">
-                              {mcpToken.id === revealedMcpTokenId && createdPlainMcpToken ? (
-                                <span className="text-xs bg-muted/60 font-mono px-2 py-0.5 rounded-lg border border-border/60 text-foreground">
-                                  {createdPlainMcpToken}
-                                </span>
-                              ) : (
-                                <span
-                                  className="text-xs bg-muted/60 font-mono px-2 py-0.5 rounded-lg border border-border/60 text-muted-foreground tracking-widest"
-                                  title="Untuk keamanan, token asli hanya ditampilkan sekali saat dibuat dan tidak dapat diambil kembali."
-                                >
-                                  ••••••••••••••••
-                                </span>
-                              )}
-                            </TableCell>
-                            <TableCell className="text-xs text-muted-foreground py-3">
-                              {formatDate(mcpToken.createdAt)}
-                            </TableCell>
-                            <TableCell className="text-xs text-muted-foreground py-3">
-                              {formatDate(mcpToken.lastUsedAt)}
-                            </TableCell>
-                            <TableCell className="text-right pr-6 py-3">
-                              <div className="flex items-center justify-end gap-1">
-                                {(() => {
-                                  const canCopy = mcpToken.id === revealedMcpTokenId && !!createdPlainMcpToken
-                                  return (
-                                    <Button
-                                      variant="ghost"
-                                      size="icon"
-                                      onClick={() => canCopy && handleCopy(createdPlainMcpToken!, "Token MCP", mcpToken.id)}
-                                      disabled={!canCopy}
-                                      className={cn(
-                                        "h-7 w-7 rounded-lg hover:bg-muted",
-                                        canCopy ? "text-muted-foreground hover:text-foreground" : "text-muted-foreground/40 cursor-not-allowed hover:bg-transparent"
-                                      )}
-                                      title={canCopy ? "Salin Token MCP" : "Token hanya ditampilkan sekali saat dibuat/di-generate ulang. Klik Generate Ulang untuk mendapat salinan baru."}
-                                    >
-                                      {copiedId === mcpToken.id ? <Check className="h-3.5 w-3.5 text-primary" /> : <Copy className="h-3.5 w-3.5" />}
-                                    </Button>
-                                  )
-                                })()}
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => handleRegenerateMcpToken(mcpToken)}
-                                  className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
-                                  disabled={isPending}
-                                  title="Generate Ulang Token MCP"
-                                >
-                                  <RefreshCw className="h-3.5 w-3.5" />
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => handleDeleteMcpToken(mcpToken.id)}
-                                  className="h-7 w-7 rounded-lg text-destructive hover:bg-destructive/10"
-                                  disabled={isPending}
-                                  title="Hapus Token MCP"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </Button>
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  )}
-                </CardContent>
-              </Card>
-            </TabsContent>
-
-            {/* TAB 3: REST CONFIGURATION & CORS */}
+            {/* TAB 2: REST CONFIGURATION & CORS */}
             <TabsContent value="config" className="space-y-6">
               <Card className="rounded-2xl border border-border/80 shadow-xs bg-card overflow-hidden">
                 <CardHeader className="p-5 pb-3 border-b border-border/60 bg-muted/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -994,18 +780,10 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
                   
                   {/* API Version */}
                   <div className="space-y-2">
-                    <Label className="text-xs font-semibold text-foreground">API Version</Label>
-                    <Select value={apiVersion} onValueChange={setApiVersion}>
-                      <SelectTrigger className="w-56 h-9 rounded-xl text-xs bg-background border-border/80">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent className="rounded-xl border-border bg-card">
-                        <SelectItem value="v1" className="text-xs">v1 (Stable / Rekomendasi)</SelectItem>
-                        <SelectItem value="v2" className="text-xs">v2 (Beta Preview)</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <Label className="text-xs font-semibold text-foreground">Versi API</Label>
+                    <Badge variant="outline" className="block w-fit">v1</Badge>
                     <p className="text-[11px] text-muted-foreground">
-                      Versi default untuk respons REST API.
+                      Endpoint lama dengan awalan /v2 memakai kontrak API yang sama.
                     </p>
                   </div>
 
@@ -1015,12 +793,12 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
                       <div>
-                        <Label className="text-xs font-semibold text-foreground">Rate Limiting Terintegrasi</Label>
+                        <Label htmlFor="workspace-api-rate" className="text-xs font-semibold text-foreground">Batas tambahan per workspace</Label>
                         <p className="text-[11px] text-muted-foreground mt-0.5">
-                          Batasi jumlah request per menit.
+                          Berlaku per alamat IP pada API konten dan GraphQL. Batas platform selalu aktif.
                         </p>
                       </div>
-                      <Switch checked={rateLimiting} onCheckedChange={setRateLimiting} />
+                      <Switch id="workspace-api-rate" checked={rateLimiting} onCheckedChange={setRateLimiting} />
                     </div>
 
                     {rateLimiting && (
@@ -1030,16 +808,20 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
                           <Input
                             id="rpm"
                             type="number"
+                            min={1}
+                            max={10000}
                             value={requestsPerMinute}
                             onChange={(e) => setRequestsPerMinute(e.target.value)}
                             className="rounded-xl h-9 text-xs bg-background border-border/80"
                           />
                         </div>
                         <div className="space-y-1.5">
-                          <Label htmlFor="burst" className="text-xs font-semibold text-foreground">Burst Limit</Label>
+                          <Label htmlFor="burst" className="text-xs font-semibold text-foreground">Batas per detik</Label>
                           <Input
                             id="burst"
                             type="number"
+                            min={1}
+                            max={1000}
                             value={burstLimit}
                             onChange={(e) => setBurstLimit(e.target.value)}
                             className="rounded-xl h-9 text-xs bg-background border-border/80"
@@ -1063,7 +845,7 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
                       className="rounded-xl text-xs font-mono bg-background border-border/80 p-3"
                     />
                     <p className="text-[11px] text-muted-foreground">
-                      Satu URL domain per baris. Gunakan <code className="bg-muted px-1 py-0.5 rounded font-mono">*</code> untuk semua origin.
+                      Satu origin HTTP(S) per baris, misalnya https://app.example.com. Kosongkan untuk memakai kebijakan CORS platform.
                     </p>
                   </div>
 
@@ -1096,35 +878,35 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
               <div className="space-y-4 py-2">
                 <div className="space-y-2">
                   <Label className="text-xs font-semibold text-foreground">Izin Hak Akses</Label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {[
                       { id: "read", label: "Read (Baca)", desc: "GET" },
                       { id: "write", label: "Write (Tulis)", desc: "POST / PUT" },
                       { id: "delete", label: "Delete (Hapus)", desc: "DELETE" }
                     ].map((perm) => (
-                      <div
+                      <label
                         key={perm.id}
-                        className="flex items-center gap-2 p-2.5 rounded-xl border border-border/80 bg-muted/20 hover:bg-muted/40 cursor-pointer"
-                        onClick={() => {
-                          if (editPermissions.includes(perm.id)) {
-                            if (editPermissions.length > 1) {
-                              setEditPermissions(editPermissions.filter(p => p !== perm.id))
-                            }
-                          } else {
-                            setEditPermissions([...editPermissions, perm.id])
-                          }
-                        }}
+                        htmlFor={`edit-${perm.id}`}
+                        className="flex items-center gap-2 p-2.5 rounded-xl border border-border/80 bg-muted/20 hover:bg-muted/40 cursor-pointer focus-within:ring-2 focus-within:ring-ring"
                       >
                         <Checkbox
                           id={`edit-${perm.id}`}
                           checked={editPermissions.includes(perm.id)}
-                          className="pointer-events-none"
+                          onCheckedChange={(checked) => {
+                            if (!checked) {
+                              if (editPermissions.length > 1) {
+                                setEditPermissions(editPermissions.filter(p => p !== perm.id))
+                              }
+                            } else if (!editPermissions.includes(perm.id)) {
+                              setEditPermissions([...editPermissions, perm.id])
+                            }
+                          }}
                         />
                         <div className="text-xs">
                           <p className="font-bold text-foreground">{perm.label}</p>
                           <p className="text-[10px] text-muted-foreground">{perm.desc}</p>
                         </div>
-                      </div>
+                      </label>
                     ))}
                   </div>
                 </div>
@@ -1142,15 +924,18 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
           </Dialog>
 
           {/* Token Created Success Dialog */}
-          <Dialog open={showTokenDialog} onOpenChange={setShowTokenDialog}>
+          <Dialog
+            open={showTokenDialog}
+            onOpenChange={setShowTokenDialog}
+          >
             <DialogContent className="sm:max-w-md rounded-2xl border-border/80 bg-card">
               <DialogHeader>
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center mb-1">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-1">
                   <ShieldCheck className="h-5 w-5" />
                 </div>
                 <DialogTitle className="text-base font-bold text-foreground">API Key Anda Siap Dipakai</DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground">
-                  Salin kunci ini sekarang — hanya ditampilkan sekali.
+                  Salin kunci ini sekarang — token tetap bisa disalin dari tabel selama sesi halaman ini belum dimuat ulang.
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-3 py-3">
@@ -1177,91 +962,11 @@ export function ApiKeysClient({ initialTokens, legacyApiKeys = [], initialMcpTok
                 </div>
               </div>
               <DialogFooter>
-                <Button onClick={() => setShowTokenDialog(false)} className="w-full rounded-xl text-xs font-bold h-9">
-                  Selesai & Tutup
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-
-          {/* Create MCP Token Dialog */}
-          <Dialog open={showCreateMcpDialog} onOpenChange={setShowCreateMcpDialog}>
-            <DialogContent className="sm:max-w-md rounded-2xl border-border/80 bg-card">
-              <DialogHeader>
-                <DialogTitle className="text-base font-bold text-foreground">Generate Token MCP Baru</DialogTitle>
-                <DialogDescription className="text-xs text-muted-foreground">
-                  Buat token otorisasi khusus untuk menghubungkan AI agent atau editor Anda ke SaCMS lewat Model Context Protocol.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-4 py-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="mcp-name" className="text-xs font-semibold text-foreground">Nama Klien / Editor</Label>
-                  <Input
-                    id="mcp-name"
-                    placeholder="Contoh: Antigravity IDE / VS Code Local"
-                    value={newMcpTokenName}
-                    onChange={(e) => setNewMcpTokenName(e.target.value)}
-                    className="rounded-xl h-9 text-xs bg-background border-border/80"
-                  />
-                </div>
-                <div className="p-3 bg-muted/30 border border-border/60 rounded-xl text-xs text-muted-foreground">
-                  Token ini bisa membaca dan mengubah konten, skema, dan webhook via protokol MCP.
-                </div>
-              </div>
-              <DialogFooter className="gap-2 sm:gap-0 pt-2">
-                <Button variant="outline" onClick={() => setShowCreateMcpDialog(false)} disabled={isPending} className="rounded-xl text-xs font-bold h-9">
-                  Batal
-                </Button>
-                <Button onClick={handleCreateMcpToken} disabled={isPending} className="rounded-xl text-xs font-bold h-9 bg-primary text-primary-foreground">
-                  {isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : null}
-                  {isPending ? "Membuat Token..." : "Generate Token"}
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-
-          {/* MCP Token Created Success Dialog */}
-          <Dialog open={showMcpTokenDialog} onOpenChange={setShowMcpTokenDialog}>
-            <DialogContent className="sm:max-w-md rounded-2xl border-border/80 bg-card">
-              <DialogHeader>
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center mb-1">
-                  <Plug className="h-5 w-5" />
-                </div>
-                <DialogTitle className="text-base font-bold text-foreground">Token MCP Anda Siap Dipakai</DialogTitle>
-                <DialogDescription className="text-xs text-muted-foreground">
-                  Salin token ini sekarang — hanya ditampilkan sekali.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-3 py-3">
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-foreground">Token MCP Anda</Label>
-                  <div className="flex gap-2">
-                    <Input
-                      type="text"
-                      value={createdPlainMcpToken || ""}
-                      readOnly
-                      className="font-mono text-xs bg-muted/40 pr-10 border-primary/30 rounded-xl h-9"
-                    />
-                    <Button
-                      variant="secondary"
-                      onClick={() => createdPlainMcpToken && handleCopy(createdPlainMcpToken, "Token MCP")}
-                      className="gap-1.5 whitespace-nowrap h-9 text-xs font-bold rounded-xl"
-                    >
-                      Salin Token
-                    </Button>
-                  </div>
-                </div>
-                <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-xs text-emerald-700 dark:text-emerald-300">
-                  ✓ Pasang token ini di konfigurasi AI agent/editor Anda. Lihat{" "}
-                  <a href={`/dashboard/${tenantSlug}/developer/mcp`} className="font-bold underline">
-                    Developer &gt; MCP
-                  </a>{" "}
-                  untuk panduan setup per-platform.
-                </div>
-              </div>
-              <DialogFooter>
-                <Button onClick={() => setShowMcpTokenDialog(false)} className="w-full rounded-xl text-xs font-bold h-9">
-                  Selesai & Tutup
+                <Button
+                  onClick={() => setShowTokenDialog(false)}
+                  className="w-full rounded-xl text-xs font-bold h-9"
+                >
+                  Selesai &amp; Tutup
                 </Button>
               </DialogFooter>
             </DialogContent>

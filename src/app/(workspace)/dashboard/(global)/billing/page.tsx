@@ -3,50 +3,43 @@ import { authOptions } from "@/lib/auth"
 import { redirect } from "next/navigation"
 import BillingClient from "./billing-client"
 import { getTransactionHistoryAction } from "@/actions/billing"
-import { db } from "@/lib/database"
-import { cleanPrice, formatRupiah } from "@/lib/plan-pricing"
+import { formatRupiahPlain as formatRupiah } from "@/lib/plan-pricing"
+import { isEnterpriseTenant } from "@/lib/license"
 
 export default async function BillingPage() {
   const session = await getServerSession(authOptions)
 
   if (!session) {
-    redirect("/login")
+    redirect("/auth/login")
   }
 
-  // 1. Fetch Account Plans directly from DB
+  // 1. Fetch Account Plans from the dedicated AccountPlan table
   let accountPlans: any[] = []
   try {
-    const entries = await db.contentEntry.findMany({
-      where: { contentType: { slug: "sacms-account-pricing" }, status: "PUBLISHED" },
-      orderBy: { createdAt: "asc" }
-    })
+    const { getAccountPlans } = await import("@/lib/pricing")
+    const plans = await getAccountPlans()
 
-    if (entries.length > 0) {
-      accountPlans = entries.map(t => {
-        const d = (typeof t.data === 'string' ? JSON.parse(t.data) : t.data) as any
-
-        const monthlyPrice = cleanPrice(d.price)
-        const yearlyPrice = d.yearly_price !== undefined ? cleanPrice(d.yearly_price) : monthlyPrice * 10
+    if (plans.length > 0) {
+      accountPlans = plans.map(p => {
+        const monthlyPrice = p.price
+        const yearlyPrice = p.yearlyPrice ?? monthlyPrice * 10
+        const effectiveMonthly = Math.round(yearlyPrice / 12)
         const displayYearlyPrice = formatRupiah(yearlyPrice)
-        const displayMonthlyPrice = formatRupiah(monthlyPrice)
-
-        const features = Array.isArray(d.features)
-          ? d.features 
-          : (typeof d.features === 'string' ? d.features.split(',').map((s: string) => s.trim()) : [])
+        const displayMonthlyPrice = formatRupiah(effectiveMonthly)
 
         return {
-          id: d.plan_slug || t.id,
-          name: d.name || "Unnamed Plan",
-          description: d.description || "",
-          workspaces: d.max_workspaces || "Unlimited",
+          id: p.slug,
+          name: p.name || "Unnamed Plan",
+          description: p.description || "",
+          workspaces: p.maxWorkspaces || "Unlimited",
           price: displayYearlyPrice,
           priceAmount: yearlyPrice,
           monthlyPrice: displayMonthlyPrice,
-          monthlyPriceAmount: monthlyPrice,
+          monthlyPriceAmount: effectiveMonthly,
           yearlyPrice: displayYearlyPrice,
           yearlyPriceAmount: yearlyPrice,
-          features: features,
-          popular: d.is_popular === true || d.plan_slug === "pro"
+          features: Array.isArray(p.features) ? p.features : [],
+          popular: p.isPopular === true || p.slug === "pro"
         }
       })
     }
@@ -74,8 +67,8 @@ export default async function BillingPage() {
         workspaces: "3",
         price: "Rp 390.000",
         priceAmount: 390000,
-        monthlyPrice: "Rp 49.000",
-        monthlyPriceAmount: 49000,
+        monthlyPrice: "Rp 32.500",
+        monthlyPriceAmount: 32500,
         yearlyPrice: "Rp 390.000",
         yearlyPriceAmount: 390000,
         features: ["Hingga 3 Workspace Aktif", "Multi-Project Management UMKM", "Akses REST & GraphQL API", "Dukungan Email Prioritas"],
@@ -88,8 +81,8 @@ export default async function BillingPage() {
         workspaces: "5",
         price: "Rp 990.000",
         priceAmount: 990000,
-        monthlyPrice: "Rp 129.000",
-        monthlyPriceAmount: 129000,
+        monthlyPrice: "Rp 82.500",
+        monthlyPriceAmount: 82500,
         yearlyPrice: "Rp 990.000",
         yearlyPriceAmount: 990000,
         features: ["Hingga 5 Workspace Aktif", "Kolaborasi Multi-Tim & RBAC", "Custom Domain Routing", "Audit Log & Security Center", "Dukungan Prioritas 24/7"],
@@ -102,8 +95,8 @@ export default async function BillingPage() {
         workspaces: "10",
         price: "Rp 2.490.000",
         priceAmount: 2490000,
-        monthlyPrice: "Rp 299.000",
-        monthlyPriceAmount: 299000,
+        monthlyPrice: "Rp 207.500",
+        monthlyPriceAmount: 207500,
         yearlyPrice: "Rp 2.490.000",
         yearlyPriceAmount: 2490000,
         features: ["Hingga 10 Workspace Aktif", "Multi-Tenant Enterprise Hub", "Dedicated White-Label Branding", "Custom Role & Fine-Grained Permissions", "Dedicated Account Manager & SLA 99.9%"],
@@ -111,13 +104,10 @@ export default async function BillingPage() {
       }
     ]
 
-    // Only fall back to the fully hardcoded set when NOTHING is published —
-    // this must match getDynamicAccountPrices()'s own fallback rule exactly
-    // (it only reverts to hardcoded defaults with zero published entries,
-    // otherwise returning exactly the published slugs). Reverting here on
-    // "fewer than 3" used to discard real published plans and show
-    // hardcoded ones a user could click but checkout would then reject as
-    // "not found", since checkout reads the CMS table directly.
+    // Only fall back to the fully hardcoded set when the AccountPlan table
+    // is genuinely empty — same rule getDynamicAccountPrices() in
+    // midtrans.ts uses, and both now read the same table, so this and
+    // checkout can no longer disagree about which plans exist.
     if (accountPlans.length === 0) {
       accountPlans = canonicalPlans
     }
@@ -127,6 +117,12 @@ export default async function BillingPage() {
   } catch (err) {
     console.error("Failed to fetch account plans:", err)
   }
+
+  // 1b. Account-level Enterprise License status — when active, the yearly
+  // account-plan grid below is hidden entirely (see BillingClient): a
+  // licensed account already has unlimited workspaces and a pooled storage
+  // grant, so "buy more workspace quota" plans don't apply to it.
+  const isAccountEnterpriseLicensed = await isEnterpriseTenant(session.user.id).catch(() => false)
 
   // 2. Fetch Active Workspaces Count & Usage & AI Credits
   let activeWorkspacesCount = 0
@@ -170,30 +166,6 @@ export default async function BillingPage() {
     console.error("Failed to fetch transactions:", err)
   }
 
-  // 4. Fetch User's Master Infrastructure Settings — masked. Real secrets
-  // (DB connection string, S3 secret key) never leave the server as a page
-  // prop; the client fetches a masked view then reveals one field on demand
-  // via GET /api/auth/user/infrastructure.
-  let masterInfra = { databaseUrl: "", storageConfig: null as any }
-  try {
-    const user = await db.user.findUnique({
-      where: { id: session.user.id },
-      select: { masterDatabaseUrl: true, masterStorageConfig: true }
-    })
-    if (user) {
-      const storageConfig = (user.masterStorageConfig as any) || {}
-      masterInfra.databaseUrl = user.masterDatabaseUrl ? "••••••••" : ""
-      masterInfra.storageConfig = {
-        bucket: storageConfig.bucket || "",
-        region: storageConfig.region || "",
-        accessKeyId: storageConfig.accessKeyId ? "••••••••" : "",
-        secretAccessKey: storageConfig.secretAccessKey ? "••••••••" : "",
-      }
-    }
-  } catch (err) {
-    console.error("Failed to fetch master infra:", err)
-  }
-
   return (
     <BillingClient
       initialAccountPlans={accountPlans}
@@ -202,7 +174,7 @@ export default async function BillingPage() {
       initialAiCreditUsage={aiCreditUsage}
       initialTransactions={transactions}
       initialTransactionsTotalPages={transactionsTotalPages}
-      initialMasterInfra={masterInfra}
+      isAccountEnterpriseLicensed={isAccountEnterpriseLicensed}
     />
   )
 }

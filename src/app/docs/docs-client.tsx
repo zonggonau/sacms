@@ -2,6 +2,9 @@
 
 import { useState, useEffect, useMemo } from "react"
 import Link from "next/link"
+import { useTheme } from "next-themes"
+import { copyToClipboard } from "@/lib/clipboard"
+import { Logo } from "@/components/ui/logo"
 import {
   Plug,
   Terminal,
@@ -11,8 +14,6 @@ import {
   Copy,
   Check,
   ExternalLink,
-  ChevronRight,
-  ChevronDown,
   Sparkles,
   Server,
   Zap,
@@ -20,741 +21,36 @@ import {
   AlertTriangle,
   Globe,
   Layers,
-  FileCode,
   Laptop,
   CheckCircle2,
   HelpCircle,
-  ArrowRight,
   BookOpen,
   Cpu,
-  Share2,
-  Box,
-  Radio,
-  FileText
+  ShieldCheck,
+  Workflow,
+  Wrench,
+  FileText,
+  MessageSquareCode,
+  Lock,
+  Sun,
+  Moon,
+  ChevronDown,
+  X,
 } from "lucide-react"
-
-interface ToolDefinition {
-  name: string
-  title: string
-  description: string
-  inputs: {
-    name: string
-    type: string
-    required: boolean
-    default?: string
-    description: string
-  }[]
-  sampleResponse: any
-}
-
-const MCP_TOOLS: ToolDefinition[] = [
-  // ─── 1. Full Schema & Introspection ───
-  {
-    name: "get_full_schema",
-    title: "Get Full Schema",
-    description:
-      "Get the complete database schema of the workspace — all Content Types, Single Types, and Components with their fields and relationships. Call this FIRST before building or scaffolding any frontend.",
-    inputs: [],
-    sampleResponse: {
-      workspace: { id: "cmsx45pyb0015ujloxp9f4r6v", name: "My Workspace", slug: "my-workspace" },
-      contentTypes: [
-        {
-          id: "ct_articles",
-          name: "Articles",
-          slug: "articles",
-          description: "Blog posts and news articles",
-          fields: [
-            { name: "Title", slug: "title", type: "text", required: true, unique: false, localizable: true },
-            { name: "Content", slug: "content", type: "richText", required: true, unique: false, localizable: true },
-            { name: "Author", slug: "author", type: "relation", required: false, unique: false, localizable: false, relationSlug: "authors" }
-          ]
-        }
-      ],
-      singleTypes: [
-        {
-          id: "st_homepage",
-          name: "Homepage Config",
-          slug: "homepage-config",
-          description: "Hero banner and featured layout config",
-          hasData: true,
-          data: { siteTitle: "My Awesome Website", heroHeading: "Welcome" },
-          fields: [
-            { name: "Site Title", slug: "siteTitle", type: "text", required: true, unique: false, localizable: true }
-          ]
-        }
-      ],
-      components: [
-        {
-          id: "comp_seo",
-          name: "SEO Metadata",
-          slug: "seo-metadata",
-          category: "SEO",
-          fields: [
-            { name: "Meta Title", slug: "metaTitle", type: "text", required: true, unique: false, localizable: true }
-          ]
-        }
-      ]
-    }
-  },
-  {
-    name: "list_field_types",
-    title: "List Supported Field Types",
-    description:
-      "List all 33 supported field types (text, richText, number, currency, relation, component, repeater, media, etc.) with their supported options and an example schema field — call this before create_content_type/create_single_type/create_component to discover valid field shapes.",
-    inputs: [
-      { name: "category", type: "string", required: false, description: "Filter by category: Basic | Number | Date & Time | Selection | Boolean | Validation | Media | Relations | Advanced" }
-    ],
-    sampleResponse: {
-      totalCount: 33,
-      categories: ["Basic", "Number", "Date & Time", "Selection", "Boolean", "Validation", "Media", "Relations", "Advanced"],
-      fieldTypes: [
-        {
-          type: "relation",
-          label: "Relation",
-          category: "Relations",
-          supportedOptions: { relationSlug: "string (target collection slug, e.g. 'categories')", relationType: "oneToOne | oneToMany | manyToOne | manyToMany" },
-          exampleSchemaField: { name: "Relation", slug: "relation", type: "relation", required: false, relationSlug: "categories" }
-        }
-      ]
-    }
-  },
-
-  // ─── 2. Content Types (Collections) CRUD ───
-  {
-    name: "list_content_types",
-    title: "List Content Types",
-    description: "List all Content Types (collections like articles, products, authors) with their field schemas and total entry counts.",
-    inputs: [],
-    sampleResponse: [
-      {
-        id: "ct_articles",
-        name: "Articles",
-        slug: "articles",
-        description: "Blog posts and news articles",
-        entryCount: 15,
-        fields: [
-          { name: "Title", slug: "title", type: "text", required: true, unique: false, relationSlug: null, options: {} }
-        ]
-      }
-    ]
-  },
-  {
-    name: "get_content_type",
-    title: "Get Content Type Schema",
-    description: "Get detailed field schema, entry count, and metadata for a specific Content Type by its slug or ID.",
-    inputs: [
-      { name: "slug", type: "string", required: true, description: "Slug or ID of the Content Type (e.g. 'articles')" }
-    ],
-    sampleResponse: {
-      id: "ct_articles",
-      name: "Articles",
-      slug: "articles",
-      description: "Blog posts and news articles",
-      showInCms: true,
-      entryCount: 15,
-      fields: [
-        { id: "fld_title", name: "Title", slug: "title", type: "text", required: true, unique: false, localizable: true, relationSlug: null, options: {} }
-      ]
-    }
-  },
-  {
-    name: "create_content_type",
-    title: "Create Content Type",
-    description: "Create a new Content Type (collection) with field definitions. Call list_field_types first to discover valid field types.",
-    inputs: [
-      { name: "name", type: "string", required: true, description: "Display name (e.g. 'Blog Post', 'Product Item')" },
-      { name: "slug", type: "string", required: true, description: "URL-safe slug (e.g. 'articles', 'products')" },
-      { name: "description", type: "string", required: false, description: "Description of this collection" },
-      { name: "showInCms", type: "boolean", required: false, default: "true", description: "Whether to display in CMS sidebar" },
-      { name: "fields", type: "array", required: false, description: "Array of field definitions: { name, slug, type, required?, unique?, localizable?, relationSlug?, options? }" }
-    ],
-    sampleResponse: {
-      id: "ct_products",
-      name: "Products",
-      slug: "products",
-      schemaFields: [
-        { id: "fld_name", name: "Name", slug: "name", type: "text", required: true, order: 0 }
-      ]
-    }
-  },
-  {
-    name: "update_content_type",
-    title: "Update Content Type",
-    description: "Update an existing Content Type's name, description, CMS visibility, or add/replace its schema fields entirely.",
-    inputs: [
-      { name: "slug", type: "string", required: true, description: "Current slug or ID of the Content Type to update" },
-      { name: "name", type: "string", required: false, description: "New display name" },
-      { name: "description", type: "string", required: false, description: "New description" },
-      { name: "showInCms", type: "boolean", required: false, description: "Show in CMS navigation" },
-      { name: "fields", type: "array", required: false, description: "New list of fields — if provided, REPLACES the entire schema field set" }
-    ],
-    sampleResponse: {
-      id: "ct_products",
-      name: "Products (Updated)",
-      slug: "products",
-      schemaFields: [
-        { id: "fld_name", name: "Name", slug: "name", type: "text", required: true, order: 0 }
-      ]
-    }
-  },
-  {
-    name: "delete_content_type",
-    title: "Delete Content Type",
-    description: "Permanently delete a Content Type collection, its schema fields, and ALL of its stored content entries.",
-    inputs: [
-      { name: "slug", type: "string", required: true, description: "Slug or ID of the Content Type to delete" }
-    ],
-    sampleResponse: { deleted: true, slug: "products" }
-  },
-
-  // ─── 3. Content Entries CRUD ───
-  {
-    name: "query_content",
-    title: "Query Content Entries",
-    description: "Fetch published or draft content entries from a Content Type collection with pagination, search, status, locale filtering, and sort order.",
-    inputs: [
-      { name: "contentTypeSlug", type: "string", required: true, description: "Slug of the Content Type (e.g. 'articles', 'products')" },
-      { name: "limit", type: "number", required: false, default: "10", description: "Number of items to return (max 100)" },
-      { name: "page", type: "number", required: false, default: "1", description: "Page number (1-indexed)" },
-      { name: "status", type: "string", required: false, default: "PUBLISHED", description: "PUBLISHED | DRAFT | IN_REVIEW | ARCHIVED | ALL" },
-      { name: "search", type: "string", required: false, description: "Search term" },
-      { name: "locale", type: "string", required: false, description: "Filter by locale code (e.g. 'id', 'en')" },
-      { name: "sortOrder", type: "string", required: false, default: "desc", description: "asc | desc, sorted by createdAt" }
-    ],
-    sampleResponse: {
-      contentType: "articles",
-      pagination: { page: 1, limit: 10, total: 15, totalPages: 2 },
-      data: [
-        {
-          _id: "cmt191h9s000nujikfe9o533b",
-          _status: "PUBLISHED",
-          _locale: "id",
-          _createdAt: "2026-08-20T08:19:09.615Z",
-          _publishedAt: "2026-08-20T08:20:00.000Z",
-          title: "Building Modern Web Apps with Next.js 16 and SaCMS"
-        }
-      ]
-    }
-  },
-  {
-    name: "get_content_entry",
-    title: "Get Content Entry",
-    description: "Fetch a specific content entry by its unique ID, including all JSON field values, locale, status, and content type info.",
-    inputs: [
-      { name: "id", type: "string", required: true, description: "Unique ID of the content entry (e.g. 'cmtcsh...')" }
-    ],
-    sampleResponse: {
-      _id: "cmt191h9s000nujikfe9o533b",
-      _contentType: "articles",
-      _contentTypeName: "Articles",
-      _status: "PUBLISHED",
-      _locale: "id",
-      title: "Building Modern Web Apps with Next.js 16 and SaCMS",
-      content: "<p>Complete guide on headless CMS...</p>"
-    }
-  },
-  {
-    name: "create_content_entry",
-    title: "Create Content Entry",
-    description: "Insert a new content entry into a Content Type collection with a JSON payload.",
-    inputs: [
-      { name: "contentTypeSlug", type: "string", required: true, description: "Slug of the target Content Type (e.g. 'articles')" },
-      { name: "data", type: "object", required: true, description: "JSON object with field values (e.g. { title: 'Hello', content: '...' })" },
-      { name: "status", type: "string", required: false, default: "PUBLISHED", description: "PUBLISHED | DRAFT | IN_REVIEW" },
-      { name: "locale", type: "string", required: false, default: "id", description: "Content locale" }
-    ],
-    sampleResponse: { id: "cmt_new_entry_id", status: "PUBLISHED", locale: "id" }
-  },
-  {
-    name: "update_content_entry",
-    title: "Update Content Entry",
-    description: "Update an existing content entry's field values (merged with existing data) or workflow status.",
-    inputs: [
-      { name: "id", type: "string", required: true, description: "ID of the content entry to update" },
-      { name: "data", type: "object", required: false, description: "Updated JSON field values — merged with existing data, not replaced" },
-      { name: "status", type: "string", required: false, description: "PUBLISHED | DRAFT | IN_REVIEW | ARCHIVED" }
-    ],
-    sampleResponse: { id: "cmt191h9s000nujikfe9o533b", status: "PUBLISHED" }
-  },
-  {
-    name: "delete_content_entry",
-    title: "Delete Content Entry",
-    description: "Permanently delete a specific content entry by its ID.",
-    inputs: [
-      { name: "id", type: "string", required: true, description: "ID of the content entry to delete" }
-    ],
-    sampleResponse: { deleted: true, id: "cmt191h9s000nujikfe9o533b" }
-  },
-
-  // ─── 4. Single Types (Singleton Pages) CRUD ───
-  {
-    name: "list_single_types",
-    title: "List Single Types",
-    description: "List all Single Types (one-off page schemas like Homepage, About Page, Global Site Settings).",
-    inputs: [],
-    sampleResponse: [
-      {
-        id: "st_homepage",
-        name: "Homepage Config",
-        slug: "homepage-config",
-        hasData: true,
-        fields: [{ name: "Site Title", slug: "siteTitle", type: "text", required: true, unique: false }]
-      }
-    ]
-  },
-  {
-    name: "get_single_type",
-    title: "Get Single Type Content & Schema",
-    description: "Fetch the schema fields and the actual saved content data for a specific Single Type.",
-    inputs: [
-      { name: "singleTypeSlug", type: "string", required: true, description: "Slug or ID of the Single Type (e.g. 'homepage', 'global-settings')" },
-      { name: "locale", type: "string", required: false, default: "id", description: "Content locale" }
-    ],
-    sampleResponse: {
-      singleType: { id: "st_homepage", name: "Homepage Config", slug: "homepage-config", fields: [] },
-      locale: "id",
-      data: { siteTitle: "My Awesome Website", heroHeading: "Welcome to our portal" }
-    }
-  },
-  {
-    name: "create_single_type",
-    title: "Create Single Type",
-    description: "Create a new Single Type (singleton page schema, e.g. 'Homepage', 'Contact Page') with fields and optional initial content data.",
-    inputs: [
-      { name: "name", type: "string", required: true, description: "Display name (e.g. 'Homepage', 'Site Settings')" },
-      { name: "slug", type: "string", required: true, description: "URL-friendly slug (e.g. 'homepage', 'site-settings')" },
-      { name: "description", type: "string", required: false, description: "Description of this single type" },
-      { name: "fields", type: "array", required: false, description: "Field definitions: { name, slug, type, required?, options? }" },
-      { name: "initialData", type: "object", required: false, description: "Initial singleton content values" },
-      { name: "locale", type: "string", required: false, default: "id", description: "Initial content locale" }
-    ],
-    sampleResponse: { id: "st_new", name: "Homepage", slug: "homepage" }
-  },
-  {
-    name: "update_single_type_content",
-    title: "Update Single Type Content",
-    description: "Save or update the singleton content VALUES stored in a Single Type (e.g. hero banner title, footer links) — not its schema.",
-    inputs: [
-      { name: "singleTypeSlug", type: "string", required: true, description: "Slug of the Single Type (e.g. 'homepage')" },
-      { name: "data", type: "object", required: true, description: "JSON object of content values" },
-      { name: "locale", type: "string", required: false, default: "id", description: "Content locale" }
-    ],
-    sampleResponse: { singleTypeId: "st_homepage", locale: "id", publishedAt: "2026-08-20T18:50:00.000Z" }
-  },
-  {
-    name: "update_single_type",
-    title: "Update Single Type Schema",
-    description: "Update an existing Single Type's name, description, or add/replace its SCHEMA fields (not its content values — see update_single_type_content for that).",
-    inputs: [
-      { name: "singleTypeSlug", type: "string", required: true, description: "Slug or ID of the Single Type to update" },
-      { name: "name", type: "string", required: false, description: "New display name" },
-      { name: "description", type: "string", required: false, description: "New description" },
-      { name: "fields", type: "array", required: false, description: "New list of fields — if provided, REPLACES the entire schema field set" }
-    ],
-    sampleResponse: { id: "st_homepage", name: "Homepage Config (Updated)" }
-  },
-  {
-    name: "delete_single_type",
-    title: "Delete Single Type",
-    description: "Permanently delete a Single Type, its schema fields, and its stored content data.",
-    inputs: [
-      { name: "singleTypeSlug", type: "string", required: true, description: "Slug or ID of the Single Type to delete" }
-    ],
-    sampleResponse: { deleted: true, slug: "homepage-config" }
-  },
-
-  // ─── 5. Components (Reusable Nested Blocks) CRUD ───
-  {
-    name: "list_components",
-    title: "List Components",
-    description: "List all reusable Components (e.g. Hero Section, Feature Card, FAQ Item, SEO Meta block) with their field schemas.",
-    inputs: [],
-    sampleResponse: [
-      {
-        id: "comp_seo",
-        name: "SEO Block",
-        slug: "seo-block",
-        category: "SEO",
-        fields: [{ name: "Meta Title", slug: "metaTitle", type: "text", required: true, options: {} }]
-      }
-    ]
-  },
-  {
-    name: "create_component",
-    title: "Create Component",
-    description: "Create a new reusable Component schema that can be embedded inside Content Types and Single Types (via the 'component' or 'repeater' field types).",
-    inputs: [
-      { name: "name", type: "string", required: true, description: "Display name (e.g. 'Hero Banner', 'Call To Action')" },
-      { name: "slug", type: "string", required: true, description: "Slug identifier (e.g. 'hero-banner', 'cta-box')" },
-      { name: "category", type: "string", required: false, default: "sections", description: "Component category (e.g. 'sections', 'elements', 'meta')" },
-      { name: "description", type: "string", required: false, description: "Description of this component" },
-      { name: "fields", type: "array", required: false, description: "Field definitions: { name, slug, type, required?, options? }" }
-    ],
-    sampleResponse: { id: "comp_hero", name: "Hero Banner", slug: "hero-banner" }
-  },
-  {
-    name: "get_component",
-    title: "Get Component",
-    description: "Fetch schema fields and metadata for a specific Component.",
-    inputs: [
-      { name: "componentSlug", type: "string", required: true, description: "Slug or ID of the Component (e.g. 'hero-banner', 'cta-box')" }
-    ],
-    sampleResponse: {
-      id: "comp_hero",
-      name: "Hero Banner",
-      slug: "hero-banner",
-      category: "sections",
-      fields: [{ id: "fld_heading", name: "Heading", slug: "heading", type: "text", required: true, options: {} }]
-    }
-  },
-  {
-    name: "update_component",
-    title: "Update Component",
-    description: "Update an existing Component's name, category, description, or add/replace its schema fields.",
-    inputs: [
-      { name: "componentSlug", type: "string", required: true, description: "Current slug or ID of the Component to update" },
-      { name: "name", type: "string", required: false, description: "New display name" },
-      { name: "category", type: "string", required: false, description: "New category (e.g. 'sections', 'elements', 'meta')" },
-      { name: "description", type: "string", required: false, description: "New description" },
-      { name: "fields", type: "array", required: false, description: "New list of fields — if provided, REPLACES the component's entire field set" }
-    ],
-    sampleResponse: { id: "comp_hero", name: "Hero Banner (Updated)" }
-  },
-  {
-    name: "delete_component",
-    title: "Delete Component",
-    description: "Permanently delete a Component and its schema fields.",
-    inputs: [
-      { name: "componentSlug", type: "string", required: true, description: "Slug or ID of the Component to delete" }
-    ],
-    sampleResponse: { deleted: true, slug: "hero-banner" }
-  },
-
-  // ─── 6. Webhooks CRUD & Automation ───
-  {
-    name: "list_webhooks",
-    title: "List Webhooks",
-    description: "List all configured webhooks, their subscribed events, URLs, and status.",
-    inputs: [],
-    sampleResponse: [
-      {
-        id: "wh_build_trigger",
-        name: "Build Trigger",
-        url: "https://api.example.com/v1/deploy-hooks/...",
-        events: ["content.published", "content.updated"],
-        enabled: true,
-        hookType: "async"
-      }
-    ]
-  },
-  {
-    name: "get_webhook",
-    title: "Get Webhook",
-    description: "Fetch details, subscribed events, endpoint URL, and status of a specific webhook by ID.",
-    inputs: [
-      { name: "id", type: "string", required: true, description: "ID of the webhook to retrieve" }
-    ],
-    sampleResponse: { id: "wh_build_trigger", name: "Build Trigger", url: "https://example.com/hook", events: ["content.published"], enabled: true }
-  },
-  {
-    name: "create_webhook",
-    title: "Create Webhook",
-    description: "Register a new webhook endpoint to receive notifications on CMS events (e.g. 'content.created', 'content.published', 'content.updated', 'content.deleted', 'media.uploaded').",
-    inputs: [
-      { name: "name", type: "string", required: true, description: "Descriptive name (e.g. 'Build Trigger', 'Discord Notification')" },
-      { name: "url", type: "string", required: true, description: "Destination endpoint URL (must start with https:// or http://)" },
-      { name: "events", type: "array", required: true, description: "Array of event names (e.g. ['content.created', 'content.published'])" },
-      { name: "secret", type: "string", required: false, description: "Optional HMAC signature secret" },
-      { name: "enabled", type: "boolean", required: false, default: "true", description: "Whether the webhook is immediately active" },
-      { name: "hookType", type: "string", required: false, default: "async", description: "'async' background dispatch or 'sync' pre-save validation" }
-    ],
-    sampleResponse: { id: "wh_new", name: "Discord Notification", url: "https://discord.com/api/webhooks/...", enabled: true }
-  },
-  {
-    name: "update_webhook",
-    title: "Update Webhook",
-    description: "Update an existing webhook's configuration (name, URL, subscribed events, active state, secret).",
-    inputs: [
-      { name: "id", type: "string", required: true, description: "ID of the webhook to update" },
-      { name: "name", type: "string", required: false, description: "New name" },
-      { name: "url", type: "string", required: false, description: "New destination URL" },
-      { name: "events", type: "array", required: false, description: "New array of event names" },
-      { name: "enabled", type: "boolean", required: false, description: "New active state" },
-      { name: "secret", type: "string", required: false, description: "New HMAC signature secret" }
-    ],
-    sampleResponse: { id: "wh_build_trigger", name: "Build Trigger (Updated)" }
-  },
-  {
-    name: "delete_webhook",
-    title: "Delete Webhook",
-    description: "Permanently delete a webhook configuration and its log history.",
-    inputs: [
-      { name: "id", type: "string", required: true, description: "ID of the webhook to delete" }
-    ],
-    sampleResponse: { deleted: true, id: "wh_build_trigger" }
-  },
-  {
-    name: "test_webhook",
-    title: "Test Webhook",
-    description: "Dispatch a mock test event to a webhook endpoint to verify its connectivity and response status.",
-    inputs: [
-      { name: "id", type: "string", required: true, description: "ID of the webhook to test" }
-    ],
-    sampleResponse: { ok: true, status: 200, durationMs: 184 }
-  },
-
-  // ─── 7. API Information & Capability Inspector ───
-  {
-    name: "inspect_api_capabilities",
-    title: "Inspect API Capabilities & Permissions",
-    description: "Inspect the active API token's permissions (read, write, delete) to decide whether to build read-only or interactive dynamic components.",
-    inputs: [],
-    sampleResponse: {
-      tenantSlug: "my-workspace",
-      permissions: ["read", "write"],
-      capabilities: { canRead: true, canWrite: true, canDelete: false, canModifySchema: true, canManageWebhooks: true },
-      recommendedMode: "interactive_fullstack"
-    }
-  },
-  {
-    name: "get_api_info",
-    title: "Get API Information",
-    description: "Get the full REST API documentation, endpoints, filtering syntax, and sample integration code for this workspace.",
-    inputs: [
-      { name: "baseUrl", type: "string", required: false, description: "Public base URL of SaCMS (e.g. https://yourdomain.com)" }
-    ],
-    sampleResponse: "# SaCMS API & MCP Integration Guide — Workspace: My Workspace\n\n## Base URL\nhttps://yourdomain.com/api/public/my-workspace\n\n## Authentication Header\nAuthorization: Bearer YOUR_API_TOKEN\n\n## Public REST Endpoints\n- GET /content/{contentTypeSlug}\n- GET /content/{contentTypeSlug}/{id}\n- GET /single/{singleTypeSlug}\n- POST /graphql"
-  },
-  {
-    name: "get_or_create_api_key",
-    title: "Get or Create Workspace API Key",
-    description: "Get this workspace's primary REST/GraphQL API key, creating it once if it doesn't exist yet. Safe to call repeatedly — an existing key is reused, never duplicated. The plaintext secret is only returned the first time it's created.",
-    inputs: [],
-    sampleResponse: { status: "created", id: "key_abc123", name: "Primary API Key", permissions: ["read", "write"], apiKey: "sacms_live_xxxxxxxxxxxxxxxx" }
-  },
-  // update_api_key_permissions and regenerate_api_key were REMOVED from the
-  // MCP server (see the comment at the end of section 7 in
-  // api/mcp/[[...transport]]/route.ts) — both mutate the tenant's primary
-  // production credential with no human role concept behind an MCP token.
-  // Do not re-add these entries unless the tool is registered again server-side.
-
-  // ─── 8. Hosting & Cloud Deployment (SaCMS Cloud Hosting) ───
-  {
-    name: "deploy_to_sacms",
-    title: "Deploy Website / App to SaCMS Cloud Hosting",
-    description: "Deploy generated website frontend files (Next.js, HTML, React) directly to SaCMS Cloud Hosting. The SaCMS API URL, tenant, and key are injected automatically as env vars. Requires a PAID workspace.",
-    inputs: [
-      { name: "projectName", type: "string", required: true, description: "Name of the deployment project (e.g. 'my-awesome-site')" },
-      { name: "files", type: "array", required: true, description: "Array of { name: filePath, content: sourceCode } to deploy" },
-      { name: "envVars", type: "object", required: false, description: "Extra env vars merged on top of the workspace's saved Environment vars" }
-    ],
-    sampleResponse: { id: "dpl_abc123", url: "https://my-awesome-site.sacms.app", state: "READY", projectName: "my-awesome-site" }
-  },
-  {
-    name: "get_deployment_status",
-    title: "Get Deployment Status",
-    description: "Check the build progress, ready state, and live URL of an existing SaCMS Cloud Hosting deployment.",
-    inputs: [
-      { name: "deploymentId", type: "string", required: true, description: "Deployment ID (e.g. 'dpl_xxx')" }
-    ],
-    sampleResponse: { deploymentId: "dpl_abc123", state: "READY", url: "https://my-awesome-site.sacms.app", isReady: true }
-  },
-  {
-    name: "configure_deployment_domain",
-    title: "Configure Custom Domain on a Deployment Project",
-    description: "Attach and verify a custom apex domain or subdomain to a SaCMS Cloud Hosting deployment project, with DNS diagnostics.",
-    inputs: [
-      { name: "projectId", type: "string", required: true, description: "Deployment Project ID" },
-      { name: "domain", type: "string", required: true, description: "Custom domain name (e.g. 'mysite.com' or 'blog.mysite.com')" }
-    ],
-    sampleResponse: {
-      domain: "mysite.com",
-      verified: false,
-      dnsConfig: { cnameTarget: "cname.sacms.cloud", aRecordTarget: "164.68.116.79", configured: false },
-      message: "⚠️ Domain ditambahkan, silakan konfigurasi DNS record di registrar domain Anda."
-    }
-  },
-  {
-    name: "add_deployment_env",
-    title: "Add / Update Deployment Environment Variable",
-    description: "Create or update an environment variable on this workspace's SaCMS Cloud Hosting deployment project (upsert). Also mirrored into the dashboard's Environment tab. An existing deployment must be redeployed for the change to take effect.",
-    inputs: [
-      { name: "key", type: "string", required: true, description: "UPPER_SNAKE_CASE variable name, e.g. STRIPE_SECRET_KEY or NEXT_PUBLIC_ANALYTICS_ID" },
-      { name: "value", type: "string", required: true, description: "Variable value" },
-      { name: "projectId", type: "string", required: false, description: "Deployment Project ID — defaults to this workspace's linked project" },
-      { name: "targets", type: "array", required: false, description: "Which environments to apply to: production | preview | development (default: all three)" }
-    ],
-    sampleResponse: { key: "STRIPE_SECRET_KEY", type: "encrypted", targets: ["production", "preview", "development"], action: "created" }
-  },
-  {
-    name: "make_deployment_public",
-    title: "Make Deployment Publicly Viewable",
-    description: "Turn off deployment protection on this workspace's SaCMS Cloud Hosting project, so every deployment link (including random-suffix preview URLs) can be opened without logging in. Only call when the user explicitly wants this.",
-    inputs: [
-      { name: "projectId", type: "string", required: false, description: "Deployment Project ID — defaults to this workspace's linked project" }
-    ],
-    sampleResponse: { ok: true, message: "✅ Proteksi deployment dinonaktifkan." }
-  },
-
-  // Member (end-user) management intentionally has no MCP tools — see the
-  // comment at the very end of api/mcp/[[...transport]]/route.ts. Members
-  // are managed through the dashboard's Users & Permissions section; the
-  // tools that used to live here (list/get/create/update/delete_member)
-  // skipped the dashboard's role/status validation entirely and were
-  // removed rather than patched. Do not re-add this section unless those
-  // tools are registered again server-side.
-]
-
-interface PlatformConfig {
-  id: string
-  name: string
-  icon: string
-  badge: string
-  badgeColor: string
-  configPath: string
-  transport: string
-  steps: string[]
-  notes?: string[]
-  getConfig: (mcpUrl: string) => string
-}
-
-const PLATFORMS: PlatformConfig[] = [
-  {
-    id: "antigravity",
-    name: "Antigravity / AGY",
-    icon: "⚡",
-    badge: "Google DeepMind",
-    badgeColor: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
-    configPath: ".agents/mcp_config.json",
-    transport: "Streamable HTTP",
-    steps: [
-      "Create or open .agents/mcp_config.json in your workspace root",
-      "Paste the JSON snippet below with your SaCMS URL and API token",
-      "AGY will automatically connect to the MCP server upon startup or task execution",
-      "Prompt: 'Check my SaCMS schema and build the corresponding Next.js pages'"
-    ],
-    getConfig: (url) =>
-      JSON.stringify(
-        {
-          mcpServers: {
-            sacms: {
-              url: url,
-              headers: {
-                Authorization: "Bearer YOUR_API_TOKEN"
-              }
-            }
-          }
-        },
-        null,
-        2
-      )
-  },
-  {
-    id: "vscode",
-    name: "VS Code (Copilot)",
-    icon: "🐙",
-    badge: "GitHub Copilot",
-    badgeColor: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
-    configPath: ".vscode/mcp.json",
-    transport: "Streamable HTTP",
-    steps: [
-      "Create a file named .vscode/mcp.json in the root of your project workspace",
-      "Paste the configuration JSON shown below",
-      "Ensure VS Code 1.99+ is installed and GitHub Copilot Chat extension is enabled",
-      "Open Copilot Chat and switch to Agent Mode",
-      "Copilot will detect the 'sacms' MCP tools automatically"
-    ],
-    notes: [
-      "Make sure 'chat.mcp.enabled' is checked in VS Code Settings if you are on an experimental build."
-    ],
-    getConfig: (url) =>
-      JSON.stringify(
-        {
-          servers: {
-            sacms: {
-              type: "http",
-              url: url,
-              headers: {
-                Authorization: "Bearer YOUR_API_TOKEN"
-              }
-            }
-          }
-        },
-        null,
-        2
-      )
-  },
-  {
-    id: "inspector",
-    name: "MCP Inspector",
-    icon: "🔬",
-    badge: "Official Testing Tool",
-    badgeColor: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
-    configPath: "Terminal Command",
-    transport: "CLI / Interactive UI",
-    steps: [
-      "Run the command below in your terminal",
-      "The MCP Inspector will launch a local web UI at http://localhost:5173",
-      "You can execute every tool directly, view JSON schemas, inspect parameters, and debug live responses"
-    ],
-    getConfig: (url) => `npx @modelcontextprotocol/inspector "${url}"`
-  },
-  {
-    id: "curl",
-    name: "cURL / HTTP",
-    icon: "💻",
-    badge: "Raw JSON-RPC",
-    badgeColor: "bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20",
-    configPath: "HTTP POST",
-    transport: "JSON-RPC 2.0",
-    steps: [
-      "Send a standard JSON-RPC 2.0 POST request to /api/mcp",
-      "Include the Authorization header with Bearer YOUR_API_TOKEN",
-      "Call 'tools/call' with the desired tool name and arguments"
-    ],
-    getConfig: (url) =>
-      `curl -X POST "${url}" \\\n  -H "Authorization: Bearer YOUR_API_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "jsonrpc": "2.0",\n    "id": 1,\n    "method": "tools/call",\n    "params": {\n      "name": "get_full_schema",\n      "arguments": {}\n    }\n  }'`
-  }
-]
-
-const PROMPT_RECIPES = [
-  {
-    title: "Generate TypeScript Interfaces from CMS Schema",
-    category: "Code Generation",
-    prompt:
-      "Please call the SaCMS MCP tool `get_full_schema`. Based on the returned Content Types, Single Types, and Components, generate strongly-typed TypeScript interfaces with JSDoc comments for my frontend application."
-  },
-  {
-    title: "Build a Next.js 16 Server Component for Articles",
-    category: "Full-Stack Development",
-    prompt:
-      "Use the SaCMS MCP server to inspect the `articles` content type schema and query 5 recent published articles. Then, build a Next.js 16 Server Component with responsive Tailwind CSS styling, ISR caching (`revalidate: 60`), and proper SEO metadata."
-  },
-  {
-    title: "Construct Landing Page from Homepage Single Type",
-    category: "UI / UX Design",
-    prompt:
-      "Call the `get_single_type_content` tool with `singleTypeSlug: 'homepage'`. Using the returned hero title, subtitles, and CTA buttons, build a modern, high-converting React landing page component."
-  },
-  {
-    title: "E-Commerce Product Catalog with Live Search",
-    category: "Interactive Component",
-    prompt:
-      "Use `query_content` with `contentTypeSlug: 'products'` to fetch product items. Create a Client Component featuring instant keyword search, category filtering, and price sorting wired to the SaCMS REST API."
-  },
-  {
-    title: "REST API Integration Guide & Fetch Helper",
-    category: "Architecture",
-    prompt:
-      "Execute `get_api_info` from the SaCMS MCP server. Write a reusable API client utility module (`lib/cms.ts`) with custom error handling, pagination helpers, and TypeScript return types."
-  },
-  {
-    title: "Analyze CMS Schema & Suggest SEO Improvements",
-    category: "SEO & Strategy",
-    prompt:
-      "Query all content types and components using `get_full_schema`. Analyze the schema fields and recommend missing SEO, OpenGraph, or accessibility metadata fields for each collection."
-  }
-]
+import {
+  WORKSPACE_MCP_VERSION,
+  WORKSPACE_MCP_TOOLS,
+  TOOL_CATEGORIES,
+  WORKSPACE_PROFILE_DOCS,
+  WORKSPACE_SCOPE_DOCS,
+  WORKSPACE_MCP_RESOURCES,
+  WORKSPACE_MCP_PROMPTS,
+  MCP_CLIENT_PLATFORMS,
+  WORKSPACE_PROMPT_RECIPES,
+  buildWorkspaceMcpUrl,
+  type ToolCategory,
+  type WorkspaceMcpProfile,
+} from "./workspace-mcp-catalog"
 
 /* eslint-disable no-restricted-syntax -- CopyButton/CodeBlock render a
  * terminal-style code window that's deliberately dark in both themes (like a
@@ -764,7 +60,7 @@ function CopyButton({ text, className = "" }: { text: string; className?: string
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(text)
+      copyToClipboard(text)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch (err) {
@@ -774,16 +70,17 @@ function CopyButton({ text, className = "" }: { text: string; className?: string
 
   return (
     <button
+      type="button"
       onClick={handleCopy}
-      title="Copy to clipboard"
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-all ${
+      title="Salin ke clipboard"
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer ${
         copied
-          ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
+          ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
           : "bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300 hover:text-white border border-zinc-700/60"
       } ${className}`}
     >
       {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-      <span>{copied ? "Copied!" : "Copy"}</span>
+      <span>{copied ? "Tersalin!" : "Salin"}</span>
     </button>
   )
 }
@@ -792,16 +89,16 @@ function CodeBlock({ code, language = "bash", filename }: { code: string; langua
   return (
     <div className="relative rounded-xl overflow-hidden border border-border/80 bg-zinc-950 text-zinc-100 shadow-sm">
       <div className="flex items-center justify-between px-4 py-2.5 bg-zinc-900/90 border-b border-zinc-800 text-xs font-mono text-muted-foreground">
-        <div className="flex items-center gap-2">
-          <div className="flex gap-1.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex gap-1.5 shrink-0">
             <span className="w-2.5 h-2.5 rounded-full bg-red-500/80" />
             <span className="w-2.5 h-2.5 rounded-full bg-yellow-500/80" />
             <span className="w-2.5 h-2.5 rounded-full bg-green-500/80" />
           </div>
-          {filename && <span className="ml-2 text-zinc-300 font-semibold">{filename}</span>}
+          {filename && <span className="ml-2 text-zinc-300 font-semibold truncate">{filename}</span>}
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">{language}</span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[11px] uppercase tracking-wider text-zinc-400">{language}</span>
           <CopyButton text={code} />
         </div>
       </div>
@@ -813,15 +110,44 @@ function CodeBlock({ code, language = "bash", filename }: { code: string; langua
 }
 /* eslint-enable no-restricted-syntax */
 
+const HINT_BADGE_STYLES: Record<string, string> = {
+  "read-only": "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20",
+  write: "bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20",
+  external: "bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/20",
+  destructive: "bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20",
+}
+
+const SECTION_IDS = [
+  "mcp-overview",
+  "mcp-workspace-guide",
+  "mcp-ide-setup",
+  "mcp-resources-prompts",
+  "mcp-tools",
+  "mcp-tunneling",
+  "mcp-recipes",
+  "introduction",
+  "authentication",
+  "sdk",
+  "content-api",
+  "filtering",
+  "single-types",
+  "graphql",
+  "webhooks",
+  "dedicated-db",
+  "domains",
+]
+
 export function DocsClient() {
-  const [origin, setOrigin] = useState("http://localhost:3000")
+  const { resolvedTheme, setTheme } = useTheme()
+  const [origin, setOrigin] = useState("https://sacms.cloud")
+  const [tenantSlug, setTenantSlug] = useState("my-workspace")
+  const [selectedProfile, setSelectedProfile] = useState<WorkspaceMcpProfile>("builder")
   const [selectedPlatform, setSelectedPlatform] = useState("antigravity")
-  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({
-    get_full_schema: true,
-    query_content: true
-  })
+  const [selectedCategory, setSelectedCategory] = useState<ToolCategory | "all">("all")
+  const [toolProfileFilter, setToolProfileFilter] = useState<WorkspaceMcpProfile>("full")
   const [searchQuery, setSearchQuery] = useState("")
-  const [activeSection, setActiveSection] = useState("introduction")
+  const [activeSection, setActiveSection] = useState("mcp-overview")
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -829,69 +155,127 @@ export function DocsClient() {
     }
   }, [])
 
-  const mcpServerUrl = `${origin}/api/mcp`
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof IntersectionObserver === "undefined") return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.filter((e) => e.isIntersecting)
+        if (visible.length > 0) {
+          setActiveSection(visible[0].target.id)
+        }
+      },
+      { rootMargin: "-20% 0px -65% 0px", threshold: 0 },
+    )
+    for (const id of SECTION_IDS) {
+      const el = document.getElementById(id)
+      if (el) observer.observe(el)
+    }
+    return () => observer.disconnect()
+  }, [])
 
-  const toggleTool = (toolName: string) => {
-    setExpandedTools((prev) => ({
-      ...prev,
-      [toolName]: !prev[toolName]
-    }))
-  }
+  const mcpServerUrl = useMemo(
+    () => buildWorkspaceMcpUrl(origin, tenantSlug, selectedProfile),
+    [origin, tenantSlug, selectedProfile],
+  )
+
+  const profileCounts = useMemo(() => {
+    const counts: Partial<Record<WorkspaceMcpProfile, number>> = { full: 0, builder: 0, content: 0, ops: 0 }
+    for (const t of WORKSPACE_MCP_TOOLS) {
+      for (const p of t.profiles) {
+        counts[p] = (counts[p] ?? 0) + 1
+      }
+    }
+    return counts
+  }, [])
 
   const filteredTools = useMemo(() => {
-    if (!searchQuery.trim()) return MCP_TOOLS
-    const q = searchQuery.toLowerCase()
-    return MCP_TOOLS.filter(
-      (t) =>
-        t.name.toLowerCase().includes(q) ||
-        t.title.toLowerCase().includes(q) ||
-        t.description.toLowerCase().includes(q)
-    )
-  }, [searchQuery])
+    const q = searchQuery.trim().toLowerCase()
+    return WORKSPACE_MCP_TOOLS.filter((tool) => {
+      if (toolProfileFilter !== "full" && !tool.profiles.includes(toolProfileFilter)) return false
+      if (selectedCategory !== "all" && tool.category !== selectedCategory) return false
+      if (!q) return true
+      return (
+        tool.name.toLowerCase().includes(q) ||
+        tool.summary.toLowerCase().includes(q) ||
+        tool.scope.toLowerCase().includes(q) ||
+        tool.category.toLowerCase().includes(q)
+      )
+    })
+  }, [searchQuery, selectedCategory, toolProfileFilter])
 
-  const activePlatformData = useMemo(() => {
-    return PLATFORMS.find((p) => p.id === selectedPlatform) || PLATFORMS[0]
-  }, [selectedPlatform])
+  const activePlatformData = useMemo(
+    () => MCP_CLIENT_PLATFORMS.find((p) => p.id === selectedPlatform) || MCP_CLIENT_PLATFORMS[0],
+    [selectedPlatform],
+  )
+
+  const navLinkClass = (id: string, variant: "mcp" | "default" = "default") => {
+    const isActive = activeSection === id
+    if (variant === "mcp") {
+      return `block px-2 py-1 rounded transition-colors ${
+        isActive
+          ? "bg-violet-200/80 dark:bg-violet-900/60 text-violet-900 dark:text-violet-100 font-bold"
+          : "text-foreground/80 hover:text-violet-600 dark:hover:text-violet-400 hover:bg-violet-100/50 dark:hover:bg-violet-900/30 font-medium"
+      }`
+    }
+    return `block px-2 py-1.5 rounded transition-colors font-medium ${
+      isActive
+        ? "bg-orange-100/80 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 font-bold"
+        : "text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 hover:bg-muted"
+    }`
+  }
 
   return (
     <div className="min-h-screen bg-muted/40 text-foreground font-sans selection:bg-orange-500/20 selection:text-orange-500">
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-40 w-full border-b border-border/80 bg-background/80 backdrop-blur-md">
+      <header className="sticky top-0 z-40 w-full border-b border-border/80 bg-background/85 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Link href="/" className="flex items-center gap-2 group">
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-orange-600 to-amber-500 flex items-center justify-center shadow-md shadow-orange-500/20 group-hover:scale-105 transition-transform">
-                <Layers className="w-4 h-4 text-white" />
-              </div>
-              <span className="font-bold text-lg tracking-tight">SaCMS Docs</span>
+          <div className="flex items-center gap-3 min-w-0">
+            <Link href="/" className="flex items-center gap-2 group shrink-0">
+              <Logo iconSize="sm" variant="wide" useOrange={true} />
+              <span className="font-bold text-sm tracking-tight text-muted-foreground border-l border-border pl-2">Docs</span>
             </Link>
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-200 dark:border-orange-900/50">
-              <Sparkles className="w-3 h-3" /> v1.2.0
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300 border border-violet-200 dark:border-violet-900/50">
+              <Sparkles className="w-3 h-3" /> Workspace MCP v{WORKSPACE_MCP_VERSION}
             </span>
           </div>
 
-          {/* Quick links & Status */}
-          <div className="flex items-center gap-3 sm:gap-4">
-            <div className="hidden md:flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/50 px-2.5 py-1 rounded-full font-medium">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+          <div className="flex items-center gap-2 sm:gap-3.5">
+            <div className="hidden md:flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/50 px-2.5 py-1 rounded-full font-medium">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse motion-reduce:animate-none" />
               MCP Server Active
             </div>
             <a
-              href="#mcp-overview"
-              className="text-xs sm:text-sm font-medium text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 transition-colors flex items-center gap-1"
+              href="#mcp-workspace-guide"
+              className="text-xs sm:text-sm font-medium text-muted-foreground hover:text-violet-600 dark:hover:text-violet-400 transition-colors hidden sm:flex items-center gap-1"
             >
               <Plug className="w-3.5 h-3.5 text-violet-500" />
-              MCP Server
+              Panduan MCP
             </a>
             <a
-              href="#content-api"
+              href="#mcp-tools"
+              className="text-xs sm:text-sm font-medium text-muted-foreground hover:text-violet-600 dark:hover:text-violet-400 transition-colors hidden md:block"
+            >
+              {WORKSPACE_MCP_TOOLS.length} Tools
+            </a>
+            <a
+              href="#introduction"
               className="text-xs sm:text-sm font-medium text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 transition-colors hidden sm:block"
             >
               REST API
             </a>
+            <button
+              type="button"
+              onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+              aria-label="Ubah tema terang atau gelap"
+              title="Ubah tema terang / gelap"
+              className="h-8 w-8 rounded-lg border border-border bg-background hover:bg-muted flex items-center justify-center text-foreground transition-colors cursor-pointer"
+            >
+              <Sun className="w-4 h-4 hidden dark:block" />
+              <Moon className="w-4 h-4 block dark:hidden" />
+            </button>
             <Link
-              href="/login"
-              className="px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-lg bg-foreground text-background hover:bg-foreground/90 shadow-sm transition-all hover:scale-102"
+              href="/dashboard"
+              className="px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-lg bg-foreground text-background hover:bg-foreground/90 shadow-sm transition-all"
             >
               Dashboard
             </Link>
@@ -900,155 +284,157 @@ export function DocsClient() {
       </header>
 
       {/* Main Container */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 pb-24 flex flex-col lg:flex-row gap-10">
-        {/* Sticky Sidebar Navigation */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 lg:pt-8 pb-24 flex flex-col lg:flex-row gap-8 lg:gap-10">
+        {/* Sticky Sidebar Navigation (Collapsible on Mobile) */}
         <aside className="lg:w-64 shrink-0">
-          <div className="lg:sticky lg:top-24 space-y-6">
+          <div className="lg:sticky lg:top-24 space-y-4 lg:space-y-6">
+            {/* Mobile TOC Toggle */}
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((open) => !open)}
+              aria-expanded={mobileNavOpen}
+              className="lg:hidden w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-border bg-card text-xs font-bold text-foreground shadow-2xs"
+            >
+              <span className="flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-primary" />
+                Daftar Isi &amp; Pencarian Tool
+              </span>
+              <ChevronDown className={`w-4 h-4 text-muted-foreground transition-transform ${mobileNavOpen ? "rotate-180" : ""}`} />
+            </button>
+
+            <div className={`${mobileNavOpen ? "block" : "hidden"} lg:block space-y-6`}>
             {/* Search filter input */}
-            <div className="relative">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <input
-                type="text"
-                placeholder="Search docs & tools..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500 transition-all placeholder:text-muted-foreground"
-              />
+            <div className="space-y-1.5">
+              <div className="relative">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  type="text"
+                  aria-label="Cari tool MCP"
+                  placeholder="Cari tool MCP..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500 transition-all placeholder:text-muted-foreground"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    aria-label="Hapus pencarian tool"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              {searchQuery.trim() && (
+                <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
+                  <span>{filteredTools.length} tool cocok</span>
+                  <a
+                    href="#mcp-tools"
+                    onClick={() => setMobileNavOpen(false)}
+                    className="font-semibold text-primary hover:underline"
+                  >
+                    Lihat hasil →
+                  </a>
+                </div>
+              )}
             </div>
 
-            {/* Model Context Protocol (MCP) Section - Highlighted */}
+            {/* Workspace MCP Section */}
             <div className="p-3 rounded-xl border border-violet-200 dark:border-violet-900/60 bg-gradient-to-b from-violet-50/70 to-blue-50/40 dark:from-violet-950/20 dark:to-blue-950/10 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 font-bold text-xs uppercase tracking-wider text-violet-700 dark:text-violet-300">
                   <Plug className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
-                  Model Context Protocol
+                  Workspace MCP
                 </span>
                 <span className="text-[10px] bg-violet-200/80 dark:bg-violet-900/80 text-violet-800 dark:text-violet-200 px-1.5 py-0.5 rounded font-mono font-bold">
-                  AI Tools
+                  v{WORKSPACE_MCP_VERSION}
                 </span>
               </div>
               <ul className="space-y-1 text-xs">
                 <li>
-                  <a
-                    href="#mcp-overview"
-                    className="block px-2 py-1 rounded text-foreground/80 hover:text-violet-600 dark:hover:text-violet-400 hover:bg-violet-100/50 dark:hover:bg-violet-900/30 transition-colors font-medium"
-                  >
-                    ✦ Overview & Architecture
+                  <a href="#mcp-overview" className={navLinkClass("mcp-overview", "mcp")}>
+                    ✦ Overview &amp; Arsitektur
                   </a>
                 </li>
                 <li>
-                  <a
-                    href="#mcp-endpoint"
-                    className="block px-2 py-1 rounded text-foreground/80 hover:text-violet-600 dark:hover:text-violet-400 hover:bg-violet-100/50 dark:hover:bg-violet-900/30 transition-colors"
-                  >
-                    ✦ Endpoint & Auth
+                  <a href="#mcp-workspace-guide" className={navLinkClass("mcp-workspace-guide", "mcp")}>
+                    ✦ Cara Penggunaan MCP
+                  </a>
+                </li>
+                <li>
+                  <a href="#mcp-ide-setup" className={navLinkClass("mcp-ide-setup", "mcp")}>
+                    ✦ Setup Client &amp; IDE (8)
+                  </a>
+                </li>
+                <li>
+                  <a href="#mcp-resources-prompts" className={navLinkClass("mcp-resources-prompts", "mcp")}>
+                    ✦ Resources &amp; Prompts
                   </a>
                 </li>
                 <li>
                   <a
                     href="#mcp-tools"
-                    className="block px-2 py-1 rounded text-foreground/80 hover:text-violet-600 dark:hover:text-violet-400 hover:bg-violet-100/50 dark:hover:bg-violet-900/30 transition-colors font-medium flex items-center justify-between"
+                    className={`${navLinkClass("mcp-tools", "mcp")} flex items-center justify-between`}
                   >
-                    <span>✦ Tool Reference ({MCP_TOOLS.length} Tools)</span>
-                    <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 px-1 rounded">{MCP_TOOLS.length}</span>
+                    <span>✦ Referensi Tool</span>
+                    <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 px-1.5 rounded font-mono">
+                      {WORKSPACE_MCP_TOOLS.length}
+                    </span>
                   </a>
                 </li>
                 <li>
-                  <a
-                    href="#mcp-ide-setup"
-                    className="block px-2 py-1 rounded text-foreground/80 hover:text-violet-600 dark:hover:text-violet-400 hover:bg-violet-100/50 dark:hover:bg-violet-900/30 transition-colors"
-                  >
-                    ✦ Antigravity & VS Code Setup
-                  </a>
-                </li>
-                <li>
-                  <a
-                    href="#mcp-tunneling"
-                    className="block px-2 py-1 rounded text-foreground/80 hover:text-violet-600 dark:hover:text-violet-400 hover:bg-violet-100/50 dark:hover:bg-violet-900/30 transition-colors"
-                  >
+                  <a href="#mcp-tunneling" className={navLinkClass("mcp-tunneling", "mcp")}>
                     ✦ Localhost Tunneling
                   </a>
                 </li>
                 <li>
-                  <a
-                    href="#mcp-recipes"
-                    className="block px-2 py-1 rounded text-foreground/80 hover:text-violet-600 dark:hover:text-violet-400 hover:bg-violet-100/50 dark:hover:bg-violet-900/30 transition-colors"
-                  >
-                    ✦ AI Prompt Recipes
+                  <a href="#mcp-recipes" className={navLinkClass("mcp-recipes", "mcp")}>
+                    ✦ Prompt Siap Pakai
                   </a>
                 </li>
               </ul>
             </div>
 
-            {/* Getting Started Nav */}
+            {/* REST API & SDK Nav */}
             <div>
-              <h4 className="font-bold text-xs tracking-wider text-muted-foreground uppercase mb-2.5 px-2">
-                Getting Started
+              <h4 className="font-bold text-xs tracking-wider text-muted-foreground uppercase mb-2 px-2">
+                REST API &amp; SDK
               </h4>
               <ul className="space-y-1 text-sm">
                 <li>
-                  <a
-                    href="#introduction"
-                    className="block px-2 py-1.5 rounded text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 hover:bg-muted font-medium transition-colors"
-                  >
-                    Introduction
+                  <a href="#introduction" className={navLinkClass("introduction")}>
+                    Pengantar REST API
                   </a>
                 </li>
                 <li>
-                  <a
-                    href="#authentication"
-                    className="block px-2 py-1.5 rounded text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 hover:bg-muted font-medium transition-colors"
-                  >
-                    Authentication & Keys
+                  <a href="#authentication" className={navLinkClass("authentication")}>
+                    Autentikasi REST
                   </a>
                 </li>
                 <li>
-                  <a
-                    href="#sdk"
-                    className="block px-2 py-1.5 rounded text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 hover:bg-muted font-medium transition-colors"
-                  >
+                  <a href="#sdk" className={navLinkClass("sdk")}>
                     TypeScript SDK
                   </a>
                 </li>
-              </ul>
-            </div>
-
-            {/* REST API Nav */}
-            <div>
-              <h4 className="font-bold text-xs tracking-wider text-muted-foreground uppercase mb-2.5 px-2">
-                REST API Reference
-              </h4>
-              <ul className="space-y-1 text-sm">
                 <li>
-                  <a
-                    href="#content-api"
-                    className="block px-2 py-1.5 rounded text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 hover:bg-muted font-medium transition-colors"
-                  >
+                  <a href="#content-api" className={navLinkClass("content-api")}>
                     Content API (Collections)
                   </a>
                 </li>
                 <li>
-                  <a
-                    href="#filtering"
-                    className="block px-2 py-1.5 rounded text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 hover:bg-muted font-medium transition-colors"
-                  >
-                    Advanced Filtering Operators
+                  <a href="#filtering" className={navLinkClass("filtering")}>
+                    Operator Filtering
                   </a>
                 </li>
                 <li>
-                  <a
-                    href="#single-types"
-                    className="block px-2 py-1.5 rounded text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 hover:bg-muted font-medium transition-colors"
-                  >
+                  <a href="#single-types" className={navLinkClass("single-types")}>
                     Single Types API
                   </a>
                 </li>
                 <li>
-                  <a
-                    href="#graphql"
-                    className="block px-2 py-1.5 rounded text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 hover:bg-muted font-medium transition-colors"
-                  >
-                    GraphQL API Reference
+                  <a href="#graphql" className={navLinkClass("graphql")}>
+                    Dynamic GraphQL API
                   </a>
                 </li>
               </ul>
@@ -1056,291 +442,418 @@ export function DocsClient() {
 
             {/* Enterprise & Infrastructure Nav */}
             <div>
-              <h4 className="font-bold text-xs tracking-wider text-muted-foreground uppercase mb-2.5 px-2">
-                Infrastructure & DB
+              <h4 className="font-bold text-xs tracking-wider text-muted-foreground uppercase mb-2 px-2">
+                Infrastruktur &amp; Enterprise
               </h4>
               <ul className="space-y-1 text-sm">
                 <li>
-                  <a
-                    href="#byodb"
-                    className="block px-2 py-1.5 rounded text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 hover:bg-muted font-medium transition-colors"
-                  >
-                    Bring Your Own DB (BYODB)
+                  <a href="#dedicated-db" className={navLinkClass("dedicated-db")}>
+                    Database &amp; Storage Enterprise
                   </a>
                 </li>
                 <li>
-                  <a
-                    href="#domains"
-                    className="block px-2 py-1.5 rounded text-muted-foreground hover:text-orange-600 dark:hover:text-orange-400 hover:bg-muted font-medium transition-colors"
-                  >
-                    Custom Domains & DNS
+                  <a href="#webhooks" className={navLinkClass("webhooks")}>
+                    Webhooks
+                  </a>
+                </li>
+                <li>
+                  <a href="#domains" className={navLinkClass("domains")}>
+                    Custom Domains &amp; DNS
                   </a>
                 </li>
               </ul>
+            </div>
             </div>
           </div>
         </aside>
 
         {/* Documentation Content Area */}
-        <main className="flex-1 min-w-0 space-y-20">
+        <main className="min-w-0 flex-1 space-y-20 [&_code]:[overflow-wrap:anywhere] [&_pre]:max-w-full [&_pre]:overflow-x-auto">
           {/* ================================================================= */}
-          {/* MODEL CONTEXT PROTOCOL (MCP) — MAIN SPOTLIGHT SECTION */}
+          {/* 1. WORKSPACE MCP — OVERVIEW & ARCHITECTURE */}
           {/* ================================================================= */}
           <section id="mcp-overview" className="scroll-mt-24 space-y-8">
-            {/* Spotlight Banner */}
             <div className="relative overflow-hidden rounded-2xl border border-violet-200 dark:border-violet-900/60 bg-gradient-to-br from-violet-600/10 via-blue-600/5 to-transparent p-6 sm:p-8 backdrop-blur-sm shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
                 <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-gradient-to-tr from-violet-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-violet-500/25 text-white">
+                  <div className="w-12 h-12 rounded-xl bg-gradient-to-tr from-violet-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-violet-500/25 text-white shrink-0">
                     <Plug className="w-6 h-6" />
                   </div>
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground">
-                        Model Context Protocol (MCP) Server
+                        SaCMS Workspace MCP Server
                       </h1>
                       <span className="px-2 py-0.5 text-xs font-bold bg-violet-100 text-violet-800 dark:bg-violet-900/80 dark:text-violet-200 rounded-full border border-violet-300 dark:border-violet-700">
-                        v1.0
+                        v{WORKSPACE_MCP_VERSION}
                       </span>
                     </div>
                     <p className="text-sm text-muted-foreground">
-                      Live AI Tooling integration for Antigravity and VS Code (GitHub Copilot)
+                      Hubungkan Antigravity, Cursor, VS Code Copilot, Claude, dan ChatGPT langsung ke workspace SaCMS Anda
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <a
-                    href="https://modelcontextprotocol.io"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-border hover:bg-muted transition-colors"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    MCP Spec Docs
-                  </a>
-                </div>
+                <a
+                  href="https://modelcontextprotocol.io"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-border hover:bg-muted transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Spesifikasi MCP
+                </a>
               </div>
 
               <p className="text-foreground/80 leading-relaxed text-sm sm:text-base mb-6">
-                SaCMS includes a native <strong>Model Context Protocol (MCP) Server</strong> that lets AI assistants query your schemas and content directly, without manual copy-pasting.
+                <strong>Workspace MCP</strong> menyediakan <strong>{WORKSPACE_MCP_TOOLS.length} tool terverifikasi</strong>,{" "}
+                <strong>{WORKSPACE_MCP_RESOURCES.length} live resources</strong>, dan{" "}
+                <strong>{WORKSPACE_MCP_PROMPTS.length} prompt alur kerja</strong> melalui Streamable HTTP &amp; OAuth 2.1.
+                AI agent dapat merancang skema CMS, mengimpor foto nyata, mengisi konten, mengembangkan frontend Next.js 16 +
+                shadcn/ui di <strong>Live Sandbox Preview</strong>, mengaudit kualitas UI (Grade A–D), hingga menandai versi
+                rilis semantik sebelum admin merilisnya ke produksi.
               </p>
 
               {/* Architecture Diagram Box */}
-              <div className="rounded-xl bg-card/80 border border-violet-200/80 dark:border-violet-900/40 p-4 sm:p-5">
+              <div className="rounded-xl bg-card/85 border border-violet-200/80 dark:border-violet-900/40 p-4 sm:p-5">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300 mb-3">
                   <Cpu className="w-4 h-4 text-violet-500" />
-                  How SaCMS MCP Works
+                  Arsitektur Koneksi Workspace MCP
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                   <div className="p-3 rounded-lg bg-muted/40 border border-border">
-                    <span className="font-bold text-violet-600 dark:text-violet-400 block mb-1">1. AI Client (Antigravity / VS Code)</span>
-                    <p className="text-muted-foreground">Issues tool calls over Streamable HTTP or SSE to query content or inspect schemas.</p>
+                    <span className="font-bold text-violet-600 dark:text-violet-400 block mb-1">
+                      1. AI Client / IDE
+                    </span>
+                    <p className="text-muted-foreground">
+                      Antigravity, Cursor, VS Code Copilot, Claude, atau ChatGPT mengirim tool call via Streamable HTTP +{" "}
+                      <code>?profile=builder</code>.
+                    </p>
                   </div>
                   <div className="p-3 rounded-lg bg-muted/40 border border-border">
-                    <span className="font-bold text-blue-600 dark:text-blue-400 block mb-1">2. SaCMS MCP Server (`/api/mcp`)</span>
-                    <p className="text-muted-foreground">Authenticates via Bearer Token, resolves tenant workspace, and executes secure database operations.</p>
+                    <span className="font-bold text-blue-600 dark:text-blue-400 block mb-1">
+                      2. Workspace Endpoint (<code>/api/mcp/w/&#123;slug&#125;</code>)
+                    </span>
+                    <p className="text-muted-foreground">
+                      Memvalidasi MCP Token (6 scope granular) atau OAuth 2.1 + PKCE, mengunci target workspace, dan menerapkan
+                      rate-limit per IP &amp; tenant.
+                    </p>
                   </div>
                   <div className="p-3 rounded-lg bg-muted/40 border border-border">
-                    <span className="font-bold text-emerald-600 dark:text-emerald-400 block mb-1">3. Live CMS Context</span>
-                    <p className="text-muted-foreground">AI receives structured schema fields, single type data, or published records to build complete codebases.</p>
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400 block mb-1">
+                      3. CMS + Sandbox + Hosting
+                    </span>
+                    <p className="text-muted-foreground">
+                      Eksekusi skema, konten, media, Live Sandbox Preview, audit kualitas, dan snapshot rilis — produksi tetap
+                      dirilis admin di <strong>Infrastructure → Hosting</strong>.
+                    </p>
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* MCP Endpoint & Auth */}
-            <div id="mcp-endpoint" className="scroll-mt-24 space-y-4">
-              <div className="flex items-center gap-2.5">
+            {/* ============================================================= */}
+            {/* 2. CARA PENGGUNAAN MCP WORKSPACE (STEP-BY-STEP) */}
+            {/* ============================================================= */}
+            <div id="mcp-workspace-guide" className="scroll-mt-24 space-y-6">
+              <div className="flex items-center gap-2.5 border-b border-border pb-3">
                 <div className="w-8 h-8 rounded-lg bg-violet-100 dark:bg-violet-900/30 flex items-center justify-center text-violet-600 dark:text-violet-400">
-                  <Server className="w-4 h-4" />
+                  <Workflow className="w-4 h-4" />
                 </div>
-                <h2 className="text-xl sm:text-2xl font-bold tracking-tight">MCP Server Endpoint & Transports</h2>
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight">Cara Penggunaan MCP Workspace</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Panduan langkah demi langkah dari pembuatan MCP Token hingga rilis website produksi
+                  </p>
+                </div>
               </div>
-              <p className="text-sm text-muted-foreground">
-                The SaCMS MCP Server supports standard <strong>Streamable HTTP</strong> and <strong>Server-Sent Events (SSE)</strong> transports, compatible with all modern MCP-compliant clients.
-              </p>
 
-              {/* Endpoint card */}
-              <div className="p-4 rounded-xl border border-border bg-muted/60 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded text-xs font-bold bg-violet-600 text-white font-mono">POST / GET</span>
-                    <code className="text-sm font-mono font-bold text-foreground">
-                      {mcpServerUrl}
-                    </code>
+              {/* Prasyarat Free vs Paid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-4 rounded-xl border border-border bg-card space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-bold text-foreground">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                    Tersedia di Semua Paket (Termasuk Free)
                   </div>
-                  <CopyButton text={mcpServerUrl} />
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    Akses penuh untuk manajemen skema (Content Types, Single Types, Components, Groups), CRUD konten &amp; sample
+                    seeding, Media Library, Webhooks, OpenAPI spec, dan inspeksi status project.
+                  </p>
                 </div>
-
-                <div className="text-xs text-muted-foreground space-y-1">
-                  <p>• <strong>Transport:</strong> Streamable HTTP (JSON-RPC 2.0) with SSE fallback</p>
-                  <p>• <strong>Protocol Version:</strong> MCP Specification 2024-11-05</p>
-                  <p>• <strong>Workspace Isolation:</strong> Automatically scoped to the tenant workspace bound to the API token</p>
+                <div className="p-4 rounded-xl border border-violet-500/30 bg-violet-500/5 space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-bold text-foreground">
+                    <Sparkles className="w-4 h-4 text-violet-500" />
+                    Membutuhkan Workspace Berbayar / Hosting Aktif
+                  </div>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    <strong>Live Sandbox Preview</strong> (<code>start_preview</code>, <code>apply_preview_changes</code>,{" "}
+                    <code>verify_preview_build</code>, <code>save_preview_changes</code>) serta staging deploy (
+                    <code>deploy_to_sacms</code>, <code>deploy_website_patch</code>) dan SaCMS Cloud Hosting.
+                  </p>
                 </div>
               </div>
 
-              {/* Authentication */}
-              <div className="space-y-3 pt-2">
-                <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                  <Key className="w-4 h-4 text-orange-500" />
-                  MCP Authentication
-                </h3>
+              {/* Step 1: MCP Token Warning + Scopes */}
+              <div className="p-5 rounded-2xl border border-border bg-card space-y-4">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-6 h-6 rounded-full bg-violet-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                    1
+                  </span>
+                  <h3 className="text-base font-bold text-foreground">
+                    Buat MCP Token (atau Gunakan OAuth 2.1)
+                  </h3>
+                </div>
+
+                <div className="flex items-start gap-2.5 p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Penting:</strong> Jangan gunakan REST API Key dari menu <em>API Keys</em> — MCP Server hanya menerima{" "}
+                    <strong>MCP Token</strong> (dibuat di{" "}
+                    <code className="font-mono font-bold">Dashboard → [Tenant] → Developer → MCP</code>, berlaku 90 hari) atau
+                    login otomatis <strong>OAuth 2.1 + PKCE</strong>. Memakai REST API Key akan menghasilkan{" "}
+                    <code>401 Unauthorized</code>.
+                  </span>
+                </div>
+
+                <ol className="list-decimal pl-5 space-y-1.5 text-xs sm:text-sm text-foreground/85">
+                  <li>
+                    Buka <code>https://sacms.cloud/dashboard/&#123;tenant-slug&#125;/developer/mcp</code>.
+                  </li>
+                  <li>
+                    Klik <strong>Buat MCP Token Baru</strong>, beri nama client (mis. <em>Cursor Dev</em> atau{" "}
+                    <em>Antigravity Builder</em>), dan centang scope sesuai prinsip <em>least privilege</em>.
+                  </li>
+                  <li>
+                    Salin token segera setelah dibuat — secret hanya ditampilkan sekali (server hanya menyimpan hash SHA-256).
+                  </li>
+                </ol>
+
+                {/* 6 Scopes Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+                  {WORKSPACE_SCOPE_DOCS.map((s) => (
+                    <div key={s.scope} className="p-2.5 rounded-lg border border-border bg-muted/40 text-xs">
+                      <code className="font-mono font-bold text-violet-600 dark:text-violet-400">{s.label}</code>
+                      <p className="text-muted-foreground mt-0.5 leading-snug">{s.description}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Step 2: Interactive Endpoint & Tool Profile Configurator */}
+              <div className="p-5 rounded-2xl border border-border bg-card space-y-4">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-6 h-6 rounded-full bg-violet-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                    2
+                  </span>
+                  <h3 className="text-base font-bold text-foreground">
+                    Pilih Endpoint Workspace &amp; Tool Profile
+                  </h3>
+                </div>
+
                 <p className="text-xs sm:text-sm text-muted-foreground">
-                  All requests to the MCP server must include a valid <strong>SaCMS API Token</strong>. You can generate a Read-Only API Token in your dashboard under <code>Dashboard → [Tenant] → Developer → API Keys</code>.
+                  Gunakan URL <strong>workspace-scoped</strong> (<code>/api/mcp/w/&#123;slug&#125;</code>) agar token milik
+                  workspace lain ditolak otomatis dengan <code>403 WRONG_WORKSPACE</code>. Tambahkan parameter{" "}
+                  <code>?profile=</code> agar daftar tool di AI client tetap fokus dan hemat konteks.
                 </p>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div className="p-3 rounded-lg border border-border bg-background">
-                    <span className="text-xs font-bold text-foreground block mb-1">1. HTTP Header (Recommended)</span>
-                    <pre className="text-xs font-mono text-emerald-600 dark:text-emerald-400 bg-muted p-2 rounded">
-                      Authorization: Bearer YOUR_API_TOKEN
-                    </pre>
+                {/* Interactive Controls */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-muted/50 border border-border">
+                  <div className="space-y-1.5">
+                    <label htmlFor="docs-tenant-slug" className="text-xs font-bold text-foreground">
+                      Slug Workspace Anda
+                    </label>
+                    <input
+                      id="docs-tenant-slug"
+                      type="text"
+                      value={tenantSlug}
+                      onChange={(e) => setTenantSlug(e.target.value)}
+                      placeholder="my-workspace"
+                      className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500"
+                    />
                   </div>
-                  <div className="p-3 rounded-lg border border-border bg-background">
-                    <span className="text-xs font-bold text-foreground block mb-1">2. Query Parameter (For SSE / Web clients)</span>
-                    <pre className="text-xs font-mono text-emerald-600 dark:text-emerald-400 bg-muted p-2 rounded">
-                      /api/mcp?token=YOUR_API_TOKEN
-                    </pre>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* ============================================================= */}
-            {/* TOOL REFERENCE (7 TOOLS) */}
-            {/* ============================================================= */}
-            <div id="mcp-tools" className="scroll-mt-24 space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center text-blue-600 dark:text-blue-400">
-                    <Zap className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h2 className="text-xl sm:text-2xl font-bold tracking-tight">MCP Tool Reference</h2>
-                    <p className="text-xs text-muted-foreground">Complete catalogue of available AI tools and callable methods</p>
-                  </div>
-                </div>
-                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300">
-                  {filteredTools.length} Tools Available
-                </span>
-              </div>
-
-              {/* Tools List */}
-              <div className="space-y-4">
-                {filteredTools.map((tool) => {
-                  const isExpanded = !!expandedTools[tool.name]
-                  return (
-                    <div
-                      key={tool.name}
-                      className="rounded-xl border border-border/80 bg-card shadow-sm overflow-hidden transition-all"
-                    >
-                      {/* Header bar */}
-                      <button
-                        type="button"
-                        onClick={() => toggleTool(tool.name)}
-                        className="w-full p-4 flex items-center justify-between gap-4 text-left hover:bg-muted/40 transition-colors"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-7 h-7 rounded-lg bg-violet-100 dark:bg-violet-950 flex items-center justify-center text-violet-600 dark:text-violet-400 shrink-0">
-                            <Code2 className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <code className="text-sm sm:text-base font-mono font-bold text-violet-600 dark:text-violet-400">
-                                {tool.name}
-                              </code>
-                              <span className="text-xs text-muted-foreground font-medium hidden sm:inline">— {tool.title}</span>
-                            </div>
-                            <p className="text-xs text-muted-foreground truncate max-w-xl">
-                              {tool.description}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-muted text-muted-foreground hidden sm:inline-block">
-                            {tool.inputs.length === 0 ? "No arguments" : `${tool.inputs.length} arg${tool.inputs.length > 1 ? "s" : ""}`}
-                          </span>
-                          {isExpanded ? (
-                            <ChevronDown className="w-4 h-4 text-muted-foreground" />
-                          ) : (
-                            <ChevronRight className="w-4 h-4 text-muted-foreground" />
-                          )}
-                        </div>
-                      </button>
-
-                      {/* Expanded tool details */}
-                      {isExpanded && (
-                        <div className="p-4 sm:p-5 pt-0 border-t border-border/60 space-y-4 text-xs sm:text-sm bg-muted/40">
-                          <p className="text-muted-foreground pt-3">
-                            {tool.description}
-                          </p>
-
-                          {/* Inputs Table */}
-                          {tool.inputs.length > 0 ? (
-                            <div className="space-y-2">
-                              <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                                Parameters / Arguments
-                              </h4>
-                              <div className="overflow-x-auto rounded-lg border border-border bg-background">
-                                <table className="w-full text-left text-xs">
-                                  <thead className="bg-muted/80 text-foreground/80 font-semibold border-b border-border">
-                                    <tr>
-                                      <th className="p-2.5">Field</th>
-                                      <th className="p-2.5">Type</th>
-                                      <th className="p-2.5">Required</th>
-                                      <th className="p-2.5">Default</th>
-                                      <th className="p-2.5">Description</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody className="divide-y divide-border font-mono">
-                                    {tool.inputs.map((input) => (
-                                      <tr key={input.name}>
-                                        <td className="p-2.5 font-bold text-violet-600 dark:text-violet-400">{input.name}</td>
-                                        <td className="p-2.5 text-muted-foreground">{input.type}</td>
-                                        <td className="p-2.5">
-                                          {input.required ? (
-                                            <span className="px-1.5 py-0.5 rounded text-[10px] bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300">Yes</span>
-                                          ) : (
-                                            <span className="text-muted-foreground text-[10px]">No</span>
-                                          )}
-                                        </td>
-                                        <td className="p-2.5 text-muted-foreground">{input.default || "—"}</td>
-                                        <td className="p-2.5 font-sans text-muted-foreground">{input.description}</td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="p-2.5 rounded-lg bg-muted/80 text-xs text-muted-foreground flex items-center gap-2">
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                              This tool takes no arguments. Simply call <code>{tool.name}()</code>.
-                            </div>
-                          )}
-
-                          {/* Sample response */}
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between text-xs font-bold text-muted-foreground">
-                              <span>SAMPLE RESPONSE PAYLOAD (JSON)</span>
-                              <CopyButton text={JSON.stringify(tool.sampleResponse, null, 2)} />
-                            </div>
-                            {/* eslint-disable-next-line no-restricted-syntax -- deliberate always-dark code/terminal styling, like CodeBlock above. */}
-                            <pre className="p-3 rounded-lg bg-zinc-950 text-zinc-200 text-xs font-mono overflow-x-auto max-h-64 border border-zinc-800">
-                              <code>{JSON.stringify(tool.sampleResponse, null, 2)}</code>
-                            </pre>
-                          </div>
-                        </div>
-                      )}
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-bold text-foreground block">Tool Profile</span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {WORKSPACE_PROFILE_DOCS.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setSelectedProfile(p.id)}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                            selectedProfile === p.id
+                              ? "bg-violet-600 text-white border-violet-600 shadow-xs"
+                              : "bg-background text-muted-foreground border-border hover:text-foreground"
+                          }`}
+                        >
+                          {p.id} ({profileCounts[p.id]})
+                        </button>
+                      ))}
                     </div>
-                  )
-                })}
+                  </div>
+                </div>
+
+                {/* Live Endpoint Card */}
+                <div className="p-4 rounded-xl border border-violet-500/30 bg-violet-500/5 space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-violet-600 text-white font-mono shrink-0">
+                        POST / GET / DELETE
+                      </span>
+                      <code className="text-xs sm:text-sm font-mono font-bold text-foreground break-all">
+                        {mcpServerUrl}
+                      </code>
+                    </div>
+                    <CopyButton text={mcpServerUrl} />
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Endpoint di atas otomatis tersinkron ke seluruh snippet konfigurasi AI Client di bawah. Auth didukung via{" "}
+                    <code>Authorization: Bearer YOUR_MCP_TOKEN</code>, query <code>?token=...</code> (untuk client web tanpa
+                    header kustom), atau <strong>OAuth 2.1 + PKCE</strong> (RFC 9728).
+                  </p>
+                </div>
+
+                {/* Profile Breakdown */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {WORKSPACE_PROFILE_DOCS.map((p) => (
+                    <div
+                      key={p.id}
+                      className={`p-3.5 rounded-xl border text-xs transition-colors ${
+                        selectedProfile === p.id
+                          ? "border-violet-500/50 bg-violet-500/5"
+                          : "border-border bg-muted/30"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="font-bold text-foreground">
+                          <code>?profile={p.id}</code> — {p.label}
+                        </span>
+                        <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-muted text-foreground font-semibold">
+                          {profileCounts[p.id]} tools
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-semibold text-violet-600 dark:text-violet-400 mb-1">
+                        {p.recommendedFor}
+                      </p>
+                      <p className="text-muted-foreground leading-relaxed">{p.description}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Step 3: Canonical 5-Phase Workflow */}
+              <div className="p-5 rounded-2xl border border-border bg-card space-y-4">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-6 h-6 rounded-full bg-violet-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                    3
+                  </span>
+                  <h3 className="text-base font-bold text-foreground">
+                    Alur Kerja Resmi 5 Fase (Build → Audit → Release)
+                  </h3>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-5 gap-3 text-xs">
+                  <div className="p-3.5 rounded-xl border border-border bg-muted/30 space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-violet-600 dark:text-violet-400">
+                      Phase 0 · Plan
+                    </span>
+                    <p className="font-bold text-foreground">Arsitektur &amp; Desain</p>
+                    <p className="text-muted-foreground leading-relaxed">
+                      <code>start_website_build</code> → <code>get_design_presets</code> → <code>save_build_plan</code> (atau{" "}
+                      <code>apply_website_template</code> pada workspace kosong).
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-border bg-muted/30 space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                      Phase 1 · Schema
+                    </span>
+                    <p className="font-bold text-foreground">Skema &amp; Migrasi</p>
+                    <p className="text-muted-foreground leading-relaxed">
+                      <code>get_full_schema</code> + <code>list_field_types</code> → dry-run{" "}
+                      <code>plan_schema_migration</code> → sinkron <code>site-settings</code>.
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-border bg-muted/30 space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                      Phase 2 · Data
+                    </span>
+                    <p className="font-bold text-foreground">Media &amp; Konten</p>
+                    <p className="text-muted-foreground leading-relaxed">
+                      <code>import_media_from_url</code> → <code>plan_sample_content</code> →{" "}
+                      <code>seed_sample_content(mediaIds)</code> → <code>verify_sample_batch</code>.
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-border bg-muted/30 space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                      Phase 3–4 · Sandbox
+                    </span>
+                    <p className="font-bold text-foreground">Build &amp; Audit</p>
+                    <p className="text-muted-foreground leading-relaxed">
+                      <code>start_preview</code> → <code>apply_preview_changes</code> →{" "}
+                      <code>verify_preview_build</code> + <code>audit_website_quality</code> (Grade A/B) →{" "}
+                      <code>save_preview_changes</code>.
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                      Release · Admin
+                    </span>
+                    <p className="font-bold text-foreground">Tag &amp; Produksi</p>
+                    <p className="text-muted-foreground leading-relaxed">
+                      <code>tag_system_release</code> → <code>run_release_readiness_check</code> → Admin klik{" "}
+                      <strong>Deploy Production</strong> di <em>Infrastructure → Hosting</em>.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Troubleshooting Table */}
+              <div className="p-5 rounded-2xl border border-border bg-card space-y-3">
+                <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                  <Wrench className="w-4 h-4 text-orange-500" />
+                  Troubleshooting Cepat MCP Workspace
+                </h3>
+                <div className="overflow-x-auto rounded-xl border border-border">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-muted/80 text-foreground/80 font-semibold border-b border-border">
+                      <tr>
+                        <th className="p-3">Error / Status</th>
+                        <th className="p-3">Penyebab</th>
+                        <th className="p-3">Solusi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      <tr>
+                        <td className="p-3 font-mono font-bold text-rose-600 dark:text-rose-400">401 Unauthorized</td>
+                        <td className="p-3 text-muted-foreground">Memakai REST API Key biasa, token kedaluwarsa (&gt;90 hari), atau header salah.</td>
+                        <td className="p-3 text-muted-foreground">Buat <strong>MCP Token</strong> di <code>Developer → MCP</code> atau login ulang via OAuth 2.1.</td>
+                      </tr>
+                      <tr>
+                        <td className="p-3 font-mono font-bold text-rose-600 dark:text-rose-400">403 WRONG_WORKSPACE</td>
+                        <td className="p-3 text-muted-foreground">Token milik workspace A dipakai ke <code>/api/mcp/w/workspace-B</code>.</td>
+                        <td className="p-3 text-muted-foreground">Samakan slug workspace di URL dengan workspace asal token.</td>
+                      </tr>
+                      <tr>
+                        <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400">402 PAYMENT_REQUIRED</td>
+                        <td className="p-3 text-muted-foreground">Langganan workspace tidak aktif / <em>lapsed</em>.</td>
+                        <td className="p-3 text-muted-foreground">Aktifkan kembali status langganan di <code>Dashboard → Subscriptions</code>.</td>
+                      </tr>
+                      <tr>
+                        <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400">Sandbox / Hosting ditolak</td>
+                        <td className="p-3 text-muted-foreground">Workspace masih pada paket Free tanpa Hosting aktif.</td>
+                        <td className="p-3 text-muted-foreground">Upgrade workspace ke paket berbayar atau aktifkan Cloud Edge Hosting.</td>
+                      </tr>
+                      <tr>
+                        <td className="p-3 font-mono font-bold text-amber-600 dark:text-amber-400">429 Too Many Requests</td>
+                        <td className="p-3 text-muted-foreground">Batas rate limit IP (120 req/menit) atau limit plan terlampaui.</td>
+                        <td className="p-3 text-muted-foreground">Tunggu sesuai header <code>Retry-After</code> dan gunakan <code>?profile=builder</code>.</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
 
             {/* ============================================================= */}
-            {/* IDE & AI CLIENT SETUP GUIDES (TABBED) */}
+            {/* 3. AI CLIENT & IDE SETUP GUIDES (8 PLATFORMS) */}
             {/* ============================================================= */}
             <div id="mcp-ide-setup" className="scroll-mt-24 space-y-6">
               <div className="flex items-center gap-2.5 border-b border-border pb-3">
@@ -1348,20 +861,22 @@ export function DocsClient() {
                   <Laptop className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight">AI Client & IDE Setup Guides</h2>
-                  <p className="text-xs text-muted-foreground">Step-by-step configuration files and connection instructions for every platform</p>
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight">Setup AI Client &amp; IDE</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Konfigurasi siap salin untuk 8 platform (otomatis mengikuti slug &amp; profile di atas)
+                  </p>
                 </div>
               </div>
 
-              {/* Platform selector buttons */}
               <div className="flex flex-wrap gap-2 p-1.5 rounded-xl bg-muted border border-border">
-                {PLATFORMS.map((p) => {
+                {MCP_CLIENT_PLATFORMS.map((p) => {
                   const isActive = selectedPlatform === p.id
                   return (
                     <button
                       key={p.id}
+                      type="button"
                       onClick={() => setSelectedPlatform(p.id)}
-                      className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+                      className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
                         isActive
                           ? "bg-card text-foreground shadow-sm border border-border"
                           : "text-muted-foreground hover:text-foreground"
@@ -1374,17 +889,16 @@ export function DocsClient() {
                 })}
               </div>
 
-              {/* Selected Platform Guide Card */}
               <div className="p-6 rounded-2xl border border-border bg-card shadow-sm space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/80 pb-4">
                   <div className="flex items-center gap-3">
                     <span className="text-2xl">{activePlatformData.icon}</span>
                     <div>
-                      <h3 className="text-lg font-bold text-foreground">
-                        {activePlatformData.name} Integration
-                      </h3>
-                      <div className="flex items-center gap-2 mt-0.5">
-                        <span className={`text-[11px] px-2 py-0.5 rounded-full border font-medium ${activePlatformData.badgeColor}`}>
+                      <h3 className="text-lg font-bold text-foreground">Integrasi {activePlatformData.name}</h3>
+                      <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                        <span
+                          className={`text-[11px] px-2 py-0.5 rounded-full border font-medium ${activePlatformData.badgeColor}`}
+                        >
                           {activePlatformData.badge}
                         </span>
                         <span className="text-[11px] text-muted-foreground font-mono">
@@ -1393,18 +907,14 @@ export function DocsClient() {
                       </div>
                     </div>
                   </div>
-
                   <div className="text-xs text-muted-foreground font-mono bg-muted px-3 py-1 rounded-md">
-                    Config: <span className="text-foreground font-semibold">{activePlatformData.configPath}</span>
+                    Lokasi: <span className="text-foreground font-semibold">{activePlatformData.configPath}</span>
                   </div>
                 </div>
 
-                {/* Step by step */}
                 <div className="space-y-2">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    Setup Steps
-                  </h4>
-                  <ol className="space-y-2 text-xs sm:text-sm text-foreground/80 ml-4 list-decimal marker:font-bold marker:text-violet-600">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Langkah Setup</h4>
+                  <ol className="space-y-2 text-xs sm:text-sm text-foreground/85 ml-4 list-decimal marker:font-bold marker:text-violet-600">
                     {activePlatformData.steps.map((step, idx) => (
                       <li key={idx} className="pl-1 leading-relaxed">
                         {step}
@@ -1413,24 +923,17 @@ export function DocsClient() {
                   </ol>
                 </div>
 
-                {/* Configuration snippet */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs font-bold text-muted-foreground">
-                    <span>CONFIGURATION FILE CONTENT</span>
-                  </div>
-                  <CodeBlock
-                    code={activePlatformData.getConfig(mcpServerUrl)}
-                    language={activePlatformData.id === "curl" || activePlatformData.id === "inspector" ? "bash" : "json"}
-                    filename={activePlatformData.configPath}
-                  />
-                </div>
+                <CodeBlock
+                  code={activePlatformData.getConfig(mcpServerUrl)}
+                  language={activePlatformData.language}
+                  filename={activePlatformData.configPath}
+                />
 
-                {/* Platform notes */}
                 {activePlatformData.notes && (
                   <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/40 text-xs text-blue-900 dark:text-blue-200 space-y-1">
                     <div className="font-bold flex items-center gap-1.5">
                       <HelpCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                      Helpful Tips for {activePlatformData.name}:
+                      Catatan untuk {activePlatformData.name}:
                     </div>
                     {activePlatformData.notes.map((note, i) => (
                       <p key={i}>• {note}</p>
@@ -1441,7 +944,200 @@ export function DocsClient() {
             </div>
 
             {/* ============================================================= */}
-            {/* TUNNELING GUIDE (LOCALHOST VS PRODUCTION) */}
+            {/* 4. MCP RESOURCES & PROMPTS */}
+            {/* ============================================================= */}
+            <div id="mcp-resources-prompts" className="scroll-mt-24 space-y-6">
+              <div className="flex items-center gap-2.5 border-b border-border pb-3">
+                <div className="w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-900/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+                  <BookOpen className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight">MCP Resources &amp; Prompts</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Konteks siap baca (Resources) dan template alur kerja bawaan (Prompts) di Workspace MCP Server
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-5 rounded-2xl border border-border bg-card space-y-3">
+                  <div className="flex items-center gap-2 text-sm font-bold text-foreground">
+                    <FileText className="w-4 h-4 text-violet-500" />
+                    Resources ({WORKSPACE_MCP_RESOURCES.length})
+                  </div>
+                  <div className="space-y-2.5">
+                    {WORKSPACE_MCP_RESOURCES.map((res) => (
+                      <div key={res.uri} className="p-3 rounded-xl border border-border bg-muted/40 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <code className="font-mono font-bold text-violet-600 dark:text-violet-400">{res.uri}</code>
+                          <span className="text-[10px] font-mono text-muted-foreground">{res.mimeType}</span>
+                        </div>
+                        <p className="font-semibold text-foreground">{res.title}</p>
+                        <p className="text-muted-foreground leading-relaxed">{res.description}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-5 rounded-2xl border border-border bg-card space-y-3">
+                  <div className="flex items-center gap-2 text-sm font-bold text-foreground">
+                    <MessageSquareCode className="w-4 h-4 text-emerald-500" />
+                    Prompts ({WORKSPACE_MCP_PROMPTS.length})
+                  </div>
+                  <div className="space-y-2.5">
+                    {WORKSPACE_MCP_PROMPTS.map((pr) => (
+                      <div key={pr.name} className="p-3 rounded-xl border border-border bg-muted/40 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <code className="font-mono font-bold text-emerald-600 dark:text-emerald-400">/{pr.name}</code>
+                          <span className="text-[10px] font-mono text-muted-foreground">
+                            args: {pr.args.join(", ")}
+                          </span>
+                        </div>
+                        <p className="font-semibold text-foreground">{pr.title}</p>
+                        <p className="text-muted-foreground leading-relaxed">{pr.description}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* ============================================================= */}
+            {/* 5. COMPLETE WORKSPACE MCP TOOL REFERENCE (104 TOOLS) */}
+            {/* ============================================================= */}
+            <div id="mcp-tools" className="scroll-mt-24 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center text-blue-600 dark:text-blue-400">
+                    <Zap className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-xl sm:text-2xl font-bold tracking-tight">Referensi Tool Workspace MCP</h2>
+                    <p className="text-xs text-muted-foreground">
+                      Katalog lengkap seluruh {WORKSPACE_MCP_TOOLS.length} tool terdaftar beserta scope, profile, dan argumen
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 self-start sm:self-auto">
+                  Menampilkan {filteredTools.length} / {WORKSPACE_MCP_TOOLS.length} Tool
+                </span>
+              </div>
+
+              {/* Filter Bar: Profile + Category */}
+              <div className="space-y-3 p-4 rounded-xl border border-border bg-card">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mr-1">
+                    Filter Profile:
+                  </span>
+                  {(["full", "builder", "content", "ops"] as WorkspaceMcpProfile[]).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setToolProfileFilter(p)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                        toolProfileFilter === p
+                          ? "bg-violet-600 text-white border-violet-600"
+                          : "bg-muted/50 text-muted-foreground border-border hover:text-foreground"
+                      }`}
+                    >
+                      {p} ({profileCounts[p]})
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {TOOL_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat.id)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                        selectedCategory === cat.id
+                          ? "bg-foreground text-background"
+                          : "bg-muted text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Tools Grid */}
+              {filteredTools.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border bg-card/60 p-10 text-center space-y-3">
+                  <Search className="w-8 h-8 mx-auto text-muted-foreground/40" />
+                  <p className="text-sm font-bold text-foreground">Tidak ada tool MCP yang cocok</p>
+                  <p className="text-xs text-muted-foreground">
+                    Coba ubah kata kunci pencarian atau pilih profile/kategori lain.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("")
+                      setSelectedCategory("all")
+                      setToolProfileFilter("full")
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground cursor-pointer"
+                  >
+                    Reset Filter
+                  </button>
+                </div>
+              ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {filteredTools.map((tool) => (
+                  <div
+                    key={tool.name}
+                    className="p-4 rounded-xl border border-border/80 bg-card shadow-xs space-y-2 hover:border-violet-500/40 transition-colors"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <code className="text-xs sm:text-sm font-mono font-bold text-violet-600 dark:text-violet-400">
+                        {tool.name}
+                      </code>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                            HINT_BADGE_STYLES[tool.hint]
+                          }`}
+                        >
+                          {tool.hint}
+                        </span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
+                          scope: {tool.scope}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed">{tool.summary}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] font-mono text-muted-foreground">
+                      <span>
+                        {tool.args && tool.args.length > 0 ? (
+                          <>
+                            args: <code className="text-foreground/80">{tool.args.join(", ")}</code>
+                          </>
+                        ) : (
+                          "tanpa argumen"
+                        )}
+                      </span>
+                      <div className="flex gap-1">
+                        {tool.profiles
+                          .filter((p) => p !== "full")
+                          .map((p) => (
+                            <span
+                              key={p}
+                              className="px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-700 dark:text-violet-300 text-[10px]"
+                            >
+                              {p}
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              )}
+            </div>
+
+            {/* ============================================================= */}
+            {/* 6. LOCALHOST TUNNELING */}
             {/* ============================================================= */}
             <div id="mcp-tunneling" className="scroll-mt-24 space-y-4">
               <div className="flex items-center gap-2.5">
@@ -1449,52 +1145,39 @@ export function DocsClient() {
                   <Globe className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight">Tunneling for Local Development</h2>
-                  <p className="text-xs text-muted-foreground">Connecting cloud AI assistants (v0, Claude Web, etc.) to your local machine</p>
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight">Tunneling untuk Development Lokal</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Menghubungkan AI client berbasis cloud (ChatGPT, Claude Web) ke instance SaCMS self-hosted lokal
+                  </p>
                 </div>
               </div>
 
-              <div className="p-5 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20 text-xs sm:text-sm text-foreground/80 space-y-4">
+              <div className="p-5 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20 text-xs sm:text-sm text-foreground/85 space-y-4">
                 <div className="flex gap-2.5 items-start">
                   <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                   <p>
-                    <strong>Antigravity</strong> and <strong>VS Code</strong> running on your local machine can directly connect to <code className="font-mono bg-muted px-1 py-0.5 rounded">http://localhost:3000/api/mcp</code>.
-                    Remote/cloud-hosted IDE instances cannot reach your private localhost directly without a secure public tunnel.
+                    Client lokal seperti <strong>Antigravity</strong>, <strong>Cursor</strong>, dan <strong>VS Code</strong>{" "}
+                    bisa langsung mengakses <code>http://localhost:3000/api/mcp/w/&#123;slug&#125;</code>. Untuk client berbasis
+                    cloud (seperti <strong>ChatGPT</strong> atau <strong>Claude.ai</strong>), gunakan domain produksi{" "}
+                    <code>https://sacms.cloud</code> atau ekspos localhost lewat tunnel HTTPS:
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
                   <div className="space-y-2">
-                    <span className="font-bold text-foreground flex items-center gap-1.5">
-                      Option A: Cloudflare Tunnel (Free & Fast)
-                    </span>
-                    <CodeBlock
-                      code="cloudflared tunnel --url http://localhost:3000"
-                      language="bash"
-                    />
-                    <p className="text-[11px] text-muted-foreground">
-                      Copy the generated <code className="font-mono">https://*.trycloudflare.com/api/mcp</code> URL into your AI agent.
-                    </p>
+                    <span className="font-bold text-foreground block">Opsi A: Cloudflare Tunnel (Gratis &amp; Cepat)</span>
+                    <CodeBlock code="cloudflared tunnel --url http://localhost:3000" language="bash" />
                   </div>
-
                   <div className="space-y-2">
-                    <span className="font-bold text-foreground flex items-center gap-1.5">
-                      Option B: ngrok Tunnel
-                    </span>
-                    <CodeBlock
-                      code="ngrok http 3000"
-                      language="bash"
-                    />
-                    <p className="text-[11px] text-muted-foreground">
-                      Copy the resulting forwarding HTTPS address + <code className="font-mono">/api/mcp</code>.
-                    </p>
+                    <span className="font-bold text-foreground block">Opsi B: ngrok Tunnel</span>
+                    <CodeBlock code="ngrok http 3000" language="bash" />
                   </div>
                 </div>
               </div>
             </div>
 
             {/* ============================================================= */}
-            {/* AI PROMPT RECIPES & WORKFLOWS */}
+            {/* 7. AI PROMPT RECIPES */}
             {/* ============================================================= */}
             <div id="mcp-recipes" className="scroll-mt-24 space-y-6">
               <div className="flex items-center gap-2.5 border-b border-border pb-3">
@@ -1502,13 +1185,15 @@ export function DocsClient() {
                   <Sparkles className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight">AI Prompt Recipes & Workflows</h2>
-                  <p className="text-xs text-muted-foreground">Ready-to-use prompt templates to supercharge your development in Antigravity & VS Code</p>
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight">Prompt Siap Pakai (Workspace MCP)</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Template prompt terverifikasi sesuai nama tool aktual di Workspace MCP v{WORKSPACE_MCP_VERSION}
+                  </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {PROMPT_RECIPES.map((recipe, i) => (
+                {WORKSPACE_PROMPT_RECIPES.map((recipe, i) => (
                   <div
                     key={i}
                     className="p-4 rounded-xl border border-border bg-card shadow-sm flex flex-col justify-between gap-3 hover:border-violet-500/40 transition-colors"
@@ -1520,11 +1205,9 @@ export function DocsClient() {
                         </span>
                         <CopyButton text={recipe.prompt} />
                       </div>
-                      <h3 className="font-bold text-sm text-foreground mb-1.5">
-                        {recipe.title}
-                      </h3>
+                      <h3 className="font-bold text-sm text-foreground mb-1.5">{recipe.title}</h3>
                       <p className="text-xs text-muted-foreground italic bg-muted/40 p-2.5 rounded-lg border border-border/60 leading-relaxed font-mono">
-                        "{recipe.prompt}"
+                        &ldquo;{recipe.prompt}&rdquo;
                       </p>
                     </div>
                   </div>
@@ -1536,42 +1219,42 @@ export function DocsClient() {
           <hr className="border-border" />
 
           {/* ================================================================= */}
-          {/* GETTING STARTED: INTRODUCTION */}
+          {/* REST API & SDK DOCUMENTATION */}
           {/* ================================================================= */}
           <section id="introduction" className="scroll-mt-24 space-y-4">
             <h2 className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight">
-              REST API Documentation
+              Dokumentasi Public REST API
             </h2>
-            <p className="text-base text-muted-foreground leading-relaxed">
-              A public REST API for fetching your managed content, with filtering, deep population, and full-text search.
+            <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">
+              REST API publik untuk mengambil data konten workspace Anda, lengkap dengan filtering bergaya Strapi, populate
+              relasi, pagination, pencarian full-text, dan spesifikasi OpenAPI 3.0 live di{" "}
+              <code>{origin}/api/public/[tenant-slug]/openapi.json</code>.
             </p>
             <div className="bg-muted rounded-xl p-4 border border-border flex items-center gap-3 font-mono text-xs sm:text-sm">
               <Terminal className="w-5 h-5 text-muted-foreground shrink-0" />
-              <code className="text-foreground">
-                Base URL: {origin}/api/public/[tenant-slug]
-              </code>
+              <code className="text-foreground">Base URL: {origin}/api/public/[tenant-slug]</code>
             </div>
           </section>
 
-          {/* AUTHENTICATION */}
           <section id="authentication" className="scroll-mt-24 space-y-4">
             <div className="flex items-center gap-2.5">
               <div className="bg-orange-100 dark:bg-orange-500/20 p-2 rounded-lg text-orange-600 dark:text-orange-400">
                 <Key className="w-5 h-5" />
               </div>
-              <h2 className="text-2xl font-bold tracking-tight">REST Authentication</h2>
+              <h2 className="text-2xl font-bold tracking-tight">Autentikasi REST &amp; GraphQL</h2>
             </div>
             <p className="text-sm text-muted-foreground">
-              All public REST API requests must include your API key in the headers, generated from <strong>Developer Settings → API Keys</strong>.
+              Sertakan <strong>REST API Key</strong> yang dibuat di <strong>Dashboard → [Tenant] → Developer → API Keys</strong>{" "}
+              (berbeda dari MCP Token). Untuk frontend publik yang hanya membaca konten terpublikasi, gunakan read-only key atau
+              endpoint publik tanpa pernah menaruh write key di kode browser.
             </p>
             <CodeBlock
-              code="x-api-key: your_api_key_here\n# Or Authorization header:\nAuthorization: Bearer your_api_key_here"
+              code={`x-api-key: your_rest_api_key_here\n# Atau menggunakan header Authorization:\nAuthorization: Bearer your_rest_api_key_here`}
               language="http"
               filename="Headers"
             />
           </section>
 
-          {/* TYPESCRIPT SDK */}
           <section id="sdk" className="scroll-mt-24 space-y-4">
             <div className="flex items-center gap-2.5">
               <div className="bg-emerald-100 dark:bg-emerald-500/20 p-2 rounded-lg text-emerald-600 dark:text-emerald-400">
@@ -1580,56 +1263,51 @@ export function DocsClient() {
               <h2 className="text-2xl font-bold tracking-tight">TypeScript SDK (@sacms/sdk)</h2>
             </div>
             <p className="text-sm text-muted-foreground">
-              A fluent query builder with built-in rate-limit retries and strongly-typed content models.
+              Query builder bertipe kuat dengan retry rate-limit otomatis dan generator tipe langsung dari skema workspace Anda.
             </p>
 
             <div className="space-y-3">
-              <h3 className="text-sm font-bold text-foreground">1. Install Package</h3>
-              <CodeBlock
-                code="npm install @sacms/sdk\n# or with Bun:\nbun add @sacms/sdk"
-                language="bash"
-                filename="Terminal"
-              />
+              <h3 className="text-sm font-bold text-foreground">1. Instalasi</h3>
+              <CodeBlock code={`bun add @sacms/sdk\n# atau dengan npm:\nnpm install @sacms/sdk`} language="bash" filename="Terminal" />
             </div>
 
             <div className="space-y-3 pt-2">
-              <h3 className="text-sm font-bold text-foreground">2. Generate TypeScript Definitions CLI</h3>
-              <p className="text-xs text-muted-foreground">Download your workspace schema and generate strongly-typed interfaces automatically:</p>
+              <h3 className="text-sm font-bold text-foreground">2. Generate Tipe TypeScript dari Skema</h3>
               <CodeBlock
-                code={`npx @sacms/sdk generate --url ${origin} --tenant my-workspace --token YOUR_API_KEY --out src/types/sacms.d.ts`}
+                code={`bunx @sacms/sdk generate --url ${origin} --tenant ${tenantSlug || "my-workspace"} --token YOUR_API_KEY --out src/types/sacms.ts`}
                 language="bash"
                 filename="Terminal CLI"
               />
             </div>
 
             <div className="space-y-3 pt-2">
-              <h3 className="text-sm font-bold text-foreground">3. Next.js 16 App Router Server Component Example</h3>
+              <h3 className="text-sm font-bold text-foreground">3. Contoh Next.js 16 App Router Server Component</h3>
               <CodeBlock
                 code={`import { SaCMS } from '@sacms/sdk'
+import type { SaCMSRegistry } from './types/sacms'
 
-// Initialize client (lib/cms.ts)
-export const sacms = new SaCMS({
-  baseUrl: process.env.NEXT_PUBLIC_CMS_URL || '${origin}',
-  tenant: process.env.CMS_TENANT || 'my-workspace',
-  token: process.env.CMS_API_KEY || 'YOUR_API_KEY'
+export const sacms = new SaCMS<SaCMSRegistry>({
+  baseUrl: process.env.NEXT_PUBLIC_SACMS_API_URL || '${origin}',
+  tenant: process.env.NEXT_PUBLIC_SACMS_TENANT || '${tenantSlug || "my-workspace"}',
+  token: process.env.SACMS_API_KEY || 'YOUR_API_KEY'
 })
 
-// app/articles/page.tsx (Server Component)
 export default async function ArticlesPage() {
   const { data: articles } = await sacms.collection('articles').findMany({
-    page: 1,
-    pageSize: 10,
+    pagination: { page: 1, pageSize: 10 },
     sort: 'createdAt:desc',
   })
 
   return (
     <main className="max-w-4xl mx-auto py-12">
-      <h1 className="text-3xl font-bold mb-6">Latest Articles</h1>
+      <h1 className="text-3xl font-bold mb-6">Artikel Terbaru</h1>
       <div className="grid gap-4">
-        {articles.map((article: any) => (
+        {articles.map((article) => (
           <article key={article.id} className="p-4 border rounded-xl">
             <h2 className="text-xl font-bold">{article.title}</h2>
-            <p className="text-sm text-muted-foreground mt-1">{new Date(article.createdAt).toLocaleDateString()}</p>
+            <p className="text-sm text-muted-foreground mt-1">
+              {new Date(article.createdAt).toLocaleDateString('id-ID')}
+            </p>
           </article>
         ))}
       </div>
@@ -1640,9 +1318,21 @@ export default async function ArticlesPage() {
                 filename="app/articles/page.tsx"
               />
             </div>
+
+            <div className="space-y-3 pt-2">
+              <h3 className="text-sm font-bold text-foreground">4. Autentikasi Member (End-User)</h3>
+              <CodeBlock
+                code={`const session = await sacms.auth.login(email, password)
+const { user } = await sacms.auth.me(session.accessToken)
+await sacms.auth.updateMe(session.accessToken, { name: 'Nama Baru' })
+const refreshed = await sacms.auth.refresh(session.refreshToken)
+await sacms.auth.logout(session.refreshToken)`}
+                language="typescript"
+                filename="Member Auth"
+              />
+            </div>
           </section>
 
-          {/* CONTENT API */}
           <section id="content-api" className="scroll-mt-24 space-y-6">
             <div className="flex items-center gap-2.5">
               <div className="bg-blue-100 dark:bg-blue-500/20 p-2 rounded-lg text-blue-600 dark:text-blue-400">
@@ -1651,38 +1341,32 @@ export default async function ArticlesPage() {
               <h2 className="text-2xl font-bold tracking-tight">Content API (Collections)</h2>
             </div>
             <p className="text-sm text-muted-foreground">
-              Fetch multiple entries of a specific Content Type. Supports pagination, full-text search, field selection, and multi-relational population.
+              Ambil daftar entri dari sebuah Content Type lengkap dengan pagination, full-text search, dan populate relasi.
             </p>
-
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 text-xs font-bold bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400 rounded">
                   GET
                 </span>
-                <code className="text-sm font-semibold font-mono">
-                  /api/public/[tenant]/content/[contentTypeSlug]
-                </code>
+                <code className="text-sm font-semibold font-mono">/api/public/[tenant]/content/[contentTypeSlug]</code>
               </div>
-
               <CodeBlock
-                code={`fetch('${origin}/api/public/my-tenant/content/articles?filters[title][$contains]=Next.js&limit=10', {
+                code={`fetch('${origin}/api/public/${tenantSlug || "my-workspace"}/content/articles?filters[title][$contains]=Next.js&limit=10', {
   headers: {
     'x-api-key': 'YOUR_API_KEY'
   }
 })`}
                 language="typescript"
-                filename="Example Request"
+                filename="Contoh Request"
               />
             </div>
           </section>
 
-          {/* ADVANCED FILTERING */}
           <section id="filtering" className="scroll-mt-24 space-y-6">
-            <h3 className="text-xl font-bold tracking-tight">Advanced Filtering Operators</h3>
+            <h3 className="text-xl font-bold tracking-tight">Operator Filtering Lanjutan</h3>
             <p className="text-sm text-muted-foreground">
-              SaCMS uses Strapi-compatible filtering syntax: <code>?filters[field][$operator]=value</code>.
+              SaCMS memakai sintaks filter kompatibel Strapi: <code>?filters[field][$operator]=value</code>.
             </p>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
               <div className="p-3 rounded-lg border border-border bg-background flex justify-between items-center">
                 <span className="text-pink-600 dark:text-pink-400 font-bold">$eq, $ne</span>
@@ -1690,74 +1374,64 @@ export default async function ArticlesPage() {
               </div>
               <div className="p-3 rounded-lg border border-border bg-background flex justify-between items-center">
                 <span className="text-pink-600 dark:text-pink-400 font-bold">$gt, $gte, $lt, $lte</span>
-                <span className="text-muted-foreground uppercase">Comparisons</span>
+                <span className="text-muted-foreground uppercase">Perbandingan Angka / Tanggal</span>
               </div>
               <div className="p-3 rounded-lg border border-border bg-background flex justify-between items-center">
                 <span className="text-pink-600 dark:text-pink-400 font-bold">$contains, $startsWith</span>
-                <span className="text-muted-foreground uppercase">Case-insensitive text match</span>
+                <span className="text-muted-foreground uppercase">Pencarian Teks (Case-Insensitive)</span>
               </div>
               <div className="p-3 rounded-lg border border-border bg-background flex justify-between items-center">
                 <span className="text-pink-600 dark:text-pink-400 font-bold">$in, $notIn</span>
-                <span className="text-muted-foreground uppercase">Array inclusion (comma separated)</span>
+                <span className="text-muted-foreground uppercase">Array Inclusion (Koma)</span>
               </div>
               <div className="p-3 rounded-lg border border-border bg-background flex justify-between items-center">
                 <span className="text-pink-600 dark:text-pink-400 font-bold">$null, $notNull</span>
-                <span className="text-muted-foreground uppercase">Nullability check</span>
+                <span className="text-muted-foreground uppercase">Cek Nilai Kosong / Ada</span>
               </div>
             </div>
           </section>
 
-          {/* SINGLE TYPES API */}
           <section id="single-types" className="scroll-mt-24 space-y-4">
             <h2 className="text-2xl font-bold tracking-tight">Single Types API</h2>
             <p className="text-sm text-muted-foreground">
-              Fetch singleton data structures such as Global Navigation, Homepage Hero, or Site Settings.
+              Ambil data singleton seperti Pengaturan Situs (<code>site-settings</code>), Homepage, atau halaman Tentang Kami.
             </p>
-
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 text-xs font-bold bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400 rounded">
                   GET
                 </span>
-                <code className="text-sm font-semibold font-mono">
-                  /api/public/[tenant]/single/[singleTypeSlug]
-                </code>
+                <code className="text-sm font-semibold font-mono">/api/public/[tenant]/single/[singleTypeSlug]</code>
               </div>
-
               <CodeBlock
-                code={`fetch('${origin}/api/public/my-tenant/single/homepage-settings', {
+                code={`fetch('${origin}/api/public/${tenantSlug || "my-workspace"}/single/site-settings', {
   headers: {
     'x-api-key': 'YOUR_API_KEY'
   }
 })`}
                 language="typescript"
-                filename="Example Request"
+                filename="Contoh Request"
               />
             </div>
           </section>
 
-          {/* GRAPHQL API */}
           <section id="graphql" className="scroll-mt-24 space-y-4">
             <div className="flex items-center gap-2.5">
               <div className="bg-pink-100 dark:bg-pink-500/20 p-2 rounded-lg text-pink-600 dark:text-pink-400">
                 <Code2 className="w-5 h-5" />
               </div>
-              <h2 className="text-2xl font-bold tracking-tight">GraphQL API Reference</h2>
+              <h2 className="text-2xl font-bold tracking-tight">Dynamic GraphQL API</h2>
             </div>
             <p className="text-sm text-muted-foreground">
-              Execute dynamic GraphQL queries and mutations with full field selection, pagination, and relational populate.
+              Eksekusi query dan mutation GraphQL yang dibangkitkan dinamis dari skema workspace Anda.
             </p>
-
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 text-xs font-bold bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-400 rounded">
                   POST
                 </span>
-                <code className="text-sm font-semibold font-mono">
-                  /api/public/[tenant]/graphql
-                </code>
+                <code className="text-sm font-semibold font-mono">/api/public/[tenant]/graphql</code>
               </div>
-
               <CodeBlock
                 code={`query GetArticles {
   articles(limit: 5, sort: "createdAt:desc") {
@@ -1777,69 +1451,116 @@ export default async function ArticlesPage() {
   }
 }`}
                 language="graphql"
-                filename="Query Example"
+                filename="Contoh Query GraphQL"
               />
             </div>
           </section>
 
-          {/* BRING YOUR OWN DATABASE (BYODB) */}
-          <section id="byodb" className="scroll-mt-24 space-y-6">
+          <hr className="border-border" />
+
+          {/* ================================================================= */}
+          {/* ENTERPRISE INFRASTRUCTURE & CUSTOM DOMAINS */}
+          {/* ================================================================= */}
+          <section id="dedicated-db" className="scroll-mt-24 space-y-5">
             <div className="flex items-center gap-2.5">
               <div className="bg-amber-100 dark:bg-amber-500/20 p-2 rounded-lg text-amber-600 dark:text-amber-400">
-                <Database className="w-5 h-5" />
+                <ShieldCheck className="w-5 h-5" />
               </div>
-              <h2 className="text-2xl font-bold tracking-tight">Bring Your Own Database (BYODB)</h2>
+              <h2 className="text-2xl font-bold tracking-tight">Database &amp; Storage Khusus Enterprise</h2>
             </div>
-            <p className="text-sm text-muted-foreground">
-              Enterprise and Pro workspaces can connect dedicated external PostgreSQL databases and S3 object storage buckets for absolute data isolation and compliance.
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              Seluruh paket reguler (<strong>Gratis, Standar/Starter, Profesional, serta Bisnis &amp; Agensi</strong>) berjalan
+              di infrastruktur PostgreSQL &amp; Object Storage terkelola SaCMS dengan isolasi logis per workspace tanpa perlu
+              mengurus server sendiri.
             </p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-              <div className="p-4 rounded-xl border bg-card space-y-2">
-                <div className="font-bold text-sm text-emerald-600">⚡ Supabase</div>
-                <p className="text-muted-foreground">Gunakan Connection Pooling URI pada port 6543 atau 5432 direct connection.</p>
-                <code className="block p-2 bg-muted rounded font-mono text-[11px] break-all">
-                  postgresql://postgres.xxx:[PASS]@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres
-                </code>
+            <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/5 text-xs sm:text-sm space-y-2">
+              <div className="flex items-center gap-2 font-bold text-foreground">
+                <Lock className="w-4 h-4 text-amber-500" />
+                Eksklusif Pemegang Lisensi Enterprise Aktif
               </div>
-
-              <div className="p-4 rounded-xl border bg-card space-y-2">
-                <div className="font-bold text-sm text-blue-600">🌊 Neon DB</div>
-                <p className="text-muted-foreground">Serverless Postgres URL dengan SSL mode require.</p>
-                <code className="block p-2 bg-muted rounded font-mono text-[11px] break-all">
-                  postgresql://[USER]:[PASS]@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
-                </code>
-              </div>
-
-              <div className="p-4 rounded-xl border bg-card space-y-2">
-                <div className="font-bold text-sm text-amber-600">📦 AWS RDS / S3</div>
-                <p className="text-muted-foreground">PostgreSQL RDS instance dan S3 bucket dengan AWS Access Keys.</p>
-                <code className="block p-2 bg-muted rounded font-mono text-[11px] break-all">
-                  postgresql://root:[PASS]@mydb.c123.ap-southeast-1.rds.amazonaws.com:5432/sacms
-                </code>
-              </div>
+              <p className="text-muted-foreground leading-relaxed">
+                Akun dengan <strong>Lisensi Enterprise aktif</strong> memperoleh database PostgreSQL dedicated otomatis saat
+                aktivasi lisensi, sekaligus akses ke panel <strong>Infrastruktur</strong> (<code>/dashboard/infrastructure</code>)
+                untuk menyambungkan server VPS sendiri via SSH (One-Click Provisioning), <strong>BYODB PostgreSQL</strong>, dan{" "}
+                <strong>BYOS MinIO / S3</strong>.
+              </p>
             </div>
           </section>
 
-          {/* CUSTOM DOMAINS & DNS */}
+          <section id="webhooks" className="scroll-mt-24 space-y-4">
+            <h2 className="text-2xl font-bold tracking-tight">Webhooks: Tanda Tangan &amp; Pengiriman Ulang</h2>
+            <p className="text-sm text-muted-foreground">
+              SaCMS mengirim <code>POST</code> berisi JSON <code>{"{ event, timestamp, data, tenant: { id, slug } }"}</code>. Balas
+              dengan status 2xx dalam 10 detik. Status lain atau timeout dihitung gagal.
+            </p>
+            <ul className="list-disc pl-5 space-y-1 text-sm text-muted-foreground">
+              <li><code>X-Webhook-Event</code>: nama event, mis. <code>content.published</code>.</li>
+              <li><code>X-Webhook-Timestamp</code>: waktu pengiriman (ISO 8601).</li>
+              <li><code>X-Webhook-ID</code>: ID konfigurasi webhook. Ini bukan ID unik per pengiriman.</li>
+              <li><code>X-Webhook-Signature</code>: <code>sha256=HMAC_SHA256(secret, body)</code>.</li>
+              <li><code>X-Webhook-Signature-V2</code>: <code>t=&lt;waktu&gt;,v1=HMAC_SHA256(secret, &quot;&lt;waktu&gt;.&lt;body&gt;&quot;)</code>. Pakai yang ini, karena waktunya ikut ditandatangani.</li>
+              <li><code>X-Webhook-Retry-Attempt</code>: hanya ada pada pengiriman ulang.</li>
+            </ul>
+            <p className="text-sm text-muted-foreground">
+              Kedua header tanda tangan hanya dikirim jika webhook punya secret. Verifikasi terhadap body mentah:
+            </p>
+            <pre className="rounded-xl border bg-muted/40 p-4 text-xs">{"import { createHmac, timingSafeEqual } from \"node:crypto\"\n\nexport async function POST(request: Request) {\n  const body = await request.text() // raw body, before JSON.parse\n  const header = request.headers.get(\"x-webhook-signature-v2\") ?? \"\"\n  const [, t, v1] = /^t=(.+),v1=([0-9a-f]{64})$/.exec(header) ?? []\n  if (!t || Math.abs(Date.now() - Date.parse(t)) > 5 * 60_000) {\n    return new Response(\"stale or unsigned\", { status: 401 })\n  }\n  const expected = createHmac(\"sha256\", process.env.SACMS_WEBHOOK_SECRET!)\n    .update(t + \".\" + body)\n    .digest(\"hex\")\n  if (!timingSafeEqual(Buffer.from(expected), Buffer.from(v1))) {\n    return new Response(\"bad signature\", { status: 401 })\n  }\n  const { event, data } = JSON.parse(body)\n  return new Response(\"ok\")\n}"}</pre>
+            <p className="text-sm text-muted-foreground">
+              Pengiriman yang gagal masuk antrean dan dicoba maksimal 5 kali (termasuk yang pertama), dengan jeda minimal 1 detik,
+              5 detik, 30 detik, dan 5 menit. Antrean diproses berkala (tiap 2 menit), jadi jeda sebenarnya bisa lebih lama. Setelah
+              itu statusnya <code>exhausted</code>. Satu event bisa sampai lebih dari sekali, jadi buat penerima Anda idempoten.
+              Pengiriman ulang memakai body yang sama dengan <code>t</code> yang baru.
+            </p>
+          </section>
+
           <section id="domains" className="scroll-mt-24 space-y-4">
             <div className="flex items-center gap-2.5">
               <div className="bg-cyan-100 dark:bg-cyan-500/20 p-2 rounded-lg text-cyan-600 dark:text-cyan-400">
-                <Globe className="w-5 h-5" />
+                <Server className="w-5 h-5" />
               </div>
-              <h2 className="text-2xl font-bold tracking-tight">Custom Domains & Cloudflare DNS</h2>
+              <h2 className="text-2xl font-bold tracking-tight">Custom Domains &amp; Konfigurasi DNS</h2>
             </div>
             <p className="text-sm text-muted-foreground">
-              Arahkan domain atau subdomain kustom Anda (misal: <code>cms.perusahaan.com</code>) ke SaCMS Cloud untuk white-labeling dashboard dan API endpoint.
+              Hubungkan domain apex maupun subdomain kustom ke workspace SaCMS Anda melalui{" "}
+              <strong>Dashboard Workspace → Infrastructure → Domains</strong>.
             </p>
 
-            <div className="p-4 rounded-xl border bg-muted/40 space-y-3 text-xs">
-              <div className="font-bold text-foreground">Langkah Konfigurasi DNS:</div>
-              <ol className="list-decimal pl-5 space-y-1.5 text-muted-foreground">
-                <li>Buka DNS Management di registrar atau Cloudflare Anda.</li>
-                <li>Tambahkan record <strong>CNAME</strong> dengan nama subdomain (misal: <code>cms</code>) dan arahkan target ke <code>sacms.cloud</code>.</li>
-                <li>Masuk ke <strong>Dashboard Workspace → Settings → Domains</strong> dan klik <strong>"Verify Domain"</strong>.</li>
-                <li>Sertifikat SSL Let's Encrypt / Cloudflare SSL akan otomatis aktif dalam 1-2 menit.</li>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div className="p-4 rounded-xl border border-border bg-card space-y-2">
+                <div className="font-bold text-foreground">1. Apex / Root Domain (mis. perusahaan.com)</div>
+                <ul className="space-y-1 text-muted-foreground font-mono">
+                  <li>
+                    • <strong>A Record</strong>: Host <code>@</code> → <code>164.68.116.79</code>
+                  </li>
+                  <li>
+                    • <strong>TXT Record</strong>: Host <code>_sacms-challenge</code> → <code>&lt;token-verifikasi&gt;</code>
+                  </li>
+                </ul>
+              </div>
+              <div className="p-4 rounded-xl border border-border bg-card space-y-2">
+                <div className="font-bold text-foreground">2. Subdomain (mis. cms.perusahaan.com)</div>
+                <ul className="space-y-1 text-muted-foreground font-mono">
+                  <li>
+                    • <strong>CNAME Record</strong>: Host <code>cms</code> → <code>cname.sacms.cloud</code>
+                  </li>
+                  <li>
+                    • <strong>TXT Record</strong>: Host <code>_sacms-challenge.cms</code> →{" "}
+                    <code>&lt;token-verifikasi&gt;</code>
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl border bg-muted/40 space-y-2 text-xs">
+              <div className="font-bold text-foreground">Langkah Aktivasi di Dashboard:</div>
+              <ol className="list-decimal pl-5 space-y-1 text-muted-foreground">
+                <li>
+                  Buka <strong>Dashboard Workspace → Infrastructure → Domains</strong> lalu tambahkan domain Anda.
+                </li>
+                <li>Salin DNS record dan token verifikasi TXT yang ditampilkan ke panel DNS registrar / Cloudflare Anda.</li>
+                <li>
+                  Klik <strong>Verifikasi DNS</strong> — setelah propagasi selesai, sertifikat SSL HTTPS akan aktif otomatis.
+                </li>
               </ol>
             </div>
           </section>

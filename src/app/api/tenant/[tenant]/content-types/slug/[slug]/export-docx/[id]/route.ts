@@ -3,7 +3,12 @@ import { getTenantDb } from "@/lib/database"
 import fs from "fs"
 import path from "path"
 import { withStaffAuth } from "@/lib/api/route-helpers"
-import { assertPublicUrl, resolveWithinBase, SsrfError } from "@/lib/safe-url"
+import { checkPermission, PERMISSIONS } from "@/lib/rbac"
+import { resolveWithinBase, safeFetch, SsrfError } from "@/lib/safe-url"
+import { redactPasswordFields } from "@/lib/content/password-redaction"
+
+const MAX_TEMPLATE_BYTES = 10 * 1024 * 1024 // 10 MB
+const FORBIDDEN_TEMPLATE_KEYS = new Set(["__proto__", "constructor", "prototype"])
 
 /**
  * Helper to clean HTML tags from rich text/textarea values
@@ -116,6 +121,11 @@ function generateOfficialDocxXml(title: string, entryData: Record<string, unknow
 }
 
 export const GET = withStaffAuth(async (_request, context, { access }) => {
+    const rbac = await checkPermission(access.tenant.slug, PERMISSIONS.CONTENT_READ)
+    if (!rbac.allowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    }
+
     const { slug: contentTypeSlug, id: entryId } = await context.params
     const tenantDb = await getTenantDb(access.tenant.slug)
 
@@ -123,10 +133,10 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
     const contentType = await tenantDb.contentType.findFirst({
       where: {
         slug: contentTypeSlug,
+        draftTemplateId: null,
         OR: [
           { tenantId: access.tenantId },
           { tenants: { some: { tenantId: access.tenantId, enabled: true } } },
-          ...(access.isGlobal ? [{ tenantId: null }] : []),
         ],
       },
       include: {
@@ -138,12 +148,13 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
       return NextResponse.json({ error: "Content type not found" }, { status: 404 })
     }
 
-    // 2. Fetch entry data
+    // 2. Fetch entry data (exclude soft-deleted rows)
     const entry = await tenantDb.contentEntry.findFirst({
       where: {
         id: entryId,
         contentTypeId: contentType.id,
         tenantId: access.tenantId,
+        deletedAt: null,
       },
     })
 
@@ -161,6 +172,7 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
     } else if (entry.data && typeof entry.data === "object") {
       entryData = entry.data as Record<string, any>
     }
+    entryData = redactPasswordFields(entryData, contentType.schemaFields)
 
     // 3. Check for uploaded template in document_template field or contentType.docxTemplateUrl
     const docField = contentType.schemaFields.find((f) => f.type === "document_template")
@@ -195,18 +207,45 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
         if (templateUrl.startsWith("/")) {
           // Only allow reads from public/upload/<this tenant>/ — no traversal,
           // no other tenants' files, no arbitrary server paths.
-          const rel = templateUrl.replace(/^\/+(upload\/)?/, "")
+          // Strip optional leading /upload/ and avoid double-nesting <tenantSlug>/<tenantSlug>/...
+          let rel = templateUrl.replace(/^\/+(upload\/)?/, "")
+          const tenantPrefix = `${access.tenant.slug}/`
+          if (rel.startsWith(tenantPrefix)) {
+            rel = rel.slice(tenantPrefix.length)
+          }
           const base = path.join(process.cwd(), "public", "upload", access.tenant.slug)
           const localPath = resolveWithinBase(base, rel)
           if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
-            templateBuffer = fs.readFileSync(localPath)
+            const stat = fs.statSync(localPath)
+            if (stat.size <= MAX_TEMPLATE_BYTES) {
+              templateBuffer = fs.readFileSync(localPath)
+            }
           }
         } else if (templateUrl.startsWith("http://") || templateUrl.startsWith("https://")) {
-          const safe = await assertPublicUrl(templateUrl, { allowHttp: true })
-          const res = await fetch(safe.toString(), { redirect: "error" })
+          const res = await safeFetch(templateUrl, { allowHttp: false, signal: AbortSignal.timeout(15_000) })
           if (res.ok) {
-            const arr = await res.arrayBuffer()
-            templateBuffer = Buffer.from(arr)
+            const contentLength = Number(res.headers.get("content-length") || "0")
+            if (contentLength > MAX_TEMPLATE_BYTES) {
+              return NextResponse.json({ error: "Template file exceeds 10MB limit" }, { status: 413 })
+            }
+            const reader = res.body?.getReader()
+            if (reader) {
+              const chunks: Uint8Array[] = []
+              let total = 0
+              while (true) {
+                const { done, value } = await reader.read()
+                if (done) break
+                if (value) {
+                  total += value.byteLength
+                  if (total > MAX_TEMPLATE_BYTES) {
+                    await reader.cancel().catch(() => {})
+                    return NextResponse.json({ error: "Template file exceeds 10MB limit" }, { status: 413 })
+                  }
+                  chunks.push(value)
+                }
+              }
+              templateBuffer = Buffer.concat(chunks)
+            }
           }
         }
       } catch (err) {
@@ -234,53 +273,64 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
         date: formattedDate,
       }
 
-      // Populate main fields
+      // Populate main fields (skip prototype-pollution keys)
       for (const [k, v] of Object.entries(entryData)) {
+        if (FORBIDDEN_TEMPLATE_KEYS.has(k)) continue
         templateVars[k] = cleanVal(v)
       }
 
-      // Resolve relation fields (e.g. pejabat, kategori, etc.)
-      for (const field of contentType.schemaFields) {
-        if (field.type === "relation" || field.relationSlug) {
+      // Batch-fetch relation fields (avoid N+1 queries and redact password fields on related rows)
+      const relationTargets = contentType.schemaFields
+        .filter((f) => f.type === "relation" || f.relationSlug)
+        .map((field) => {
           const relVal = entryData[field.slug]
-          if (typeof relVal === "string" && relVal.trim().length > 5) {
-            const relEntry = await tenantDb.contentEntry.findFirst({
-              where: { id: relVal.trim() },
-              select: { id: true, data: true },
-            })
+          const relId = typeof relVal === "string" ? relVal.trim() : ""
+          return relId.length > 5 ? { field, relId } : null
+        })
+        .filter((item): item is { field: (typeof contentType.schemaFields)[number]; relId: string } => item !== null)
 
-            if (relEntry) {
-              let relData: Record<string, any> = {}
-              if (typeof relEntry.data === "string") {
-                try {
-                  relData = JSON.parse(relEntry.data)
-                } catch {
-                  relData = {}
-                }
-              } else if (relEntry.data && typeof relEntry.data === "object") {
-                relData = relEntry.data as Record<string, any>
-              }
+      const uniqueRelIds = [...new Set(relationTargets.map((t) => t.relId))]
+      if (uniqueRelIds.length > 0) {
+        const relEntries = await tenantDb.contentEntry.findMany({
+          where: { id: { in: uniqueRelIds }, tenantId: access.tenantId, deletedAt: null },
+          select: { id: true, data: true, contentType: { select: { schemaFields: { select: { slug: true, type: true, options: true } } } } },
+        })
+        const relMap = new Map(relEntries.map((r) => [r.id, r]))
 
-              const relLabel =
-                relData.nama_pejabat ||
-                relData.nama ||
-                relData.name ||
-                relData.title ||
-                relData.judul ||
-                relEntry.id
+        for (const { field, relId } of relationTargets) {
+          if (FORBIDDEN_TEMPLATE_KEYS.has(field.slug)) continue
+          const relEntry = relMap.get(relId)
+          if (!relEntry) continue
 
-              // Flat attributes
-              for (const [rk, rv] of Object.entries(relData)) {
-                templateVars[rk] = cleanVal(rv)
-                templateVars[`${field.slug}_${rk}`] = cleanVal(rv)
-              }
-
-              // Nested object support
-              templateVars[field.slug] = {
-                ...relData,
-                label: relLabel,
-              }
+          let rawRelData: Record<string, any> = {}
+          if (typeof relEntry.data === "string") {
+            try {
+              rawRelData = JSON.parse(relEntry.data)
+            } catch {
+              rawRelData = {}
             }
+          } else if (relEntry.data && typeof relEntry.data === "object") {
+            rawRelData = relEntry.data as Record<string, any>
+          }
+          const relData = redactPasswordFields(rawRelData, relEntry.contentType?.schemaFields ?? [])
+
+          const relLabel =
+            relData.nama_pejabat ||
+            relData.nama ||
+            relData.name ||
+            relData.title ||
+            relData.judul ||
+            relEntry.id
+
+          for (const [rk, rv] of Object.entries(relData)) {
+            if (FORBIDDEN_TEMPLATE_KEYS.has(rk)) continue
+            templateVars[rk] = cleanVal(rv)
+            templateVars[`${field.slug}_${rk}`] = cleanVal(rv)
+          }
+
+          templateVars[field.slug] = {
+            ...relData,
+            label: relLabel,
           }
         }
       }
@@ -342,7 +392,7 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
       headers: {
         "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "Content-Disposition": `attachment; filename="${safeFileName}"`,
-        "Cache-Control": "no-cache",
+        "Cache-Control": "private, no-store",
       },
     })
 })

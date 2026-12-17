@@ -2,6 +2,112 @@ import { db } from "@/lib/database"
 import { createHmac } from "crypto"
 import { waitUntil } from "@vercel/functions"
 import { safeFetch } from "@/lib/safe-url"
+import { decryptValueIfNeeded } from "@/lib/ssh-crypto"
+
+const BLOCKED_CUSTOM_HEADERS = new Set([
+  "host",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "content-type",
+  "keep-alive",
+  "upgrade",
+])
+
+const SENSITIVE_HEADER_PATTERNS = [
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+  "set-cookie",
+  "api-key",
+  "apikey",
+  "token",
+  "secret",
+]
+
+/**
+ * Parses and sanitizes user-configured custom webhook headers.
+ * Blocks transport/system headers and strips CR/LF characters to prevent header injection.
+ */
+export function sanitizeCustomWebhookHeaders(raw: unknown): Record<string, string> {
+  if (!raw) return {}
+  let obj: unknown = raw
+  if (typeof raw === "string") {
+    try {
+      obj = JSON.parse(raw)
+    } catch {
+      return {}
+    }
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {}
+
+  const clean: Record<string, string> = {}
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    const key = k.trim()
+    const lower = key.toLowerCase()
+    if (!key || /[\r\n]/.test(key)) continue
+    if (
+      BLOCKED_CUSTOM_HEADERS.has(lower) ||
+      lower.startsWith("x-webhook-") ||
+      lower.startsWith("x-sacms-")
+    ) {
+      continue
+    }
+    if (typeof v !== "string") continue
+    clean[key] = v.replace(/[\r\n]+/g, " ").trim()
+  }
+  return clean
+}
+
+/**
+ * Redacts sensitive header values (Authorization, API keys, Cookies, Secrets) before returning
+ * webhook definitions to UI or REST callers.
+ */
+export function redactSensitiveHeaders(raw: unknown): Record<string, string> | null {
+  const sanitized = sanitizeCustomWebhookHeaders(raw)
+  const entries = Object.entries(sanitized)
+  if (entries.length === 0) return null
+  const out: Record<string, string> = {}
+  for (const [k, v] of entries) {
+    const lower = k.toLowerCase()
+    const isSensitive = SENSITIVE_HEADER_PATTERNS.some((pat) => lower.includes(pat))
+    out[k] = isSensitive ? "••••••••" : v
+  }
+  return out
+}
+
+function stripUnsafeObjectKeys(obj: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue
+    out[k] = v
+  }
+  return out
+}
+
+async function readBoundedText(response: Response, maxBytes = 64 * 1024): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) return (await response.text()).slice(0, maxBytes)
+  const decoder = new TextDecoder()
+  let total = 0
+  let result = ""
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value) {
+        const slice = total + value.byteLength > maxBytes ? value.subarray(0, maxBytes - total) : value
+        result += decoder.decode(slice, { stream: true })
+        total += slice.byteLength
+        if (total >= maxBytes) break
+      }
+    }
+    result += decoder.decode()
+  } finally {
+    reader.cancel().catch(() => {})
+  }
+  return result
+}
 
 interface WebhookPayload {
   event: string
@@ -22,11 +128,12 @@ export async function triggerWebhooks(
   data: Record<string, unknown>
 ): Promise<void> {
   try {
-    // Get all enabled webhooks for this tenant that subscribe to this event
+    // Get all enabled async webhooks for this tenant (exclude sync-only hooks so events:["*"] never double-fires)
     const webhooks = await db.webhook.findMany({
       where: {
         tenantId,
         enabled: true,
+        NOT: { hookType: { in: ["sync", "SYNC_BEFORE"] } },
       },
     })
 
@@ -70,7 +177,7 @@ export async function triggerWebhooks(
           id: webhook.id,
           url: webhook.url,
           secret: webhook.secret || undefined,
-          headers: webhook.headers ? String(webhook.headers) : undefined,
+          headers: typeof webhook.headers === "string" ? webhook.headers : webhook.headers ? JSON.stringify(webhook.headers) : undefined,
           events: webhook.events as unknown as string[],
           enabled: webhook.enabled,
           hookType: webhook.hookType as "async" | "sync",
@@ -107,31 +214,27 @@ async function fireWebhook(
   let errorMessage: string | null = null
 
   try {
-    // Build headers
+    // Build headers: custom headers first, system headers last so they cannot be overridden
     const headers: Record<string, string> = {
+      ...sanitizeCustomWebhookHeaders(webhook.headers),
       "Content-Type": "application/json",
       "X-Webhook-Event": payload.event,
       "X-Webhook-Timestamp": payload.timestamp,
       "X-Webhook-ID": webhook.id,
     }
 
-    // Add custom headers if any
-    if (webhook.headers) {
-      try {
-        const customHeaders = JSON.parse(webhook.headers) as Record<string, string>
-        Object.assign(headers, customHeaders)
-      } catch {
-        console.error(`Webhook ${webhook.id}: Failed to parse custom headers, skipping`)
-      }
-    }
-
-    // Add signature if secret is configured
+    // Add legacy signature + timestamp-bound V2 signature (prevents replay attacks)
     const payloadString = JSON.stringify(payload)
-    if (webhook.secret) {
-      const signature = createHmac("sha256", webhook.secret)
+    const plainSecret = decryptValueIfNeeded(webhook.secret)
+    if (plainSecret) {
+      const signature = createHmac("sha256", plainSecret)
         .update(payloadString)
         .digest("hex")
       headers["X-Webhook-Signature"] = `sha256=${signature}`
+      const v2Sig = createHmac("sha256", plainSecret)
+        .update(`${payload.timestamp}.${payloadString}`)
+        .digest("hex")
+      headers["X-Webhook-Signature-V2"] = `t=${payload.timestamp},v1=${v2Sig}`
     }
 
     // Send webhook
@@ -143,7 +246,7 @@ async function fireWebhook(
     })
 
     statusCode = response.status
-    responseBody = await response.text().catch(() => null)
+    responseBody = await readBoundedText(response).catch(() => null)
     success = response.status >= 200 && response.status < 300
 
     if (!success) {
@@ -255,6 +358,7 @@ export async function executeSyncHooks(
   if (!tenant) return { allowed: true }
 
   let currentData = { ...data }
+  let wasModified = false
 
   for (const webhook of matchingWebhooks) {
     const payload: WebhookPayload = {
@@ -267,28 +371,24 @@ export async function executeSyncHooks(
     const startTime = Date.now()
     try {
       const headers: Record<string, string> = {
+        ...sanitizeCustomWebhookHeaders(webhook.headers),
         "Content-Type": "application/json",
         "X-Webhook-Event": event,
+        "X-Webhook-Timestamp": payload.timestamp,
         "X-Webhook-ID": webhook.id,
       }
 
-      if (webhook.headers) {
-        try {
-          const parsedHeaders = typeof webhook.headers === "string" 
-            ? JSON.parse(webhook.headers) 
-            : webhook.headers;
-          Object.assign(headers, parsedHeaders as Record<string, string>)
-        } catch {
-          console.error(`Sync hook ${webhook.id}: Failed to parse custom headers, skipping`)
-        }
-      }
-
       const payloadString = JSON.stringify(payload)
-      if (webhook.secret) {
-        const signature = createHmac("sha256", webhook.secret)
+      const plainSecret = decryptValueIfNeeded(webhook.secret)
+      if (plainSecret) {
+        const signature = createHmac("sha256", plainSecret)
           .update(payloadString)
           .digest("hex")
         headers["X-Webhook-Signature"] = `sha256=${signature}`
+        const v2Sig = createHmac("sha256", plainSecret)
+          .update(`${payload.timestamp}.${payloadString}`)
+          .digest("hex")
+        headers["X-Webhook-Signature-V2"] = `t=${payload.timestamp},v1=${v2Sig}`
       }
 
       const response = await safeFetch(webhook.url, {
@@ -298,7 +398,7 @@ export async function executeSyncHooks(
         signal: AbortSignal.timeout(5000), // 5 second timeout for sync hooks
       })
 
-      const responseBody = await response.text()
+      const responseBody = await readBoundedText(response).catch(() => "")
       const duration = Date.now() - startTime
 
       // Log
@@ -335,8 +435,9 @@ export async function executeSyncHooks(
             }
           }
 
-          if (result.data && typeof result.data === "object") {
-            currentData = result.data
+          if (result.data && typeof result.data === "object" && !Array.isArray(result.data)) {
+            currentData = stripUnsafeObjectKeys(result.data as Record<string, unknown>)
+            wasModified = true
           }
         } catch {
           // Response is not JSON, ignore modification
@@ -369,7 +470,7 @@ export async function executeSyncHooks(
     }
   }
 
-  return { allowed: true, modifiedData: currentData }
+  return wasModified ? { allowed: true, modifiedData: currentData } : { allowed: true }
 }
 
 // ==================== DEAD LETTER QUEUE & RETRY ====================
@@ -419,6 +520,15 @@ export async function processWebhookRetries(): Promise<{
 }> {
   const now = new Date()
 
+  // Reclaim stale "processing" rows left behind by a crashed worker (>10 minutes old)
+  const staleBefore = new Date(now.getTime() - 10 * 60_000)
+  await db.webhookDeadLetter
+    .updateMany({
+      where: { status: "processing", updatedAt: { lte: staleBefore } },
+      data: { status: "retrying", updatedAt: now },
+    })
+    .catch(() => {})
+
   // Get entries ready for retry
   const entries = await db.webhookDeadLetter.findMany({
     where: {
@@ -435,8 +545,16 @@ export async function processWebhookRetries(): Promise<{
   let succeeded = 0
   let failed = 0
   let exhausted = 0
+  const DLQ_CONCURRENCY = 5
 
-  for (const entry of entries) {
+  const processEntry = async (entry: (typeof entries)[number]) => {
+    // Atomically claim entry so concurrent cron workers cannot double-deliver it
+    const claimed = await db.webhookDeadLetter.updateMany({
+      where: { id: entry.id, status: { in: ["pending", "retrying"] } },
+      data: { status: "processing", updatedAt: now },
+    })
+    if (claimed.count === 0) return
+
     if (!entry.webhook.enabled) {
       // Webhook disabled, mark as exhausted
       await db.webhookDeadLetter.update({
@@ -444,42 +562,49 @@ export async function processWebhookRetries(): Promise<{
         data: { status: "exhausted", updatedAt: now },
       })
       exhausted++
-      continue
+      return
     }
 
     // Attempt delivery
+    const startTime = Date.now()
     let success = false
+    let statusCode: number | null = null
+    let responseBody: string | null = null
     let errorMessage: string | null = null
+    const payloadString = typeof entry.payload === "string" ? entry.payload : JSON.stringify(entry.payload)
+    const timestamp = new Date().toISOString()
 
     try {
       const headers: Record<string, string> = {
+        ...sanitizeCustomWebhookHeaders(entry.webhook.headers),
         "Content-Type": "application/json",
         "X-Webhook-Event": entry.event,
+        "X-Webhook-Timestamp": timestamp,
+        "X-Webhook-ID": entry.webhookId,
         "X-Webhook-Retry-Attempt": String(entry.attempts),
       }
 
-      if (entry.webhook.headers) {
-        const parsedHeaders = typeof entry.webhook.headers === "string" 
-          ? JSON.parse(entry.webhook.headers) 
-          : entry.webhook.headers;
-        Object.assign(headers, parsedHeaders as Record<string, string>)
-      }
-
-      if (entry.webhook.secret) {
-        const payloadString = typeof entry.payload === "string" ? entry.payload : JSON.stringify(entry.payload)
-        const signature = createHmac("sha256", entry.webhook.secret)
+      const plainSecret = decryptValueIfNeeded(entry.webhook.secret)
+      if (plainSecret) {
+        const signature = createHmac("sha256", plainSecret)
           .update(payloadString)
           .digest("hex")
         headers["X-Webhook-Signature"] = `sha256=${signature}`
+        const v2Sig = createHmac("sha256", plainSecret)
+          .update(`${timestamp}.${payloadString}`)
+          .digest("hex")
+        headers["X-Webhook-Signature-V2"] = `t=${timestamp},v1=${v2Sig}`
       }
 
       const response = await safeFetch(entry.webhook.url, {
         method: "POST",
         headers,
-        body: typeof entry.payload === "string" ? entry.payload : JSON.stringify(entry.payload),
+        body: payloadString,
         signal: AbortSignal.timeout(10000),
       })
 
+      statusCode = response.status
+      responseBody = await readBoundedText(response).catch(() => null)
       success = response.status >= 200 && response.status < 300
       if (!success) {
         errorMessage = `HTTP ${response.status}: ${response.statusText}`
@@ -488,16 +613,30 @@ export async function processWebhookRetries(): Promise<{
       errorMessage = err instanceof Error ? err.message : "Unknown error"
     }
 
+    const duration = Date.now() - startTime
+    await db.webhookLog.create({
+      data: {
+        webhookId: entry.webhookId,
+        event: entry.event,
+        payload: entry.payload as any,
+        response: responseBody || undefined,
+        statusCode,
+        success,
+        duration,
+        error: errorMessage,
+      },
+    }).catch(() => {})
+
     if (success) {
       // Remove from DLQ
       await db.webhookDeadLetter.update({
         where: { id: entry.id },
-        data: { status: "replayed", updatedAt: now },
+        data: { status: "replayed", lastError: null, updatedAt: now },
       })
       // Reset webhook failure count
       await db.webhook.update({
         where: { id: entry.webhookId },
-        data: { failureCount: 0 },
+        data: { failureCount: 0, lastTriggeredAt: new Date() },
       }).catch(() => {})
       succeeded++
     } else {
@@ -515,8 +654,8 @@ export async function processWebhookRetries(): Promise<{
         })
         exhausted++
       } else {
-        // Schedule next retry with exponential backoff
-        const delay = RETRY_DELAYS_MS[Math.min(newAttempts, RETRY_DELAYS_MS.length - 1)]
+        // Schedule next retry with exponential backoff (1-indexed attempts -> 0-indexed delay)
+        const delay = RETRY_DELAYS_MS[Math.min(Math.max(0, newAttempts - 1), RETRY_DELAYS_MS.length - 1)]
         await db.webhookDeadLetter.update({
           where: { id: entry.id },
           data: {
@@ -530,6 +669,10 @@ export async function processWebhookRetries(): Promise<{
         failed++
       }
     }
+  }
+
+  for (let i = 0; i < entries.length; i += DLQ_CONCURRENCY) {
+    await Promise.allSettled(entries.slice(i, i + DLQ_CONCURRENCY).map((entry) => processEntry(entry)))
   }
 
   return { processed: entries.length, succeeded, failed, exhausted }
@@ -546,52 +689,100 @@ export async function replayDeadLetter(deadLetterId: string): Promise<boolean> {
 
   if (!entry || !entry.webhook.enabled) return false
 
+  const previousStatus = entry.status
+  const claimed = await db.webhookDeadLetter.updateMany({
+    where: { id: deadLetterId, status: { not: "processing" } },
+    data: { status: "processing", updatedAt: new Date() },
+  })
+  if (claimed.count === 0) return false
+
+  const startTime = Date.now()
+  const payloadString = typeof entry.payload === "string" ? entry.payload : JSON.stringify(entry.payload)
+
+  const timestamp = new Date().toISOString()
   try {
     const headers: Record<string, string> = {
+      ...sanitizeCustomWebhookHeaders(entry.webhook.headers),
       "Content-Type": "application/json",
       "X-Webhook-Event": entry.event,
+      "X-Webhook-Timestamp": timestamp,
+      "X-Webhook-ID": entry.webhookId,
       "X-Webhook-Replay": "true",
     }
 
-    if (entry.webhook.headers) {
-      const parsedHeaders = typeof entry.webhook.headers === "string" 
-        ? JSON.parse(entry.webhook.headers) 
-        : entry.webhook.headers;
-      Object.assign(headers, parsedHeaders as Record<string, string>)
-    }
-
-    if (entry.webhook.secret) {
-      const payloadString = typeof entry.payload === "string" ? entry.payload : JSON.stringify(entry.payload)
-      const signature = createHmac("sha256", entry.webhook.secret)
+    const plainSecret = decryptValueIfNeeded(entry.webhook.secret)
+    if (plainSecret) {
+      const signature = createHmac("sha256", plainSecret)
         .update(payloadString)
         .digest("hex")
       headers["X-Webhook-Signature"] = `sha256=${signature}`
+      const v2Sig = createHmac("sha256", plainSecret)
+        .update(`${timestamp}.${payloadString}`)
+        .digest("hex")
+      headers["X-Webhook-Signature-V2"] = `t=${timestamp},v1=${v2Sig}`
     }
 
     const response = await safeFetch(entry.webhook.url, {
       method: "POST",
       headers,
-      body: typeof entry.payload === "string" ? entry.payload : JSON.stringify(entry.payload),
+      body: payloadString,
       signal: AbortSignal.timeout(10000),
     })
 
+    const responseBody = await readBoundedText(response).catch(() => null)
+    const duration = Date.now() - startTime
     const success = response.status >= 200 && response.status < 300
+    const errorMessage = success ? null : `Replay failed: HTTP ${response.status}`
+
+    await db.webhookLog.create({
+      data: {
+        webhookId: entry.webhookId,
+        event: entry.event,
+        payload: entry.payload as any,
+        response: responseBody || undefined,
+        statusCode: response.status,
+        success,
+        duration,
+        error: errorMessage,
+      },
+    }).catch(() => {})
 
     await db.webhookDeadLetter.update({
       where: { id: deadLetterId },
       data: {
-        status: success ? "replayed" : entry.status,
-        lastError: success ? null : `Replay failed: HTTP ${response.status}`,
+        status: success ? "replayed" : previousStatus,
+        lastError: errorMessage,
         updatedAt: new Date(),
       },
     })
 
+    if (success) {
+      await db.webhook.update({
+        where: { id: entry.webhookId },
+        data: { failureCount: 0, lastTriggeredAt: new Date() },
+      }).catch(() => {})
+    }
+
     return success
   } catch (err) {
+    const duration = Date.now() - startTime
+    const errorMessage = `Replay error: ${err instanceof Error ? err.message : "Unknown"}`
+    await db.webhookLog.create({
+      data: {
+        webhookId: entry.webhookId,
+        event: entry.event,
+        payload: entry.payload as any,
+        statusCode: null,
+        success: false,
+        duration,
+        error: errorMessage,
+      },
+    }).catch(() => {})
     await db.webhookDeadLetter.update({
       where: { id: deadLetterId },
       data: {
-        lastError: `Replay error: ${err instanceof Error ? err.message : "Unknown"}`,
+        status: previousStatus,
+        lastError: errorMessage,
         updatedAt: new Date(),
       },
     }).catch(() => {})

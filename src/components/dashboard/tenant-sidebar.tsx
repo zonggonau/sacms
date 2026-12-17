@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils"
 import { isPlatformStaff } from "@/lib/platform-roles"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { ScrollArea } from "@/components/ui/scroll-area"
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet"
 import {
   LayoutDashboard,
   FileText,
@@ -41,9 +41,9 @@ import {
   UserCheck,
   ShieldCheck,
   Rocket,
-  Bot,
-  Globe,
   Plug,
+  Globe,
+  Network,
 } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useState, useEffect, useMemo } from "react"
@@ -99,6 +99,7 @@ interface NavItem {
     href: string
     icon: React.ElementType
     matchPrefix?: boolean
+    badge?: string
   }[]
 }
 
@@ -122,7 +123,10 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
   const [unreadSupportCount, setUnreadSupportCount] = useState(0)
 
   const handleSwitchWorkspace = async (targetTenantId?: string) => {
-    if (targetTenantId && targetTenantId === tenantId) {
+    const isSame = Boolean(
+      targetTenantId && (targetTenantId === tenantId || targetTenantId === currentTenant?.id || targetTenantId === currentTenant?.slug)
+    )
+    if (isSame) {
       setWorkspaceSwitcherOpen(false)
       setMobileOpen(false)
       return
@@ -141,8 +145,10 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
   useEffect(() => {
     setMounted(true)
 
+    if (!tenantId) return
+
     const fetchUnread = async () => {
-      if (!tenantId) return
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return
       try {
         const res = await fetch(`/api/support/unread-count?tenant=${tenantId}`)
         if (res.ok) {
@@ -151,9 +157,18 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
         }
       } catch {}
     }
+
     fetchUnread()
     const interval = setInterval(fetchUnread, 8000)
-    return () => clearInterval(interval)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") fetchUnread()
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange)
+
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
   }, [tenantId])
 
   const currentTenant = liveTenants.length > 0 
@@ -223,7 +238,7 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
     {
       label: s.groupContent,
       items: [
-        { title: s.cmsStudio, href: "/cms-redirect", icon: Sparkles, badge: "STUDIO" },
+        { title: s.cmsStudio, href: "/cms-redirect", icon: Sparkles, badge: "STUDIO", target: "_blank" },
         ...(isEditor || userRole === "author" ? [{ title: s.mediaLibrary, href: "/media", icon: ImageIcon }] : []),
       ],
     },
@@ -242,7 +257,13 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
           },
         ] : []),
         ...(isAdmin || isEditor ? [{ title: s.auditLog, href: "/system/audit", icon: ClipboardList }] : []),
-        ...(isAdmin && !isEnterpriseMode ? [{
+        // Shown for enterprise workspaces too — they no longer need to pick
+        // a Free/Pro/Business tier (the page itself hides that tab once it
+        // detects enterprise mode), but still need to reach it to top up
+        // their own storage allocation, buy extra storage addons, or top
+        // up AI credits. Hiding the whole nav item left no way to reach
+        // /subscriptions from the sidebar for any enterprise workspace.
+        ...(isAdmin ? [{
           title: s.subscriptions,
           href: "/subscriptions",
           icon: CreditCard,
@@ -255,12 +276,20 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
       label: "DEVELOPER & SYSTEM",
       items: [
         ...(isAdmin ? [
+          { title: "Website Template", href: "/website-templates", icon: Globe, matchPrefix: true },
+          {
+            title: s.infrastructure,
+            href: "/infrastructure",
+            icon: Rocket,
+            matchPrefix: true,
+            badge: effectiveHasDedicatedInfra ? "DEDICATED" : "CLOUD",
+          },
           {
             title: "Developer Portal",
             icon: Code,
             badge: "AI",
             children: [
-              { title: "AI Schema Builder", href: "/developer/aischema", icon: Bot, matchPrefix: true },
+              { title: "Diagram Schema", href: "/developer/schema", icon: Network, matchPrefix: true },
               { title: "Content Types", href: "/developer/content-types", icon: DatabaseIcon, matchPrefix: true },
               { title: "Server MCP", href: "/developer/mcp", icon: Plug, matchPrefix: true },
               { title: "API Keys & Access", href: "/developer/api-keys", icon: Key, matchPrefix: true },
@@ -268,18 +297,11 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
               { title: "API Explorer", href: "/developer/api", icon: Play, matchPrefix: true },
             ]
           },
-          {
-            title: s.infrastructure,
-            href: "/infrastructure",
-            icon: Rocket,
-            matchPrefix: true,
-            badge: effectiveHasDedicatedInfra ? "DEDICATED" : "CLOUD"
-          },
           { title: s.workspaceSettings, href: "/settings", icon: Settings, matchPrefix: true },
         ] : []),
       ],
     },
-  ].filter(section => section.items.length > 0), [s, isAdmin, isEditor, isEnterpriseMode, isExpired, userRole, effectiveHasDedicatedInfra])
+  ].filter(section => section.items.length > 0), [isAdmin, isEditor, isExpired, userRole, effectiveHasDedicatedInfra])
 
   const handleSignOut = async () => {
     await signOut({ callbackUrl: "/" })
@@ -298,8 +320,8 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
           className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 cursor-pointer"
         >
           <div className={cn(
-            "w-8 h-8 shrink-0 flex items-center justify-center text-white text-xs font-bold",
-            isExpired ? "bg-amber-500" : "bg-gradient-to-br from-emerald-500 to-teal-600"
+            "w-8 h-8 rounded-lg shrink-0 flex items-center justify-center text-white text-xs font-bold",
+            isExpired ? "bg-amber-600" : "bg-gradient-to-br from-emerald-500 to-teal-600"
           )}>
             {isExpired ? <Lock className="h-4 w-4" /> : (currentTenant?.name || "W")[0].toUpperCase()}
           </div>
@@ -324,24 +346,27 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
         {/* Workspace Switcher */}
         {workspaceSwitcherOpen && (
           <div className="border-t px-2 py-2 space-y-0.5 max-h-64 overflow-y-auto bg-muted/20">
-            {liveTenants.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => handleSwitchWorkspace(t.id)}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs transition-colors text-left cursor-pointer",
-                  t.id === tenantId
-                    ? "bg-primary/10 text-primary font-bold"
-                    : "hover:bg-muted/60 text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <div className="w-5 h-5 rounded-lg bg-primary/10 flex items-center justify-center text-[10px] font-bold text-primary shrink-0">
-                  {t.name[0].toUpperCase()}
-                </div>
-                <span className="truncate">{t.name}</span>
-                {t.id === tenantId && <ChevronRight className="ml-auto h-3 w-3 text-primary" />}
-              </button>
-            ))}
+            {liveTenants.map((t) => {
+              const isCurrent = t.id === tenantId || t.slug === tenantId
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => handleSwitchWorkspace(t.id)}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs transition-colors text-left cursor-pointer",
+                    isCurrent
+                      ? "bg-primary/10 text-primary font-bold"
+                      : "hover:bg-muted/60 text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <div className="w-5 h-5 rounded-lg bg-primary/10 flex items-center justify-center text-[10px] font-bold text-primary shrink-0">
+                    {t.name[0].toUpperCase()}
+                  </div>
+                  <span className="truncate">{t.name}</span>
+                  {isCurrent && <ChevronRight className="ml-auto h-3 w-3 text-primary" />}
+                </button>
+              )
+            })}
             
             <div className="pt-1.5 mt-1.5 border-t">
               <button
@@ -357,7 +382,7 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
       </div>
 
       {/* Navigation */}
-      <ScrollArea className="flex-1 py-4">
+      <div className="flex-1 min-h-0 overflow-y-auto py-4">
         <nav className="px-3 space-y-5">
           {navSections.map((section, idx) => (
             <div key={section.label || `section-${idx}`}>
@@ -409,6 +434,17 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
                                   >
                                     <child.icon className={cn("h-3.5 w-3.5 shrink-0", childActive ? "text-primary-foreground" : "text-muted-foreground group-hover:text-foreground")} />
                                     <span className="truncate">{child.title}</span>
+                                    {child.badge && (
+                                      <Badge
+                                        variant="secondary"
+                                        className={cn(
+                                          "ml-auto text-[9px] h-4 px-1.5 rounded-full font-bold",
+                                          childActive ? "bg-primary-foreground/20 text-primary-foreground" : "bg-primary/20 text-primary"
+                                        )}
+                                      >
+                                        {child.badge}
+                                      </Badge>
+                                    )}
                                   </div>
                                 </Link>
                               )
@@ -426,6 +462,7 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
                       href={item.href ? href(item.href) : "#"}
                       onClick={() => setMobileOpen(false)}
                       target={item.target}
+                      rel={item.target === "_blank" ? "noopener noreferrer" : undefined}
                     >
                       <div
                         className={cn(
@@ -438,7 +475,15 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
                         <item.icon className={cn("h-4 w-4 shrink-0 transition-transform group-hover:scale-105", active ? "text-primary-foreground" : "text-muted-foreground group-hover:text-foreground")} />
                         <span className="truncate">{item.title}</span>
                         {item.badge && (
-                          <Badge variant="secondary" className="ml-auto text-[9px] h-4 px-1.5 rounded-full font-bold bg-primary/20 text-primary">{item.badge}</Badge>
+                          <Badge
+                            variant="secondary"
+                            className={cn(
+                              "ml-auto text-[9px] h-4 px-1.5 rounded-full font-bold",
+                              active ? "bg-primary-foreground/20 text-primary-foreground" : "bg-primary/20 text-primary"
+                            )}
+                          >
+                            {item.badge}
+                          </Badge>
                         )}
                       </div>
                     </Link>
@@ -448,10 +493,10 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
             </div>
           ))}
         </nav>
-      </ScrollArea>
+      </div>
 
       {/* Footer */}
-      <div className="border-t p-3 space-y-2">
+      <div className="border-t p-3 space-y-2 shrink-0">
         <Link
           href={href("/support")}
           onClick={() => setMobileOpen(false)}
@@ -491,7 +536,13 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
               <p className="text-[10px] text-muted-foreground truncate">{session?.user?.email}</p>
             </div>
           </button>
-          <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg shrink-0 hover:bg-muted" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={theme === "dark" ? "Ubah ke mode terang" : "Ubah ke mode gelap"}
+            className="h-7 w-7 rounded-lg shrink-0 hover:bg-muted"
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          >
             {mounted ? (
               theme === "dark" ? <Sun className="h-3.5 w-3.5 text-amber-500" /> : <Moon className="h-3.5 w-3.5 text-primary" />
             ) : (
@@ -517,19 +568,20 @@ export function TenantSidebar({ tenantId: propId, tenantSlug, tenants, isEnterpr
       <Button
         variant="ghost"
         size="icon"
-        className="fixed top-3 left-3 z-50 md:hidden h-10 w-10 bg-background/80 backdrop-blur border shadow-xs rounded-xl"
+        aria-label={mobileOpen ? "Tutup menu workspace" : "Buka menu workspace"}
+        className="fixed top-3 left-3 z-40 md:hidden h-10 w-10 bg-background/80 backdrop-blur border shadow-xs rounded-xl"
         onClick={() => setMobileOpen(!mobileOpen)}
       >
         {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
       </Button>
 
-      {mobileOpen && (
-        <div className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm md:hidden" onClick={() => setMobileOpen(false)} />
-      )}
-
-      <aside className={cn("fixed inset-y-0 left-0 z-40 w-64 border-r transition-transform duration-300 md:hidden shadow-none", mobileOpen ? "translate-x-0" : "-translate-x-full")}>
-        {renderSidebarContent()}
-      </aside>
+      <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+        <SheetContent side="left" showCloseButton={false} className="w-64 p-0 gap-0 border-r shadow-none">
+          <SheetTitle className="sr-only">Menu Workspace</SheetTitle>
+          <SheetDescription className="sr-only">Menu navigasi workspace.</SheetDescription>
+          {renderSidebarContent()}
+        </SheetContent>
+      </Sheet>
 
       <aside className="hidden md:block w-64 border-r shrink-0 h-screen sticky top-0 bg-card">
         {renderSidebarContent()}

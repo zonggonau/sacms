@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useId, useState, useMemo } from "react"
 import {
   Loader2,
   Building2,
@@ -23,13 +23,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Card, CardHeader, CardContent } from "@/components/ui/card"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Badge } from "@/components/ui/badge"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Button } from "@/components/ui/button"
 import { toast } from "@/hooks/use-toast"
-import { cn } from "@/lib/utils"
+import { cn, formatRupiah } from "@/lib/utils"
+import { resolveYearlyPrice } from "@/lib/billing/plan-price"
 import { createTenantAction } from "@/actions/tenant"
 import { useRouter } from "next/navigation"
 
@@ -39,12 +41,11 @@ export interface WorkspacePlan {
   name: string
   desc: string
   priceAmount: number
-  yearlyPrice: number
+  yearlyPrice: number | null
   max_content_types?: number
   max_content_entries?: number
   max_storage?: number
   max_team_members?: number
-  max_locales?: number
   max_api_calls?: number
   features?: string[]
 }
@@ -55,6 +56,8 @@ export interface AddonPlan {
   desc?: string
   priceLabel?: string
   priceAmount: number
+  yearlyPrice?: number | null
+  isTopup?: boolean
   icon?: string
 }
 
@@ -63,8 +66,13 @@ interface WorkspaceCreationDialogProps {
   onOpenChange: (open: boolean) => void
   workspacePlans?: WorkspacePlan[]
   addonPlans?: AddonPlan[]
+  freePlanUnavailableReason: string | null
   dbTemplates?: any[]
   initialTemplateId?: string
+  /** When true, `workspacePlans` is the single license-covered plan the
+   *  caller already prepared (see dashboard/(global)/page.tsx) — skip the
+   *  normal Standar/Pro/Business backfill and render it as-is. */
+  isEnterpriseLicensed?: boolean
 }
 
 /** Visual accent per tier — purely cosmetic, keyed off plan_slug/id. */
@@ -77,6 +85,22 @@ const TIER_ACCENT: Record<string, { icon: LucideIcon; ribbon?: string }> = {
 
 function getTierAccent(planSlug: string) {
   return TIER_ACCENT[planSlug] || { icon: Sparkles }
+}
+
+/** Full, static Tailwind class strings per count (Tailwind's JIT scanner
+ *  needs the literal class name present in source — a template string
+ *  built from a variable count wouldn't be picked up). A fixed 4-column
+ *  grid left a blank 4th slot whenever a paid account hides the Free
+ *  tier (3 plans instead of 4) — confirmed live — so the column count now
+ *  tracks however many plans are actually being shown, filling the
+ *  modal's full width either way. */
+function planGridCols(count: number): string {
+  switch (count) {
+    case 1: return "grid-cols-1"
+    case 2: return "grid-cols-1 sm:grid-cols-2"
+    case 3: return "grid-cols-1 sm:grid-cols-3"
+    default: return "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
+  }
 }
 
 /** The three guaranteed numeric limit rows shown on every plan card. */
@@ -127,113 +151,60 @@ export function WorkspaceCreationDialog({
   onOpenChange,
   workspacePlans = [],
   addonPlans = [],
+  freePlanUnavailableReason,
+  isEnterpriseLicensed = false,
 }: WorkspaceCreationDialogProps) {
   const router = useRouter()
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const freePlanHint = useId()
 
-  // Filter rencana paket standar: HANYA Standar, Pro, dan Business
   const standardPlans = useMemo(() => {
-    const cleanPlans = workspacePlans.filter(p => {
+    if (isEnterpriseLicensed) {
+      return workspacePlans.length > 0 ? workspacePlans : [{
+        id: "enterprise-license",
+        plan_slug: "enterprise",
+        name: "Enterprise (Lisensi Anda)",
+        desc: "Workspace ini otomatis tercakup oleh Lisensi Enterprise akun Anda.",
+        priceAmount: 0,
+        yearlyPrice: 0,
+        features: ["Konten & Anggota Tim Tanpa Batas", "Storage dari Pool Lisensi Enterprise"],
+      }]
+    }
+
+    return workspacePlans.filter(p => {
       const s = `${p.plan_slug || ""} ${p.id || ""} ${p.name || ""}`.toLowerCase()
-      return !s.includes("vps") && !s.includes("vds") && !s.includes("storage")
+      return !s.includes("vps") && !s.includes("vds") && !s.includes("storage") && !s.includes("enterprise")
     })
-
-    let standar = cleanPlans.find(p => p.plan_slug === "free" || p.plan_slug === "standar" || p.id === "free")
-    let pro = cleanPlans.find(p => p.plan_slug === "pro")
-    let business = cleanPlans.find(p => p.plan_slug === "business")
-
-    if (!standar) {
-      standar = {
-        id: "free",
-        plan_slug: "free",
-        name: "Standar",
-        desc: "Paket dasar terjangkau untuk memulai proyek CMS profesional Anda.",
-        priceAmount: 250000,
-        yearlyPrice: 1500000,
-        max_content_types: 999999,
-        max_content_entries: 500,
-        max_team_members: 1,
-        max_storage: 100,
-        features: [
-          "Unlimited Content Schemas",
-          "500 Entri Konten",
-          "1 Anggota Tim",
-          "100 MB Object Storage",
-          "1.000 API Calls / bulan"
-        ]
-      }
-    } else {
-      standar = { ...standar, name: "Standar" }
-    }
-
-    if (!pro) {
-      pro = {
-        id: "pro",
-        plan_slug: "pro",
-        name: "Pro",
-        desc: "Paket lengkap all-inclusive untuk bisnis, media, dan startup modern.",
-        priceAmount: 500000,
-        yearlyPrice: 3000000,
-        max_content_types: 999999,
-        max_content_entries: 10000,
-        max_team_members: 10,
-        max_storage: 5120,
-        features: [
-          "10.000 Entri Konten",
-          "10 Anggota Tim & RBAC",
-          "5 GB Cloud Storage Media",
-          "100.000 API Requests / bulan",
-          "Gratis 1 Custom Domain (.com/.id)",
-          "SSL HTTPS Otomatis"
-        ]
-      }
-    } else {
-      pro = { ...pro, name: "Pro" }
-    }
-
-    if (!business) {
-      business = {
-        id: "business",
-        plan_slug: "business",
-        name: "Business",
-        desc: "Platform CMS andalan untuk korporasi, portal media nasional, dan traffic tinggi.",
-        priceAmount: 830000,
-        yearlyPrice: 5000000,
-        max_content_types: 999999,
-        max_content_entries: 50000,
-        max_team_members: 25,
-        max_storage: 10240,
-        features: [
-          "50.000 Entri Konten",
-          "25 Anggota Tim",
-          "10 GB Cloud Storage Media",
-          "1.000.000 API Requests / bulan",
-          "Custom SMTP & Extended Audit Log",
-          "24/7 Prioritas Support & SLA 99.9%"
-        ]
-      }
-    } else {
-      business = { ...business, name: "Business" }
-    }
-
-    return [standar, pro, business]
-  }, [workspacePlans])
-
-  const defaultPlanSlug = standardPlans[0]?.plan_slug || standardPlans[0]?.id || "free"
+  }, [workspacePlans, isEnterpriseLicensed])
 
   const [newWorkspace, setNewWorkspace] = useState({
     name: "",
     description: "",
-    plan: defaultPlanSlug,
+    plan: null as string | null,
     selectedAddons: [] as string[]
   })
 
-  const selectedPlanObj = useMemo(() => {
-    return standardPlans.find(p => (p.plan_slug || p.id) === newWorkspace.plan) || standardPlans[0]
-  }, [standardPlans, newWorkspace.plan])
+  const freePlan = standardPlans.find(plan => (plan.plan_slug || plan.id) === "free")
+  const defaultPlan = isEnterpriseLicensed ? standardPlans[0] : freePlanUnavailableReason ? undefined : freePlan
+  const selectedPlanObj = standardPlans.find(plan => {
+    const slug = plan.plan_slug || plan.id
+    return slug === newWorkspace.plan && (slug !== "free" || !freePlanUnavailableReason)
+  }) ?? defaultPlan
+  const selectedPlanSlug = selectedPlanObj?.plan_slug ?? selectedPlanObj?.id
+  const monthlyPrice = selectedPlanObj?.priceAmount ?? 0
+  const yearlyPrice = resolveYearlyPrice(monthlyPrice, selectedPlanObj?.yearlyPrice)
+  const useYearlyPrice = yearlyPrice > 0 || monthlyPrice === 0
+  const getAddonPrice = (addon: AddonPlan) => addon.isTopup || !useYearlyPrice
+    ? addon.priceAmount
+    : resolveYearlyPrice(addon.priceAmount, addon.yearlyPrice)
+  const addonTotal = addonPlans
+    .filter(addon => newWorkspace.selectedAddons.includes(addon.id))
+    .reduce((total, addon) => total + getAddonPrice(addon), 0)
+  const estimatedTotal = (useYearlyPrice ? yearlyPrice : monthlyPrice) + addonTotal
 
   const handleCreateTenant = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!selectedPlanSlug || isSubmitting) return
     if (!newWorkspace.name.trim()) {
       toast({ variant: "destructive", title: "Validasi Gagal", description: "Nama workspace wajib diisi." })
       return
@@ -244,16 +215,22 @@ export function WorkspaceCreationDialog({
       const res = await createTenantAction({
         name: newWorkspace.name.trim(),
         description: newWorkspace.description.trim(),
-        plan: newWorkspace.plan,
+        plan: selectedPlanSlug,
         addons: newWorkspace.selectedAddons
       })
 
-      if (res.success) {
-        toast({ title: "Workspace Berhasil Dibuat!", description: "Mengalihkan ke dashboard workspace baru Anda..." })
+      if ("success" in res && res.success) {
+        const isPaidTrial = !isEnterpriseLicensed && selectedPlanSlug !== "free"
+        toast({
+          title: "Workspace Berhasil Dibuat!",
+          description: isPaidTrial
+            ? `Masa uji coba 7 hari paket ${selectedPlanObj?.name || selectedPlanSlug} aktif. Mengalihkan ke dashboard workspace...`
+            : "Mengalihkan ke dashboard workspace baru Anda...",
+        })
         onOpenChange(false)
         router.push(`/dashboard/${res.tenantId}`)
       } else {
-        toast({ variant: "destructive", title: "Pembuatan Gagal", description: res.error || "Gagal membuat workspace" })
+        toast({ variant: "destructive", title: "Pembuatan Gagal", description: ("error" in res && res.error) || "Gagal membuat workspace" })
       }
     } catch (err: any) {
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: err.message || "Terjadi kesalahan jaringan." })
@@ -274,26 +251,9 @@ export function WorkspaceCreationDialog({
     })
   }
 
-  const calculateTotalPrice = () => {
-    if (!selectedPlanObj) return 0
-
-    let basePrice = Number(selectedPlanObj.priceAmount) || 0
-    let yearlyPrice = selectedPlanObj.yearlyPrice !== undefined && selectedPlanObj.yearlyPrice > 0
-      ? Number(selectedPlanObj.yearlyPrice)
-      : basePrice * 10
-
-    let addonPrice = newWorkspace.selectedAddons.reduce((sum, addonId) => {
-      const addon = addonPlans.find(a => a.id === addonId)
-      const aPrice = Number(addon?.priceAmount) || 0
-      return sum + (aPrice * 12)
-    }, 0)
-
-    return yearlyPrice + addonPrice
-  }
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-5xl p-0 overflow-hidden max-h-[92vh] flex flex-col rounded-3xl border-border/80 bg-card shadow-2xl gap-0">
+      <DialogContent className="sm:max-w-5xl p-0 overflow-hidden max-h-[92vh] flex flex-col rounded-2xl border-border/80 bg-card shadow-2xl gap-0">
         <form onSubmit={handleCreateTenant} className="flex flex-col h-full max-h-[92vh] overflow-hidden">
 
           {/* Header */}
@@ -362,18 +322,30 @@ export function WorkspaceCreationDialog({
               <CardContent className="px-5 space-y-4">
                 <SectionHeader
                   step={2}
-                  title="Pilih Paket Cloud"
-                  description="Pilih salah satu dari 3 paket Cloud bawaan (Standar, Pro, Business). Butuh kapasitas storage lebih besar? Upgrade kapan saja dari dashboard workspace setelah dibuat."
+                  title={isEnterpriseLicensed ? "Paket Workspace" : "Pilih Paket Cloud"}
+                  description={isEnterpriseLicensed
+                    ? "Workspace ini otomatis memakai Lisensi Enterprise akun Anda — tidak perlu memilih paket."
+                    : "Pilih paket yang akan digunakan workspace ini."}
                 />
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+                {freePlan && freePlanUnavailableReason && (
+                  <p id={freePlanHint} className="text-xs text-muted-foreground">{freePlanUnavailableReason}</p>
+                )}
+                {standardPlans.length === 0 && (
+                  <p className="text-sm text-muted-foreground" role="status">Katalog paket workspace belum tersedia.</p>
+                )}
+                <RadioGroup
+                  value={selectedPlanSlug}
+                  onValueChange={(value) => setNewWorkspace(prev => ({ ...prev, plan: value }))}
+                  aria-label="Paket Workspace"
+                  className={cn("grid gap-4 pt-1", isEnterpriseLicensed ? "grid-cols-1 sm:max-w-sm" : planGridCols(standardPlans.length))}
+                >
                     {standardPlans.map((plan) => {
                       const planSlug = plan.plan_slug || plan.id
-                      const isSelected = newWorkspace.plan === planSlug
-                      const price = Number(plan.priceAmount) || 0
-                      const displayPrice = plan.yearlyPrice !== undefined && plan.yearlyPrice > 0
-                        ? Number(plan.yearlyPrice)
-                        : price * 10
+                      const isSelected = selectedPlanSlug === planSlug
+                      const isUnavailable = planSlug === "free" && !!freePlanUnavailableReason
+                      const annualPrice = resolveYearlyPrice(plan.priceAmount, plan.yearlyPrice)
+                      const displayPrice = annualPrice > 0 ? annualPrice : plan.priceAmount
                       const accent = getTierAccent(planSlug)
                       const AccentIcon = accent.icon
                       const limitRows = planLimitRows(plan)
@@ -382,14 +354,21 @@ export function WorkspaceCreationDialog({
                       return (
                         <Card
                           key={plan.id}
-                          onClick={() => setNewWorkspace(prev => ({ ...prev, plan: planSlug }))}
                           className={cn(
-                            "cursor-pointer rounded-2xl border py-0 overflow-hidden transition-all duration-200 flex flex-col bg-card hover:shadow-sm relative",
+                            "relative flex flex-col overflow-hidden rounded-2xl border bg-card py-0 transition-all duration-200 focus-within:ring-2 focus-within:ring-ring",
+                            isUnavailable && "opacity-70",
                             isSelected
                               ? "border-primary ring-2 ring-primary shadow-sm"
-                              : "border-border/80 hover:border-primary/50"
+                              : !isUnavailable && "border-border/80 hover:border-primary/50"
                           )}
                         >
+                          <RadioGroupItem
+                            value={planSlug}
+                            aria-label={plan.name}
+                            aria-describedby={isUnavailable ? freePlanHint : undefined}
+                            disabled={isUnavailable}
+                            className="absolute inset-0 z-10 m-0 h-full w-full size-full cursor-pointer opacity-0 disabled:cursor-not-allowed rounded-none border-0 shadow-none"
+                          />
                           {accent.ribbon && (
                             <div className="bg-primary text-primary-foreground text-[10px] font-black uppercase py-1 text-center tracking-wider">
                               {accent.ribbon}
@@ -424,10 +403,10 @@ export function WorkspaceCreationDialog({
                             <div className="mt-3 pt-3 border-t border-border/50">
                               <div className="flex items-baseline gap-1">
                                 <span className="text-2xl font-black text-foreground">
-                                  {displayPrice === 0 ? "Gratis" : `Rp ${displayPrice.toLocaleString('id-ID')}`}
+                                  {isEnterpriseLicensed ? "Termasuk dalam Lisensi" : formatRupiah(displayPrice)}
                                 </span>
-                                {displayPrice > 0 && (
-                                  <span className="text-xs text-muted-foreground font-semibold">/thn</span>
+                                {!isEnterpriseLicensed && displayPrice > 0 && (
+                                  <span className="text-xs text-muted-foreground font-semibold">/{annualPrice > 0 ? "tahun" : "bulan"}</span>
                                 )}
                               </div>
                             </div>
@@ -463,7 +442,7 @@ export function WorkspaceCreationDialog({
                         </Card>
                       )
                     })}
-                </div>
+                </RadioGroup>
               </CardContent>
             </Card>
 
@@ -474,21 +453,24 @@ export function WorkspaceCreationDialog({
                   <SectionHeader
                     step={3}
                     title="Add-on & Fitur Ekstra (Opsional)"
-                    description="Tingkatkan performa workspace dengan fitur tambahan (tahunan)."
+                    description="Estimasi add-on tambahan. Aktivasi & pembayaran add-on dilakukan di menu Langganan setelah workspace dibuat."
                   />
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     {addonPlans.map(addon => {
                       const isChecked = newWorkspace.selectedAddons.includes(addon.id)
-                      const price = Number(addon.priceAmount) || 0
-                      const displayPrice = price * 12
+                      const displayPrice = getAddonPrice(addon)
+                      const period = addon.isTopup ? "sekali bayar" : useYearlyPrice ? "per tahun" : "per bulan"
 
                       return (
-                        <div
+                        <button
                           key={addon.id}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={isChecked}
                           onClick={() => toggleAddon(addon.id)}
                           className={cn(
-                            "cursor-pointer p-3.5 rounded-xl border transition-all flex items-start gap-2.5 bg-card",
+                            "cursor-pointer p-3.5 rounded-xl border transition-all flex items-start gap-2.5 bg-card text-left w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             isChecked
                               ? "border-primary bg-primary/5 ring-1 ring-primary"
                               : "border-border/80 hover:border-primary/50"
@@ -497,22 +479,25 @@ export function WorkspaceCreationDialog({
                           <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
                             <Sparkles className="h-4 w-4" />
                           </div>
-                          <div className="min-w-0 flex-1">
+                          <div className="min-w-0 flex-1 pr-1">
                             <h5 className="font-bold text-xs text-foreground truncate">{addon.name}</h5>
                             {addon.desc && (
                               <p className="text-[11px] text-muted-foreground line-clamp-1 mt-0.5">{addon.desc}</p>
                             )}
                             <p className="text-xs font-bold text-primary mt-1">
-                              {displayPrice === 0 ? "Gratis" : `+Rp ${displayPrice.toLocaleString('id-ID')}/thn`}
+                              {displayPrice === 0 ? "Gratis" : `+${formatRupiah(displayPrice)} ${period}`}
                             </p>
                           </div>
-                          <div className={cn(
-                            "w-4 h-4 rounded-md border flex items-center justify-center shrink-0 mt-0.5",
-                            isChecked ? "bg-primary border-primary text-primary-foreground" : "border-border"
-                          )}>
+                          <div
+                            aria-hidden="true"
+                            className={cn(
+                              "w-4 h-4 rounded-md border flex items-center justify-center shrink-0 mt-0.5",
+                              isChecked ? "bg-primary border-primary text-primary-foreground" : "border-border"
+                            )}
+                          >
                             {isChecked && <Check className="h-2.5 w-2.5" />}
                           </div>
-                        </div>
+                        </button>
                       )
                     })}
                   </div>
@@ -529,15 +514,24 @@ export function WorkspaceCreationDialog({
               </div>
               <div className="min-w-0">
                 <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">
-                  Total Estimasi Tagihan
+                  {isEnterpriseLicensed
+                    ? "Status Billing"
+                    : selectedPlanSlug && selectedPlanSlug !== "free"
+                      ? "Uji Coba 7 Hari • Estimasi Setelah Trial"
+                      : "Estimasi sebelum pajak"}
                 </p>
                 <div className="flex flex-wrap items-baseline gap-2">
                   <h3 className="text-lg font-black text-foreground truncate">
-                    {calculateTotalPrice() === 0 ? "Rp 0 (Gratis Selamanya)" : `Rp ${calculateTotalPrice().toLocaleString('id-ID')}`}
+                    {isEnterpriseLicensed
+                      ? "Tidak Ada Tagihan Tambahan"
+                      : selectedPlanObj ? formatRupiah(estimatedTotal) : "Pilih paket terlebih dahulu"}
                   </h3>
                   {selectedPlanObj && (
                     <Badge variant="outline" className="text-[10px] font-bold uppercase rounded-md border-border/80 shrink-0">
-                      Paket {selectedPlanObj.name} &bull; Tahunan
+                      Paket {selectedPlanObj.name}
+                      {!isEnterpriseLicensed && (yearlyPrice > 0 || monthlyPrice > 0) && (
+                        <> &bull; {useYearlyPrice ? "Tahunan" : "Bulanan"}</>
+                      )}
                     </Badge>
                   )}
                 </div>
@@ -557,7 +551,7 @@ export function WorkspaceCreationDialog({
               </Button>
               <Button
                 type="submit"
-                disabled={isSubmitting || !newWorkspace.name.trim()}
+                disabled={isSubmitting || !selectedPlanSlug || !newWorkspace.name.trim()}
                 size="sm"
                 className="text-xs font-bold gap-1.5 h-9 rounded-xl shadow-xs cursor-pointer px-4 bg-primary hover:bg-primary/90 text-primary-foreground"
               >

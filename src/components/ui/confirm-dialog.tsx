@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { AlertTriangle, HelpCircle, Loader2 } from "lucide-react"
 
 import {
   AlertDialog,
@@ -12,7 +13,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { buttonVariants } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 /**
@@ -47,8 +47,8 @@ function ConfirmDialog({
   onOpenChange,
   title,
   description,
-  confirmLabel = "Confirm",
-  cancelLabel = "Cancel",
+  confirmLabel = "Konfirmasi",
+  cancelLabel = "Batal",
   variant = "default",
   onConfirm,
 }: ConfirmDialogProps) {
@@ -69,10 +69,28 @@ function ConfirmDialog({
     <AlertDialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          {description ? (
-            <AlertDialogDescription>{description}</AlertDialogDescription>
-          ) : null}
+          <div className="flex items-start gap-3">
+            <div
+              className={cn(
+                "mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border",
+                variant === "destructive"
+                  ? "border-destructive/25 bg-destructive/10 text-destructive"
+                  : "border-primary/20 bg-primary/10 text-primary",
+              )}
+            >
+              {variant === "destructive" ? (
+                <AlertTriangle className="h-5 w-5" />
+              ) : (
+                <HelpCircle className="h-5 w-5" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <AlertDialogTitle>{title}</AlertDialogTitle>
+              {description ? (
+                <AlertDialogDescription>{description}</AlertDialogDescription>
+              ) : null}
+            </div>
+          </div>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>{cancelLabel}</AlertDialogCancel>
@@ -80,11 +98,13 @@ function ConfirmDialog({
             onClick={handleConfirm}
             disabled={pending}
             className={cn(
+              "gap-1.5",
               variant === "destructive" &&
-                buttonVariants({ variant: "destructive" }),
+                "bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive/30",
             )}
           >
-            {pending ? "Working…" : confirmLabel}
+            {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            {pending ? "Memproses…" : confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -99,7 +119,7 @@ function ConfirmDialog({
  *   ...
  *   if (!(await confirm({ title: "Delete?", variant: "destructive" }))) return
  *
- * Render `<confirm.dialog />` once in the component tree.
+ * Render `{confirm.dialog}` once in the component tree.
  */
 type ConfirmOptions = Omit<
   ConfirmDialogProps,
@@ -113,7 +133,10 @@ function useConfirm() {
 
   const confirm = React.useCallback((options: ConfirmOptions) => {
     return new Promise<boolean>((resolve) => {
-      setState({ ...options, resolve })
+      setState((prev) => {
+        if (prev) prev.resolve(false)
+        return { ...options, resolve }
+      })
     })
   }, [])
 

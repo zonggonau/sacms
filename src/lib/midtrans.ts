@@ -1,6 +1,8 @@
 import Midtrans from 'midtrans-client'
 import crypto from 'crypto'
 import { isMockAllowed, requireCredentialOutsideMock } from './dev-mode'
+import { resolveRecurringCharge, resolveYearlyPrice, type BillingInterval } from './billing/plan-price'
+import { SNAP_EXPIRY } from './billing/payment-window'
 
 interface CustomerDetails {
   email: string
@@ -50,7 +52,12 @@ export async function createSnapPayment(
   // fallback — without one, every caller (e.g. domain checkout) would throw
   // on any environment lacking a real MIDTRANS_SERVER_KEY, including local
   // dev/test. Mirrors the same NODE_ENV-gated rule as lib/payment/index.ts.
-  const hasMidtransCredential = Boolean(process.env.MIDTRANS_SERVER_KEY?.trim())
+  // The key may come from Platform Settings or the environment, the same order
+  // getMidtransClient() uses. Checking only the env here wrongly reported "no
+  // credential" on production instances that keep the key in Platform Settings.
+  const { getResolvedMidtransConfig } = await import('./settings')
+  const resolved = await getResolvedMidtransConfig()
+  const hasMidtransCredential = Boolean(resolved.serverKey?.trim() || process.env.MIDTRANS_SERVER_KEY?.trim())
   if (!hasMidtransCredential) {
     if (!isMockAllowed('midtrans', hasMidtransCredential)) {
       requireCredentialOutsideMock('midtrans', 'MIDTRANS_SERVER_KEY')
@@ -77,10 +84,15 @@ export async function createSnapPayment(
       },
       item_details: params.items.map(item => ({
         id: item.id,
-        name: item.name,
+        // Midtrans's item_details[].name has a hard 50-character limit —
+        // see the same guard in lib/payment/midtrans.ts for the full
+        // reasoning (a too-long name also makes Midtrans's own
+        // gross_amount/item-sum check fail alongside it).
+        name: item.name.length <= 50 ? item.name : `${item.name.slice(0, 49)}…`,
         price: item.price,
         quantity: item.quantity,
       })),
+      expiry: SNAP_EXPIRY,
       enabled_payments: [
         'credit_card',
         'gopay',
@@ -95,9 +107,9 @@ export async function createSnapPayment(
         'danamon_online',
       ],
       callbacks: {
-        finish: `${process.env.NEXT_PUBLIC_APP_URL}/dashboard/payment/success`,
-        error: `${process.env.NEXT_PUBLIC_APP_URL}/dashboard/payment/failed`,
-        pending: `${process.env.NEXT_PUBLIC_APP_URL}/dashboard/payment/pending`,
+        finish: `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/dashboard/payment/success`,
+        error: `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/dashboard/payment/failed`,
+        pending: `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/dashboard/payment/pending`,
       },
     })
 
@@ -122,15 +134,20 @@ export function verifyNotificationSignature(
   signatureKey: string
 ): boolean {
   try {
-    const serverKey = process.env.MIDTRANS_SERVER_KEY!
-    
-    // Create SHA512 signature
+    const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim()
+    if (!serverKey || !orderId || !statusCode || !grossAmount || !signatureKey) {
+      return false
+    }
+
+    // Create SHA512 signature and compare in constant time
     const signature = crypto
       .createHash('sha512')
       .update(orderId + statusCode + grossAmount + serverKey)
       .digest('hex')
-    
-    return signature === signatureKey
+
+    const a = Buffer.from(signature, "utf8")
+    const b = Buffer.from(signatureKey, "utf8")
+    return a.length === b.length && crypto.timingSafeEqual(a, b)
   } catch (error) {
     console.error('Error verifying signature:', error)
     return false
@@ -208,46 +225,27 @@ export const PLAN_PRICES: Record<string, number> = {
 export type PlanType = string
 
 /**
- * Fetch dynamic plan prices from CMS
+ * Fetch dynamic plan prices — from the dedicated AccountPlan/WorkspacePlan
+ * tables (src/lib/pricing.ts), not CMS Content Entries anymore. Shape
+ * (`Record<slug, {monthly, yearly}>`) is unchanged on purpose, so every
+ * existing caller of these two functions keeps working without its own
+ * changes. Falls back to the same hardcoded figures as before only if the
+ * table is genuinely empty (shouldn't happen post-migration, but matches
+ * the old "never return nothing" behavior rather than a new failure mode).
  */
-export async function getDynamicAccountPrices(): Promise<Record<string, { monthly: number, yearly: number }>> {
+export async function getDynamicAccountPrices(options?: { includeInactive: boolean }): Promise<Record<string, { monthly: number, yearly: number }>> {
   try {
-    const { db } = await import('@/lib/database')
-    const pricingContentType = await db.contentType.findFirst({
-      where: { slug: "sacms-account-pricing" }
-    })
-    
-    if (pricingContentType) {
-      const planEntries = await db.contentEntry.findMany({
-        where: { contentTypeId: pricingContentType.id, status: "PUBLISHED" }
-      })
-      
-      const parseNum = (val: any) => {
-        if (val === undefined || val === null) return 0
-        if (typeof val === 'number') return val
-        if (typeof val === 'string') return parseInt(val.replace(/[^\d]/g, ''), 10) || 0
-        return Number(val) || 0
-      }
-
+    const { getAccountPlans } = await import("@/lib/pricing")
+    const plans = await getAccountPlans(options)
+    if (plans.length > 0) {
       const prices: Record<string, { monthly: number, yearly: number }> = {}
-      for (const entry of planEntries) {
-        let data = entry.data
-        if (typeof data === 'string') {
-          try { data = JSON.parse(data) } catch (e) { data = {} }
-        }
-        const d = data as any
-        if (d.plan_slug && (d.price !== undefined || d.yearly_price !== undefined)) {
-          const monthly = parseNum(d.price)
-          const yearly = d.yearly_price !== undefined ? parseNum(d.yearly_price) : (monthly > 0 ? monthly * 10 : 0)
-          prices[d.plan_slug] = { monthly, yearly }
-        }
-      }
-      if (Object.keys(prices).length > 0) return prices
+      for (const p of plans) prices[p.slug] = { monthly: p.price, yearly: resolveYearlyPrice(p.price, p.yearlyPrice) }
+      return prices
     }
   } catch (e) {
     console.error("Error fetching dynamic account prices:", e)
   }
-  
+
   const fallbackPrices: Record<string, { monthly: number, yearly: number }> = {
     free: { monthly: 0, yearly: 0 },
     starter: { monthly: 49000, yearly: 390000 },
@@ -257,50 +255,37 @@ export async function getDynamicAccountPrices(): Promise<Record<string, { monthl
   return fallbackPrices
 }
 
-export async function getDynamicWorkspacePrices(): Promise<Record<string, { monthly: number, yearly: number }>> {
+export async function getDynamicWorkspacePrices(options?: { includeInactive: boolean }): Promise<Record<string, { monthly: number, yearly: number }>> {
   try {
-    const { db } = await import('@/lib/database')
-    const pricingContentType = await db.contentType.findFirst({
-      where: { slug: "sacms-workspace-pricing" }
-    })
-    
-    if (pricingContentType) {
-      const planEntries = await db.contentEntry.findMany({
-        where: { contentTypeId: pricingContentType.id, status: "PUBLISHED" }
-      })
-      
-      const parseNum = (val: any) => {
-        if (val === undefined || val === null) return 0
-        if (typeof val === 'number') return val
-        if (typeof val === 'string') return parseInt(val.replace(/[^\d]/g, ''), 10) || 0
-        return Number(val) || 0
-      }
-
+    const { getWorkspacePlans } = await import("@/lib/pricing")
+    const plans = await getWorkspacePlans(options)
+    if (plans.length > 0) {
       const prices: Record<string, { monthly: number, yearly: number }> = {}
-      for (const entry of planEntries) {
-        let data = entry.data
-        if (typeof data === 'string') {
-          try { data = JSON.parse(data) } catch (e) { data = {} }
-        }
-        const d = data as any
-        if (d.plan_slug && (d.price !== undefined || d.yearly_price !== undefined)) {
-          const monthly = parseNum(d.price)
-          const yearly = d.yearly_price !== undefined ? parseNum(d.yearly_price) : (monthly > 0 ? monthly * 10 : 0)
-          prices[d.plan_slug] = { monthly, yearly }
-        }
-      }
-      if (Object.keys(prices).length > 0) return prices
+      for (const p of plans) prices[p.slug] = { monthly: p.price, yearly: resolveYearlyPrice(p.price, p.yearlyPrice) }
+      return prices
     }
   } catch (e) {
     console.error("Error fetching dynamic workspace prices:", e)
   }
-  
+
   const fallbackPrices: Record<string, { monthly: number, yearly: number }> = {
     free: { monthly: 0, yearly: 0 },
     pro: { monthly: 249000, yearly: 1490000 },
     enterprise: { monthly: 490000, yearly: 3900000 },
   }
   return fallbackPrices
+}
+
+/** Resolve catalog terms for a subscription that predates price snapshots. */
+export function getSubscriptionCatalogPrice(
+  plan: string,
+  isAccountPlan: boolean,
+  dynamicWorkspacePrices: Record<string, { monthly: number; yearly: number }>,
+  dynamicAccountPrices: Record<string, { monthly: number; yearly: number }>,
+) {
+  const dynamicPrices = isAccountPlan ? dynamicAccountPrices : dynamicWorkspacePrices
+  const monthly = PLAN_PRICES[plan] ?? 0
+  return dynamicPrices[plan] ?? { monthly, yearly: resolveYearlyPrice(monthly) }
 }
 
 /**
@@ -321,7 +306,14 @@ export async function calculateProratedAmount(
   newPlan: PlanType,
   currentPeriodStart: Date | string | null,
   currentPeriodEnd: Date | string | null,
-  isAccountPlan: boolean = false
+  isAccountPlan: boolean = false,
+  options: {
+    currentBillingInterval?: string | null
+    currentRecurringAmount?: number | null
+    newInterval?: BillingInterval
+    subscriptionStatus?: string | null
+    hasPaidCurrentPeriod?: boolean
+  } = {},
 ): Promise<{
   fullPrice: number
   proratedPrice: number
@@ -337,13 +329,28 @@ export async function calculateProratedAmount(
   // at different prices — pricing both off the workspace table regardless
   // of which product is being bought mismatches the credit against what
   // was actually paid, and can make isDowngrade wrong in either direction.
-  const dynamicPrices = isAccountPlan ? await getDynamicAccountPrices() : await getDynamicWorkspacePrices()
-  const currentPlanPrice = dynamicPrices[currentPlan]?.monthly || 0
-  const newPlanPrice = dynamicPrices[newPlan]?.monthly || 0
-  const isDowngrade = currentPlanPrice > newPlanPrice
+  const dynamicPrices = isAccountPlan
+    ? await getDynamicAccountPrices({ includeInactive: true })
+    : await getDynamicWorkspacePrices({ includeInactive: true })
+  const currentCatalog = getSubscriptionCatalogPrice(currentPlan, isAccountPlan, dynamicPrices, dynamicPrices)
+  const newCatalog = getSubscriptionCatalogPrice(newPlan, isAccountPlan, dynamicPrices, dynamicPrices)
+  const currentPlanPrice = resolveRecurringCharge({
+    currentPeriodStart,
+    currentPeriodEnd,
+    billingInterval: options.currentBillingInterval,
+    recurringAmount: options.currentRecurringAmount,
+  }, currentCatalog).amount
+  const newPlanPrice = options.newInterval === "year" ? newCatalog.yearly : newCatalog.monthly
+  const isDowngrade = currentPlan !== newPlan && currentCatalog.monthly > newCatalog.monthly
 
-  // If no active period, pay full price
-  if (!currentPeriodStart || !currentPeriodEnd) {
+  // Only active, paid periods earn proration credit — unpaid/past_due/free periods yield zero credit.
+  const start = currentPeriodStart ? new Date(currentPeriodStart).getTime() : NaN
+  const end = currentPeriodEnd ? new Date(currentPeriodEnd).getTime() : NaN
+  const isUnpaidOrFree =
+    String(currentPlan || "").toLowerCase() === "free" ||
+    options.hasPaidCurrentPeriod === false ||
+    (options.subscriptionStatus !== undefined && options.subscriptionStatus !== null && options.subscriptionStatus !== "active")
+  if (isUnpaidOrFree || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
     return {
       fullPrice: newPlanPrice,
       proratedPrice: newPlanPrice,
@@ -356,39 +363,46 @@ export async function calculateProratedAmount(
     }
   }
 
-  const startDate = new Date(currentPeriodStart)
-  const endDate = new Date(currentPeriodEnd)
-  const now = new Date()
+  const now = Date.now()
+  if (now >= end) {
+    return {
+      fullPrice: newPlanPrice,
+      proratedPrice: newPlanPrice,
+      daysRemaining: 0,
+      totalDays: Math.ceil((end - start) / (1000 * 60 * 60 * 24)),
+      percentageUsed: 1,
+      credit: 0,
+      amountDue: newPlanPrice,
+      isDowngrade,
+    }
+  }
 
   // Calculate total days in current period
   const totalDays = Math.ceil(
-    (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)
+    (end - start) / (1000 * 60 * 60 * 24)
   )
 
   // Calculate days remaining
   const daysRemaining = Math.max(
     0,
-    Math.ceil((endDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+    Math.ceil((end - now) / (1000 * 60 * 60 * 24))
   )
 
   // Calculate percentage used
   const percentageUsed = Math.min(
     1,
-    Math.max(0, (now.getTime() - startDate.getTime()) / (endDate.getTime() - startDate.getTime()))
+    Math.max(0, (now - start) / (end - start))
   )
 
   // Calculate credit from unused portion of current plan
   const credit = Math.round(currentPlanPrice * (1 - percentageUsed))
 
-  // Calculate prorated new plan price for remaining days
-  const proratedPrice = Math.round(newPlanPrice * (daysRemaining / totalDays))
-
-  // Amount due: prorated new plan price minus credit
-  const amountDue = Math.max(0, proratedPrice - credit)
+  // Checkout starts a fresh term and credits the unused portion of the old term.
+  const amountDue = Math.max(0, newPlanPrice - credit)
 
   return {
     fullPrice: newPlanPrice,
-    proratedPrice,
+    proratedPrice: newPlanPrice,
     daysRemaining,
     totalDays,
     percentageUsed,

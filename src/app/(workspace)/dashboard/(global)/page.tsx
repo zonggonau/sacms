@@ -3,15 +3,48 @@ import { authOptions } from "@/lib/auth"
 import { db } from "@/lib/database"
 import { redirect } from "next/navigation"
 import { WorkspaceManager } from "@/components/dashboard/workspace-manager"
+import type { WorkspacePlan, AddonPlan } from "@/components/dashboard/workspace-creation-dialog"
 import { getUserPlanConfig } from "@/lib/tenant-plan"
-import { isEnterpriseTenant } from "@/lib/license"
+import { INSTANCE_LICENSE_ID, isEnterpriseTenant } from "@/lib/license"
 import { getGlobalWorkspaceId } from "@/lib/settings"
-import { cleanPrice } from "@/lib/plan-pricing"
 import { isPlatformStaff } from "@/lib/platform-roles"
+import { enforceUserPlanLimit, getStorageQuota, validateWorkspacePlanBinding } from "@/lib/plan-enforcement"
 
-export default async function WorkspaceSelectionPage() {
+const PAGE_SIZE = 10
+const DAY_MS = 1000 * 60 * 60 * 24
+
+type LifecycleRow = { status: string; plan: string; subscriptions: { currentPeriodEnd: Date | null }[] }
+
+/**
+ * Trial/expiry state of one workspace. `enterprise` is passed in so callers
+ * decide whether to trust the exact per-tenant license check (page rows) or the
+ * cheaper instance-level signal (the summary counts).
+ */
+function lifecycleOf(t: LifecycleRow, enterprise: boolean) {
+  let daysRemaining: number | null = null
+  let isExpired = false
+  if (!enterprise && t.plan !== "enterprise") {
+    if (t.status === "suspended") {
+      isExpired = true
+    } else if (t.subscriptions[0]?.currentPeriodEnd) {
+      const end = new Date(t.subscriptions[0].currentPeriodEnd)
+      daysRemaining = Math.max(0, Math.ceil((end.getTime() - Date.now()) / DAY_MS))
+      if (new Date() > end) isExpired = true
+    }
+  }
+  const status = enterprise && t.status === "suspended" ? "active" : t.status
+  return { status, daysRemaining, isExpired }
+}
+
+export default async function WorkspaceSelectionPage({ searchParams }: { searchParams: Promise<{ page?: string; q?: string; env?: string }> }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
+
+  const { page: pageParam, q: qParam, env: envParam } = await searchParams
+  const q = (qParam ?? "").trim().slice(0, 100)
+  // Production vs demo: demo workspaces are the tenants a catalog Schema Template uses for its demo.
+  const env = envParam === "demo" || envParam === "production" ? envParam : "all"
+  const requestedPage = Math.max(1, parseInt(pageParam ?? "1", 10) || 1)
 
   const isSuperAdmin = session.user.role === "super_admin"
   // Platform staff (super_admin + developer) see every workspace here
@@ -26,29 +59,44 @@ export default async function WorkspaceSelectionPage() {
   const globalId = await getGlobalWorkspaceId()
   const SYSTEM_SLUGS = [globalId, "sacms-global", "sacms"]
 
-  const whereClause: any = {
+  // Every workspace this account can see (the paginated list and the summary
+  // counts are both drawn from this set).
+  const baseWhere: any = {
     slug: { notIn: SYSTEM_SLUGS },
-    id: { not: globalId }
+    id: { not: globalId },
   }
-
   if (!isStaffAccess) {
-    whereClause.members = { some: { userId: session.user.id } }
+    baseWhere.members = { some: { userId: session.user.id } }
   }
+  const listWhere = q
+    ? { AND: [baseWhere, { OR: [{ name: { contains: q, mode: "insensitive" } }, { slug: { contains: q, mode: "insensitive" } }] }] }
+    : baseWhere
 
-  const [tenants, globalTenant] = await Promise.all([
+  const demoRows = await db.schemaTemplate.findMany({ where: { demoTenantId: { not: null } }, select: { demoTenantId: true } })
+  const demoTenantIds = demoRows.flatMap((r) => (r.demoTenantId ? [r.demoTenantId] : []))
+  const envWhere = env === "demo" ? { id: { in: demoTenantIds } } : env === "production" ? { id: { notIn: demoTenantIds } } : null
+  const scopedWhere = envWhere ? { AND: [listWhere, envWhere] } : listWhere
+  const [allCount, demoCount] = await Promise.all([
+    db.tenant.count({ where: baseWhere }),
+    db.tenant.count({ where: { AND: [baseWhere, { id: { in: demoTenantIds } }] } }),
+  ])
+  const envCounts = { all: allCount, demo: demoCount, production: allCount - demoCount }
+  const isGlobalEnterpriseFast = await isEnterpriseTenant(INSTANCE_LICENSE_ID)
+  const isGlobalEnterprise = isGlobalEnterpriseFast || (await isEnterpriseTenant(session.user.id))
+
+  const [total, summaryRows, globalTenant, adminMemberships] = await Promise.all([
+    db.tenant.count({ where: scopedWhere }),
+    // Lightweight rows for every workspace: feeds the summary counts, and the
+    // "every workspace suspended" / "only one workspace" redirects below.
     db.tenant.findMany({
-      where: whereClause,
-      include: {
-        members: {
-          where: { userId: session.user.id },
-          select: { role: true }
-        },
-        subscriptions: {
-          orderBy: { currentPeriodEnd: "desc" },
-          take: 1
-        }
+      where: baseWhere,
+      select: {
+        id: true,
+        slug: true,
+        status: true,
+        plan: true,
+        subscriptions: { orderBy: { currentPeriodEnd: "desc" }, take: 1, select: { currentPeriodEnd: true } },
       },
-      orderBy: { createdAt: "desc" }
     }),
     // The SaCMS Global workspace itself — shown separately from the normal
     // tenant list (never matched by `whereClause` above) so IT support staff
@@ -72,159 +120,216 @@ export default async function WorkspaceSelectionPage() {
           take: 1
         }
       }
-    })
+    }),
+    // Owner/admin membership of any non-system workspace, for the "owner or admin"
+    // check below. Staff already pass that check unconditionally.
+    isStaffAccess ? Promise.resolve(0) : db.tenantMember.count({
+      where: {
+        userId: session.user.id,
+        role: { in: ["owner", "admin"] },
+        tenant: { slug: { notIn: SYSTEM_SLUGS }, id: { not: globalId } },
+      },
+    }),
   ])
 
-  let isGlobalEnterprise = await isEnterpriseTenant(globalId)
-  if (!isGlobalEnterprise) {
-    isGlobalEnterprise = await isEnterpriseTenant(session.user.id)
-  }
+  const isOwnerOrAdmin = session.user.role === "admin" || isStaffAccess || session.user.role === "owner" || adminMemberships > 0
 
-  // Redirect to billing if all workspaces are suspended, unless enterprise mode is active
-  if (!isGlobalEnterprise && tenants.length > 0 && tenants.every(t => t.status === "suspended")) {
+  // Redirect to billing if all workspaces are suspended (only for owners/admins who can actually pay), unless enterprise mode is active
+  if (!isGlobalEnterprise && isOwnerOrAdmin && summaryRows.length > 0 && summaryRows.every(t => t.status === "suspended")) {
     redirect("/dashboard/billing")
   }
 
   // If non-admin / non-owner team member belongs to a single workspace, forward directly to its CMS studio
-  const isOwnerOrAdmin = session.user.role === "admin" || isStaffAccess || session.user.role === "owner" || tenants.some(t => t.members[0]?.role === "owner" || t.members[0]?.role === "admin")
-  if (!isOwnerOrAdmin && tenants.length === 1) {
-    redirect(`/dashboard/${tenants[0].slug || tenants[0].id}/cms`)
+  if (!isOwnerOrAdmin && total === 1 && summaryRows.length === 1) {
+    redirect(`/dashboard/${summaryRows[0].slug || summaryRows[0].id}/cms`)
   }
 
-  const formatTenant = async (t: typeof tenants[number], isGlobalWorkspace = false) => {
-    const sub = t.subscriptions[0]
-    let daysRemaining: number | null = null
-    let isExpired = false
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const page = Math.min(requestedPage, pageCount)
+  const pageRows = total === 0 ? [] : await db.tenant.findMany({
+    where: scopedWhere,
+    include: {
+      members: {
+        where: { userId: session.user.id },
+        select: { role: true }
+      },
+      subscriptions: {
+        orderBy: { currentPeriodEnd: "desc" },
+        take: 1
+      }
+    },
+    orderBy: { createdAt: "desc" },
+    skip: (page - 1) * PAGE_SIZE,
+    take: PAGE_SIZE,
+  })
 
+  const formatTenant = async (t: typeof pageRows[number], isGlobalWorkspace = false) => {
+    const sub = t.subscriptions[0]
     const enterprise = isGlobalEnterprise || await isEnterpriseTenant(t.id, session.user.id)
 
-    if (!enterprise) {
-      if (t.status === "suspended") {
-        isExpired = true
-      } else if (sub?.currentPeriodEnd) {
-        const diff = new Date(sub.currentPeriodEnd).getTime() - Date.now()
-        daysRemaining = Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)))
-        if (new Date() > new Date(sub.currentPeriodEnd)) {
-          isExpired = true
-        }
+    // Per-workspace storage figures, read-only here — only fetched for
+    // enterprise-licensed tenants, where each workspace now has its own
+    // slice of the owner's pooled grant (see getStorageQuota()'s enterprise
+    // branch in plan-enforcement.ts). Regular tenants' usage is already
+    // shown on their own subscriptions page, not surfaced in this list.
+    let storageUsedBytes: number | null = null
+    let storageLimitBytes: number | null = null
+    if (enterprise && !isGlobalWorkspace) {
+      try {
+        const quota = await getStorageQuota(t.id)
+        storageUsedBytes = quota.usedBytes
+        storageLimitBytes = quota.limitBytes
+      } catch (err) {
+        // One unreachable dedicated/BYODB workspace must not take down the entire
+        // /dashboard workspace selector — leave its storage badge empty until the DB recovers.
+        console.warn(
+          `[dashboard] Storage quota unavailable for tenant ${t.id}:`,
+          err instanceof Error ? err.message : err
+        )
       }
     }
+
+    // An enterprise-plan tenant is never gated by a regular subscription's
+    // trial period, even when the license check above came back false (see
+    // lifecycleOf). Without this, a leftover trial row showed "Masa Percobaan
+    // Berakhir" next to the ENTERPRISE badge.
+    const life = lifecycleOf(t, enterprise)
 
     return {
       id: t.id,
       name: t.name,
       slug: t.slug,
-      status: (enterprise && t.status === "suspended") ? "active" : t.status,
+      status: life.status,
       plan: t.plan,
       createdAt: t.createdAt.toISOString(),
       role: t.members[0]?.role || (isStaffAccess ? 'owner' : 'member'),
-      daysRemaining,
-      isExpired,
+      daysRemaining: life.daysRemaining,
+      isExpired: life.isExpired,
       isEnterprise: enterprise,
       subscriptionStatus: sub?.status || null,
       expiresAt: sub?.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toISOString() : null,
       isGlobalWorkspace,
+      storageUsedBytes,
+      storageLimitBytes,
+      isDemo: demoTenantIds.includes(t.id),
     }
   }
 
-  const formattedTenants = await Promise.all(tenants.map((t) => formatTenant(t)))
+  const formattedTenants = await Promise.all(pageRows.map((t) => formatTenant(t)))
 
   // Surface SaCMS Global first in the list — never deletable/manageable like
   // a regular workspace (see isGlobalWorkspace in WorkspaceManager), just a
-  // way in for whoever's allowed to see it.
-  if (globalTenant) {
+  // way in for whoever's allowed to see it. It sits outside the pagination,
+  // so it appears only on the first page, and only when it matches the search.
+  const globalMatches = !!globalTenant && (!q || `${globalTenant.name} ${globalTenant.slug}`.toLowerCase().includes(q.toLowerCase()))
+  if (globalTenant && globalMatches && page === 1) {
     formattedTenants.unshift(await formatTenant(globalTenant, true))
   }
 
+  // Summary counts over every workspace, not just this page. Enterprise is taken
+  // from the instance license or the plan column; a workspace with only its own
+  // per-tenant license on a non-enterprise plan may count differently here than
+  // in its row badge.
+  const summarize = (rows: LifecycleRow[], globalRow?: LifecycleRow | null) => {
+    const all = globalRow ? [...rows, globalRow] : rows
+    let expired = 0, expiringSoon = 0, active = 0
+    for (const t of all) {
+      const life = lifecycleOf(t, isGlobalEnterprise || t.plan === "enterprise")
+      if (life.isExpired || (life.daysRemaining !== null && life.daysRemaining <= 0 && life.status !== "active")) expired++
+      if (!life.isExpired && life.daysRemaining !== null && life.daysRemaining <= 3 && life.daysRemaining > 0) expiringSoon++
+      if (!life.isExpired && life.status === "active" && (life.daysRemaining === null || life.daysRemaining > 0)) active++
+    }
+    return { total: all.length, expired, expiringSoon, active, suspended: all.length - active }
+  }
+  const summary = summarize(summaryRows, globalTenant)
+
   // Fetch global dependencies for the creation dialog
   let dbTemplates: any[] = []
-  let workspacePlans: any[] = []
-  let addonPlans: any[] = []
+  let workspacePlans: WorkspacePlan[] = []
+  let addonPlans: AddonPlan[] = []
+  let freePlanUnavailableReason: string | null = "Kelayakan paket Gratis belum dapat diperiksa."
   let usage: any = null
 
   try {
-    const [wPlans, aPlans] = await Promise.all([
-      db.contentEntry.findMany({
-        where: { contentType: { slug: "sacms-workspace-pricing" }, status: "PUBLISHED" },
-        select: { id: true, data: true }
-      }),
-      db.contentEntry.findMany({
-        where: { contentType: { slug: "sacms-addons" }, status: "PUBLISHED" },
-        select: { id: true, data: true }
-      }),
+    const { getWorkspacePlans, getAddons } = await import("@/lib/pricing")
+    const [wPlans, aPlans, freeBinding, limitResult] = await Promise.all([
+      getWorkspacePlans(),
+      getAddons(),
+      validateWorkspacePlanBinding(session.user.id, "free"),
+      enforceUserPlanLimit(session.user.id, "workspaces"),
     ])
+    freePlanUnavailableReason = freeBinding.allowed ? null : freeBinding.message
 
-    workspacePlans = wPlans.map(t => {
-      const d = (typeof t.data === 'string' ? JSON.parse(t.data) : t.data) as any
-      const price = cleanPrice(d.price)
-      const yearlyPrice = d.yearly_price !== undefined ? cleanPrice(d.yearly_price) : price * 10
+    workspacePlans = wPlans.map(p => ({
+      id: p.slug,
+      plan_slug: p.slug || "free",
+      name: p.name || "Workspace Plan",
+      desc: p.description || "",
+      priceAmount: p.price,
+      yearlyPrice: p.yearlyPrice,
+      max_content_types: p.maxContentTypes,
+      max_content_entries: p.maxContentEntries,
+      max_storage: p.maxStorageMb,
+      max_team_members: p.maxTeamMembers,
+      max_api_calls: p.maxApiCalls,
+      features: Array.isArray(p.features) ? p.features.filter(value => typeof value === "string") : []
+    })).sort((a, b) => (a.priceAmount || 0) - (b.priceAmount || 0))
 
-      return {
-        id: d.plan_slug || t.id,
-        plan_slug: d.plan_slug || "free",
-        name: d.name || "Workspace Plan",
-        desc: d.description || d.desc || "",
-        priceAmount: price,
-        yearlyPrice: yearlyPrice,
-        max_content_types: d.max_content_types,
-        max_content_entries: d.max_content_entries,
-        max_storage: d.max_storage,
-        max_team_members: d.max_team_members,
-        max_locales: d.max_locales,
-        max_api_calls: d.max_api_calls,
-        features: Array.isArray(d.features) ? d.features : []
-      }
-    }).sort((a, b) => (a.priceAmount || 0) - (b.priceAmount || 0))
+    addonPlans = aPlans.map(a => ({
+      id: a.slug,
+      name: a.name || "Add-on",
+      desc: a.description || "",
+      priceLabel: a.priceLabel || "",
+      priceAmount: a.price ?? 0,
+      yearlyPrice: a.yearlyPrice,
+      isTopup: a.isTopup,
+      icon: a.icon || "Sparkles"
+    }))
 
-    addonPlans = aPlans.map(t => {
-      const d = (typeof t.data === 'string' ? JSON.parse(t.data) : t.data) as any
-      return {
-        id: d.addon_slug || t.id,
-        name: d.name || "Add-on",
-        desc: d.description || "",
-        priceLabel: d.price_label || "",
-        priceAmount: cleanPrice(d.price),
-        icon: d.icon || "Sparkles"
-      }
-    })
-
-    // Check user plan limits using centralized enforcement (handles enterprise/admin bypasses)
-    const { enforceUserPlanLimit } = await import("@/lib/plan-enforcement")
-    const limitResult = await enforceUserPlanLimit(session.user.id, "workspaces")
+    // Use the real account-level owned workspace quota from enforceUserPlanLimit
+    // (fallback to unfiltered `allCount`, never `total` which is filtered by ?q= / ?env=).
+    const currentOwned = typeof limitResult.current === "number" ? limitResult.current : allCount
     usage = {
-      current: tenants.length, // Ensure it matches the list we fetched
+      current: currentOwned,
       max: limitResult.max,
-      allowed: limitResult.max === null || limitResult.max > 9000 || tenants.length < limitResult.max,
+      allowed: typeof limitResult.allowed === "boolean"
+        ? limitResult.allowed
+        : (limitResult.max === null || limitResult.max > 9000 || currentOwned < limitResult.max),
       plan: limitResult.planSlug
     }
 
     if (isGlobalEnterprise) {
+      // One single option, not a tier pick — every new workspace this
+      // account creates is simply covered by its account-level Enterprise
+      // License (unlimited content/team/API; storage comes out of the
+      // owner's pooled grant — see EnterpriseLicenseBanner's "Alokasi
+      // Storage per Workspace" section / getOwnerStorageAllocationPlan() in
+      // plan-enforcement.ts, where the owner can assign this brand-new
+      // workspace its own GB slice once it exists). No storage add-on
+      // picker at creation time either — a workspace with zero usage so far
+      // has nothing to top up yet; that's handled later from its own
+      // /subscriptions?tab=storage page, which already supports it —
+      // addonPlans is cleared below just for this creation step.
       workspacePlans = [
         {
-          id: "enterprise-shared",
-          name: "Shared Database",
-          desc: "Satu database utama untuk semua tenant. Ideal untuk tenant ringan dan standar.",
+          id: "enterprise-license",
+          plan_slug: "enterprise",
+          name: "Enterprise (Lisensi Anda)",
+          desc: "Workspace ini otomatis tercakup oleh Lisensi Enterprise akun Anda — tanpa batas konten, tim, dan API.",
           priceAmount: 0,
           yearlyPrice: 0,
-          features: ["Shared Pool", "Auto Scaling", "Cost Effective"]
+          max_content_entries: 999999999,
+          max_team_members: 999999999,
+          max_api_calls: 999999999,
+          features: [
+            "Konten & Anggota Tim Tanpa Batas",
+            "API Requests Tanpa Batas",
+            "Storage dari Pool Lisensi Enterprise Anda",
+            "RBAC & Audit Log Penuh",
+          ],
         },
-        {
-          id: "enterprise-standalone",
-          name: "Standalone Database",
-          desc: "Diisolasi pada instance database terpisah untuk performa dan keamanan maksimal.",
-          priceAmount: 0,
-          yearlyPrice: 0,
-          features: ["Dedicated DB", "High Performance", "Data Isolation"]
-        },
-        {
-          id: "enterprise-custom",
-          name: "Custom Infrastructure",
-          desc: "Opsi untuk setup manual di infrastruktur, VPC, atau jaringan khusus instansi.",
-          priceAmount: 0,
-          yearlyPrice: 0,
-          features: ["Custom VPC", "On-Premise Ready", "Priority SLA"]
-        }
       ]
+      addonPlans = []
     }
 
   } catch (e) {
@@ -232,13 +337,19 @@ export default async function WorkspaceSelectionPage() {
   }
 
   return (
-    <WorkspaceManager 
+    <WorkspaceManager
       initialTenants={formattedTenants}
+      summary={summary}
+      pagination={{ page, pageCount, total, pageSize: PAGE_SIZE, q }}
+      env={env}
+      envCounts={envCounts}
       usage={usage}
       dbTemplates={dbTemplates}
       workspacePlans={workspacePlans}
       addonPlans={addonPlans}
+      freePlanUnavailableReason={freePlanUnavailableReason}
       isSuperAdmin={isSuperAdmin}
+      isAccountEnterpriseLicensed={isGlobalEnterprise}
     />
   )
 }

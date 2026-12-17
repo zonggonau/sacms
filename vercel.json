@@ -1,8 +1,8 @@
 {
   "crons": [
     {
-      "path": "/api/admin/billing/generate-invoices",
-      "schedule": "0 0 * * *"
+      "path": "/api/cron/generate-invoices",
+      "schedule": "0 3 * * *"
     },
     {
       "path": "/api/cron/publish",
@@ -13,8 +13,16 @@
       "schedule": "*/2 * * * *"
     },
     {
+      "path": "/api/cron/payment-fulfillment",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/cron/cleanup-logs",
       "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/cron/purge-trash",
+      "schedule": "0 2 * * *"
     }
   ]
 }

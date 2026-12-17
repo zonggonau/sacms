@@ -6,7 +6,6 @@ import { cn } from "@/lib/utils"
 import { Logo } from "@/components/ui/logo"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   LayoutDashboard,
   Users,
@@ -15,8 +14,6 @@ import {
   Sun,
   LogOut,
   Building2,
-  Menu,
-  X,
   Settings,
   Activity,
   Database,
@@ -26,11 +23,24 @@ import {
   Gem,
   Webhook,
   Headphones,
+  Tag,
+  Handshake,
+  Rocket,
+  Layout,
+  Server,
+  LayoutTemplate,
+  Boxes,
+  ShieldCheck,
+  ChevronDown,
+  LayoutGrid,
+  Code2,
+  Cloud,
 } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useState, useEffect } from "react"
 import { signOut, useSession } from "next-auth/react"
 import { ProfileModal } from "@/components/dashboard/profile-modal"
+import { MobilePortalMenu } from "@/components/dashboard/mobile-portal-menu"
 
 interface NavItem {
   title: string
@@ -45,64 +55,114 @@ interface NavItem {
 
 interface NavSection {
   label: string
+  icon: React.ElementType
   items: NavItem[]
 }
 
 const adminNavSections: NavSection[] = [
   {
     label: "OPERATIONS",
+    icon: LayoutGrid,
     items: [
       { title: "Dashboard", href: "/admin", icon: LayoutDashboard, exact: true },
       { title: "Support & Chat CS", href: "/admin/support", icon: Headphones },
       { title: "Tenants / Workspace", href: "/admin/tenants", icon: Building2 },
+      { title: "Penawaran", href: "/admin/proposals", icon: Handshake },
       { title: "Billing & Revenue", href: "/admin/billing", icon: CreditCard },
+      { title: "Pricing & Plans", href: "/admin/pricing", icon: Tag },
     ],
   },
   {
-    label: "IDENTITY & ACCESS",
+    label: "KONTEN & DEVELOPER",
+    icon: Code2,
+    items: [
+      { title: "CMS Frontend", href: "/admin/cms", icon: Layout, superAdminOnly: true },
+      { title: "MCP Server", href: "/admin/developer/mcp", icon: Server, superAdminOnly: true },
+      { title: "Website Template", href: "/admin/developer/templates", icon: LayoutTemplate, superAdminOnly: true },
+      { title: "Global Component", href: "/admin/developer/schema", icon: Boxes, superAdminOnly: true },
+      { title: "Persetujuan MCP", href: "/admin/developer/approvals", icon: ShieldCheck, superAdminOnly: true },
+    ],
+  },
+  {
+    label: "IDENTITY & ENTERPRISE",
+    icon: Shield,
     items: [
       { title: "Users & Access", href: "/admin/users", icon: Users },
+      { title: "Enterprise Licenses", href: "/admin/enterprise/licenses", icon: Gem },
     ],
   },
   {
-    label: "INFRASTRUCTURE",
+    label: "INFRASTRUCTURE & SYSTEM",
+    icon: Cloud,
     items: [
       { title: "Custom Domains", href: "/admin/domains", icon: Globe },
       { title: "Webhooks & DLQ", href: "/admin/webhooks", icon: Webhook },
       { title: "Databases & Routing", href: "/admin/databases", icon: Database },
-    ],
-  },
-  {
-    label: "SYSTEM & AUDIT",
-    items: [
       { title: "Monitoring", href: "/admin/monitoring", icon: Activity, superAdminOnly: true },
       { title: "Audit Logs", href: "/admin/audit-logs", icon: ClipboardList, superAdminOnly: true },
+      { title: "Project Vercel", href: "/admin/vercel-projects", icon: Rocket, superAdminOnly: true },
       { title: "Platform Settings", href: "/admin/settings", icon: Settings },
-    ],
-  },
-  {
-    label: "ENTERPRISE",
-    items: [
-      { title: "Enterprise Licenses", href: "/admin/enterprise/licenses", icon: Gem },
     ],
   },
 ]
 
+/** Platform role → the label shown under the profile name in this sidebar's
+ *  footer. Kept in sync with getRoleBadge() in admin/users/page.tsx. */
+function roleLabel(role: string | undefined): string {
+  switch (role) {
+    case "super_admin":
+      return "Super Admin"
+    case "employee":
+    case "karyawan":
+      return "Staf Internal"
+    case "finance":
+      return "Bendahara"
+    default:
+      return "Admin"
+  }
+}
+
 export function GlobalAdminSidebar() {
   const pathname = usePathname()
   const { theme, setTheme } = useTheme()
-  const { data: session } = useSession()
-  const [mobileOpen, setMobileOpen] = useState(false)
+  const { data: session, status } = useSession()
   const [mounted, setMounted] = useState(false)
-  const [permittedPaths, setPermittedPaths] = useState<string[] | null>(null)
   const [isProfileOpen, setIsProfileOpen] = useState(false)
   const [unreadSupportCount, setUnreadSupportCount] = useState(0)
+  // Collapsible nav groups — keyed by section label, explicit true/false
+  // once the admin has toggled it. A section with no explicit entry here
+  // defaults to open only when it contains the current route, so the
+  // sidebar starts decluttered instead of every group wide open.
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({})
 
   const userId = session?.user?.id
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("admin-sidebar-open-sections")
+      if (saved) setOpenSections(JSON.parse(saved))
+    } catch {}
+  }, [])
+
+  const toggleSection = (label: string, currentlyOpen: boolean) => {
+    setOpenSections((prev) => {
+      const next = { ...prev, [label]: !currentlyOpen }
+      try { localStorage.setItem("admin-sidebar-open-sections", JSON.stringify(next)) } catch {}
+      return next
+    })
+  }
+  const userRole = session?.user?.role
+
   useEffect(() => {
     setMounted(true)
 
+    if (!userId || (userRole !== "super_admin" && userRole !== "employee")) {
+      setUnreadSupportCount(0)
+      return
+    }
+
     const fetchUnread = async () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return
       try {
         const res = await fetch("/api/support/unread-count")
         if (res.ok) {
@@ -111,29 +171,19 @@ export function GlobalAdminSidebar() {
         }
       } catch {}
     }
+
     fetchUnread()
     const interval = setInterval(fetchUnread, 8000)
-
-    // Fetch dynamic permissions
-    const fetchPerms = async () => {
-      if (userId) {
-        try {
-          const res = await fetch('/api/user/permissions')
-          if (res.ok) {
-            const data = await res.json()
-            setPermittedPaths(data.permissions)
-          } else {
-            setPermittedPaths([])
-          }
-        } catch (e) {
-          setPermittedPaths([])
-        }
-      }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") fetchUnread()
     }
-    fetchPerms()
+    document.addEventListener("visibilitychange", onVisibilityChange)
 
-    return () => clearInterval(interval)
-  }, [userId])
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
+  }, [userId, userRole])
 
   // Hide the global admin sidebar when inside a specific schema builder template editor 
   // (but show it on the general /admin/schema-builder listing)
@@ -151,6 +201,7 @@ export function GlobalAdminSidebar() {
 
   const getFilteredNav = () => {
     const role = session?.user?.role
+    if (status === "loading" || !role) return []
     const sectionsWithBadges = adminNavSections.map(sec => ({
       ...sec,
       items: sec.items.map(item => {
@@ -161,29 +212,25 @@ export function GlobalAdminSidebar() {
       })
     }))
 
-    if (!role || role === "super_admin" || (permittedPaths && permittedPaths.includes("*"))) return sectionsWithBadges
+    if (role === "super_admin") return sectionsWithBadges
 
-    if (role === "admin") {
-      // Monitoring and Audit Logs 403/hang for a plain admin (their backing
-      // APIs are super_admin-only) — drop them instead of linking to a dead end.
-      return sectionsWithBadges
-        .map((section) => ({
-          ...section,
-          items: section.items.filter((item) => !item.superAdminOnly),
-        }))
-        .filter((section) => section.items.length > 0)
+    // Staf Internal ("employee") and Bendahara ("finance") are narrow
+    // /admin/* roles — allow-list their exact pages rather than relying on
+    // the generic superAdminOnly flag (which only hides the super-admin-
+    // exclusive pages, not the ones scoped to the OTHER narrow role).
+    // Mirrors the real API gates in each route's `allowRoles`.
+    const NARROW_ROLE_PATHS: Record<string, string[]> = {
+      employee: ["/admin/support", "/admin/pricing", "/admin/proposals"],
+      finance: ["/admin/billing", "/admin/pricing"],
     }
-
-    if (!permittedPaths) return [] // Loading state
+    const allowedPaths = NARROW_ROLE_PATHS[role]
+    if (!allowedPaths) return [] // Unrecognized/retired role — nothing to show
 
     return sectionsWithBadges
-      .map((section) => {
-        const items = section.items.filter((item) => {
-          // Check if the user has a permission name that matches the item.href or a wildcard that covers it
-          return permittedPaths.some(p => item.href === p || item.href.startsWith(p + '/'))
-        })
-        return { ...section, items }
-      })
+      .map((section) => ({
+        ...section,
+        items: section.items.filter((item) => allowedPaths.includes(item.href)),
+      }))
       .filter((section) => section.items.length > 0)
   }
 
@@ -205,47 +252,66 @@ export function GlobalAdminSidebar() {
       </div>
 
       {/* Navigation */}
-      <ScrollArea className="flex-1 py-4">
-        <nav className="px-3 space-y-6">
-          {filteredNavSections.map((section) => (
-            <div key={section.label}>
-              <p className="px-2 mb-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                {section.label}
-              </p>
-              <div className="space-y-1">
-                {section.items.map((item) => {
-                  const active = isActive(item)
-                  return (
-                    <Link
-                      key={item.title + item.href}
-                      href={item.href}
-                      onClick={() => setMobileOpen(false)}
-                    >
-                      <div
-                        className={cn(
-                          "flex items-center gap-3 px-3 py-2 text-xs font-semibold transition-all rounded-xl",
-                          active
-                            ? "bg-primary text-primary-foreground font-bold shadow-xs"
-                            : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
-                        )}
-                      >
-                        <item.icon className={cn("h-4 w-4 shrink-0 transition-transform group-hover:scale-105", active ? "text-primary-foreground" : "text-muted-foreground")} />
-                        <span className="truncate">{item.title}</span>
-                        {item.badge && (
-                          <Badge variant={active ? "outline" : "orange"} className={cn("ml-auto text-[9px] h-4 px-1.5 rounded-full font-bold", active && "border-primary-foreground/30 text-primary-foreground")}>{item.badge}</Badge>
-                        )}
-                      </div>
-                    </Link>
-                  )
-                })}
+      {/* min-h-0 lets this flex child shrink and scroll; without it, opening every
+          group grew the column and pushed the footer below the screen. */}
+      <div className="flex-1 min-h-0 overflow-y-auto py-4">
+        <nav className="px-3 space-y-1">
+          {filteredNavSections.map((section) => {
+            const hasActiveItem = section.items.some(isActive)
+            const sectionOpen = section.label in openSections ? openSections[section.label] : hasActiveItem
+            const SectionIcon = section.icon
+            return (
+              <div key={section.label} className="pb-1">
+                <button
+                  type="button"
+                  onClick={() => toggleSection(section.label, sectionOpen)}
+                  className={cn(
+                    "w-full flex items-center justify-between gap-2 px-2 py-2 text-xs font-semibold tracking-wider uppercase hover:text-foreground hover:bg-muted/40 transition-colors rounded-lg",
+                    hasActiveItem ? "text-foreground" : "text-muted-foreground"
+                  )}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <SectionIcon className={cn("h-3.5 w-3.5 shrink-0 transition-colors", hasActiveItem ? "text-primary" : "text-muted-foreground")} />
+                    <span className="truncate">{section.label}</span>
+                  </span>
+                  <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", sectionOpen && "rotate-180")} />
+                </button>
+                {sectionOpen && (
+                  <div className="space-y-1 mt-1">
+                    {section.items.map((item) => {
+                      const active = isActive(item)
+                      return (
+                        <Link
+                          key={item.title + item.href}
+                          href={item.href}
+                        >
+                          <div
+                            className={cn(
+                              "flex items-center gap-3 px-3 py-2 text-xs font-semibold transition-all rounded-xl",
+                              active
+                                ? "bg-primary text-primary-foreground font-bold shadow-xs"
+                                : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                            )}
+                          >
+                            <item.icon className={cn("h-4 w-4 shrink-0 transition-transform group-hover:scale-105", active ? "text-primary-foreground" : "text-muted-foreground")} />
+                            <span className="truncate">{item.title}</span>
+                            {item.badge && (
+                              <Badge variant={active ? "outline" : "orange"} className={cn("ml-auto text-[9px] h-4 px-1.5 rounded-full font-bold", active && "border-primary-foreground/30 text-primary-foreground")}>{item.badge}</Badge>
+                            )}
+                          </div>
+                        </Link>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
-            </div>
-          ))}
+            )
+          })}
         </nav>
-      </ScrollArea>
+      </div>
 
       {/* Footer */}
-      <div className="border-t border-border p-4 space-y-2">
+      <div className="border-t border-border p-4 space-y-2 shrink-0">
         <div className="flex items-center gap-3">
           <button 
             type="button"
@@ -261,7 +327,7 @@ export function GlobalAdminSidebar() {
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-foreground truncate">{session?.user?.name || "Admin Profile"}</p>
-              <p className="text-xs text-muted-foreground truncate">Super Admin</p>
+              <p className="text-xs text-muted-foreground truncate">{roleLabel(session?.user?.role)}</p>
             </div>
           </button>
           <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
@@ -291,22 +357,9 @@ export function GlobalAdminSidebar() {
 
   return (
     <>
-      <Button
-        variant="outline"
-        size="icon"
-        className="fixed top-3 left-3 z-50 md:hidden h-10 w-10 bg-card/90 backdrop-blur border border-border shadow-xs rounded-xl text-foreground"
-        onClick={() => setMobileOpen(!mobileOpen)}
-      >
-        {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-      </Button>
-
-      {mobileOpen && (
-        <div className="fixed inset-0 z-40 bg-black/50 md:hidden" onClick={() => setMobileOpen(false)} />
-      )}
-
-      <aside className={cn("fixed inset-y-0 left-0 z-40 w-64 transition-transform duration-200 md:hidden", mobileOpen ? "translate-x-0" : "-translate-x-full")}>
+      <MobilePortalMenu portal="Admin" className="fixed left-3 top-3 z-40 bg-card/90 shadow-xs backdrop-blur">
         {renderSidebarContent()}
-      </aside>
+      </MobilePortalMenu>
 
       <aside className="hidden md:block w-64 shrink-0 sticky top-0 h-screen">
         {renderSidebarContent()}

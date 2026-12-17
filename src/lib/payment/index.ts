@@ -17,12 +17,11 @@ export { __mockMarkTransactionPaid } from "./mock"
 // startup check only has the env var to decide whether to register the
 // real provider or fall back to the mock.
 
-const hasMidtransCredential = Boolean(process.env.MIDTRANS_SERVER_KEY?.trim())
-
-// Explicit opt-in: PAYMENT_PROVIDER=mock forces the in-memory mock even when
-// a real MIDTRANS_SERVER_KEY is present — so a developer with sandbox creds
-// in .env can still run the full checkout flow offline / when Midtrans is
-// unreachable, without deleting their key. Only honoured outside production.
+// Explicit opt-in ONLY: PAYMENT_PROVIDER=mock forces the in-memory mock
+// outside production (e.g. offline local dev or E2E test runs).
+// Otherwise ALWAYS register the real MidtransProvider under "midtrans" so
+// environments configured via DB Platform Settings (staging, preview, prod)
+// never silently register MockPaymentProvider (which accepts signature_key="mock").
 const forceMock =
   process.env.PAYMENT_PROVIDER === "mock" && isMockAllowed("midtrans", false)
 
@@ -30,19 +29,6 @@ if (forceMock) {
   console.warn("[payment] PAYMENT_PROVIDER=mock — using the mock payment provider (dev/test only).")
   registerPaymentProvider(new MockPaymentProvider("midtrans"))
   registerPaymentProvider(new MockPaymentProvider("mock"))
-} else if (hasMidtransCredential) {
+} else {
   registerPaymentProvider(new MidtransProvider())
-} else if (isMockAllowed("midtrans", hasMidtransCredential)) {
-  // Registered under the SAME name ("midtrans") every call site already
-  // asks for (directly, or via the PAYMENT_PROVIDER env default) — so no
-  // route needs its own mock-specific branch. Never reaches this branch
-  // in production (isMockAllowed returns false there), so a production
-  // deploy with no credential leaves "midtrans" unregistered and
-  // getPaymentProvider() throws loudly instead of taking fake payments.
-  console.warn(
-    "[payment] MIDTRANS_SERVER_KEY not set — using the mock payment provider. " +
-    "This is expected in development/test; it is never used in production."
-  )
-  registerPaymentProvider(new MockPaymentProvider("midtrans"))
-  registerPaymentProvider(new MockPaymentProvider("mock"))
 }

@@ -95,4 +95,23 @@ describe("member auth emails", () => {
     )
     expect(sent[0].from).toBe("Acme <no-reply@acme.com>")
   })
+
+  it("escapes HTML in brand/name and strips CR/LF from email subject and From header", async () => {
+    const { sendMemberVerificationEmail } = await import("@/lib/mail")
+    await sendMemberVerificationEmail(
+      {
+        ...baseTenant,
+        brandName: `<b>Evil</b>\r\nBcc: spy@evil.test`,
+        customEmailSender: `Acme <no-reply@acme.com>\r\nBcc: spy@evil.test`,
+      },
+      "user@example.com",
+      "T1",
+      `<img src=x onerror=alert(1)>`,
+    )
+    expect(sent[0].html).not.toContain("<img src=x")
+    expect(sent[0].html).not.toContain("<b>Evil</b>")
+    expect(sent[0].html).toContain("&lt;img src=x onerror=alert(1)&gt;")
+    expect(sent[0].subject).not.toMatch(/[\r\n]/)
+    expect(sent[0].from).not.toMatch(/[\r\n]/)
+  })
 })

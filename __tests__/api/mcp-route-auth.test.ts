@@ -14,15 +14,39 @@ vi.mock("mcp-handler", () => ({
 vi.mock("@/lib/vercel-client", () => ({
   deployToVercel: vi.fn(),
   getDeploymentStatus: vi.fn(),
+  getLatestDeployment: vi.fn(),
+  getDeploymentFiles: vi.fn(),
+  getDeploymentBuildLogs: vi.fn(),
   addDomainToProject: vi.fn(),
   getDomainConfig: vi.fn(),
   upsertVercelProjectEnv: vi.fn(),
   disableVercelDeploymentProtection: vi.fn(),
 }))
 
+// mcp-build-run.ts starts with `import "server-only"`, unresolvable by
+// vitest's plain Node resolution — mocked away like every other adjacent
+// dependency this file doesn't actually exercise.
+vi.mock("@/lib/infrastructure/mcp-build-run", () => ({
+  startOrResumeBuildRun: vi.fn(),
+  getBuildRun: vi.fn(),
+  advanceBuildRun: vi.fn(),
+}))
+
+// Same reason as mcp-build-run above.
+vi.mock("@/lib/infrastructure/mcp-deployment-source", () => ({
+  saveDeploymentSource: vi.fn(),
+  getLatestDeploymentSource: vi.fn(),
+  getDeploymentSourceByRevision: vi.fn(),
+  getDeploymentSourceByDeploymentId: vi.fn(),
+  listDeploymentSources: vi.fn(),
+  buildManifest: vi.fn(),
+}))
+
 vi.mock("@/lib/field-types", () => ({
   FIELD_TYPES: [],
   FIELD_CATEGORIES: [],
+  // Imported by the schema validation the starter-template module pulls in.
+  VALID_FIELD_TYPES: [],
 }))
 
 vi.mock("@/lib/member-auth", () => ({
@@ -46,9 +70,10 @@ vi.mock("@/lib/database", () => ({
   getTenantDb: vi.fn(),
 }))
 
-const { resolveToken, hasScope, authenticateRequest } = await import("../../src/app/api/mcp/[[...transport]]/route")
+const { resolveToken, hasScope } = await import("../../src/lib/mcp/workspace/context")
+const { authenticateRequest } = await import("../../src/app/api/mcp/[[...transport]]/route")
 
-function makeTenant(overrides: Partial<{ status: string; hostingStatus: string | null }> = {}) {
+function makeTenant(overrides: Partial<{ status: string; hostingStatus: string | null; plan: string }> = {}) {
   return {
     id: "tenant-1",
     slug: "acme",
@@ -74,6 +99,40 @@ describe("MCP route — resolveToken", () => {
   it("returns null when no matching mcp ApiToken row exists", async () => {
     vi.mocked(db.apiToken.findFirst).mockResolvedValue(null)
     expect(await resolveToken("sacms_bogus")).toBeNull()
+  })
+
+  it("rejects an expired token instead of letting it work indefinitely", async () => {
+    vi.mocked(db.apiToken.findFirst).mockResolvedValue({
+      id: "tok-1",
+      tenantId: "tenant-1",
+      permissions: ["read"],
+      expiresAt: new Date(Date.now() - 1000),
+      tenant: makeTenant({ status: "active" }),
+    } as any)
+    vi.mocked(db.subscription.findFirst).mockResolvedValue({ id: "sub-1", status: "active" } as any)
+
+    expect(await resolveToken("mcp_expired")).toBeNull()
+    expect(db.apiToken.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("accepts a token whose expiry is still in the future", async () => {
+    vi.mocked(db.apiToken.findFirst).mockResolvedValue({
+      id: "tok-1",
+      tenantId: "tenant-1",
+      permissions: ["read"],
+      expiresAt: new Date(Date.now() + 60_000),
+      tenant: makeTenant({ status: "active" }),
+    } as any)
+    vi.mocked(db.subscription.findFirst).mockResolvedValue({ id: "sub-1", status: "active" } as any)
+
+    expect(await resolveToken("mcp_valid")).not.toBeNull()
+  })
+
+  it("looks the token up by its sha256 hash only, never by the raw value", async () => {
+    vi.mocked(db.apiToken.findFirst).mockResolvedValue(null)
+    await resolveToken("mcp_raw")
+    const where = vi.mocked(db.apiToken.findFirst).mock.calls[0][0]!.where
+    expect(where).toEqual({ token: expect.stringMatching(/^[0-9a-f]{64}$/), type: "mcp" })
   })
 
   it("marks the tenant unpaid when there is no active/paid/trialing subscription and no active hosting", async () => {
@@ -103,6 +162,40 @@ describe("MCP route — resolveToken", () => {
     const auth = await resolveToken("sacms_valid")
     expect(auth!.isPaid).toBe(true)
     expect(auth!.paymentError).toBeUndefined()
+  })
+
+  it("allows general MCP access for a Free-plan tenant but excludes it from the hosting-plan gate", async () => {
+    // Free tier's own Subscription row is created with status "active"
+    // (see actions/tenant.ts) — isPaid (general MCP access) is correctly
+    // true for it, same as every other plan in good standing, but
+    // isHostingPlanPaid (gates deploy_to_sacms & co.) must be false since
+    // Free never pays for Vercel hosting. Confirmed live this was NOT the
+    // case before: isPaid alone used to gate the hosting tools too, and a
+    // Free tenant's always-"active" subscription made it pass.
+    vi.mocked(db.apiToken.findFirst).mockResolvedValue({
+      id: "tok-1",
+      tenantId: "tenant-1",
+      permissions: ["read", "write"],
+      tenant: makeTenant({ status: "active", plan: "free" }),
+    } as any)
+    vi.mocked(db.subscription.findFirst).mockResolvedValue({ id: "sub-1", status: "active" } as any)
+
+    const auth = await resolveToken("sacms_valid")
+    expect(auth!.isPaid).toBe(true)
+    expect(auth!.isHostingPlanPaid).toBe(false)
+  })
+
+  it("grants the hosting-plan gate to a Starter-plan tenant", async () => {
+    vi.mocked(db.apiToken.findFirst).mockResolvedValue({
+      id: "tok-1",
+      tenantId: "tenant-1",
+      permissions: ["read", "write"],
+      tenant: makeTenant({ status: "active", plan: "starter" }),
+    } as any)
+    vi.mocked(db.subscription.findFirst).mockResolvedValue({ id: "sub-1", status: "active" } as any)
+
+    const auth = await resolveToken("sacms_valid")
+    expect(auth!.isHostingPlanPaid).toBe(true)
   })
 
   it("treats hostingStatus 'active' as paid even without a Subscription row", async () => {
@@ -146,7 +239,7 @@ describe("MCP route — resolveToken", () => {
 })
 
 describe("MCP route — hasScope", () => {
-  const base = { tenantId: "t1", tenantSlug: "acme", tenantName: "Acme", plan: "pro", isPaid: true }
+  const base = { tenantId: "t1", tenantSlug: "acme", tenantName: "Acme", plan: "pro", isPaid: true, isHostingPlanPaid: true }
 
   it("grants every scope to a super admin regardless of its permissions array", () => {
     const auth = { ...base, permissions: [], isSuperAdmin: true }

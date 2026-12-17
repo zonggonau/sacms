@@ -2,12 +2,17 @@ import { NextResponse } from "next/server"
 import { db } from "@/lib/database"
 import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
 import { logAudit, AuditAction } from "@/lib/audit-log"
+import { userApiKeyWhere } from "@/lib/api-token-registry"
 
-/** DELETE — remove an API token (admin/owner only). */
+/** DELETE — remove a user-managed REST API token (admin/owner only).
+ *  Scoped via userApiKeyWhere so internal service/Sandbox/MCP/OAuth tokens
+ *  cannot be destroyed or orphaned here. */
 export const DELETE = withStaffAuth(
   async (_request, context, { access, session }) => {
     const { tokenId } = await context.params
-    const token = await db.apiToken.findFirst({ where: { id: tokenId, tenantId: access.tenantId } })
+    const token = await db.apiToken.findFirst({
+      where: { id: tokenId, ...userApiKeyWhere(access.tenantId) },
+    })
     if (!token) return apiError("not_found", { message: "Token not found" })
 
     await db.apiToken.delete({ where: { id: tokenId } })
@@ -26,16 +31,19 @@ export const DELETE = withStaffAuth(
   { minRole: "admin" },
 )
 
-/** GET — single API token metadata (value never returned). */
-export const GET = withStaffAuth(async (_request, context, { access }) => {
-  const { tokenId } = await context.params
-  const token = await db.apiToken.findFirst({
-    where: { id: tokenId, tenantId: access.tenantId },
-    select: {
-      id: true, name: true, description: true, type: true, permissions: true,
-      lastUsedAt: true, expiresAt: true, createdAt: true, updatedAt: true,
-    },
-  })
-  if (!token) return apiError("not_found", { message: "Token not found" })
-  return NextResponse.json({ token })
-})
+/** GET — single user-managed REST API token metadata (admin/owner only, value never returned). */
+export const GET = withStaffAuth(
+  async (_request, context, { access }) => {
+    const { tokenId } = await context.params
+    const token = await db.apiToken.findFirst({
+      where: { id: tokenId, ...userApiKeyWhere(access.tenantId) },
+      select: {
+        id: true, name: true, description: true, type: true, permissions: true,
+        lastUsedAt: true, expiresAt: true, createdAt: true, updatedAt: true,
+      },
+    })
+    if (!token) return apiError("not_found", { message: "Token not found" })
+    return NextResponse.json({ token })
+  },
+  { minRole: "admin" },
+)

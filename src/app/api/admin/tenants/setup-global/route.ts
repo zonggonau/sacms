@@ -1,40 +1,38 @@
 import { NextResponse } from "next/server"
-import { db } from "@/lib/database"
 import { exec } from "child_process"
 import { promisify } from "util"
-import { withAdminAuth } from "@/lib/api/route-helpers"
+import { withAdminAuth, apiError } from "@/lib/api/route-helpers"
+import { logAudit, AuditAction } from "@/lib/audit-log"
 
 const execAsync = promisify(exec)
+let seedRunning = false
 
-export const POST = withAdminAuth(async () => {
-  const { getGlobalWorkspaceId } = await import("@/lib/settings")
-  const globalTenantId = await getGlobalWorkspaceId()
-
-  let globalTenant = await db.tenant.findUnique({ where: { id: globalTenantId } })
-  if (!globalTenant) {
-    globalTenant = await db.tenant.create({
-      data: {
-        id: globalTenantId,
-        name: "SaCMS Global",
-        slug: globalTenantId,
-        plan: "ENTERPRISE",
-        status: "active",
-      },
-    })
+/**
+ * Re-seeds platform-level marketing content back to defaults.
+ * Protected against concurrent runs and logged to AuditLog.
+ */
+export const POST = withAdminAuth(async (_request, _context, { session }) => {
+  if (seedRunning) {
+    return apiError("conflict", { message: "Proses reset konten global sedang berjalan. Tunggu hingga selesai." })
   }
-
-  // Schema creation + seeding is handled by scripts/seed-all-global.ts.
+  seedRunning = true
   try {
     const { stdout, stderr } = await execAsync("bun run scripts/seed-all-global.ts")
     console.log("Seed Script Output:", stdout)
     if (stderr) console.error("Seed Script Error:", stderr)
+
+    logAudit({
+      userId: session.user.id,
+      action: AuditAction.SETTINGS_UPDATED,
+      entity: "PlatformGlobalSeed",
+      data: { resetPlatformDefaults: true },
+    })
   } catch (err) {
     console.error("Failed to run seed script:", err)
-    // Non-fatal: the rest of the setup still succeeded.
+    return NextResponse.json({ error: "Seed script failed" }, { status: 500 })
+  } finally {
+    seedRunning = false
   }
 
-  return NextResponse.json({
-    success: true,
-    message: "Global Tenant & Seed Data provisioned successfully.",
-  })
+  return NextResponse.json({ success: true, message: "Platform content reset to defaults." })
 })

@@ -3,23 +3,40 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { isObjectStorageConfigured, uploadToSharedStorage, uploadToLocal } from "@/lib/r2"
 import { isAllowedFileSize, validateMagicBytes, sniffMimeTypeFromBuffer, MAX_FILE_SIZE } from "@/lib/validations/media"
+import { rateLimit } from "@/lib/rate-limit"
+import { logAudit } from "@/lib/audit-log"
+import { uploaderTagForUser } from "@/lib/support-attachments"
+import path from "path"
 
 export const dynamic = "force-dynamic"
 
-// Support attachments are narrower than the general media library's
-// whitelist (no video/zip/docx here) — screenshots plus small text-based
-// error logs, matching the input's own accept="image/*,.pdf,.txt,.log,.json".
-const IMAGE_AND_PDF_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "application/pdf"])
+const IMAGE_AND_PDF_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "application/pdf",
+])
 const PLAIN_TEXT_EXTENSIONS = [".txt", ".log", ".json"]
 
-/** Plain text has no magic-byte signature — reject anything that isn't printable UTF-8 text. */
+/** Scan full buffer — reject binary control bytes and embedded HTML/SVG/script markup. */
 function looksLikePlainText(buffer: Buffer): boolean {
-  const sample = buffer.subarray(0, 8192)
-  for (const byte of sample) {
-    // Allow tab/LF/CR plus printable ASCII and UTF-8 continuation bytes;
-    // reject NUL and other control bytes that indicate real binary content.
+  for (let i = 0; i < buffer.length; i++) {
+    const byte = buffer[i]
     if (byte === 0x09 || byte === 0x0a || byte === 0x0d) continue
     if (byte >= 0x20) continue
+    return false
+  }
+  const text = buffer.toString("utf8").toLowerCase()
+  const trimmed = text.trimStart()
+  if (
+    trimmed.startsWith("<!doctype html") ||
+    trimmed.startsWith("<html") ||
+    trimmed.startsWith("<svg") ||
+    /<script[\s>/]/i.test(text) ||
+    /<svg[\s>/]/i.test(text)
+  ) {
     return false
   }
   return true
@@ -29,8 +46,13 @@ function looksLikePlainText(buffer: Buffer): boolean {
 export async function POST(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions)
-    if (!session?.user) {
+    if (!session?.user?.id) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    }
+
+    const rl = await rateLimit(`support:upload:${session.user.id}`, { limit: 20, windowSeconds: 300 })
+    if (!rl.success) {
+      return NextResponse.json({ error: "Terlalu banyak unggahan lampiran. Coba lagi beberapa menit lagi." }, { status: 429 })
     }
 
     const formData = await request.formData()
@@ -45,8 +67,10 @@ export async function POST(request: NextRequest) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer())
-    const filename = file.name || `support-attachment-${Date.now()}`
-    const lowerName = filename.toLowerCase()
+    const rawName = path.basename(file.name || `support-attachment-${Date.now()}`)
+    const cleanName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_") || `support-attachment-${Date.now()}.txt`
+    const taggedFilename = `${uploaderTagForUser(session.user.id)}_${cleanName}`
+    const lowerName = cleanName.toLowerCase()
     let mimeType = file.type || "application/octet-stream"
 
     if (IMAGE_AND_PDF_TYPES.has(mimeType)) {
@@ -59,16 +83,13 @@ export async function POST(request: NextRequest) {
       mimeType === "application/octet-stream" ||
       PLAIN_TEXT_EXTENSIONS.some((ext) => lowerName.endsWith(ext))
     ) {
-      // A browser labels .log files "application/octet-stream" or leaves
-      // the type blank — sniff for a real signature first (catches someone
-      // renaming an image/PDF to .log), then fall back to a plain-text check.
       const sniffed = sniffMimeTypeFromBuffer(buffer)
-      if (sniffed) {
+      if (sniffed && IMAGE_AND_PDF_TYPES.has(sniffed)) {
         mimeType = sniffed
       } else if (looksLikePlainText(buffer)) {
-        mimeType = mimeType === "application/json" ? "application/json" : "text/plain"
+        mimeType = mimeType === "application/json" || lowerName.endsWith(".json") ? "application/json" : "text/plain"
       } else {
-        return NextResponse.json({ error: "Tidak bisa memverifikasi konten file — format tidak dikenali atau rusak." }, { status: 400 })
+        return NextResponse.json({ error: "Tidak bisa memverifikasi konten file — format tidak dikenali atau dilarang." }, { status: 400 })
       }
     } else {
       return NextResponse.json({ error: `Tipe file tidak diizinkan: ${mimeType}` }, { status: 400 })
@@ -76,24 +97,34 @@ export async function POST(request: NextRequest) {
 
     const tenantSlug = "global"
 
-    let fileUrl = ""
+    let storageKey = ""
     if (isObjectStorageConfigured()) {
-      const uploadRes = await uploadToSharedStorage(tenantSlug, buffer, filename, mimeType)
-      fileUrl = uploadRes.url
+      const uploadRes = await uploadToSharedStorage(tenantSlug, buffer, taggedFilename, mimeType)
+      storageKey = uploadRes.storageKey
     } else {
-      const localRes = await uploadToLocal(tenantSlug, buffer, filename, mimeType)
-      fileUrl = localRes.url
+      const localRes = await uploadToLocal(tenantSlug, buffer, taggedFilename, mimeType)
+      storageKey = localRes.storageKey
     }
+
+    // Serve strictly through authenticated support attachment route (never public unauth URL)
+    const fileUrl = `/api/support/attachments?key=${encodeURIComponent(storageKey)}`
+
+    logAudit({
+      userId: session.user.id,
+      action: "support.upload",
+      entity: "SupportAttachment",
+      data: { filename: cleanName, mimeType, size: file.size },
+    })
 
     return NextResponse.json({
       success: true,
       url: fileUrl,
-      name: file.name,
+      name: cleanName,
       size: file.size,
-      type: file.type,
+      type: mimeType,
     })
-  } catch (error: any) {
+  } catch (error) {
     console.error("[Support Attachment Upload Error]:", error)
-    return NextResponse.json({ error: error.message || "Gagal mengunggah berkas" }, { status: 500 })
+    return NextResponse.json({ error: "Gagal mengunggah berkas" }, { status: 500 })
   }
 }

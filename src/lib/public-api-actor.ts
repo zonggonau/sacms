@@ -27,6 +27,7 @@ import {
   SYSTEM_ROLES,
   type ContentAction,
 } from "@/lib/permissions-engine"
+import { sanitizePermissions, type ApiKeyPermission } from "@/lib/api-token-registry"
 
 export type PublicApiActor =
   | {
@@ -35,6 +36,8 @@ export type PublicApiActor =
       tenantSlug: string
       /** "full-access" tokens may read/write non-published content */
       accessLevel: "read-only" | "full-access"
+      /** Granular permissions ("read" | "write" | "delete") when available. */
+      permissions?: ApiKeyPermission[]
       tokenId: string
       /** true when the credential is an `ApiKey` row (vs `ApiToken`) */
       isApiKey: boolean
@@ -101,10 +104,10 @@ export async function resolvePublicApiActor(
       if (payload.tenantId !== tenant.id) {
         return { ok: false, status: 403, error: "Token does not match tenant" }
       }
-      // Confirm the member still exists and is active (JWT may outlive a suspend).
+      // Confirm the member still exists in this exact tenant and is active (JWT may outlive a suspend).
       const tenantDb = (await getTenantDb(tenant.slug)) as any
-      const member = await tenantDb.member.findUnique({
-        where: { id: payload.sub },
+      const member = await tenantDb.member.findFirst({
+        where: { id: payload.sub, tenantId: tenant.id },
         select: { id: true, role: true, status: true },
       })
       if (!member || member.status !== "active") {
@@ -146,6 +149,7 @@ export async function resolvePublicApiActor(
         tenantId: tenant.id,
         tenantSlug: tenant.slug,
         accessLevel: "full-access",
+        permissions: ["read", "write", "delete"],
         tokenId: apiKey.id,
         isApiKey: true,
       },
@@ -156,9 +160,14 @@ export async function resolvePublicApiActor(
   const apiToken = await db.apiToken.findFirst({
     // MCP tokens are a separate credential system (see api/mcp/[[...transport]]/
     // route.ts) — excluded here so an MCP token never doubles as REST/GraphQL
-    // access, and vice versa.
-    where: { OR: [{ token: hashedToken }, { token }], type: { not: "mcp" } },
-    select: { id: true, tenantId: true, type: true, expiresAt: true },
+    // access, and vice versa. Matches on the hash only — every creation path
+    // (api-token-registry.ts, api-keys.ts, tenant/api-tokens, admin/tenants,
+    // infrastructure/frontend-env.ts) hashes before persisting, so a raw-value
+    // match here was unreachable legacy defensive code; removed since a DB
+    // leak handing out a directly-usable bearer credential isn't a risk worth
+    // keeping around for a code path nothing writes to.
+    where: { token: hashedToken, type: { not: "mcp" } },
+    select: { id: true, tenantId: true, type: true, permissions: true, expiresAt: true },
   })
   if (apiToken) {
     if (apiToken.tenantId !== tenant.id) {
@@ -167,13 +176,38 @@ export async function resolvePublicApiActor(
     if (apiToken.expiresAt && apiToken.expiresAt < new Date()) {
       return { ok: false, status: 401, error: "API token expired" }
     }
+    let rawPerms: unknown = apiToken.permissions
+    if (typeof rawPerms === "string") {
+      try {
+        rawPerms = JSON.parse(rawPerms)
+      } catch {
+        rawPerms = []
+      }
+    }
+    const hadExplicitArray = Array.isArray(rawPerms)
+    const sanitized = sanitizePermissions(rawPerms)
+    // Fail-closed when an API token explicitly configures an empty permissions array `[]`.
+    // Legacy rows with `permissions: null` keep their type-based default.
+    const effectivePerms: ApiKeyPermission[] =
+      sanitized.length > 0
+        ? sanitized
+        : hadExplicitArray
+          ? []
+          : apiToken.type === "full-access"
+            ? ["read", "write", "delete"]
+            : ["read"]
+    const accessLevel: "read-only" | "full-access" =
+      effectivePerms.includes("write") || effectivePerms.includes("delete")
+        ? "full-access"
+        : "read-only"
     return {
       ok: true,
       actor: {
         kind: "api-token",
         tenantId: tenant.id,
         tenantSlug: tenant.slug,
-        accessLevel: apiToken.type === "full-access" ? "full-access" : "read-only",
+        accessLevel,
+        permissions: effectivePerms,
         tokenId: apiToken.id,
         isApiKey: false,
       },
@@ -198,6 +232,25 @@ export async function authorizeActor(
   action: ContentAction,
 ): Promise<{ status: number; error: string } | null> {
   if (actor.kind === "api-token") {
+    const perms = actor.permissions
+    if (perms && perms.length > 0) {
+      const required: ApiKeyPermission =
+        action === "find" || action === "findOne"
+          ? "read"
+          : action === "delete"
+            ? "delete"
+            : "write"
+      if (perms.includes(required)) return null
+      // A write-only token is the usual case (the dev key from sync_dev_env), so say how to get delete instead of only naming the gap.
+      const hint =
+        required === "delete"
+          ? " Token ini tidak bisa menghapus. Pakai token dengan izin delete (Developer & API → API Tokens), atau pindahkan entri ke DRAFT."
+          : ""
+      return {
+        status: 403,
+        error: `API token lacks "${required}" permission for "${action}".${hint}`,
+      }
+    }
     const isRead = action === "find" || action === "findOne"
     if (actor.accessLevel === "full-access" || isRead) return null
     return { status: 403, error: "A full-access API token is required for write operations" }
@@ -250,7 +303,6 @@ export function serviceErrorStatus(code: string): number {
     case "plan_limit": return 402
     case "validation":
     case "invalid_status":
-    case "locale_not_enabled":
     case "rejected_by_hook":
     default: return 400
   }

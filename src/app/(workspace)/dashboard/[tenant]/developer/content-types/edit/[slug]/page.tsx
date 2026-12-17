@@ -3,6 +3,8 @@ import { authOptions } from "@/lib/auth"
 import { redirect } from "next/navigation"
 import EditContentTypeClient from "./edit-content-type-client"
 import { getContentTypeBySlugAction } from "@/actions/content-types"
+import { getTenantAccess } from "@/lib/tenant-access"
+import { isSchemaFinalized } from "@/lib/schema-lock"
 
 export default async function EditContentTypePage({
   params,
@@ -73,12 +75,16 @@ export default async function EditContentTypePage({
     redirect(`/dashboard/${tenantSlug}/developer/content-types`)
   }
 
+  const access = await getTenantAccess(session, tenantSlug)
+  const schemaFinalized = access ? await isSchemaFinalized(access.tenantId) : false
+
   return (
     <EditContentTypeClient
       tenantSlug={tenantSlug}
       contentTypeSlug={contentTypeSlug}
       initialContentType={initialContentType}
       initialFields={initialFields}
+      schemaFinalized={schemaFinalized}
     />
   )
 }

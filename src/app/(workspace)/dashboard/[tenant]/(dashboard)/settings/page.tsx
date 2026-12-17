@@ -3,11 +3,11 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useRouter, useParams, useSearchParams } from "next/navigation"
 import { useSession } from "next-auth/react"
+import { copyToClipboard } from "@/lib/clipboard"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { Separator } from "@/components/ui/separator"
@@ -48,9 +48,7 @@ import {
   Eye,
   Globe,
   Send,
-  Plus,
   Image as ImageIcon,
-  KeyRound,
   Lock,
   Copy,
   LogIn,
@@ -76,7 +74,7 @@ export default function TenantSettingsPage() {
   useEffect(() => {
     const tab = searchParams?.get("tab")
     if (tab === "domains") {
-      router.replace(`/dashboard/${tenantSlug}/deployments?tab=domains`)
+      router.replace(`/dashboard/${tenantSlug}/infrastructure?tab=domains`)
     } else if (tab === "infrastructure") {
       router.replace(`/dashboard/${tenantSlug}/infrastructure`)
     } else if (tab) {
@@ -91,6 +89,7 @@ export default function TenantSettingsPage() {
   // Modals state
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [deleteConfirm, setDeleteConfirm] = useState("")
+  const [deleting, setDeleting] = useState(false)
   const [showPurgeDialog, setShowPurgeDialog] = useState(false)
   const [purgeConfirm, setPurgeConfirm] = useState("")
   const [purging, setPurging] = useState(false)
@@ -102,7 +101,9 @@ export default function TenantSettingsPage() {
 
   // Tenant settings state
   const [tenantId, setTenantId] = useState("")
+  const [canonicalSlug, setCanonicalSlug] = useState(tenantSlug)
   const [name, setName] = useState("")
+  const backupImportRef = useRef<HTMLInputElement>(null)
   const [description, setDescription] = useState("")
   const [plan, setPlan] = useState("free")
   const [tenantStatus, setTenantStatus] = useState("active")
@@ -110,12 +111,6 @@ export default function TenantSettingsPage() {
   const [daysRemaining, setDaysRemaining] = useState<number | null>(null)
   const [previewUrl, setPreviewUrl] = useState("")
 
-  // Security settings
-  const [twoFactorRequired, setTwoFactorRequired] = useState(false)
-  const [ipWhitelist, setIpWhitelist] = useState(false)
-  const [allowedIps, setAllowedIps] = useState("")
-  const [auditLogging, setAuditLogging] = useState(true)
-  const [detectedIp, setDetectedIp] = useState<string | null>(null)
 
   // Email settings
   const [smtpHost, setSmtpHost] = useState("")
@@ -147,31 +142,19 @@ export default function TenantSettingsPage() {
 
   useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/login")
+      router.push("/auth/login")
     }
   }, [status, router])
 
-  // Try to detect user client IP for IP whitelist helper
   useEffect(() => {
-    fetch("https://api.ipify.org?format=json")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.ip) setDetectedIp(data.ip)
-      })
-      .catch(() => {
-        // Silently ignore if offline / ad-blocked
-      })
-  }, [])
-
-  useEffect(() => {
+    if (!tenantSlug || !session?.user?.id) return
+    const controller = new AbortController()
     async function fetchData() {
-      if (!tenantSlug || !session?.user) return
-
       try {
         const [ctData, settingsRes, wlRes] = await Promise.all([
           getContentTypesAction(tenantSlug).catch(() => ({ contentTypes: [] })),
-          fetch(`/api/tenant/${tenantSlug}/settings`),
-          fetch(`/api/tenant/${tenantSlug}/white-label`).catch(() => null),
+          fetch(`/api/tenant/${tenantSlug}/settings`, { signal: controller.signal }),
+          fetch(`/api/tenant/${tenantSlug}/white-label`, { signal: controller.signal }).catch(() => null),
         ])
 
         if (ctData && !("error" in ctData)) {
@@ -182,6 +165,9 @@ export default function TenantSettingsPage() {
           const data = await settingsRes.json()
           const settings = data.settings || {}
           setTenantId(settings.id || "")
+          if (typeof settings.slug === "string" && settings.slug.trim()) {
+            setCanonicalSlug(settings.slug.trim())
+          }
           setName(settings.name || "")
           setDescription(settings.description || "")
           setPlan(settings.plan || "free")
@@ -189,10 +175,6 @@ export default function TenantSettingsPage() {
           setSubscriptionStatus(settings.subscriptionStatus || null)
           setDaysRemaining(settings.daysRemaining ?? null)
           setPreviewUrl(settings.previewUrl || "")
-          setTwoFactorRequired(settings.twoFactorRequired || false)
-          setIpWhitelist(settings.ipWhitelist || false)
-          setAllowedIps(settings.allowedIps || "")
-          setAuditLogging(settings.auditLogging ?? true)
 
           setSmtpHost(settings.smtpHost || "")
           setSmtpPort(settings.smtpPort || "")
@@ -200,6 +182,9 @@ export default function TenantSettingsPage() {
           setSmtpPassword(settings.smtpPassword || "")
           setFromEmail(settings.fromEmail || "")
           setFromName(settings.fromName || "")
+        } else {
+          const err = await settingsRes.json().catch(() => ({}))
+          toast.error(err.error || "Gagal memuat pengaturan workspace")
         }
 
         if (wlRes && wlRes.ok) {
@@ -210,18 +195,18 @@ export default function TenantSettingsPage() {
           setCustomEmailSender(wlData.customEmailSender || "")
           setFaviconUrl(wlData.faviconUrl || "")
         }
-      } catch (error) {
+      } catch (error: unknown) {
+        if ((error as { name?: string })?.name === "AbortError") return
         console.error("Failed to fetch settings:", error)
         toast.error("Gagal memuat pengaturan workspace")
       } finally {
-        setLoading(false)
+        if (!controller.signal.aborted) setLoading(false)
       }
     }
 
-    if (tenantSlug && session?.user) {
-      fetchData()
-    }
-  }, [tenantSlug, session])
+    fetchData()
+    return () => controller.abort()
+  }, [tenantSlug, session?.user?.id])
 
   // Unified Save: Saves both general settings and branding simultaneously
   const handleSave = async () => {
@@ -235,10 +220,6 @@ export default function TenantSettingsPage() {
             name,
             description,
             previewUrl,
-            twoFactorRequired,
-            ipWhitelist,
-            allowedIps,
-            auditLogging,
             smtpHost,
             smtpPort,
             smtpUser,
@@ -307,7 +288,7 @@ export default function TenantSettingsPage() {
           toast.error("Gagal mendapatkan URL berkas yang diunggah")
         }
       } else {
-        const data = await res.json()
+        const data = await res.json().catch(() => ({}))
         toast.error(data.error || "Gagal mengunggah berkas gambar")
       }
     } catch (err) {
@@ -347,7 +328,7 @@ export default function TenantSettingsPage() {
         }),
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
         toast.success(data.message || `Email uji coba berhasil dikirim ke ${testEmailRecipient}`)
         setShowTestEmailDialog(false)
@@ -358,19 +339,6 @@ export default function TenantSettingsPage() {
       toast.error("Terjadi kesalahan saat mencoba mengirim email")
     } finally {
       setSendingTestEmail(false)
-    }
-  }
-
-  // Handle Add Detected IP to Whitelist
-  const handleAddCurrentIp = () => {
-    if (!detectedIp) return
-    const lines = allowedIps.split("\n").map((l) => l.trim()).filter(Boolean)
-    if (!lines.includes(detectedIp)) {
-      lines.push(detectedIp)
-      setAllowedIps(lines.join("\n"))
-      toast.success(`Alamat IP ${detectedIp} ditambahkan ke daftar whitelist.`)
-    } else {
-      toast.info(`IP ${detectedIp} sudah ada dalam daftar.`)
     }
   }
 
@@ -387,7 +355,7 @@ export default function TenantSettingsPage() {
         a.click()
         window.URL.revokeObjectURL(url)
         document.body.removeChild(a)
-        toast.success("Data workspace berhasil diekspor!")
+        toast.success("Cadangan skema dan konten berhasil diunduh.")
       } else {
         toast.error("Gagal mengekspor data workspace")
       }
@@ -403,12 +371,14 @@ export default function TenantSettingsPage() {
 
     if (
       !(await confirm({
-        title: "Impor berkas konfigurasi ini?",
-        description: "Pengaturan workspace saat ini akan ditimpa oleh isi berkas.",
-        confirmLabel: "Impor konfigurasi",
+        title: "Impor cadangan skema dan konten?",
+        description: "Skema dan entri yang cocok dengan berkas akan diperbarui.",
+        confirmLabel: "Impor cadangan",
       }))
-    )
+    ) {
+      e.target.value = ""
       return
+    }
 
     setSaving(true)
     try {
@@ -420,11 +390,18 @@ export default function TenantSettingsPage() {
         body: formData,
       })
 
-      if (res.ok) {
-        toast.success("Data berhasil diimpor! Halaman akan dimuat ulang.")
-        setTimeout(() => window.location.reload(), 1000)
+      const data = await res.json()
+      if (res.ok && data.partial) {
+        const skipped = (data.skipped ?? []) as { section: string; count: number; reason: string }[]
+        toast.warning("Cadangan dipulihkan sebagian", {
+          description: skipped.map(({ section, count, reason }) => `${section} (${count}): ${reason}`).join(" · "),
+          duration: 12000,
+        })
+        router.refresh()
+      } else if (res.ok) {
+        toast.success("Skema dan konten dalam cadangan berhasil dipulihkan.")
+        router.refresh()
       } else {
-        const data = await res.json()
         toast.error(data.error || "Gagal mengimpor data")
       }
     } catch (error) {
@@ -448,7 +425,7 @@ export default function TenantSettingsPage() {
         method: "DELETE",
       })
 
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
         toast.success(data.message || "Seluruh entri konten berhasil dikosongkan.")
         setShowPurgeDialog(false)
@@ -465,18 +442,21 @@ export default function TenantSettingsPage() {
   }
 
   const handleDeleteWorkspace = async () => {
+    if (deleting) return
     if (deleteConfirm !== tenantSlug) {
       toast.error("Silakan ketik slug workspace untuk konfirmasi penghapusan")
       return
     }
 
-    if (!currentTenant?.id) {
+    const targetTenantId = tenantId || currentTenant?.id
+    if (!targetTenantId) {
       toast.error("ID workspace tidak ditemukan")
       return
     }
 
+    setDeleting(true)
     try {
-      const res = await fetch(`/api/tenants/${currentTenant.id}`, {
+      const res = await fetch(`/api/tenants/${targetTenantId}`, {
         method: "DELETE",
       })
 
@@ -484,12 +464,14 @@ export default function TenantSettingsPage() {
         toast.success("Workspace berhasil dihapus")
         window.location.href = "/dashboard"
       } else {
-        const data = await res.json()
+        const data = await res.json().catch(() => ({}))
         toast.error(data.error || "Gagal menghapus workspace")
       }
     } catch (error) {
       console.error("Delete failed:", error)
       toast.error("Terjadi kesalahan saat menghapus workspace")
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -665,8 +647,8 @@ export default function TenantSettingsPage() {
                 Penggunaan (Usage)
               </TabsTrigger>
 
-              <TabsTrigger 
-                value="danger" 
+              <TabsTrigger
+                value="danger"
                 className="rounded-xl font-bold text-xs py-2 px-3.5 transition-all text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 data-[state=active]:bg-rose-600 data-[state=active]:text-white data-[state=active]:shadow-xs"
               >
                 <AlertTriangle className="h-3.5 w-3.5 mr-1.5" />
@@ -1018,7 +1000,7 @@ export default function TenantSettingsPage() {
                             className="h-7 w-7 shrink-0 rounded-lg"
                             onClick={() => {
                               const url = `${window.location.origin}/login?ws=${tenantSlug}`
-                              navigator.clipboard.writeText(url)
+                              copyToClipboard(url)
                               toast.success("Tautan login disalin")
                             }}
                           >
@@ -1145,71 +1127,18 @@ export default function TenantSettingsPage() {
                     Kebijakan Keamanan & Audit Log
                   </CardTitle>
                   <CardDescription className="text-xs text-muted-foreground mt-0.5">
-                    2FA, IP whitelist, dan audit log.
+                    Status kebijakan keamanan workspace.
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="p-5 space-y-5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <Label className="text-xs font-semibold text-foreground">Wajibkan Two-Factor Authentication (2FA)</Label>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Wajibkan 2FA untuk semua anggota tim.
-                      </p>
-                    </div>
-                    <Switch checked={twoFactorRequired} onCheckedChange={setTwoFactorRequired} />
+                <CardContent className="space-y-4 p-5 text-sm">
+                  <div>
+                    <p className="font-medium">Audit Log</p>
+                    <p className="text-muted-foreground">Tindakan yang mendukung audit dicatat secara otomatis.</p>
                   </div>
-
                   <Separator />
-
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <Label className="text-xs font-semibold text-foreground">Pembatasan IP (IP Whitelist)</Label>
-                        <p className="text-[11px] text-muted-foreground mt-0.5">
-                          Batasi akses hanya dari IP tepercaya.
-                        </p>
-                      </div>
-                      <Switch checked={ipWhitelist} onCheckedChange={setIpWhitelist} />
-                    </div>
-
-                    {ipWhitelist && (
-                      <div className="space-y-2 pt-1">
-                        <div className="flex items-center justify-between">
-                          <Label className="text-xs font-semibold text-foreground">Daftar IP yang Diizinkan</Label>
-                          {detectedIp && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={handleAddCurrentIp}
-                              className="h-6 px-2 text-[11px] font-bold text-primary hover:text-primary/90"
-                            >
-                              <Plus className="h-3 w-3 mr-1" />
-                              Tambahkan IP Saya ({detectedIp})
-                            </Button>
-                          )}
-                        </div>
-                        <Textarea
-                          placeholder="Masukkan IP atau subnet CIDR per baris:&#10;103.120.10.1&#10;192.168.1.0/24"
-                          rows={4}
-                          value={allowedIps}
-                          onChange={(e) => setAllowedIps(e.target.value)}
-                          className="rounded-xl text-xs font-mono bg-background border-border/80"
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  <Separator />
-
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <Label className="text-xs font-semibold text-foreground">Pencatatan Audit Log Lengkap</Label>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Catat riwayat perubahan skema, konten, dan login.
-                      </p>
-                    </div>
-                    <Switch checked={auditLogging} onCheckedChange={setAuditLogging} />
+                  <div>
+                    <p className="font-medium">2FA dan pembatasan IP per workspace</p>
+                    <p className="text-muted-foreground">Belum tersedia sebagai kebijakan workspace.</p>
                   </div>
                 </CardContent>
               </Card>
@@ -1226,10 +1155,10 @@ export default function TenantSettingsPage() {
                 <CardHeader className="p-5 pb-3 border-b border-rose-500/20 bg-rose-500/10">
                   <CardTitle className="text-sm font-bold text-rose-600 dark:text-rose-400 flex items-center gap-2">
                     <AlertTriangle className="h-4 w-4" />
-                    Ekspor & Impor Data Cadangan Workspace
+                    Cadangan Skema dan Konten
                   </CardTitle>
                   <CardDescription className="text-xs text-muted-foreground mt-0.5">
-                    Ekspor atau pulihkan data dari berkas JSON.
+                    Cadangan JSON berisi skema dan entri. Media, akun tim, riwayat versi, billing, dan hosting memerlukan pemulihan tersendiri.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="p-5 space-y-4">
@@ -1243,22 +1172,22 @@ export default function TenantSettingsPage() {
                       Ekspor Skema & Konten (.JSON)
                     </Button>
 
-                    <label className="cursor-pointer">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="rounded-xl h-9 text-xs font-bold border-border/80 pointer-events-none"
-                      >
-                        <Upload className="mr-1.5 h-3.5 w-3.5" />
-                        Impor Data Cadangan (.JSON)
-                      </Button>
-                      <input
-                        type="file"
-                        accept=".json"
-                        onChange={handleImport}
-                        className="hidden"
-                      />
-                    </label>
+                    <input
+                      ref={backupImportRef}
+                      type="file"
+                      accept=".json"
+                      onChange={handleImport}
+                      className="hidden"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => backupImportRef.current?.click()}
+                      className="rounded-xl h-9 text-xs font-bold border-border/80 cursor-pointer"
+                    >
+                      <Upload className="mr-1.5 h-3.5 w-3.5" />
+                      Impor Data Cadangan (.JSON)
+                    </Button>
                   </div>
                 </CardContent>
               </Card>
@@ -1274,7 +1203,7 @@ export default function TenantSettingsPage() {
                     Hapus semua entri konten, skema tetap utuh.
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="p-5 flex items-center justify-between">
+                <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <p className="text-xs text-muted-foreground">Tindakan ini permanen dan tidak dapat dibatalkan.</p>
                   <Button
                     variant="outline"
@@ -1282,40 +1211,11 @@ export default function TenantSettingsPage() {
                       setPurgeConfirm("")
                       setShowPurgeDialog(true)
                     }}
-                    className="border-rose-500/40 text-rose-600 hover:bg-rose-500/10 rounded-xl text-xs font-bold h-9"
+                    className="border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 rounded-xl text-xs font-bold h-9 shrink-0 self-start sm:self-auto"
                   >
                     Kosongkan Konten
                   </Button>
                 </CardContent>
-              </Card>
-
-              {/* Instant Snapshot Backup */}
-              <Card className="rounded-2xl border border-border/80 shadow-xs bg-card overflow-hidden">
-                <CardHeader className="p-5 pb-3 border-b border-border/60 bg-muted/20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                  <div>
-                    <CardTitle className="text-sm font-bold text-foreground flex items-center gap-2">
-                      <Download className="h-4 w-4 text-primary" />
-                      Cadangkan Data Workspace (Instant Snapshot Backup)
-                    </CardTitle>
-                    <CardDescription className="text-xs text-muted-foreground mt-0.5">
-                      Ekspor seluruh data workspace ke satu berkas JSON.
-                    </CardDescription>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      window.location.href = `/api/tenant/${tenantSlug}/export`
-                      toast.success("Mengunduh Snapshot Backup", {
-                        description: "Berkas cadangan JSON sedang diunduh ke perangkat Anda.",
-                      })
-                    }}
-                    className="rounded-xl text-xs font-bold h-9 border-border/80 flex items-center gap-1.5 shrink-0"
-                  >
-                    <Download className="h-3.5 w-3.5 text-primary" />
-                    Unduh Snapshot Backup
-                  </Button>
-                </CardHeader>
               </Card>
 
               {/* Danger: Delete Workspace */}
@@ -1329,7 +1229,7 @@ export default function TenantSettingsPage() {
                     Hapus seluruh data workspace secara permanen.
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="p-5 pt-0 flex items-center justify-between">
+                <CardContent className="p-5 pt-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <p className="text-xs text-muted-foreground">Tindakan ini tidak dapat diurungkan kembali.</p>
                   <Button
                     variant="destructive"
@@ -1337,7 +1237,7 @@ export default function TenantSettingsPage() {
                       setDeleteConfirm("")
                       setShowDeleteDialog(true)
                     }}
-                    className="rounded-xl text-xs font-bold h-9 bg-rose-600 hover:bg-rose-700 text-white"
+                    className="rounded-xl text-xs font-bold h-9 bg-rose-600 hover:bg-rose-700 text-white shrink-0 self-start sm:self-auto"
                   >
                     Hapus Workspace Ini
                   </Button>
@@ -1458,12 +1358,12 @@ export default function TenantSettingsPage() {
 
               <div className="space-y-3 py-2">
                 <Label className="text-xs font-semibold">
-                  Ketik slug <span className="font-mono font-bold text-foreground">{tenantSlug}</span> untuk mengonfirmasi:
+                  Ketik slug <span className="font-mono font-bold text-foreground">{canonicalSlug}</span> untuk mengonfirmasi:
                 </Label>
                 <Input
                   value={deleteConfirm}
                   onChange={(e) => setDeleteConfirm(e.target.value)}
-                  placeholder={tenantSlug}
+                  placeholder={canonicalSlug}
                   className="rounded-xl text-xs font-mono"
                 />
               </div>
@@ -1479,9 +1379,10 @@ export default function TenantSettingsPage() {
                 <Button
                   variant="destructive"
                   onClick={handleDeleteWorkspace}
-                  disabled={deleteConfirm !== tenantSlug}
+                  disabled={(deleteConfirm !== canonicalSlug && deleteConfirm !== tenantSlug) || deleting}
                   className="rounded-xl text-xs font-bold h-9 bg-rose-600 hover:bg-rose-700"
                 >
+                  {deleting ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
                   Ya, Hapus Permanen
                 </Button>
               </DialogFooter>

@@ -3,6 +3,9 @@
 import { useState, useMemo } from "react"
 import { useParams } from "next/navigation"
 import { useSession } from "next-auth/react"
+import { copyToClipboard } from "@/lib/clipboard"
+import type { NextStep } from "@/lib/workspace-next-step"
+import { NextStepCard } from "./next-step-card"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -24,6 +27,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
 import { Progress } from "@/components/ui/progress"
+import { PreviewSessionsCard, type PreviewEntry } from "./infrastructure/preview-sessions-card"
 
 interface AssignedContentType {
   id: string
@@ -94,6 +98,9 @@ interface TenantDashboardClientProps {
   usage: any[]
   activities?: any[]
   session?: any
+  isDemoWorkspace?: boolean
+  previews?: PreviewEntry[]
+  nextStep?: NextStep
 }
 
 export default function TenantDashboardClient({
@@ -103,6 +110,9 @@ export default function TenantDashboardClient({
   stats: initialStats,
   usage: initialUsage,
   session: initialSession,
+  isDemoWorkspace = false,
+  previews = [],
+  nextStep,
 }: TenantDashboardClientProps) {
   const { data: sessionData } = useSession()
   const session = sessionData || initialSession
@@ -154,9 +164,9 @@ export default function TenantDashboardClient({
 
         <div className="flex flex-wrap items-center gap-2.5">
           <Button asChild className="h-9 px-4 text-xs font-bold rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs transition-all cursor-pointer">
-            <Link href={`/dashboard/${tenantId}/developer/aischema`}>
+            <Link href={`/dashboard/${tenantId}/developer/mcp`}>
               <Sparkles className="h-3.5 w-3.5 mr-1.5" />
-              AI Schema Generator
+              Server MCP
             </Link>
           </Button>
 
@@ -175,6 +185,8 @@ export default function TenantDashboardClient({
           </Button>
         </div>
       </div>
+
+      {nextStep && <NextStepCard nextStep={nextStep} />}
 
       {/* Live Vercel Production Website Banner */}
       {currentTenant?.vercelDeploymentUrl && (
@@ -205,7 +217,7 @@ export default function TenantDashboardClient({
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  navigator.clipboard.writeText(currentTenant.vercelDeploymentUrl!)
+                  copyToClipboard(currentTenant.vercelDeploymentUrl!)
                   toast.success("Subdomain disalin ke clipboard!")
                 }}
                 className="rounded-xl h-8 px-3 text-xs font-semibold border-border/80"
@@ -242,7 +254,30 @@ export default function TenantDashboardClient({
           no confirmed-live Vercel deployment (either it was never deployed,
           or the project was deleted directly on vercel.com and the backend
           detected that and cleared the stale record). */}
-      {!currentTenant?.vercelDeploymentUrl && (
+      {/* A demo workspace only backs catalog Website Templates: it is never
+          deployed to production, so show its preview/demo URLs instead. */}
+      {isDemoWorkspace && (
+        <Card className="rounded-2xl border border-dashed border-border/80 bg-muted/20 p-4 space-y-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
+              <Eye className="h-5 w-5" />
+            </div>
+            <div className="space-y-0.5 min-w-0">
+              <span className="text-xs font-bold text-foreground">Workspace Demo Website Template</span>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Workspace internal untuk demo katalog. Tidak di-deploy ke production; preview dan demo dikelola lewat MCP Global.
+              </p>
+            </div>
+          </div>
+          <PreviewSessionsCard
+            tenantSlug={tenantId}
+            previews={previews}
+            isDemoWorkspace={isDemoWorkspace}
+          />
+        </Card>
+      )}
+
+      {!currentTenant?.vercelDeploymentUrl && !isDemoWorkspace && (
         <Card className="rounded-2xl border border-dashed border-border/80 bg-muted/20 p-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
@@ -252,7 +287,7 @@ export default function TenantDashboardClient({
               <div className="space-y-0.5 min-w-0">
                 <span className="text-xs font-bold text-foreground">Website Frontend Belum Di-deploy</span>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Belum ada situs live di SaCMS Cloud Hosting untuk workspace ini. Kembangkan frontend-nya di IDE lalu deploy lewat tool MCP <code className="font-mono text-primary">deploy_to_sacms</code>.
+                  Belum ada situs live di SaCMS Cloud Hosting untuk workspace ini. Bangun website lewat MCP dengan preview langsung di Sandbox, lalu rilis dengan <strong className="text-foreground">Deploy Production</strong> di Hosting.
                 </p>
               </div>
             </div>
@@ -260,12 +295,12 @@ export default function TenantDashboardClient({
               <Button asChild size="sm" className="rounded-xl h-8 px-3.5 text-xs font-bold bg-primary text-primary-foreground shadow-xs">
                 <Link href={`/dashboard/${tenantId}/developer/mcp`}>
                   <Plug className="h-3.5 w-3.5 mr-1.5" />
-                  Hubungkan MCP & Deploy
+                  Hubungkan MCP
                 </Link>
               </Button>
               <Button variant="ghost" size="sm" asChild className="rounded-xl h-8 px-3 text-xs text-muted-foreground hover:text-foreground">
                 <Link href={`/dashboard/${tenantId}/infrastructure?tab=hosting`}>
-                  Detail Hosting
+                  Deploy di Hosting
                   <ArrowRight className="h-3 w-3 ml-1" />
                 </Link>
               </Button>
@@ -292,7 +327,7 @@ export default function TenantDashboardClient({
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <Button asChild className="h-9 px-4 text-xs font-bold rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs transition-all cursor-pointer">
-              <Link href={`/dashboard/${tenantId}/developer/aischema`}>
+              <Link href={`/dashboard/${tenantId}/developer/schema`}>
                 <Sparkles className="h-3.5 w-3.5 mr-1.5" />
                 Buka AI Schema Generator
               </Link>
@@ -336,7 +371,8 @@ export default function TenantDashboardClient({
           { label: "Media Storage", current: 0, limit: 104857600, unit: "bytes" },
           { label: "Team Members", current: 1, limit: 3, unit: "users" }
         ]).map((item) => {
-          const percentage = Math.min(100, (item.current / item.limit) * 100)
+          const isUnlimited = item.limit <= 0 || (item.unit === 'bytes' ? item.limit >= 999999 * 1024 * 1024 : item.limit >= 999999)
+          const percentage = isUnlimited ? 0 : Math.min(100, (item.current / item.limit) * 100)
           const formatValue = (val: number, unit: string) => {
             if (unit === "bytes") {
               const mb = val / (1024 * 1024)
@@ -351,7 +387,7 @@ export default function TenantDashboardClient({
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-foreground">{item.label}</span>
                   <span className="text-[11px] font-semibold text-muted-foreground font-mono">
-                    {formatValue(item.current, item.unit)} / {(item.unit === 'bytes' ? item.limit >= 999999 * 1024 * 1024 : item.limit >= 999999) ? "Unlimited" : formatValue(item.limit, item.unit)}
+                    {formatValue(item.current, item.unit)} / {isUnlimited ? "Unlimited" : formatValue(item.limit, item.unit)}
                   </span>
                 </div>
                 <div className="h-1.5 w-full bg-muted rounded-full overflow-hidden">
@@ -390,11 +426,11 @@ export default function TenantDashboardClient({
       {/* Quick Stats KPI Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
         {[
-          { label: "Aset Media", value: stats?.mediaCount ?? 0, icon: ImageIcon, color: "text-blue-500", bg: "bg-blue-500/10", href: `/dashboard/${tenantId}/media` },
-          { label: "Anggota Tim", value: stats?.memberCount ?? 1, icon: Users, color: "text-purple-500", bg: "bg-purple-500/10", href: `/dashboard/${tenantId}/users` },
-          { label: "Member Aplikasi", value: stats?.appMemberCount ?? 0, icon: UserCheck, color: "text-indigo-500", bg: "bg-indigo-500/10", href: `/dashboard/${tenantId}/users-permissions/members` },
-          { label: "Webhook Aktif", value: stats?.webhookCount ?? 0, icon: Webhook, color: "text-amber-500", bg: "bg-amber-500/10", href: `/dashboard/${tenantId}/developer/webhooks` },
-          { label: "API Token", value: stats?.apiTokenCount ?? 0, icon: Key, color: "text-emerald-500", bg: "bg-emerald-500/10", href: `/dashboard/${tenantId}/developer/api-keys` },
+          { label: "Aset Media", value: stats?.mediaCount ?? 0, icon: ImageIcon, color: "text-primary", bg: "bg-primary/10", href: `/dashboard/${tenantId}/media` },
+          { label: "Anggota Tim", value: stats?.memberCount ?? 1, icon: Users, color: "text-foreground", bg: "bg-muted", href: `/dashboard/${tenantId}/users` },
+          { label: "Member Aplikasi", value: stats?.appMemberCount ?? 0, icon: UserCheck, color: "text-primary", bg: "bg-primary/10", href: `/dashboard/${tenantId}/users-permissions/members` },
+          { label: "Webhook Aktif", value: stats?.webhookCount ?? 0, icon: Webhook, color: "text-foreground", bg: "bg-muted", href: `/dashboard/${tenantId}/developer/webhooks` },
+          { label: "API Token", value: stats?.apiTokenCount ?? 0, icon: Key, color: "text-primary", bg: "bg-primary/10", href: `/dashboard/${tenantId}/developer/api-keys` },
         ].map((kpi) => (
           <Link key={kpi.label} href={kpi.href}>
             <Card className="hover:border-primary/40 hover:shadow-md transition-all cursor-pointer border border-border/80 bg-card rounded-2xl shadow-xs group">
@@ -438,7 +474,7 @@ export default function TenantDashboardClient({
                   const pct = (numCount / totalEntries) * 100
                   const colors: Record<string, string> = {
                     draft: "bg-muted-foreground/60", in_review: "bg-amber-400", approved: "bg-blue-400",
-                    scheduled: "bg-purple-400", published: "bg-emerald-500", archived: "bg-orange-400",
+                    scheduled: "bg-purple-400", published: "bg-emerald-500", archived: "bg-orange-400", rejected: "bg-destructive",
                   }
                   return <div key={key} className={cn("h-full transition-all", colors[key])} style={{ width: `${pct}%` }} />
                 })}
@@ -530,7 +566,9 @@ export default function TenantDashboardClient({
                               </div>
                               <div className="min-w-0">
                                 <p className="text-xs font-bold text-foreground truncate group-hover:text-primary transition-colors">{ct.name}</p>
-                                <p className="text-[11px] text-muted-foreground mt-0.5 font-mono">{ct._count?.entries ?? 0} entri &middot; {ct.fields?.length ?? 0} field</p>
+                                <p className="text-[11px] text-muted-foreground mt-0.5 font-mono">
+                                  {(ct as any).entryCount ?? ct._count?.entries ?? 0} entri &middot; {ct.fields?.length ?? 0} field
+                                </p>
                               </div>
                             </div>
                             <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-all shrink-0" />

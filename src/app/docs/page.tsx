@@ -1,14 +1,15 @@
 import type { Metadata } from "next"
 import { DocsClient } from "./docs-client"
+import { WORKSPACE_MCP_TOOLS, WORKSPACE_MCP_VERSION } from "./workspace-mcp-catalog"
 import { getSiteUrl, SEO_CONFIG, generateDocsJsonLd } from "@/lib/seo"
 
 const siteUrl = getSiteUrl()
 const docsUrl = `${siteUrl}/docs`
 
 export const metadata: Metadata = {
-  title: "API & Model Context Protocol (MCP) Documentation — SaCMS",
+  title: { absolute: "Dokumentasi Workspace MCP, REST API & GraphQL — SaCMS" },
   description:
-    "Dokumentasi lengkap REST API, Dynamic GraphQL, TypeScript SDK, dan Model Context Protocol (MCP) Server untuk Cursor, Claude, Windsurf, VS Code, dan AI Agents.",
+    `Panduan lengkap Dual MCP Server v${WORKSPACE_MCP_VERSION} (${WORKSPACE_MCP_TOOLS.length} Workspace Tools, Live Sandbox Preview, OAuth 2.1 PKCE, Tool Profiles), REST API (?locale=), Dynamic GraphQL, dan TypeScript SDK untuk Antigravity, Cursor, VS Code Copilot, Claude, dan ChatGPT.`,
   keywords: [
     "SaCMS Documentation",
     "Headless CMS API",
@@ -55,7 +56,7 @@ export default function DocsPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(docsJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(docsJsonLd).replace(/</g, "\\u003c") }}
       />
       <DocsClient />
     </>

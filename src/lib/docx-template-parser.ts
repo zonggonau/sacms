@@ -11,30 +11,46 @@ export interface ExtractedPlaceholder {
 }
 
 /**
- * Infer the best field type based on the placeholder name
+ * Infer the best field type based on the placeholder name using token boundaries
+ * so short keywords (e.g. "wa", "isi", "no", "rp") don't falsely match inside
+ * unrelated words like "nama_siswa", "jadwal", "posisi", "ekonomi", or "korporasi".
  */
 export function inferFieldType(variableName: string): string {
-  const v = variableName.toLowerCase().replace(/[^a-z0-9]/g, "")
+  const normalized = variableName
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+  const tokens = normalized.split(/[^a-z0-9]+/).filter(Boolean)
+  const tokenSet = new Set(tokens)
 
-  if (v.includes("alamat") || v.includes("isi") || v.includes("keterangan") || v.includes("deskripsi") || v.includes("catatan") || v.includes("body")) {
+  const hasExact = (...words: string[]) => words.some((w) => tokenSet.has(w))
+  const hasWordOrCompound = (...words: string[]) =>
+    words.some((w) => tokens.some((t) => t === w || (w.length >= 4 && t.includes(w))))
+
+  if (hasExact("isi", "body") || hasWordOrCompound("alamat", "keterangan", "deskripsi", "catatan")) {
     return "textarea"
   }
-  if (v.includes("hp") || v.includes("telp") || v.includes("phone") || v.includes("wa")) {
+  if (hasExact("hp", "wa", "telp", "phone") || hasWordOrCompound("telepon", "whatsapp", "handphone", "phone", "telp")) {
     return "phone"
   }
-  if (v.includes("email") || v.includes("surel")) {
-    return "text"
+  if (hasWordOrCompound("email", "surel")) {
+    return "email"
   }
-  if (v.includes("nip") || v.includes("nik") || v.includes("nomor") || v.includes("no") || v.includes("umur") || v.includes("tahun") || v.includes("jumlah") || v.includes("kuota") || v.includes("angka")) {
-    return "number"
-  }
-  if (v.includes("tgl") || v.includes("tanggal") || v.includes("date") || v.includes("lahir") || v.includes("waktu")) {
-    return "date"
-  }
-  if (v.includes("gaji") || v.includes("harga") || v.includes("biaya") || v.includes("nominal") || v.includes("tarif") || v.includes("rp") || v.includes("amount")) {
+  if (hasExact("rp") || hasWordOrCompound("gaji", "harga", "biaya", "nominal", "tarif", "amount")) {
     return "currency"
   }
-  if (v.includes("foto") || v.includes("gambar") || v.includes("image") || v.includes("logo") || v.includes("lampiran") || v.includes("file") || v.includes("ttd") || v.includes("paraf")) {
+  if (
+    hasExact("nip", "nik", "no", "nomor", "umur", "tahun", "jumlah", "kuota", "angka") ||
+    hasWordOrCompound("nomor", "jumlah", "kuota", "angka")
+  ) {
+    return "number"
+  }
+  if (hasExact("tgl", "date", "lahir", "waktu") || hasWordOrCompound("tanggal", "lahir", "waktu")) {
+    return "date"
+  }
+  if (
+    hasExact("foto", "file", "logo", "ttd", "paraf", "image") ||
+    hasWordOrCompound("foto", "gambar", "image", "logo", "lampiran", "paraf")
+  ) {
     return "media"
   }
 

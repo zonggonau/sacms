@@ -12,6 +12,12 @@ node_modules
 
 # testing
 /coverage
+/e2e/.auth/
+/e2e/storageState.json
+
+# Local database and test artifacts must never enter Git.
+/.local-backups/
+*.dump
 
 # next.js
 /.next/
@@ -19,10 +25,15 @@ node_modules
 
 # production
 /build
+/packages/sacms-mcp/dist/
 
 # misc
 .DS_Store
 *.pem
+# License RSA public key is a verification key, not a secret — it must ship
+# in the Docker image (see Dockerfile) or parseLicenseKey() ENOENTs in every
+# deployed container. license-private.pem stays ignored; never add it here.
+!keys/license-public.pem
 
 # debug
 npm-debug.log*
@@ -43,7 +54,7 @@ local-*
 .claude
 .z-ai-config
 dev.log
-test
+/test
 prompt
 
 server.log

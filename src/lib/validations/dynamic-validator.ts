@@ -1,5 +1,6 @@
 import { z } from "zod/v4"
 import { db } from "@/lib/database"
+import { isFieldVisible, isStudioFieldEnabled } from "@/lib/field-visibility"
 import type { PrismaClient } from "../../../prisma/generated-client"
 
 /**
@@ -22,7 +23,7 @@ export async function validateDynamicContent(
   tenantId: string,
   data: Record<string, any>,
   entryId?: string, // Pass entryId for updates to skip self-uniqueness check
-  options: { enforceRequired?: boolean; client?: PrismaClient } = {}
+  options: { enforceRequired?: boolean; client?: PrismaClient; studio?: boolean } = {}
 ): Promise<{ success: boolean; errors?: Record<string, string> }> {
   const enforceRequired = options.enforceRequired ?? true
   const client = options.client ?? db
@@ -36,8 +37,13 @@ export async function validateDynamicContent(
   for (const field of fields) {
     const value = data[field.slug]
 
-    // Check Required
-    if (enforceRequired && field.required) {
+    // Check Required (skip fields hidden by conditional visibility `options.showIf`)
+    if (
+      enforceRequired &&
+      field.required &&
+      isFieldVisible(field, data) &&
+      (!options.studio || isStudioFieldEnabled(field))
+    ) {
       if (value === undefined || value === null || value === "") {
         errors[field.slug] = `${field.name} is required`
         continue
@@ -106,27 +112,72 @@ export async function validateDynamicContent(
           break
         }
 
-        if (!field.relationSlug) break
-        const targetContentType = await client.contentType.findFirst({
+        const relTargetSlug =
+          field.relationSlug ||
+          (typeof opts?.targetSlug === "string" ? opts.targetSlug : "") ||
+          (typeof opts?.targetContentType === "string" ? opts.targetContentType : "")
+
+        if (opts?.targetModel === "single-type") {
+          if (!relTargetSlug) break
+          const targetSingleType = await (client as any).singleType?.findFirst?.({
+            where: {
+              slug: relTargetSlug,
+              draftTemplateId: null,
+              OR: [
+                { tenantId },
+                { tenantId: null, tenants: { some: { tenantId, enabled: true } } },
+              ],
+            },
+            select: { id: true, slug: true },
+          })
+          if (!targetSingleType) {
+            errors[field.slug] = `${field.name} points at an unknown single type`
+            break
+          }
+          const validValues = new Set([targetSingleType.id, targetSingleType.slug])
+          if (!(targetIds as string[]).every((v) => validValues.has(v))) {
+            errors[field.slug] = `${field.name} references a single type that doesn't exist`
+          }
+          break
+        }
+
+        if (!relTargetSlug) break
+        // Deterministic lookup: prefer tenant-owned model first, otherwise require an assigned/enabled global model.
+        let targetContentType = await client.contentType.findFirst({
           where: {
-            slug: field.relationSlug,
+            slug: relTargetSlug,
+            tenantId,
             draftTemplateId: null,
-            OR: [{ tenantId }, { tenantId: null }],
           },
-          select: { id: true },
+          select: { id: true, tenantId: true },
         })
+        if (!targetContentType) {
+          targetContentType = await client.contentType.findFirst({
+            where: {
+              slug: relTargetSlug,
+              tenantId: null,
+              draftTemplateId: null,
+              tenants: { some: { tenantId, enabled: true } },
+            },
+            select: { id: true, tenantId: true },
+          })
+        }
         if (!targetContentType) {
           errors[field.slug] = `${field.name} points at an unknown content type`
           break
         }
+        const uniqueTargetIds = Array.from(new Set(targetIds as string[]))
         const foundCount = await client.contentEntry.count({
           where: {
-            id: { in: targetIds as string[] },
+            id: { in: uniqueTargetIds },
             contentTypeId: targetContentType.id,
-            OR: [{ tenantId }, { tenantId: null }],
+            deletedAt: null,
+            ...(targetContentType.tenantId === null
+              ? { OR: [{ tenantId }, { tenantId: null }] }
+              : { tenantId }),
           },
         })
-        if (foundCount !== targetIds.length) {
+        if (foundCount !== uniqueTargetIds.length) {
           errors[field.slug] = `${field.name} references one or more entries that don't exist`
         }
         break
@@ -140,6 +191,7 @@ export async function validateDynamicContent(
         where: {
           contentTypeId,
           tenantId,
+          deletedAt: null,
           id: entryId ? { not: entryId } : undefined,
           data: {
             path: [field.slug],

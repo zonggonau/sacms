@@ -31,6 +31,7 @@ import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
 import type { WorkspaceResource } from "@/lib/plan-enforcement"
 import { roleMeets, type StaffRole } from "@/lib/rbac/staff"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
 
 /** Best-effort route path for logs, tolerant of a plain Request in tests. */
 function routePath(request: NextRequest): string {
@@ -51,6 +52,7 @@ export type ApiErrorCode =
   | "conflict"
   | "rate_limited"
   | "plan_limit"
+  | "workspace_database_unavailable"
   | "internal"
 
 const DEFAULT_STATUS: Record<ApiErrorCode, number> = {
@@ -63,6 +65,7 @@ const DEFAULT_STATUS: Record<ApiErrorCode, number> = {
   // Historically plan-limit denials returned 403; keep that so existing clients
   // that branch on the status don't regress.
   plan_limit: 403,
+  workspace_database_unavailable: 503,
   internal: 500,
 }
 
@@ -74,6 +77,7 @@ const DEFAULT_MESSAGE: Record<ApiErrorCode, string> = {
   conflict: "That conflicts with something that already exists",
   rate_limited: "Too many requests — slow down",
   plan_limit: "Your plan's limit for this has been reached",
+  workspace_database_unavailable: "Workspace database is temporarily unavailable. Try again shortly.",
   internal: "Something went wrong on our end",
 }
 
@@ -97,9 +101,13 @@ export function apiError(code: ApiErrorCode, opts: ApiErrorOptions = {}): NextRe
 
 /**
  * Log the real error and return a generic 500. Never leaks `error.message`,
- * Prisma constraint text, or a stack to the client.
+ * Prisma constraint text, or a stack to the client — except for the one
+ * known, deliberate exception below.
  */
 export function handleRouteError(error: unknown, context?: { route?: string; method?: string }): NextResponse {
+  if (error instanceof TenantDatabaseUnavailableError) {
+    return apiError("workspace_database_unavailable", { headers: { "Retry-After": "30", "Cache-Control": "no-store" } })
+  }
   const tag = context?.route ? `[${context.method ?? "?"} ${context.route}]` : "[api]"
   console.error(`${tag} unhandled error:`, error)
   // Sentry (configured in sentry.*.config.ts) auto-captures uncaught errors;
@@ -107,6 +115,30 @@ export function handleRouteError(error: unknown, context?: { route?: string; met
   import("@sentry/nextjs")
     .then((Sentry) => Sentry.captureException(error, { tags: { route: context?.route ?? "unknown" } }))
     .catch(() => {})
+
+  // `enforceAiQuota` (src/lib/ai.ts) throws a plain Error with `.status = 429`
+  // and an already user-safe, pre-written message ("AI credits depleted...",
+  // "AI Quota Exceeded...") when a user/tenant is out of AI quota — an
+  // expected, actionable 429, not a crash. It's called from deep inside
+  // shared AI helpers (the AI Schema Generator), not from a route handler,
+  // so it can't call apiError() itself. Surface it here instead of masking
+  // "you're out of credits" as a generic 500.
+  if (error instanceof Error && (error as { status?: unknown }).status === 429) {
+    return apiError("rate_limited", { message: error.message })
+  }
+
+  // ai-schema-generator.ts throws a plain Error with `.status = 503` and an
+  // already user-safe message when the real AI call fails for a reason
+  // that ISN'T the user's own depleted credits (Gateway not configured, a
+  // provider/Gateway outage, the platform's own upstream AI subscription
+  // exhausted, …) — by deliberate product decision this must surface as a
+  // clear, distinct notice rather than a 429 ("top up your credits", wrong)
+  // or a silently-swapped fallback schema (confusing, looked AI-generated
+  // but wasn't).
+  if (error instanceof Error && (error as { status?: unknown }).status === 503) {
+    return apiError("internal", { message: error.message, status: 503 })
+  }
+
   return apiError("internal")
 }
 
@@ -165,6 +197,70 @@ interface StaffAuthOptions {
  *
  * The `[tenant]` param is read from `context.params`.
  */
+export function isCrossOriginSubdomainCsrf(request: NextRequest): boolean {
+  if (!["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) return false
+
+  // Modern browsers send Sec-Fetch-Site on state-changing requests even when Origin is omitted
+  const secFetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase()
+  if (secFetchSite === "cross-site") return true
+
+  const origin = request.headers.get("origin")
+  if (!origin) return false
+  if (origin.trim().toLowerCase() === "null") return true
+
+  try {
+    const originUrl = new URL(origin)
+    const originHost = originUrl.host.toLowerCase()
+    const rawForwardedHost = request.headers.get("x-forwarded-host")
+    // Read right-most x-forwarded-host hop appended by the trusted reverse proxy
+    const forwardedHost = rawForwardedHost ? rawForwardedHost.split(",").pop()?.trim() : ""
+    const requestHost = (
+      forwardedHost ||
+      request.headers.get("host") ||
+      request.nextUrl?.host ||
+      ""
+    )
+      .split(",")[0]
+      .trim()
+      .toLowerCase()
+    if (!requestHost) return false
+
+    // In production, reject HTTP->HTTPS downgrade origins even on the same host
+    if (process.env.NODE_ENV === "production") {
+      const rawFwdProto = request.headers.get("x-forwarded-proto")
+      const reqProto = (
+        (rawFwdProto ? rawFwdProto.split(",").pop()?.trim() : "") ||
+        request.nextUrl?.protocol?.replace(/:$/, "") ||
+        ""
+      ).toLowerCase()
+      if (reqProto === "https" && originUrl.protocol !== "https:") {
+        return true
+      }
+    }
+
+    if (originHost === requestHost) return false
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL
+    if (appUrl) {
+      try {
+        const parsedAppUrl = new URL(appUrl)
+        if (
+          originHost === parsedAppUrl.host.toLowerCase() &&
+          (process.env.NODE_ENV !== "production" || originUrl.protocol === parsedAppUrl.protocol)
+        ) {
+          return false
+        }
+      } catch {
+        // ignore invalid env
+      }
+    }
+    return true
+  } catch {
+    return true
+  }
+}
+
+const SUSPENDED_ALLOWED_PATH_RE = /\/api\/tenant\/[^/]+\/(subscriptions?|billing|invoices|transactions|support)(\/|$)/
+
 export function withStaffAuth(
   handler: (request: NextRequest, context: RouteContext, ctx: StaffContext) => Promise<Response> | Response,
   options: StaffAuthOptions = {},
@@ -172,6 +268,10 @@ export function withStaffAuth(
   return async (request: NextRequest, context: RouteContext): Promise<Response> => {
     const routeInfo = { route: routePath(request), method: request.method }
     try {
+      if (isCrossOriginSubdomainCsrf(request)) {
+        return apiError("forbidden", { message: "Cross-origin state-changing request rejected" })
+      }
+
       const session = await getServerSession(authOptions)
       if (!session?.user) return apiError("unauthorized")
 
@@ -181,6 +281,19 @@ export function withStaffAuth(
 
       const access = await getTenantAccess(session, tenantParam)
       if (!access) return apiError("forbidden", { message: "You are not a member of this workspace" })
+
+      // Block suspended workspaces from all tenant management APIs (except billing renewal & support)
+      const tenantStatus = access.tenant?.status
+      if (
+        tenantStatus &&
+        tenantStatus !== "active" &&
+        !["super_admin", "developer"].includes(session.user.role) &&
+        !SUSPENDED_ALLOWED_PATH_RE.test(routeInfo.route)
+      ) {
+        return apiError("forbidden", {
+          message: "Workspace ini sedang ditangguhkan. Hubungi tim support atau selesaikan langganan terlebih dahulu.",
+        })
+      }
 
       if (options.minRole && !roleMeets(access.role, options.minRole)) {
         return apiError("forbidden", { message: `This action requires the ${options.minRole} role or higher` })
@@ -224,6 +337,10 @@ export function withAdminAuth(
   return async (request: NextRequest, context: RouteContext): Promise<Response> => {
     const routeInfo = { route: routePath(request), method: request.method }
     try {
+      if (isCrossOriginSubdomainCsrf(request)) {
+        return apiError("forbidden", { message: "Cross-origin state-changing request rejected" })
+      }
+
       const session = await getServerSession(authOptions)
       if (!session?.user) return apiError("unauthorized")
       if (!allowed.has(session.user.role)) {

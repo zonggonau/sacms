@@ -1,11 +1,17 @@
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { db, getTenantDb } from "@/lib/database"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
+import { WorkspaceDbUnavailable } from "@/components/dashboard/workspace-db-unavailable"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { enforcePlanLimit } from "@/lib/plan-enforcement"
 import { getSingleTypesAction } from "@/actions/single-types"
 import { redirect } from "next/navigation"
 import TenantDashboardClient from "./client-page"
+import { userApiKeyWhere } from "@/lib/api-token-registry"
+import { listWorkspacePreviews } from "@/lib/infrastructure/workspace-previews"
+import { deriveNextStep } from "@/lib/workspace-next-step"
+import { loadWorkspaceFacts } from "@/lib/workspace-next-step-facts"
 
 export default async function TenantDashboardPage({
   params,
@@ -13,7 +19,7 @@ export default async function TenantDashboardPage({
   params: Promise<{ tenant: string }>
 }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant: tenantSlug } = await params
   const access = await getTenantAccess(session, tenantSlug)
@@ -21,7 +27,25 @@ export default async function TenantDashboardPage({
   if (!access) redirect("/dashboard")
 
   const tenantId = access.tenantId
-  const tenantDb = await getTenantDb(tenantSlug)
+  let tenantDb: Awaited<ReturnType<typeof getTenantDb>>
+  try {
+    tenantDb = await getTenantDb(tenantSlug)
+    // Verify dedicated BYO DB is reachable up front so an outage renders a clear
+    // recovery card instead of cascading console errors or an empty all-zero dashboard.
+    if (tenantDb !== db) {
+      await tenantDb.$queryRaw`SELECT 1`
+    }
+  } catch (err) {
+    if (err instanceof TenantDatabaseUnavailableError) {
+      return (
+        <WorkspaceDbUnavailable
+          tenantSlug={access.tenant.slug}
+          canManageOwnerInfra={access.role === "owner"}
+        />
+      )
+    }
+    throw err
+  }
 
   // 1. Fetch Content Types (with safe fallback)
   const availableContentTypes = await tenantDb.contentType.findMany({
@@ -38,7 +62,7 @@ export default async function TenantDashboardPage({
   const contentTypes = await Promise.all(
     availableContentTypes.map(async (contentType) => {
       const entryCount = await tenantDb.contentEntry.count({
-        where: { contentTypeId: contentType.id, tenantId: tenantId },
+        where: { contentTypeId: contentType.id, tenantId: tenantId, deletedAt: null },
       }).catch(() => 0)
 
       const formattedFields = (contentType.schemaFields || []).map(field => {
@@ -89,13 +113,14 @@ export default async function TenantDashboardPage({
     tenantDb.tenantSingleTypeAssignment.count({ where: { tenantId } }).catch(() => 0),
     tenantDb.contentEntry.groupBy({
       by: ["status"],
-      where: { tenantId },
+      where: { tenantId, deletedAt: null },
       _count: { _all: true },
     }).catch(() => []),
-    tenantDb.apiToken.count({ where: { tenantId } }).catch(() => 0),
+    // Hand-managed keys only — not MCP, hosting deploy, or Sandbox preview tokens.
+    tenantDb.apiToken.count({ where: userApiKeyWhere(tenantId) }).catch(() => 0),
     tenantDb.webhook.count({ where: { tenantId } }).catch(() => 0),
     tenantDb.contentEntry.findMany({
-      where: { tenantId },
+      where: { tenantId, deletedAt: null },
       select: {
         id: true,
         status: true,
@@ -136,6 +161,7 @@ export default async function TenantDashboardPage({
     effectiveVercelUrl,
     tenantData?.vercelProjectId || null,
     tenantDb,
+    access.tenant.slug,
   )
 
   const stats = {
@@ -212,14 +238,29 @@ export default async function TenantDashboardPage({
     user: "Pengguna",
   }))
 
+  const { isDemoWorkspace, previews } = await listWorkspacePreviews(tenantId, access.tenant.slug)
+    .catch(() => ({ isDemoWorkspace: false, previews: [] }))
+
+  // Same derivation the get_next_step MCP tool uses. hasSite comes from the
+  // hosting check above, which already clears a Vercel project deleted outside
+  // SaCMS, so the card does not claim a live site that is gone.
+  const nextStepFacts = await loadWorkspaceFacts(tenantId, access.tenant.slug)
+  const nextStep = deriveNextStep(
+    { ...nextStepFacts, hasSite: Boolean(hostingStatus.url) },
+    access.tenant.slug,
+  )
+
   return (
     <TenantDashboardClient
       tenantId={tenantId}
+      isDemoWorkspace={isDemoWorkspace}
+      previews={previews}
       stats={stats}
       contentTypes={contentTypes}
       singleTypes={singleTypes}
       usage={usage}
       activities={activities}
+      nextStep={nextStep}
     />
   )
 }

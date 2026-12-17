@@ -23,7 +23,7 @@ describe("platform object storage", () => {
 
   it("puts workspace media in a folder named by the workspace id", () => {
     const key = generateTenantMediaKey("cmabc123", "Foto Kantor.JPG")
-    expect(key).toMatch(/^cmabc123\/jpg\/foto_kantor_\d+\.jpg$/)
+    expect(key).toMatch(/^cmabc123\/jpg\/foto_kantor_\d+_[a-f0-9]{12}\.jpg$/)
     expect(isPlatformStorageKey(key)).toBe(true)
     expect(isPlatformStorageKey("upload/acme/jpg/a.jpg")).toBe(false)
   })

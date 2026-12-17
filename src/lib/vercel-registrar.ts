@@ -4,6 +4,11 @@
  * and automated domain purchasing with profit margin markup.
  */
 
+import { getVercelToken, getVercelTeamId } from "./vercel-client"
+import { isMockAllowed, requireCredentialOutsideMock } from "./dev-mode"
+
+const REGISTRAR_TIMEOUT_MS = 15_000
+
 export interface ContactInformation {
   firstName: string
   lastName: string
@@ -35,12 +40,12 @@ export const SUPPORTED_TLDS: TldConfig[] = [
   { tld: "co", category: "global", name: ".co", mockPriceUsd: 25 },
   { tld: "info", category: "global", name: ".info", mockPriceUsd: 12 },
 
-  // Indonesia
-  { tld: "id", category: "id", name: ".id", mockPriceUsd: 15, badge: "Resmi ID" },
+  // Indonesia (multi-label TLDs listed before .id, and findMatchingTld also matches longest-first)
   { tld: "co.id", category: "id", name: ".co.id", mockPriceUsd: 18, badge: "Bisnis ID" },
   { tld: "my.id", category: "id", name: ".my.id", mockPriceUsd: 2, badge: "Hemat" },
   { tld: "biz.id", category: "id", name: ".biz.id", mockPriceUsd: 3.5 },
   { tld: "web.id", category: "id", name: ".web.id", mockPriceUsd: 4 },
+  { tld: "id", category: "id", name: ".id", mockPriceUsd: 15, badge: "Resmi ID" },
 
   // Tech & AI
   { tld: "io", category: "tech", name: ".io", mockPriceUsd: 45, badge: "Startup" },
@@ -138,15 +143,26 @@ export function getDomainPriceBreakdown(priceUsd: number, options?: ConvertOptio
   }
 }
 
+const TLDS_BY_LENGTH_DESC = [...SUPPORTED_TLDS].sort((a, b) => b.tld.length - a.tld.length)
+
+/** Matches the longest supported TLD suffix (e.g. `.co.id` before `.id`). */
+export function findMatchingTld(domain: string): TldConfig | undefined {
+  const clean = domain.toLowerCase().trim()
+  return TLDS_BY_LENGTH_DESC.find((t) => clean.endsWith(`.${t.tld}`))
+}
+
 /**
  * Check if a domain is available on Vercel Registrar
  */
 export async function checkDomainAvailability(domain: string): Promise<{ available: boolean }> {
-  const token = process.env.VERCEL_API_TOKEN
-  const teamId = process.env.VERCEL_TEAM_ID
+  const token = await getVercelToken()
+  const teamId = await getVercelTeamId()
 
   if (!token) {
-    // Sandbox / Mock simulation for development
+    if (!isMockAllowed("vercel", false)) {
+      requireCredentialOutsideMock("vercel", "VERCEL_ACCESS_TOKEN")
+    }
+    // Sandbox / Mock simulation for development/test only
     const clean = domain.toLowerCase().trim()
     const isMockAvailable = !clean.startsWith("taken") && !clean.startsWith("google") && !clean.startsWith("apple") && !clean.startsWith("microsoft")
     return { available: isMockAvailable }
@@ -162,6 +178,7 @@ export async function checkDomainAvailability(domain: string): Promise<{ availab
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
+      signal: AbortSignal.timeout(REGISTRAR_TIMEOUT_MS),
     })
 
     if (!res.ok) {
@@ -179,46 +196,51 @@ export async function checkDomainAvailability(domain: string): Promise<{ availab
 }
 
 /**
- * Get domain pricing from Vercel Registrar API (returns price in USD)
+ * Get domain pricing from Vercel Registrar API (returns price in USD).
+ * NEVER silently falls back to a hardcoded $14 price on API failure — throws so
+ * real checkout cannot bill $14 for a premium or .ai domain.
  */
 export async function getDomainPrice(domain: string): Promise<{ priceUsd: number; periodYears: number }> {
-  const token = process.env.VERCEL_API_TOKEN
-  const teamId = process.env.VERCEL_TEAM_ID
+  const token = await getVercelToken()
+  const teamId = await getVercelTeamId()
 
   if (!token) {
-    // Look up mock price from supported TLDs
-    const clean = domain.toLowerCase().trim()
-    const matchingTld = SUPPORTED_TLDS.find((t) => clean.endsWith(`.${t.tld}`))
+    if (!isMockAllowed("vercel", false)) {
+      requireCredentialOutsideMock("vercel", "VERCEL_ACCESS_TOKEN")
+    }
+    // Sandbox / Mock pricing for development/test only (longest-TLD match first)
+    const matchingTld = findMatchingTld(domain)
     const mockPrice = matchingTld ? matchingTld.mockPriceUsd : 14
     return { priceUsd: mockPrice, periodYears: 1 }
   }
 
-  try {
-    const url = new URL(`https://api.vercel.com/v1/registrar/domains/${encodeURIComponent(domain)}/price`)
-    if (teamId) url.searchParams.set("teamId", teamId)
+  const url = new URL(`https://api.vercel.com/v1/registrar/domains/${encodeURIComponent(domain)}/price`)
+  if (teamId) url.searchParams.set("teamId", teamId)
 
-    const res = await fetch(url.toString(), {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-    })
+  const res = await fetch(url.toString(), {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    signal: AbortSignal.timeout(REGISTRAR_TIMEOUT_MS),
+  })
 
-    if (!res.ok) {
-      console.warn(`[Vercel Registrar] Price check returned ${res.status} for ${domain}`)
-      const matchingTld = SUPPORTED_TLDS.find((t) => domain.toLowerCase().endsWith(`.${t.tld}`))
-      return { priceUsd: matchingTld ? matchingTld.mockPriceUsd : 14, periodYears: 1 }
-    }
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}))
+    const detail = errBody?.error?.message || errBody?.message || `HTTP ${res.status}`
+    console.warn(`[Vercel Registrar] Price check returned ${res.status} for ${domain}: ${detail}`)
+    throw new Error(`Gagal mengambil harga resmi domain ${domain} dari registrar (${detail}).`)
+  }
 
-    const data = await res.json()
-    return {
-      priceUsd: typeof data.price === "number" ? data.price : 14,
-      periodYears: typeof data.period === "number" ? data.period : 1,
-    }
-  } catch (error) {
-    console.error(`[Vercel Registrar] Error fetching price for ${domain}:`, error)
-    return { priceUsd: 14, periodYears: 1 }
+  const data = await res.json()
+  const priceUsd = typeof data?.price === "number" && Number.isFinite(data.price) && data.price > 0 ? data.price : null
+  if (priceUsd === null) {
+    throw new Error(`Harga registrar tidak valid untuk domain ${domain}.`)
+  }
+  return {
+    priceUsd,
+    periodYears: typeof data.period === "number" && Number.isFinite(data.period) && data.period > 0 ? data.period : 1,
   }
 }
 
@@ -230,10 +252,17 @@ export async function purchaseDomain(
   domain: string,
   params: PurchaseDomainParams
 ): Promise<{ success: boolean; data?: any; error?: string }> {
-  const token = process.env.VERCEL_API_TOKEN
-  const teamId = process.env.VERCEL_TEAM_ID
+  const token = await getVercelToken()
+  const teamId = await getVercelTeamId()
 
   if (!token) {
+    const { isMockAllowed } = await import("./dev-mode")
+    if (!isMockAllowed("vercel", false)) {
+      return {
+        success: false,
+        error: "VERCEL_ACCESS_TOKEN belum dikonfigurasi untuk pembelian domain di production.",
+      }
+    }
     console.log(`[Vercel Registrar (Sandbox)] Simulated purchase for ${domain} (expected $${params.expectedPrice})`)
     return {
       success: true,
@@ -264,6 +293,7 @@ export async function purchaseDomain(
         autoRenew: params.autoRenew ?? true,
         contactInformation: params.contactInformation,
       }),
+      signal: AbortSignal.timeout(REGISTRAR_TIMEOUT_MS),
     })
 
     const data = await res.json()

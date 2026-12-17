@@ -1,6 +1,5 @@
-"use client"
-
 import { Quote } from "lucide-react"
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import type { TestimonialItem } from "../types"
 import { sanitizeHtml } from "@/lib/sanitize-html"
 
@@ -8,10 +7,10 @@ export function TestimonialsSection({ testimonials = [] }: { testimonials?: Test
   if (!testimonials || testimonials.length === 0) return null
 
   return (
-    <section id="testimonials" className="py-24 sm:py-32 relative bg-background border-t border-border/50 overflow-hidden">
+    <section id="testimonials" className="py-24 sm:py-32 relative bg-background border-t border-border/50 scroll-mt-24 overflow-hidden">
       {/* Background Effect */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[1000px] h-[500px] opacity-10 pointer-events-none">
-        <div className="absolute inset-0 bg-gradient-to-tr from-primary/40 to-purple-500/40 blur-3xl rounded-full" />
+        <div className="absolute inset-0 bg-gradient-to-tr from-primary/25 to-primary/5 blur-3xl rounded-full" />
       </div>
 
       <div className="container px-6 max-w-7xl mx-auto relative z-10">
@@ -46,9 +45,11 @@ export function TestimonialsSection({ testimonials = [] }: { testimonials?: Test
               </div>
               
               <div className="relative z-10 flex items-center gap-3.5 pt-4 border-t border-border/50">
-                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-primary/80 to-blue-600/80 flex items-center justify-center font-black text-white text-base shrink-0 shadow-md shadow-primary/20 border border-white/10">
-                  {t.name?.[0]?.toUpperCase() || "?"}
-                </div>
+                <Avatar className="w-10 h-10 shrink-0 shadow-md shadow-primary/20 border border-white/10">
+                  <AvatarFallback className="bg-primary font-bold text-primary-foreground text-base">
+                    {t.name?.[0]?.toUpperCase() || "?"}
+                  </AvatarFallback>
+                </Avatar>
                 <div>
                   <p className="text-sm font-bold text-foreground group-hover:text-primary transition-colors">{t.name}</p>
                   <p className="text-xs text-muted-foreground font-medium">{t.role}{t.company ? <span className="text-primary/60"> • {t.company}</span> : ""}</p>

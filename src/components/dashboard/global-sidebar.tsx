@@ -5,11 +5,11 @@ import { usePathname } from "next/navigation"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet"
 import {
   LayoutDashboard,
   CreditCard,
-  Layers,
-  LayoutTemplate,
+  Server,
   LogOut,
   Menu,
   X,
@@ -34,9 +34,14 @@ interface GlobalSidebarProps {
   isEnterpriseMode?: boolean
   session?: any
   brandName?: string
+  /** Shows "Infrastruktur" (BYODB/BYOS) only for an Enterprise owner
+   *  (Enterprise plan or active Enterprise License) — see
+   *  isOwnerEligibleForByoInfra in src/lib/database.ts, checked
+   *  server-side in the layout that renders this sidebar. */
+  canUseByoInfra?: boolean
 }
 
-export function GlobalSidebar({ isEnterpriseMode, session, brandName }: GlobalSidebarProps = {}) {
+export function GlobalSidebar({ isEnterpriseMode, session, brandName, canUseByoInfra }: GlobalSidebarProps = {}) {
   const pathname = usePathname()
   const { theme, setTheme } = useTheme()
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -50,16 +55,29 @@ export function GlobalSidebar({ isEnterpriseMode, session, brandName }: GlobalSi
   const navItems: NavItem[] = [
     { title: "Workspaces", href: "/dashboard", icon: LayoutDashboard },
     { title: "Billing & Account", href: "/dashboard/billing", icon: CreditCard },
-    { title: "API & Dokumentasi", href: "/docs", icon: BookOpen },
   ]
 
-  // Add SaaS admin panel for super_admin
-  if (session?.user?.role === "super_admin") {
-    navItems.push({
-      title: "Super Admin Panel",
-      href: "/admin",
-      icon: Shield,
-    })
+  if (canUseByoInfra) {
+    navItems.push({ title: "Infrastruktur", href: "/dashboard/infrastructure", icon: Server })
+  }
+
+  navItems.push({ title: "API & Dokumentasi", href: "/docs", icon: BookOpen })
+
+  // Add a link into the admin portal for every platform staff role — each
+  // points at that role's own entry page since /admin itself (the
+  // dashboard home) redirects anyone but a super_admin straight back out
+  // (see src/app/(system)/admin/page.tsx), and employee/finance only have
+  // a handful of allowed pages under /admin/* to begin with (see
+  // NARROW_ROLE_PATHS in global-admin-sidebar.tsx). "developer" is
+  // deliberately excluded — cross-tenant workspace access, but zero
+  // /admin/* access, by design (src/lib/platform-roles.ts).
+  const platformRole = session?.user?.role
+  if (platformRole === "super_admin") {
+    navItems.push({ title: "Super Admin Panel", href: "/admin", icon: Shield })
+  } else if (platformRole === "employee") {
+    navItems.push({ title: "Panel Staf Internal", href: "/admin/support", icon: Shield })
+  } else if (platformRole === "finance") {
+    navItems.push({ title: "Panel Bendahara", href: "/admin/billing", icon: Shield })
   }
 
   const isActive = (item: NavItem) => {
@@ -127,7 +145,13 @@ export function GlobalSidebar({ isEnterpriseMode, session, brandName }: GlobalSi
               <p className="text-[10px] text-muted-foreground truncate">{session?.user?.email}</p>
             </div>
           </button>
-          <Button variant="ghost" size="icon" className="h-7 w-7 rounded-lg shrink-0 hover:bg-muted" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={theme === "dark" ? "Ubah ke mode terang" : "Ubah ke mode gelap"}
+            className="h-7 w-7 rounded-lg shrink-0 hover:bg-muted"
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          >
             {mounted ? (
               theme === "dark" ? <Sun className="h-3.5 w-3.5 text-amber-500" /> : <Moon className="h-3.5 w-3.5 text-primary" />
             ) : (
@@ -153,19 +177,20 @@ export function GlobalSidebar({ isEnterpriseMode, session, brandName }: GlobalSi
       <Button
         variant="ghost"
         size="icon"
-        className="fixed top-3 left-3 z-50 md:hidden h-10 w-10 bg-card/90 backdrop-blur border border-border shadow-xs rounded-xl"
+        aria-label={mobileOpen ? "Tutup menu navigasi" : "Buka menu navigasi"}
+        className="fixed top-3 left-3 z-40 md:hidden h-10 w-10 bg-card/90 backdrop-blur border border-border shadow-xs rounded-xl"
         onClick={() => setMobileOpen(!mobileOpen)}
       >
         {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
       </Button>
 
-      {mobileOpen && (
-        <div className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm md:hidden" onClick={() => setMobileOpen(false)} />
-      )}
-
-      <aside className={cn("fixed inset-y-0 left-0 z-40 w-64 border-r transition-transform duration-300 md:hidden shadow-none", mobileOpen ? "translate-x-0" : "-translate-x-full")}>
-        {renderSidebarContent()}
-      </aside>
+      <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+        <SheetContent side="left" showCloseButton={false} className="w-64 p-0 gap-0 border-r shadow-none">
+          <SheetTitle className="sr-only">Menu SaCMS Global</SheetTitle>
+          <SheetDescription className="sr-only">Menu navigasi SaCMS Global.</SheetDescription>
+          {renderSidebarContent()}
+        </SheetContent>
+      </Sheet>
 
       <aside className="hidden md:block w-64 border-r shrink-0 h-screen sticky top-0 bg-card">
         {renderSidebarContent()}

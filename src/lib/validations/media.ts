@@ -55,13 +55,26 @@ export function validateMagicBytes(buffer: Buffer, mimeType: string): boolean {
     case "image/webp":
       // WebP: RIFF (bytes 0-3 = 52494646) + 4-byte size + WEBP (bytes 8-11 = 57454250)
       return buffer.length >= 12 && hex.startsWith("52494646") && hex.substring(16, 24) === "57454250"
-    case "image/avif":
-      // AVIF: ftypavif in bytes 4-11
-      return hex.substring(8, 24).includes("66747970")
+    case "image/avif": {
+      // AVIF: ISO BMFF box with `ftyp` at bytes 4-7 and brand `avif`, `avis`, or `mif1`
+      if (buffer.length < 16 || hex.substring(8, 16) !== "66747970") return false
+      const brandAscii = buffer.subarray(8, 24).toString("ascii")
+      return brandAscii.includes("avif") || brandAscii.includes("avis") || brandAscii.includes("mif1")
+    }
     case "video/mp4":
-    case "video/quicktime":
-      // MP4/MOV: bytes 4-7 = ftyp (66747970) or moov (6D6F6F76)
-      return hex.substring(8, 16) === "66747970" || hex.substring(8, 16) === "6D6F6F76" || hex.startsWith("000000")
+    case "video/quicktime": {
+      // MP4/MOV: ISO BMFF box marker at bytes 4-7 (ftyp, moov, mdat, wide, free, skip)
+      if (buffer.length < 8) return false
+      const boxType = hex.substring(8, 16)
+      return (
+        boxType === "66747970" || // ftyp
+        boxType === "6D6F6F76" || // moov
+        boxType === "6D646174" || // mdat
+        boxType === "77696465" || // wide
+        boxType === "66726565" || // free
+        boxType === "736B6970"    // skip
+      )
+    }
     case "video/webm":
       // WebM: EBML header 1A 45 DF A3
       return hex.startsWith("1A45DFA3")
@@ -87,18 +100,53 @@ export function validateMagicBytes(buffer: Buffer, mimeType: string): boolean {
 }
 
 /**
- * A much stricter SVG check than a plain "<svg" substring match would be:
- * actively rejects embedded <script> tags and on* event-handler attributes
- * instead of just confirming the file looks vaguely SVG-shaped. This is a
- * stopgap, not a sanitizer — svg content still isn't rewritten/cleaned, so
- * other active content vectors (e.g. CSS expressions) aren't exhaustively
- * covered, but the common stored-XSS payloads are blocked outright.
+ * Strict full-buffer SVG validation: scans the entire document (not just the
+ * first 4 KB) and rejects script tags (including XML-namespaced scripts),
+ * inline event handlers (including slash-delimited `<svg/onload=...>`),
+ * XML character-entity obfuscation, javascript:/vbscript:/non-raster data:
+ * URIs, external `<use>` references, foreignObject/iframe/embed/object,
+ * SMIL animation tags, and DTD entities.
  */
 function looksLikeSvg(buffer: Buffer): boolean {
-  const text = buffer.subarray(0, 4096).toString("utf8").toLowerCase()
-  if (!(text.includes("<svg") || text.includes("<?xml"))) return false
-  if (/<script[\s>]/.test(text)) return false
-  if (/\son\w+\s*=/.test(text)) return false
+  if (buffer.includes(0)) return false
+  const head = buffer.subarray(0, 1024).toString("utf8").replace(/^\uFEFF/, "").trimStart().toLowerCase()
+  // Require the document to actually start with an SVG/XML prolog (reject HTML polyglots)
+  if (!(head.startsWith("<svg") || head.startsWith("<?xml"))) return false
+  const fullText = buffer.toString("utf8").toLowerCase()
+  if (!fullText.includes("<svg")) return false
+  // Strip ASCII control/whitespace chars via linear regex (avoids Array.from OOM on large SVGs)
+  // eslint-disable-next-line no-control-regex
+  const schemeNormalized = fullText.replace(/[\x00-\x20]+/g, "")
+  if (fullText.includes("<![cdata[")) return false
+  // Reject <?xml-stylesheet ...?> and any processing instruction other than <?xml ...?>
+  if (/<\?(?!xml(?:\s|\?>))/i.test(fullText)) return false
+  // Reject <script> and XML-namespaced <foo:script>
+  if (/<(?:[a-z0-9_-]+:)?script[\s>/]/.test(fullText)) return false
+  // Reject any inline event handler (`onload=`, `<svg/onload=`, `"onload=`, etc.)
+  if (/[\s/"'>]on[a-z0-9_-]+\s*=/.test(fullText)) return false
+  // Reject XML character entities and named colon/paren entities used for URI obfuscation
+  if (/&#x?[0-9a-f]+;/.test(fullText) || /&(?:colon|newline|tab|lpar);/.test(fullText)) return false
+  if (/(?:javascript|vbscript):/.test(schemeNormalized)) return false
+  // Reject CSS exfiltration / external CSS url() fetches / legacy scriptable CSS constructs
+  if (/@import|expression\s*\(|behavior\s*:|-moz-binding\s*:/.test(fullText)) return false
+  if (/url\(\s*["']?(?!#)/i.test(schemeNormalized)) return false
+  // Reject data: URIs unless explicitly a safe base64 raster image
+  const dataUris = schemeNormalized.match(/data:[^"'\s)>]*/g)
+  if (dataUris && dataUris.some((uri) => !/^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(uri))) {
+    return false
+  }
+  if (
+    /<(?:[a-z0-9_-]+:)?(?:foreignobject|iframe|embed|object|applet|animate|animatetransform|animatemotion|set|handler|base|meta|link|feimage|tref)[\s>/]/.test(
+      fullText,
+    )
+  ) {
+    return false
+  }
+  // Reject any external/non-fragment href or xlink:href anywhere in the SVG (cannot be bypassed by quoted `>` inside an earlier attribute)
+  if (/(?:^|[\s/"'>])(?:[a-z0-9_-]+:)?href\s*=\s*["']?\s*(?!#)/i.test(fullText)) {
+    return false
+  }
+  if (/<!(?:entity|doctype)/.test(fullText)) return false
   return true
 }
 

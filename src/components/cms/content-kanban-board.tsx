@@ -9,6 +9,7 @@ import {
   useSensors,
   PointerSensor,
   TouchSensor,
+  KeyboardSensor,
   useDraggable,
   useDroppable,
   DragStartEvent,
@@ -19,23 +20,27 @@ import {
   Clock,
   CheckCircle2,
   Archive,
-  AlertCircle,
+  XCircle,
   MoreHorizontal,
   Edit,
   Eye,
   Trash2,
   Plus,
   Calendar,
-  User,
-  ExternalLink,
-  Sparkles,
-  GripVertical,
-  Check,
   ChevronRight,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -49,6 +54,8 @@ import { useConfirm } from "@/components/ui/confirm-dialog"
 import { cn } from "@/lib/utils"
 import { updateContentEntryStatusAction, deleteEntryAction } from "@/actions/content"
 import { allowedUserTransitions, isWorkflowStatus, WorkflowStatus } from "@/lib/content-workflow-rules"
+import { roleHasPermission, PERMISSIONS } from "@/lib/rbac/staff"
+import { safeHrefOrUndefined } from "@/lib/safe-href"
 
 export const KANBAN_COLUMNS: {
   id: WorkflowStatus
@@ -105,6 +112,15 @@ export const KANBAN_COLUMNS: {
     icon: CheckCircle2,
   },
   {
+    id: "REJECTED",
+    label: "Rejected",
+    color: "text-red-600 dark:text-red-400",
+    badgeColor: "bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30",
+    headerBg: "bg-red-500/5",
+    borderColor: "border-red-500/20",
+    icon: XCircle,
+  },
+  {
     id: "ARCHIVED",
     label: "Archived",
     color: "text-muted-foreground",
@@ -115,27 +131,52 @@ export const KANBAN_COLUMNS: {
   },
 ]
 
-import { extractEntryLabel } from "@/lib/relation-labels"
+const STATUS_LABELS: Record<string, string> = Object.fromEntries(
+  KANBAN_COLUMNS.map((c) => [c.id, c.label]),
+)
 
-function extractCardTitle(entry: any): string {
+function statusLabelOf(status: string): string {
+  return STATUS_LABELS[status] || status
+}
+
+import { extractEntryLabel, type RelationLabelItem } from "@/lib/relation-labels"
+
+function extractCardTitle(entry: any, relationLabels?: Record<string, RelationLabelItem>): string {
   const data = entry.data || {}
-  return extractEntryLabel(data, entry.id)
+  return extractEntryLabel(data, entry.id, { relationLabels })
+}
+
+function isImageUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false
+  const safe = safeHrefOrUndefined(raw)
+  if (!safe) return false
+  return (
+    /\.(jpg|jpeg|png|webp|gif|avif)(\?|$)/i.test(safe) ||
+    safe.includes("/api/media/serve") ||
+    safe.includes("/api/public/media") ||
+    safe.startsWith("/upload/")
+  )
 }
 
 function extractCardImage(entry: any): string | null {
   const data = entry.data || {}
-  for (const [key, val] of Object.entries(data)) {
-    if (typeof val === "string" && (val.startsWith("http") || val.startsWith("/api/tenant")) && /\.(jpg|jpeg|png|webp|gif|svg)/i.test(val)) {
-      return val
-    }
-    if (typeof val === "object" && val !== null && (val as any).url) {
+  for (const val of Object.values(data)) {
+    if (isImageUrl(val)) return val
+    if (typeof val === "object" && val !== null && isImageUrl((val as any).url)) {
       return (val as any).url
     }
-    if (Array.isArray(val) && val.length > 0 && typeof val[0] === "string" && /\.(jpg|jpeg|png|webp|gif|svg)/i.test(val[0])) {
+    if (Array.isArray(val) && val.length > 0 && isImageUrl(val[0])) {
       return val[0]
     }
   }
   return null
+}
+
+function defaultScheduleValue(): string {
+  const d = new Date(Date.now() + 60 * 60 * 1000)
+  d.setSeconds(0, 0)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 interface ContentKanbanBoardProps {
@@ -145,6 +186,9 @@ interface ContentKanbanBoardProps {
   userRole?: string
   customPermissions?: string[] | null
   navBasePath: string
+  relationLabels?: Record<string, RelationLabelItem>
+  /** Only render these status columns (mirrors the active status filter). */
+  visibleStatuses?: WorkflowStatus[]
   onStatusChange?: (entryId: string, newStatus: string) => void
   onDeleteEntry?: (entryId: string) => void
 }
@@ -156,13 +200,25 @@ export function ContentKanbanBoard({
   userRole = "owner",
   customPermissions = null,
   navBasePath,
+  relationLabels = {},
+  visibleStatuses,
   onStatusChange,
   onDeleteEntry,
 }: ContentKanbanBoardProps) {
-  const router = useRouter()
   const { confirm, dialog: confirmDialog } = useConfirm()
   const [entries, setEntries] = useState<any[]>(initialEntries)
   const [activeCard, setActiveCard] = useState<any | null>(null)
+  const [pendingSchedule, setPendingSchedule] = useState<{ entryId: string; title: string } | null>(null)
+  const [scheduleValue, setScheduleValue] = useState<string>("")
+  const [isScheduling, setIsScheduling] = useState(false)
+
+  const columns = useMemo(
+    () =>
+      visibleStatuses && visibleStatuses.length > 0
+        ? KANBAN_COLUMNS.filter((c) => visibleStatuses.includes(c.id))
+        : KANBAN_COLUMNS,
+    [visibleStatuses],
+  )
 
   // Update entries when parent prop changes
   React.useEffect(() => {
@@ -198,7 +254,8 @@ export function ContentKanbanBoard({
         delay: 200,
         tolerance: 5,
       },
-    })
+    }),
+    useSensor(KeyboardSensor),
   )
 
   const handleDragStart = (event: DragStartEvent) => {
@@ -239,11 +296,18 @@ export function ContentKanbanBoard({
       if (!allowed.includes(targetStatus)) {
         toast({
           title: "Transisi Tidak Diizinkan",
-          description: `Peran '${userRole}' tidak diizinkan memindahkan status dari '${currentEntry.status}' langsung ke '${targetStatus}'.`,
+          description: `Peran '${userRole}' tidak diizinkan memindahkan status dari '${statusLabelOf(currentEntry.status)}' langsung ke '${statusLabelOf(targetStatus)}'.`,
           variant: "destructive",
         })
         return
       }
+    }
+
+    // Scheduling requires a publication date — ask for it instead of failing server-side
+    if (targetStatus === "SCHEDULED") {
+      setScheduleValue(defaultScheduleValue())
+      setPendingSchedule({ entryId: activeEntryId, title: extractCardTitle(currentEntry, relationLabels) })
+      return
     }
 
     // Optimistic Update
@@ -270,7 +334,7 @@ export function ContentKanbanBoard({
       } else {
         toast({
           title: "Status Diperbarui",
-          description: `Entri berhasil dipindahkan ke '${targetStatus}'.`,
+          description: `Entri berhasil dipindahkan ke '${statusLabelOf(targetStatus)}'.`,
         })
         if (onStatusChange) onStatusChange(activeEntryId, targetStatus)
       }
@@ -282,6 +346,51 @@ export function ContentKanbanBoard({
         description: err.message || "Gagal menghubungi server",
         variant: "destructive",
       })
+    }
+  }
+
+  const handleConfirmSchedule = async () => {
+    if (!pendingSchedule) return
+    const parsed = new Date(scheduleValue)
+    if (!scheduleValue || Number.isNaN(parsed.getTime())) {
+      toast({ title: "Tanggal Tidak Valid", description: "Pilih tanggal & jam terbit.", variant: "destructive" })
+      return
+    }
+    if (parsed.getTime() <= Date.now()) {
+      toast({ title: "Jadwal Harus di Masa Depan", description: "Pilih waktu terbit setelah saat ini.", variant: "destructive" })
+      return
+    }
+    const { entryId } = pendingSchedule
+    setIsScheduling(true)
+    try {
+      const res = await updateContentEntryStatusAction(
+        tenantSlug,
+        contentTypeSlug,
+        entryId,
+        "SCHEDULED",
+        parsed.toISOString(),
+      )
+      if (!res || (res as any).error) {
+        toast({
+          title: "Gagal Menjadwalkan",
+          description: (res as any)?.error || "Gagal menjadwalkan entri",
+          variant: "destructive",
+        })
+        return
+      }
+      setEntries((prev) =>
+        prev.map((e) => (e.id === entryId ? { ...e, status: "SCHEDULED", scheduledAt: parsed.toISOString() } : e)),
+      )
+      toast({
+        title: "Entri Dijadwalkan",
+        description: `Akan terbit pada ${parsed.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}.`,
+      })
+      setPendingSchedule(null)
+      if (onStatusChange) onStatusChange(entryId, "SCHEDULED")
+    } catch (err: any) {
+      toast({ title: "Terjadi Kesalahan", description: err.message || "Gagal menghubungi server", variant: "destructive" })
+    } finally {
+      setIsScheduling(false)
     }
   }
 
@@ -323,8 +432,36 @@ export function ContentKanbanBoard({
   return (
     <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
       {confirmDialog}
+      <Dialog open={pendingSchedule !== null} onOpenChange={(open) => { if (!open && !isScheduling) setPendingSchedule(null) }}>
+        <DialogContent className="sm:max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold">Jadwalkan Terbit</DialogTitle>
+            <DialogDescription className="text-xs">
+              Tentukan kapan <span className="font-semibold text-foreground">{pendingSchedule?.title}</span> otomatis dipublikasikan.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5 py-1">
+            <label htmlFor="kanban-schedule-at" className="text-xs font-bold text-foreground">Tanggal &amp; Jam Terbit</label>
+            <Input
+              id="kanban-schedule-at"
+              type="datetime-local"
+              value={scheduleValue}
+              onChange={(e) => setScheduleValue(e.target.value)}
+              className="h-10 rounded-xl text-sm"
+            />
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button variant="outline" className="rounded-xl text-xs" disabled={isScheduling} onClick={() => setPendingSchedule(null)}>
+              Batal
+            </Button>
+            <Button className="rounded-xl text-xs font-bold gap-1.5" disabled={isScheduling} onClick={handleConfirmSchedule}>
+              <Calendar className="h-3.5 w-3.5" /> Jadwalkan
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <div className="flex gap-4 overflow-x-auto pb-6 pt-1 px-1 min-h-[calc(100vh-280px)] scrollbar-thin">
-        {KANBAN_COLUMNS.map((col) => {
+        {columns.map((col) => {
           const colItems = columnEntries[col.id] || []
           return (
             <KanbanColumnDroppable
@@ -334,16 +471,24 @@ export function ContentKanbanBoard({
               tenantSlug={tenantSlug}
               contentTypeSlug={contentTypeSlug}
               navBasePath={navBasePath}
+              relationLabels={relationLabels}
               onDeleteCard={handleDeleteCard}
               userRole={userRole}
               customPermissions={customPermissions}
               onDirectStatusChange={async (entryId, newStatus) => {
+                if (newStatus === "SCHEDULED") {
+                  const target = entries.find((e) => e.id === entryId)
+                  setScheduleValue(defaultScheduleValue())
+                  setPendingSchedule({ entryId, title: target ? extractCardTitle(target, relationLabels) : "entri ini" })
+                  return
+                }
                 const res = await updateContentEntryStatusAction(tenantSlug, contentTypeSlug, entryId, newStatus)
                 if (!res || (res as any).error) {
                   toast({ title: "Gagal", description: (res as any)?.error || "Gagal mengubah status", variant: "destructive" })
                 } else {
                   setEntries((prev) => prev.map((e) => (e.id === entryId ? { ...e, status: newStatus } : e)))
-                  toast({ title: "Status Berubah", description: `Dipindahkan ke ${newStatus}` })
+                  toast({ title: "Status Berubah", description: `Dipindahkan ke ${statusLabelOf(newStatus)}` })
+                  if (onStatusChange) onStatusChange(entryId, newStatus)
                 }
               }}
             />
@@ -360,6 +505,7 @@ export function ContentKanbanBoard({
               tenantSlug={tenantSlug}
               contentTypeSlug={contentTypeSlug}
               navBasePath={navBasePath}
+              relationLabels={relationLabels}
               isOverlay
             />
           </div>
@@ -375,6 +521,7 @@ function KanbanColumnDroppable({
   tenantSlug,
   contentTypeSlug,
   navBasePath,
+  relationLabels,
   onDeleteCard,
   userRole,
   customPermissions,
@@ -385,6 +532,7 @@ function KanbanColumnDroppable({
   tenantSlug: string
   contentTypeSlug: string
   navBasePath: string
+  relationLabels?: Record<string, RelationLabelItem>
   onDeleteCard: (id: string) => void
   userRole: string
   customPermissions: string[] | null
@@ -425,10 +573,11 @@ function KanbanColumnDroppable({
           </Badge>
         </div>
 
-        {column.id === "DRAFT" && (
+        {column.id === "DRAFT" && roleHasPermission(userRole, PERMISSIONS.CONTENT_CREATE) && (
           <Button
             variant="ghost"
             size="icon"
+            aria-label="Tambah entri draft baru"
             className="h-6 w-6 rounded-lg hover:bg-muted/80 text-muted-foreground hover:text-foreground"
             onClick={() => router.push(`${navBasePath}/content/${contentTypeSlug}/new`)}
             title="Tambah Entri Draft Baru"
@@ -453,6 +602,7 @@ function KanbanColumnDroppable({
               tenantSlug={tenantSlug}
               contentTypeSlug={contentTypeSlug}
               navBasePath={navBasePath}
+              relationLabels={relationLabels}
               onDeleteCard={onDeleteCard}
               userRole={userRole}
               customPermissions={customPermissions}
@@ -470,6 +620,7 @@ function KanbanCardDraggable({
   tenantSlug,
   contentTypeSlug,
   navBasePath,
+  relationLabels,
   onDeleteCard,
   userRole,
   customPermissions,
@@ -479,6 +630,7 @@ function KanbanCardDraggable({
   tenantSlug: string
   contentTypeSlug: string
   navBasePath: string
+  relationLabels?: Record<string, RelationLabelItem>
   onDeleteCard: (id: string) => void
   userRole: string
   customPermissions: string[] | null
@@ -500,6 +652,7 @@ function KanbanCardDraggable({
         tenantSlug={tenantSlug}
         contentTypeSlug={contentTypeSlug}
         navBasePath={navBasePath}
+        relationLabels={relationLabels}
         onDeleteCard={onDeleteCard}
         userRole={userRole}
         customPermissions={customPermissions}
@@ -514,6 +667,7 @@ function KanbanCardItem({
   tenantSlug,
   contentTypeSlug,
   navBasePath,
+  relationLabels,
   onDeleteCard,
   userRole = "owner",
   customPermissions = null,
@@ -524,6 +678,7 @@ function KanbanCardItem({
   tenantSlug: string
   contentTypeSlug: string
   navBasePath: string
+  relationLabels?: Record<string, RelationLabelItem>
   onDeleteCard?: (id: string) => void
   userRole?: string
   customPermissions?: string[] | null
@@ -531,9 +686,8 @@ function KanbanCardItem({
   isOverlay?: boolean
 }) {
   const router = useRouter()
-  const title = extractCardTitle(entry)
+  const title = extractCardTitle(entry, relationLabels)
   const imageUrl = extractCardImage(entry)
-  const locale = entry.locale || "id"
   const formattedDate = new Date(entry.updatedAt || entry.createdAt).toLocaleDateString("id-ID", {
     day: "numeric",
     month: "short",
@@ -584,7 +738,7 @@ function KanbanCardItem({
             <div className="flex items-center gap-0.5 shrink-0 -mr-1 -mt-1" onClick={(e) => e.stopPropagation()}>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" className="h-6 w-6 rounded-md hover:bg-muted text-muted-foreground">
+                  <Button variant="ghost" size="icon" aria-label={`Aksi untuk ${title}`} className="h-6 w-6 rounded-md hover:bg-muted text-muted-foreground">
                     <MoreHorizontal className="h-3.5 w-3.5" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -592,8 +746,16 @@ function KanbanCardItem({
                   <DropdownMenuItem onClick={() => router.push(`${navBasePath}/content/${contentTypeSlug}/edit/${entry.id}`)}>
                     <Edit className="h-3.5 w-3.5 mr-2 text-primary" /> Edit Konten
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => window.open(`/preview/${tenantSlug}/${contentTypeSlug}/${entry.id}`, "_blank")}>
-                    <Eye className="h-3.5 w-3.5 mr-2 text-blue-500" /> Preview Live
+                  <DropdownMenuItem
+                    onClick={() =>
+                      window.open(
+                        `/dashboard/${encodeURIComponent(tenantSlug)}/cms/preview/entry/${encodeURIComponent(entry.id)}`,
+                        "_blank",
+                        "noopener,noreferrer",
+                      )
+                    }
+                  >
+                    <Eye className="h-3.5 w-3.5 mr-2 text-primary" /> Pratinjau Konten
                   </DropdownMenuItem>
 
                   {availableTransitions.length > 0 && onDirectStatusChange && (
@@ -604,13 +766,15 @@ function KanbanCardItem({
                       </DropdownMenuLabel>
                       {availableTransitions.map((targetSt) => (
                         <DropdownMenuItem key={targetSt} onClick={() => onDirectStatusChange(entry.id, targetSt)}>
-                          <ChevronRight className="h-3 w-3 mr-1 text-muted-foreground" /> {targetSt}
+                          <ChevronRight className="h-3 w-3 mr-1 text-muted-foreground" /> {statusLabelOf(targetSt)}
                         </DropdownMenuItem>
                       ))}
                     </>
                   )}
 
-                  {onDeleteCard && (
+                  {onDeleteCard &&
+                    (roleHasPermission(userRole, PERMISSIONS.CONTENT_DELETE) ||
+                      roleHasPermission(userRole, PERMISSIONS.CONTENT_DELETE_OWN)) && (
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
@@ -627,15 +791,17 @@ function KanbanCardItem({
           )}
         </div>
 
-        {/* Footer Meta: Locale, Date, Author */}
+        {/* Footer Meta: Date, Author */}
         <div className="flex items-center justify-between pt-1 border-t border-border/50 text-[10px] text-muted-foreground">
           <div className="flex items-center gap-1.5">
-            <Badge variant="outline" className="text-[9px] uppercase font-bold px-1.5 py-0 h-4 bg-muted/60">
-              {locale}
-            </Badge>
-            <span className="truncate max-w-[80px] font-mono text-[9px]">
-              #{entry.id.slice(-5)}
+            <span className="font-mono text-[9px] uppercase rounded border border-border/70 px-1 py-px">
+              {entry.locale || "id"}
             </span>
+            {entry.status === "SCHEDULED" && entry.scheduledAt && (
+              <span className="text-purple-600 dark:text-purple-400 font-semibold" suppressHydrationWarning>
+                Terbit {new Date(entry.scheduledAt).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1">

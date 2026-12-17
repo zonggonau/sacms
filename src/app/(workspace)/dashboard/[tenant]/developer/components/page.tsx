@@ -5,6 +5,7 @@ import { enforcePlanLimit } from "@/lib/plan-enforcement"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
+import { isSchemaFinalized } from "@/lib/schema-lock"
 
 export default async function ComponentsPage({
   params,
@@ -30,10 +31,15 @@ export default async function ComponentsPage({
   // Get plan limit for content types
   let maxLimit = 3
   let currentUsageCount = 0
+  let schemaFinalized = false
   if (access) {
-    const enforcement = await enforcePlanLimit(access.tenantId, "content_types")
+    const [enforcement, locked] = await Promise.all([
+      enforcePlanLimit(access.tenantId, "content_types"),
+      isSchemaFinalized(access.tenantId),
+    ])
     maxLimit = enforcement.max
     currentUsageCount = enforcement.current
+    schemaFinalized = locked
   }
 
   return (
@@ -42,6 +48,7 @@ export default async function ComponentsPage({
       tenantSlug={tenant} 
       limit={maxLimit}
       current={currentUsageCount}
+      schemaFinalized={schemaFinalized}
     />
   )
 }

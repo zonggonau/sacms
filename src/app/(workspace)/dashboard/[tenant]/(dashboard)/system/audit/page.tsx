@@ -3,12 +3,14 @@
 import { useState, useEffect } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { useSession } from "next-auth/react"
+import { copyToClipboard } from "@/lib/clipboard"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table"
@@ -65,42 +67,20 @@ export default function TenantAuditLogsPage() {
   const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null)
   const [copied, setCopied] = useState(false)
 
-  const [liveTenants, setLiveTenants] = useState<any[]>([])
-  const [loadingTenants, setLoadingTenants] = useState(true)
-
   useEffect(() => {
-    async function fetchLiveTenants() {
-      try {
-        setLoadingTenants(true)
-        const res = await fetch("/api/tenants")
-        if (res.ok) {
-          const data = await res.json()
-          setLiveTenants(data.tenants || [])
-        }
-      } catch (error) {
-        console.error("Failed to fetch live tenants in audit logs:", error)
-      } finally {
-        setLoadingTenants(false)
-      }
-    }
-    if (status === "authenticated" && session?.user) {
-      fetchLiveTenants()
-    } else if (status === "unauthenticated") {
-      setLoadingTenants(false)
-    }
-  }, [session, status])
-
-  useEffect(() => {
-    if (status === "unauthenticated") router.push("/login")
+    if (status === "unauthenticated") router.push("/auth/login")
   }, [status, router])
 
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 400)
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim())
+      setPage(1)
+    }, 400)
     return () => clearTimeout(t)
   }, [searchQuery])
 
-  const fetchLogs = async (p: number = 1) => {
-    if (!tenantSlug || !session?.user) return
+  const fetchLogs = async (p: number = 1, signal?: AbortSignal) => {
+    if (!tenantSlug || !session?.user?.id) return
     setRefreshing(true)
     try {
       const queryParams = new URLSearchParams({
@@ -110,43 +90,60 @@ export default function TenantAuditLogsPage() {
       if (actionFilter !== "all") queryParams.set("action", actionFilter)
       if (debouncedSearch) queryParams.set("search", debouncedSearch)
 
-      const res = await fetch(`/api/tenant/${tenantSlug}/audit-logs?${queryParams}`)
-      if (res.ok) {
-        const data = await res.json()
-        setLogs(data.logs || [])
-        setTotalPages(data.meta?.totalPages || 1)
-        setPage(data.meta?.page || 1)
+      const res = await fetch(`/api/tenant/${tenantSlug}/audit-logs?${queryParams}`, { signal })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast({
+          variant: "destructive",
+          title: "Gagal Memuat Log",
+          description: data.error || `Gagal memuat log aktivitas (HTTP ${res.status})`,
+        })
+        return
       }
-    } catch (err) {
+      setLogs(data.logs || [])
+      setTotalPages(data.meta?.totalPages || 1)
+      setPage(data.meta?.page || 1)
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name === "AbortError") return
       console.error("Failed to fetch audit logs:", err)
       toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal memuat log aktivitas" })
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if (!signal?.aborted) {
+        setLoading(false)
+        setRefreshing(false)
+      }
     }
   };
 
   useEffect(() => {
-    setPage(1)
-  }, [debouncedSearch])
+    if (!session?.user?.id) return
+    const controller = new AbortController()
+    fetchLogs(page, controller.signal)
+    return () => controller.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenantSlug, session?.user?.id, page, actionFilter, debouncedSearch])
 
-  useEffect(() => {
-    if (session?.user) fetchLogs(page)
-  }, [tenantSlug, session, page, actionFilter, debouncedSearch])
+  const safeParseLogData = (raw: unknown) => {
+    if (typeof raw !== "string") return raw
+    try {
+      return JSON.parse(raw)
+    } catch {
+      return { raw }
+    }
+  }
 
   const handleCopyJson = () => {
     if (!selectedLog?.data) return
-    const jsonStr = typeof selectedLog.data === 'string' 
-      ? JSON.stringify(JSON.parse(selectedLog.data), null, 2)
-      : JSON.stringify(selectedLog.data, null, 2)
-    
-    navigator.clipboard.writeText(jsonStr)
+    const parsed = safeParseLogData(selectedLog.data)
+    const jsonStr = JSON.stringify(parsed, null, 2)
+
+    copyToClipboard(jsonStr)
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
 
   const getActionBadge = (action: string) => {
-    const act = action.toUpperCase().replace('.', ' ')
+    const act = action.toUpperCase().replaceAll(".", " ")
     if (act.includes("CREATE")) return <Badge className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 font-bold text-[9px] px-2 py-0.5 rounded-full">{act}</Badge>
     if (act.includes("UPDATE")) return <Badge className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20 font-bold text-[9px] px-2 py-0.5 rounded-full">{act}</Badge>
     if (act.includes("DELETE")) return <Badge variant="outline" className="border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold text-[9px] px-2 py-0.5 rounded-full">{act}</Badge>
@@ -154,7 +151,7 @@ export default function TenantAuditLogsPage() {
     return <Badge variant="outline" className="font-bold text-[9px] px-2 py-0.5 rounded-full border-border/80 text-muted-foreground">{act}</Badge>
   }
 
-  if (status === "loading" || loadingTenants || (loading && !refreshing)) {
+  if (status === "loading" || (loading && !refreshing)) {
     return (
       <div className="flex flex-1 flex-col w-full">
         <div className="flex-1 bg-background text-foreground flex flex-col w-full">
@@ -329,9 +326,11 @@ export default function TenantAuditLogsPage() {
                         </TableCell>
                         <TableCell className="text-right pr-6 py-3">
                           <Button 
+                            type="button"
                             variant="ghost" 
                             size="icon" 
-                            className="h-7 w-7 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100 transition-all" 
+                            aria-label={`Lihat detail log ${log.action}`}
+                            className="h-7 w-7 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-all" 
                             onClick={() => setSelectedLog(log)}
                           >
                             <Eye className="h-3.5 w-3.5" />
@@ -373,24 +372,24 @@ export default function TenantAuditLogsPage() {
         </div>
 
         <Dialog open={!!selectedLog} onOpenChange={() => setSelectedLog(null)}>
-          <DialogContent className="sm:max-w-[620px] rounded-2xl border border-border/80 bg-card text-foreground shadow-xl p-0 overflow-hidden">
-            <div className="bg-muted/20 p-5 border-b border-border/60 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center">
+          <DialogContent className="sm:max-w-[620px] max-h-[90vh] flex flex-col rounded-2xl border border-border/80 bg-card text-foreground shadow-xl p-0 overflow-hidden">
+            <div className="bg-muted/20 p-5 pr-12 border-b border-border/60 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
                   <Terminal className="h-4 w-4 text-primary" />
                 </div>
-                <div>
-                  <DialogTitle className="text-base font-bold text-foreground">{selectedLog?.action.replace('.', ' ')}</DialogTitle>
+                <div className="min-w-0">
+                  <DialogTitle className="text-base font-bold text-foreground truncate">{selectedLog?.action.replace('.', ' ')}</DialogTitle>
                   <DialogDescription className="text-muted-foreground text-xs">Detail Log Aktivitas</DialogDescription>
                 </div>
               </div>
-              <Button variant="outline" size="sm" className="h-8 rounded-xl bg-card hover:bg-muted text-xs font-bold shadow-xs border-border/80" onClick={handleCopyJson}>
+              <Button type="button" variant="outline" size="sm" className="h-8 rounded-xl bg-card hover:bg-muted text-xs font-bold shadow-xs border-border/80 shrink-0" onClick={handleCopyJson}>
                 {copied ? <Check className="h-3.5 w-3.5 text-primary" /> : <Copy className="h-3.5 w-3.5 mr-1.5" />}
                 {copied ? "Disalin" : "Salin JSON"}
               </Button>
             </div>
             
-            <div className="p-5 space-y-5 bg-card text-foreground">
+            <div className="p-5 space-y-5 bg-card text-foreground overflow-y-auto flex-1 min-h-0">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="p-3.5 rounded-xl bg-muted/20 border border-border/60 space-y-1">
                   <div className="flex items-center gap-1.5 text-muted-foreground">
@@ -413,16 +412,21 @@ export default function TenantAuditLogsPage() {
                     <Monitor className="h-3.5 w-3.5" />
                     <span className="text-[10px] font-bold uppercase tracking-wider">Platform</span>
                   </div>
-                  <p className="text-[11px] font-medium text-muted-foreground truncate" title={selectedLog?.userAgent || ""}>
-                    {selectedLog?.userAgent ? (selectedLog.userAgent.includes("Windows") ? "Windows Desktop" : "Browser/Client") : "Internal SDK"}
-                  </p>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <p className="text-[11px] font-medium text-muted-foreground truncate">
+                        {selectedLog?.userAgent ? (selectedLog.userAgent.includes("Windows") ? "Windows Desktop" : "Browser/Client") : "Internal SDK"}
+                      </p>
+                    </TooltipTrigger>
+                    {selectedLog?.userAgent && <TooltipContent>{selectedLog.userAgent}</TooltipContent>}
+                  </Tooltip>
                 </div>
               </div>
 
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-muted-foreground">Payload Data (JSON)</Label>
                 <div className="rounded-xl border border-border/80 bg-muted/20 p-2 text-xs">
-                  <JsonViewer data={typeof selectedLog?.data === 'string' ? JSON.parse(selectedLog?.data) : selectedLog?.data} />
+                  <JsonViewer data={safeParseLogData(selectedLog?.data)} />
                 </div>
               </div>
             </div>

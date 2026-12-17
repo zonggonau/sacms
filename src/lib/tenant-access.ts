@@ -2,17 +2,30 @@ import { Session } from "next-auth"
 import { db } from "@/lib/database"
 import { isPlatformStaff } from "@/lib/platform-roles"
 
-interface TenantAccess {
+export interface TenantAccess {
   tenantId: string
   userId: string
   role: string
+  customPermissions?: string[] | null
   tenant: {
     id: string
     name: string
     slug: string
     plan: string
+    status?: string
   }
-  isGlobal: boolean
+}
+
+/**
+ * Returns false when a workspace is suspended/inactive for regular tenant members.
+ * Platform staff (super_admin, developer) retain administrative access.
+ */
+export function isWorkspaceActiveForActor(
+  access: Pick<TenantAccess, "tenant">,
+  userRole?: string | null,
+): boolean {
+  const status = access.tenant?.status
+  return !status || status === "active" || isPlatformStaff(userRole)
 }
 
 /**
@@ -22,22 +35,21 @@ interface TenantAccess {
  * Returns null if the user has no access to the tenant.
  */
 export async function getTenantAccess(
-  session: Session,
+  session: Session | null | undefined,
   tenantIdOrSlug: string
 ): Promise<TenantAccess | null> {
-  const { getGlobalWorkspaceId } = await import("@/lib/settings")
-  const globalId = await getGlobalWorkspaceId()
-
-  // Platform staff (super_admin, developer) can access any tenant
+  if (!session?.user?.id) return null
+  // Platform staff (super_admin, developer) can access any non-deleted tenant
   if (isPlatformStaff(session.user.role)) {
     const tenant = await db.tenant.findFirst({
-      where: { 
+      where: {
+        status: { notIn: ["deleting", "deleted"] },
         OR: [
           { id: tenantIdOrSlug },
           { slug: tenantIdOrSlug }
         ]
       },
-      select: { id: true, name: true, slug: true, plan: true },
+      select: { id: true, name: true, slug: true, plan: true, status: true },
     })
     if (!tenant) return null
     return { 
@@ -48,16 +60,17 @@ export async function getTenantAccess(
         id: tenant.id,
         name: tenant.name,
         slug: tenant.slug,
-        plan: tenant.plan
+        plan: tenant.plan,
+        status: tenant.status,
       },
-      isGlobal: tenant.id === globalId || tenant.slug === globalId
     }
   }
 
-  // Regular users need a membership
+  // Regular users need a membership on a non-deleted tenant
   const membership = await db.tenantMember.findFirst({
     where: {
       userId: session.user.id,
+      tenant: { status: { notIn: ["deleting", "deleted"] } },
       OR: [
         { tenantId: tenantIdOrSlug },
         { tenant: { slug: tenantIdOrSlug } }
@@ -66,12 +79,14 @@ export async function getTenantAccess(
     select: {
       tenantId: true,
       role: true,
+      customPermissions: true,
       tenant: {
         select: {
           id: true,
           name: true,
           slug: true,
-          plan: true
+          plan: true,
+          status: true,
         }
       }
     },
@@ -82,7 +97,9 @@ export async function getTenantAccess(
     tenantId: membership.tenantId, 
     userId: session.user.id,
     role: membership.role,
+    customPermissions: Array.isArray(membership.customPermissions)
+      ? (membership.customPermissions as string[])
+      : null,
     tenant: membership.tenant,
-    isGlobal: membership.tenant.id === globalId || membership.tenant.slug === globalId
   }
 }

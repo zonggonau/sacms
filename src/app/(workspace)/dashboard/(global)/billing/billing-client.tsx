@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import Link from "next/link"
-import { 
+import {
   Loader2, Zap, CreditCard, CheckCircle2, ShieldCheck, Crown, Receipt, Clock, RefreshCw, Database, Download, Cloud, Save, Sparkles,
   Eye, EyeOff, Search, XCircle, Calendar, ArrowUpRight, FileText, Check, Copy, Building2
 } from "lucide-react"
@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils"
 import { EnterpriseLicenseBanner } from "@/components/dashboard/enterprise-license-banner"
 import { generateInvoicePDF } from "@/lib/pdf-generator"
 import { InvoiceDetailDialog, TransactionInvoiceItem } from "@/components/dashboard/invoice-detail-dialog"
+import { useConfirm } from "@/components/ui/confirm-dialog"
 
 export default function BillingClient({
   initialAccountPlans,
@@ -28,7 +29,7 @@ export default function BillingClient({
   initialAiCreditUsage,
   initialTransactions,
   initialTransactionsTotalPages,
-  initialMasterInfra
+  isAccountEnterpriseLicensed,
 }: {
   initialAccountPlans: any[]
   initialActiveWorkspacesCount: number
@@ -36,21 +37,16 @@ export default function BillingClient({
   initialAiCreditUsage?: { used: number, total: number, remaining: number, isUnlimited: boolean }
   initialTransactions: any[]
   initialTransactionsTotalPages?: number
-  initialMasterInfra?: { databaseUrl: string, storageConfig: any }
+  /** Account-level license (isEnterpriseTenant(userId) — see license.ts).
+   *  When active, the yearly account-plan grid is hidden — see section 2
+   *  below. Enterprise accounts get their own dedicated SaCMS-hosted
+   *  database automatically on license activation (see
+   *  src/app/api/user/license/activate/route.ts) — no self-service setup. */
+  isAccountEnterpriseLicensed?: boolean
 }) {
   const { data: session, status, update } = useSafeSession()
   const router = useRouter()
-
-  // The "Infrastructure" tab lets a user set the DB/S3 override every new
-  // workspace of theirs inherits — it's gated on THIS user's own account
-  // plan, same as the API routes that back it (GET/PUT
-  // /api/auth/user/infrastructure both require plan === "enterprise").
-  // It used to be gated on the platform's global/instance license instead,
-  // which showed the tab to every user on an Enterprise-licensed instance
-  // (even ones on the free plan, who'd then get a 403 on Save) and, on a
-  // non-Enterprise-licensed instance, hid Plans/Transaction History for
-  // everyone regardless of their own plan.
-  const isUserEnterprise = session?.user?.plan === "enterprise"
+  const { confirm, dialog: confirmDialog } = useConfirm()
 
   const [accountPlans, setAccountPlans] = useState<any[]>(initialAccountPlans)
   const [updatingPlanId, setUpdatingPlanId] = useState<string | null>(null)
@@ -62,6 +58,24 @@ export default function BillingClient({
   const [transactionsTotalPages, setTransactionsTotalPages] = useState(initialTransactionsTotalPages || 1)
   const [loadingMoreTx, setLoadingMoreTx] = useState(false)
   const [checkingOrderId, setCheckingOrderId] = useState<string | null>(null)
+
+  // Keep client state synced when router.refresh() delivers updated server props
+  useEffect(() => {
+    setAccountPlans(initialAccountPlans)
+    setActiveWorkspacesCount(initialActiveWorkspacesCount)
+    setUsage(initialUsage)
+    setAiUsage(initialAiCreditUsage || null)
+    setTransactions(initialTransactions)
+    setTransactionsPage(1)
+    setTransactionsTotalPages(initialTransactionsTotalPages || 1)
+  }, [
+    initialAccountPlans,
+    initialActiveWorkspacesCount,
+    initialUsage,
+    initialAiCreditUsage,
+    initialTransactions,
+    initialTransactionsTotalPages,
+  ])
 
   // Invoice Modal & Filter State
   const [selectedInvoice, setSelectedInvoice] = useState<TransactionInvoiceItem | null>(null)
@@ -93,7 +107,7 @@ export default function BillingClient({
   // Helper status checkers
   const isPaidStatus = (s: string) => {
     const st = (s || "").toLowerCase()
-    return st === "success" || st === "settlement" || st === "paid"
+    return st === "success" || st === "settlement" || st === "paid" || st === "capture"
   }
   const isPendingStatus = (s: string) => {
     const st = (s || "").toLowerCase()
@@ -133,7 +147,7 @@ export default function BillingClient({
       if (debouncedHistorySearch.trim()) {
         const q = debouncedHistorySearch.toLowerCase()
         const orderId = (t.orderId || "").toLowerCase()
-        const plan = (t.subscription?.plan || "").toLowerCase()
+        const plan = (t.purchasedLabel || t.subscription?.plan || "").toLowerCase()
         const tenantName = (t.subscription?.tenant?.name || "").toLowerCase()
         return orderId.includes(q) || plan.includes(q) || tenantName.includes(q)
       }
@@ -143,53 +157,43 @@ export default function BillingClient({
   }, [transactions, historyStatusFilter, debouncedHistorySearch])
 
   const handlePayNow = (tx: any) => {
+    // Template orders keep their Midtrans page; open only validated HTTPS URLs.
+    if (typeof tx.payUrl === "string" && (tx.payUrl.startsWith("https://") || tx.payUrl.startsWith("http://localhost"))) {
+      window.open(tx.payUrl, "_blank", "noopener,noreferrer")
+      return
+    }
+    // `purchasedId` (resolved server-side from rawResponse — see
+    // resolvePurchaseLabel) is the real item this pending order was for: an
+    // addon id, or the plan slug being bought. Using subscription.plan here
+    // instead used to resume ACC-/SUB- orders at whatever plan the
+    // subscription CURRENTLY happens to be on (wrong after a later plan
+    // change), and had no equivalent at all for ADD- (addon) orders — those
+    // fell to the "unrecognized" error below no matter what.
+    const purchasedId = tx.purchasedId || tx.subscription?.plan
     if (tx.orderId.startsWith("ACC-")) {
-      const plan = tx.subscription?.plan || "starter"
-      router.push(`/dashboard/billing/checkout?plan=${plan}&type=account&interval=year`)
-    } else if (tx.orderId.startsWith("SUB-")) {
-      const tenantSlug = tx.subscription?.tenant?.slug || "workspace"
-      const plan = tx.subscription?.plan || "pro"
-      router.push(`/dashboard/${tenantSlug}/subscriptions/checkout?plan=${plan}&interval=year`)
-    } else if (tx.rawResponse?.type === "ai_credits") {
-      const tenantSlug = tx.subscription?.tenant?.slug || session?.user?.tenants?.[0]?.slug || session?.user?.tenants?.[0]?.id || "workspace"
-      router.push(`/dashboard/${tenantSlug}/subscriptions?tab=ai-plans`)
-    } else {
+      router.push(`/dashboard/billing/checkout?plan=${purchasedId || "starter"}&type=account&interval=year`)
+      return
+    }
+
+    // SUB- (plan change), ADD- (addon), and AIC- (AI credit pack) all
+    // resume through the same tenant checkout page — it already resolves
+    // any of these generically by id from /subscriptions/plans (see
+    // checkout/page.tsx: isAiPack = plan.id?.startsWith("ai_pack_") ||
+    // plan.type === "ai_plan"). An AI-credit subscription is never tied to
+    // one tenant (checkout always creates those with tenantId: null), so
+    // any tenant the user owns works just to reach the checkout page from.
+    const isAccountScopedOrder = tx.orderId.startsWith("AIC-") || Boolean(tx.isAiCreditOrder)
+    const tenantSlug = tx.subscription?.tenant?.slug
+      || (isAccountScopedOrder ? (session?.user?.tenants?.[0]?.slug || session?.user?.tenants?.[0]?.id) : null)
+    if (!tenantSlug) {
       toast({
         variant: "destructive",
         title: "Tidak Dapat Melanjutkan Pembayaran",
         description: "Jenis transaksi ini tidak dikenali. Silakan hubungi dukungan pelanggan.",
       })
-    }
-  }
-
-  const [infra, setInfra] = useState({
-    databaseUrl: initialMasterInfra?.databaseUrl || "",
-    s3Bucket: initialMasterInfra?.storageConfig?.bucket || "",
-    s3Region: initialMasterInfra?.storageConfig?.region || "",
-    s3AccessKey: initialMasterInfra?.storageConfig?.accessKeyId || "",
-    s3SecretKey: initialMasterInfra?.storageConfig?.secretAccessKey || "",
-  })
-  const [savingInfra, setSavingInfra] = useState(false)
-  const [infraShowMasks, setInfraShowMasks] = useState<Record<string, boolean>>({})
-
-  // infra.databaseUrl/s3AccessKey/s3SecretKey arrive masked ("••••••••") from
-  // the server component. Revealing one fetches the real value on demand
-  // (audited server-side) so plaintext secrets never sit in the page's
-  // initial payload.
-  const revealInfraSecret = async (maskField: string, infraKey: "databaseUrl" | "s3AccessKey" | "s3SecretKey", apiField: string) => {
-    if (infraShowMasks[maskField]) {
-      setInfraShowMasks(prev => ({ ...prev, [maskField]: false }))
       return
     }
-    try {
-      const res = await fetch(`/api/auth/user/infrastructure?reveal=${apiField}`)
-      if (!res.ok) throw new Error("reveal failed")
-      const data = await res.json()
-      setInfra(prev => ({ ...prev, [infraKey]: data.value ?? "" }))
-      setInfraShowMasks(prev => ({ ...prev, [maskField]: true }))
-    } catch {
-      toast({ variant: "destructive", title: "Gagal", description: "Gagal mengambil nilai rahasia" })
-    }
+    router.push(`/dashboard/${tenantSlug}/subscriptions/checkout?plan=${purchasedId || "pro"}&interval=year`)
   }
 
   const handleCheckStatus = async (orderId: string) => {
@@ -215,6 +219,14 @@ export default function BillingClient({
   }
 
   const handleUpdateUserPlan = async (planId: string) => {
+    if (planId === "free") {
+      const approved = await confirm({
+        title: "Turunkan ke Paket Gratis?",
+        description: "Kapasitas akun Anda akan disesuaikan menjadi maksimal 1 Workspace sesuai ketentuan paket Gratis.",
+        confirmLabel: "Ya, Gunakan Paket Gratis",
+      })
+      if (!approved) return
+    }
     setUpdatingPlanId(planId)
     try {
       if (planId === "free") {
@@ -223,38 +235,25 @@ export default function BillingClient({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ plan: "free" }),
         })
+        const data = await res.json().catch(() => ({}))
         if (res.ok) {
           toast({ title: "Paket Akun Diperbarui", description: "Akun Anda kini berada pada paket Gratis." })
+          await update?.()
           router.refresh()
+        } else {
+          toast({
+            variant: "destructive",
+            title: "Gagal Mengubah Paket",
+            description: data.error || "Tidak dapat menurunkan paket saat ini.",
+          })
         }
       } else {
         router.push(`/dashboard/billing/checkout?plan=${planId}&type=account&interval=year`)
       }
-    } catch (err) {
-      toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal memulai proses pembayaran." })
+    } catch {
+      toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal memulai proses perubahan paket." })
     } finally {
       setUpdatingPlanId(null)
-    }
-  }
-
-  const handleSaveInfra = async () => {
-    setSavingInfra(true)
-    try {
-      const res = await fetch("/api/auth/user/infrastructure", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(infra)
-      })
-      if (res.ok) {
-        toast({ title: "Infrastruktur Disimpan", description: "Konfigurasi Database & Storage berhasil diperbarui." })
-      } else {
-        const error = await res.json()
-        toast({ variant: "destructive", title: "Gagal Menyimpan", description: error.error || "Gagal menyimpan pengaturan" })
-      }
-    } catch (err) {
-      toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal menyimpan pengaturan infrastruktur." })
-    } finally {
-      setSavingInfra(false)
     }
   }
 
@@ -268,6 +267,7 @@ export default function BillingClient({
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
+      {confirmDialog}
       <div>
         <h2 className="text-2xl lg:text-3xl font-black tracking-tight text-foreground">Billing & Quota Akun</h2>
         <p className="text-xs text-muted-foreground mt-1">Kelola kapasitas total akun dan langganan workspace.</p>
@@ -275,8 +275,7 @@ export default function BillingClient({
 
       <Tabs defaultValue="plans" className="w-full">
         <TabsList className={cn(
-          "grid w-full p-1 bg-muted/40 border border-border/80 rounded-2xl h-auto gap-1",
-          isUserEnterprise ? "grid-cols-3 max-w-[560px]" : "grid-cols-2 max-w-[400px]"
+          "grid w-full p-1 bg-muted/40 border border-border/80 rounded-2xl h-auto gap-1 grid-cols-2 max-w-[400px]"
         )}>
           <TabsTrigger value="plans" className="rounded-xl font-bold text-xs py-2 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs text-muted-foreground hover:text-foreground">
             Subscription Plans
@@ -284,11 +283,6 @@ export default function BillingClient({
           <TabsTrigger value="history" className="rounded-xl font-bold text-xs py-2 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs text-muted-foreground hover:text-foreground">
             Transaction History
           </TabsTrigger>
-          {isUserEnterprise && (
-            <TabsTrigger value="infrastructure" className="rounded-xl font-bold text-xs py-2 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs text-muted-foreground hover:text-foreground">
-              Infrastructure
-            </TabsTrigger>
-          )}
         </TabsList>
         
         <TabsContent value="plans" className="space-y-6 mt-6">
@@ -342,9 +336,16 @@ export default function BillingClient({
               <CardContent className="p-5 pt-1">
                 <div className="flex items-baseline justify-between gap-1.5 mt-1">
                   <div className="flex items-baseline gap-1.5">
-                    <h3 className="text-2xl lg:text-3xl font-black text-foreground">{aiUsage ? aiUsage.remaining.toLocaleString() : "50"}</h3>
+                    {/* User-reported bug: this used to fall back to a
+                        hardcoded "50"/"50 Credits" whenever aiUsage was
+                        null (the server-side enforceUserAiCredits() call
+                        itself failing) — a specific-looking number that
+                        never actually reflected the account's real
+                        entitlement. 0 is the honest "something's wrong,
+                        there's no real number to show" state. */}
+                    <h3 className="text-2xl lg:text-3xl font-black text-foreground">{aiUsage ? aiUsage.remaining.toLocaleString() : "0"}</h3>
                     <span className="text-xs text-muted-foreground font-semibold">
-                      / {aiUsage?.isUnlimited ? 'Unlimited' : (aiUsage ? `${aiUsage.total.toLocaleString()} Credits` : '50 Credits')}
+                      / {aiUsage?.isUnlimited ? 'Unlimited' : (aiUsage ? `${aiUsage.total.toLocaleString()} Credits` : '0 Credits')}
                     </span>
                   </div>
                   {session?.user?.tenants?.[0] && (
@@ -369,7 +370,33 @@ export default function BillingClient({
             </Card>
           </section>
 
-          {/* ── 1. ACCOUNT PLANS (YEARLY PRICING) ── */}
+          {/* ── 1. ENTERPRISE LICENSE ──
+              scope="user": account-level, same as workspace-manager.tsx's
+              /dashboard card — activates via /api/user/license/activate
+              (keyed by session.user.id, not a tenant), which unlocks
+              enforceUserPlanLimit()'s "workspaces" bypass and the pooled
+              storage grant (see plan-enforcement.ts). This used to point at
+              the GLOBAL tenant's status instead (read-only, activate button
+              hidden) — that POST always 403'd "You are not a member of this
+              workspace" since the global tenant deliberately has no real
+              members, so the button was dropped rather than fixed. Now that
+              activation is account-scoped, not tenant-scoped, there's
+              nothing left to 403 against; shown here too (not just
+              /dashboard) since this is also an account-level page and a
+              billing page is a natural place to redeem/upgrade a license. */}
+          <div>
+            <h3 className="text-xl font-bold mb-4">Enterprise License</h3>
+            {session?.user?.id && (
+              <EnterpriseLicenseBanner scope="user" />
+            )}
+          </div>
+
+          {/* ── 2. ACCOUNT PLANS (YEARLY PRICING) ──
+              Hidden entirely when an account-level Enterprise License is
+              active: that license already grants unlimited workspaces and
+              a pooled storage pool (see EnterpriseLicenseBanner above), so
+              "buy more workspace quota" plans don't apply to this account. */}
+          {!isAccountEnterpriseLicensed && (
           <section className="space-y-3">
               <div className="flex items-center justify-between">
                 <div>
@@ -462,21 +489,8 @@ export default function BillingClient({
                 })}
               </div>
           </section>
+          )}
 
-          {/* ── 3. ENTERPRISE LICENSE ──
-              No tenantId passed: this page isn't scoped to one workspace, so
-              the banner falls back to its own getGlobalWorkspaceIdAction()
-              resolution (see enterprise-license-banner.tsx) — same as
-              workspace-manager.tsx's usage. Passing session.user.id here
-              used to send a user id where a tenant id/slug was required,
-              which getTenantAccess() can never resolve, so this always
-              silently showed "no license" regardless of real status. */}
-          <div className="mt-6">
-            <h3 className="text-xl font-bold mb-4">Enterprise License</h3>
-            {session?.user?.id && (
-              <EnterpriseLicenseBanner hideActivation={false} />
-            )}
-          </div>
         </TabsContent>
 
         <TabsContent value="history" className="mt-6 space-y-6">
@@ -649,19 +663,33 @@ export default function BillingClient({
                       const isPending = isPendingStatus(tx.status)
                       const isCancelled = isCancelledStatus(tx.status)
 
-                      // Determine title
-                      let itemTitle = "Langganan Paket SaCMS Cloud"
+                      // Determine title — purchasedLabel is resolved server-side
+                      // from the transaction's rawResponse (see
+                      // resolvePurchaseLabel), not from subscription.plan, so an
+                      // addon/storage purchase shows its real name instead of
+                      // always falling back to a generic subscription label.
+                      // itemSubline is PDF-only supporting context (e.g. which
+                      // workspace) — only set when itemTitle is already the
+                      // clean catalog name, never duplicating it.
+                      let itemTitle = tx.purchasedLabel
+                      let itemSubline: string | undefined
                       if (tx.orderId.startsWith("ACC-")) {
-                        const rawPlan = tx.subscription?.plan || "Starter"
-                        itemTitle = `Paket Akun SaaS (${rawPlan.charAt(0).toUpperCase() + rawPlan.slice(1)})`
+                        if (!itemTitle) {
+                          const rawPlan = tx.subscription?.plan || "Starter"
+                          itemTitle = `Paket Akun SaaS (${rawPlan.charAt(0).toUpperCase() + rawPlan.slice(1)})`
+                        } else {
+                          itemSubline = "Langganan Akun SaaS"
+                        }
                       } else if (tx.orderId.startsWith("SUB-")) {
                         const wsName = tx.subscription?.tenant?.name || "Workspace"
-                        const rawPlan = tx.subscription?.plan || "Pro"
-                        itemTitle = `Workspace ${wsName} (${rawPlan.toUpperCase()})`
-                      } else if (tx.orderId.startsWith("AI-")) {
-                        itemTitle = "Booster AI Frontend Credits"
-                      } else if (tx.rawResponse?.type === "ai_credits") {
-                        itemTitle = `${tx.rawResponse.credits || "Booster"} AI Credits Pack`
+                        if (!itemTitle) {
+                          const rawPlan = tx.subscription?.plan || "Pro"
+                          itemTitle = `Workspace ${wsName} (${rawPlan.toUpperCase()})`
+                        } else {
+                          itemSubline = `Workspace ${wsName}`
+                        }
+                      } else if (!itemTitle) {
+                        itemTitle = "Langganan Paket SaCMS Cloud"
                       }
 
                       return (
@@ -727,14 +755,21 @@ export default function BillingClient({
                                     Lunas
                                   </Badge>
                                 ) : isPending ? (
+                                  <>
                                   <Badge className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 text-[10px] font-bold px-2 py-0.5 rounded-full shadow-none gap-1">
                                     <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                                     Menunggu Pembayaran
                                   </Badge>
+                                  {tx.expiresAt && (
+                                    <p className="text-[10px] text-amber-700 dark:text-amber-400 mt-1">
+                                      Bayar sebelum {new Date(tx.expiresAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}, lewat itu otomatis dibatalkan.
+                                    </p>
+                                  )}
+                                  </>
                                 ) : (
                                   <Badge className="bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20 text-[10px] font-bold px-2 py-0.5 rounded-full shadow-none gap-1">
                                     <XCircle className="h-3 w-3" />
-                                    Dibatalkan
+                                    {tx.status === "expired" ? "Kedaluwarsa" : tx.status === "failed" || tx.status === "deny" ? "Gagal" : "Dibatalkan"}
                                   </Badge>
                                 )}
                               </div>
@@ -773,7 +808,8 @@ export default function BillingClient({
                                   }),
                                   customerName: session?.user?.name || "Customer",
                                   customerEmail: session?.user?.email || "",
-                                  description: itemTitle,
+                                  planName: itemTitle,
+                                  description: itemSubline,
                                   paymentMethod: tx.paymentType || tx.paymentMethod || "Midtrans Gateway"
                                 })}
                               >
@@ -833,114 +869,6 @@ export default function BillingClient({
 
         </TabsContent>
 
-        {isUserEnterprise && (
-          <TabsContent value="infrastructure" className="mt-6">
-            <div className="flex justify-between items-center mb-6">
-              <div>
-                <h3 className="text-xl font-bold">Master Infrastructure Override</h3>
-                <p className="text-sm text-muted-foreground">
-                  Default database and S3 credentials for new workspaces.
-                </p>
-              </div>
-              <Button onClick={handleSaveInfra} disabled={savingInfra}>
-                {savingInfra ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Save className="h-4 w-4 mr-2" />}
-                Save Settings
-              </Button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-6">
-              <Card className="border-none shadow-sm">
-                <CardHeader className="pb-4 border-b bg-muted/20">
-                  <CardTitle className="text-sm font-bold flex items-center gap-2">
-                    <Database className="h-4 w-4 text-primary" />
-                    Master Database Override
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4 pt-6">
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <Label htmlFor="masterDatabaseUrl">PostgreSQL Connection URL</Label>
-                      <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-[10px]" onClick={() => revealInfraSecret('databaseUrl', 'databaseUrl', 'databaseUrl')}>
-                        {infraShowMasks.databaseUrl ? <EyeOff className="h-3 w-3 mr-1" /> : <Eye className="h-3 w-3 mr-1" />}
-                        {infraShowMasks.databaseUrl ? "Sembunyikan" : "Tampilkan"}
-                      </Button>
-                    </div>
-                    <Input
-                      id="masterDatabaseUrl"
-                      value={infra.databaseUrl}
-                      onChange={(e) => setInfra({ ...infra, databaseUrl: e.target.value })}
-                      placeholder="postgresql://user:password@host:port/database"
-                      type={infraShowMasks.databaseUrl ? "text" : "password"}
-                    />
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card className="border-none shadow-sm">
-                <CardHeader className="pb-4 border-b bg-muted/20">
-                  <CardTitle className="text-sm font-bold flex items-center gap-2">
-                    <Cloud className="h-4 w-4 text-primary" />
-                    Master S3 Storage Override
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4 pt-6">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="masterS3Bucket">Bucket Name</Label>
-                      <Input 
-                        id="masterS3Bucket" 
-                        value={infra.s3Bucket} 
-                        onChange={(e) => setInfra({ ...infra, s3Bucket: e.target.value })}
-                        placeholder="my-enterprise-bucket"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="masterS3Region">Region</Label>
-                      <Input 
-                        id="masterS3Region" 
-                        value={infra.s3Region} 
-                        onChange={(e) => setInfra({ ...infra, s3Region: e.target.value })}
-                        placeholder="ap-southeast-1 (or auto for R2)"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <Label htmlFor="masterS3AccessKey">Access Key ID</Label>
-                        <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-[10px]" onClick={() => revealInfraSecret('s3AccessKey', 's3AccessKey', 's3AccessKey')}>
-                          {infraShowMasks.s3AccessKey ? <EyeOff className="h-3 w-3 mr-1" /> : <Eye className="h-3 w-3 mr-1" />}
-                          {infraShowMasks.s3AccessKey ? "Sembunyikan" : "Tampilkan"}
-                        </Button>
-                      </div>
-                      <Input
-                        id="masterS3AccessKey"
-                        value={infra.s3AccessKey}
-                        onChange={(e) => setInfra({ ...infra, s3AccessKey: e.target.value })}
-                        type={infraShowMasks.s3AccessKey ? "text" : "password"}
-                        placeholder="Enter access key"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <Label htmlFor="masterS3SecretKey">Secret Access Key</Label>
-                        <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-[10px]" onClick={() => revealInfraSecret('s3SecretKey', 's3SecretKey', 's3SecretKey')}>
-                          {infraShowMasks.s3SecretKey ? <EyeOff className="h-3 w-3 mr-1" /> : <Eye className="h-3 w-3 mr-1" />}
-                          {infraShowMasks.s3SecretKey ? "Sembunyikan" : "Tampilkan"}
-                        </Button>
-                      </div>
-                      <Input
-                        id="masterS3SecretKey"
-                        value={infra.s3SecretKey}
-                        onChange={(e) => setInfra({ ...infra, s3SecretKey: e.target.value })}
-                        type={infraShowMasks.s3SecretKey ? "text" : "password"}
-                        placeholder="Enter secret key"
-                      />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-          </TabsContent>
-        )}
       </Tabs>
 
       {/* Interactive Invoice Detail Modal */}

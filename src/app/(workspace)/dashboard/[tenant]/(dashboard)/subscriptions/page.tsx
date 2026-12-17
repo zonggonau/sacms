@@ -1,7 +1,8 @@
 "use client"
 
-import { useEffect, useState, useMemo } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
+import Link from "next/link"
 import { useSession } from "next-auth/react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -9,18 +10,21 @@ import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { 
-  Check, Loader2, CreditCard, Clock, Calendar, 
+  Check, CreditCard, Clock, Calendar,
   ArrowUpRight, AlertCircle, Zap, ShieldCheck,
   History, ExternalLink, FileText, BarChart3,
-  HardDrive, Users, Database, Package, Shield, Bot, Save, Cloud, Sparkles,
-  Layers, Download
+  HardDrive, Users, Database, Package, Shield, Bot, Sparkles,
+  Layers, Download, Server
 } from "lucide-react"
 import { Progress } from "@/components/ui/progress"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 import { checkEnterpriseModeAction } from "@/actions/billing"
 import { getGlobalWorkspaceIdAction } from "@/actions/tenant"
 import { generateInvoicePDF } from "@/lib/pdf-generator"
+import { PAYMENT_WINDOW_HOURS } from "@/lib/billing/payment-window"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 
 interface Subscription {
   id: string
@@ -36,7 +40,59 @@ interface Invoice {
   createdAt: string
   midtransInvoiceId: string | null
   isTransaction?: boolean
+  orderId?: string | null
+  itemType?: "plan" | "addon" | "ai_credits" | "template"
+  payUrl?: string | null
+  expiresAt?: string | null
   plan?: string
+  planLabel?: string
+}
+
+const formatDeadline = (iso: string) => new Date(iso).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })
+
+const BILLING_ITEM_LABEL: Record<string, string> = {
+  plan: "Langganan",
+  addon: "Add-on",
+  ai_credits: "AI Credits",
+  template: "Website Template",
+}
+
+const BILLING_STATUS_LABEL: Record<string, string> = {
+  paid: "Lunas",
+  pending: "Menunggu pembayaran",
+  cancelled: "Dibatalkan",
+  failed: "Gagal",
+  expired: "Kedaluwarsa",
+}
+
+const BILLING_STATUS_STYLE: Record<string, string> = {
+  paid: "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400",
+  pending: "bg-amber-500/10 border-amber-500/20 text-amber-700 dark:text-amber-400",
+  cancelled: "bg-muted border-border text-muted-foreground",
+  failed: "bg-red-500/10 border-red-500/20 text-red-600 dark:text-red-400",
+  expired: "bg-muted border-border text-muted-foreground",
+}
+
+/** Full, static Tailwind class strings per count (Tailwind's JIT scanner
+ *  needs the literal class name present in source — a template string
+ *  built from a variable count wouldn't be picked up). A fixed 4-column
+ *  grid left a blank 4th slot whenever the owning account hides the Free
+ *  tier (3 plans instead of 4 — see /api/tenant/[tenant]/subscriptions/plans)
+ *  — confirmed live — so the column count now tracks however many plans
+ *  are actually being shown, filling the grid's full width either way. */
+// Underline-tab look (not shadcn Tabs' own default pill look) — overrides
+// every default TabsList/TabsTrigger class that would otherwise change the
+// resting appearance of this section's tab bar.
+const SECTION_TABS_LIST_CLASS = "flex w-full h-auto items-center justify-start gap-1 rounded-none bg-transparent p-0 border-b border-border/60"
+const SECTION_TAB_TRIGGER_CLASS = "h-auto flex-none items-center justify-center gap-1.5 whitespace-nowrap rounded-none border-0 border-b-2 border-transparent bg-transparent px-4 py-2.5 text-xs font-bold tracking-tight text-muted-foreground shadow-none -mb-px cursor-pointer hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent dark:data-[state=active]:border-primary"
+
+function planGridCols(count: number): string {
+  switch (count) {
+    case 1: return "grid-cols-1"
+    case 2: return "grid-cols-1 sm:grid-cols-2"
+    case 3: return "grid-cols-1 sm:grid-cols-3"
+    default: return "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
+  }
 }
 
 export default function TenantSubscriptionsPage() {
@@ -48,10 +104,21 @@ export default function TenantSubscriptionsPage() {
   const { toast } = useToast()
 
   const tabParam = searchParams?.get('tab')
-  const initialSection: 'plans' | 'storage' | 'addons' =
+  const [aiBalance, setAiBalance] = useState<{ remaining: number; total: number; isUnlimited: boolean } | null>(null)
+  useEffect(() => {
+    fetch("/api/ai/account-credits", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => data && setAiBalance({ remaining: data.creditsRemaining, total: data.creditsTotal, isUnlimited: data.isUnlimited }))
+      .catch(() => {})
+  }, [])
+  const initialSection: 'plans' | 'storage' | 'addons' | 'ai-plans' =
     tabParam === 'storage'
       ? 'storage'
-      : (tabParam === 'addons' ? 'addons' : 'plans')
+      : tabParam === 'addons'
+        ? 'addons'
+        : tabParam === 'ai-plans'
+          ? 'ai-plans'
+          : 'plans'
 
   const [subscription, setSubscription] = useState<Subscription>({ id: '', plan: 'free', status: 'active', currentPeriodEnd: null })
   const [activeAddons, setActiveAddons] = useState<string[]>([])
@@ -61,22 +128,17 @@ export default function TenantSubscriptionsPage() {
   const [loading, setLoading] = useState(true)
   const [loadingTenants, setLoadingTenants] = useState(true)
   const [billingInterval, setBillingInterval] = useState<'month' | 'year'>('year')
-  const [activeSection, setActiveSection] = useState<'plans' | 'storage' | 'addons'>(initialSection)
-  const [cancellingSubscription, setCancellingSubscription] = useState(false)
-  const [showCancelConfirm, setShowCancelConfirm] = useState(false)
+  const [activeSection, setActiveSection] = useState<'plans' | 'storage' | 'addons' | 'ai-plans'>(initialSection)
+  const handleSectionTabChange = (section: string) => {
+    setActiveSection(section as 'plans' | 'storage' | 'addons' | 'ai-plans')
+    const url = new URL(window.location.href)
+    if (section === 'plans') url.searchParams.delete('tab')
+    else url.searchParams.set('tab', section)
+    window.history.replaceState({}, '', url.toString())
+  }
   const [isEnterpriseMode, setIsEnterpriseMode] = useState(false)
   const [globalTenantId, setGlobalTenantId] = useState<string | null>(null)
-  
-  const [infra, setInfra] = useState({
-    databaseUrl: "",
-    s3Bucket: "",
-    s3Region: "",
-    s3AccessKey: "",
-    s3SecretKey: "",
-  })
-  const [savingInfra, setSavingInfra] = useState(false)
 
-  const tenants = useMemo(() => session?.user?.tenants || [], [session?.user?.id])
   const [liveTenants, setLiveTenants] = useState<any[]>([])
 
   useEffect(() => {
@@ -117,15 +179,29 @@ export default function TenantSubscriptionsPage() {
     [combinedTenants, tenantSlug]
   )
 
-  const fetchBillingData = async () => {
+  const [cancelTarget, setCancelTarget] = useState<Invoice | null>(null)
+
+  const handleCancelTransaction = async () => {
+    if (!cancelTarget?.orderId) return
+    const res = await fetch(`/api/tenant/${tenantSlug}/transactions/${encodeURIComponent(cancelTarget.orderId)}/cancel`, { method: "POST" })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) {
+      toast({ variant: "destructive", title: "Gagal membatalkan", description: data?.error || "Coba lagi sebentar." })
+      return
+    }
+    toast({ title: "Pembayaran dibatalkan", description: "Order ini tidak akan diproses lagi." })
+    setCancelTarget(null)
+    await fetchBillingData()
+  }
+
+  const fetchBillingData = useCallback(async () => {
     if (!tenantSlug) return
     try {
-      const [subRes, invRes, plansRes, usageRes, settingsRes] = await Promise.all([
+      const [subRes, invRes, plansRes, usageRes] = await Promise.all([
         fetch(`/api/tenant/${tenantSlug}/subscription/prorate`),
         fetch(`/api/tenant/${tenantSlug}/invoices`),
         fetch(`/api/tenant/${tenantSlug}/subscriptions/plans`),
         fetch(`/api/tenant/${tenantSlug}/billing/usage`),
-        fetch(`/api/tenant/${tenantSlug}/settings`)
       ])
       
       if (subRes.ok) {
@@ -149,21 +225,7 @@ export default function TenantSubscriptionsPage() {
         setUsage(data.usage || [])
       }
 
-      if (settingsRes.ok) {
-        const data = await settingsRes.json()
-        const s = data.settings
-        if (s) {
-          setInfra({
-            databaseUrl: s.databaseUrl || "",
-            s3Bucket: s.storageConfig?.bucket || "",
-            s3Region: s.storageConfig?.region || "",
-            s3AccessKey: s.storageConfig?.accessKeyId || "",
-            s3SecretKey: s.storageConfig?.secretAccessKey || "",
-          })
-        }
-      }
-
-      const enterprise = await checkEnterpriseModeAction()
+      const enterprise = await checkEnterpriseModeAction(tenantSlug)
       setIsEnterpriseMode(enterprise)
       
       const globalId = await getGlobalWorkspaceIdAction()
@@ -173,67 +235,22 @@ export default function TenantSubscriptionsPage() {
     } finally {
       setLoading(false)
     }
-  }
-
-  const handleCancelSubscription = async () => {
-    if (!tenantSlug) return
-    setCancellingSubscription(true)
-    try {
-      const res = await fetch(`/api/tenant/${tenantSlug}/subscription/cancel`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cancelAtPeriodEnd: true })
-      })
-      const data = await res.json()
-      if (res.ok) {
-        toast({ title: "Langganan Dibatalkan", description: data.message || "Langganan akan berakhir pada akhir periode penagihan." })
-        setShowCancelConfirm(false)
-        fetchBillingData()
-      } else {
-        toast({ variant: 'destructive', title: "Gagal Membatalkan", description: data.error })
-      }
-    } catch {
-      toast({ variant: 'destructive', title: "Terjadi Kesalahan", description: "Gagal membatalkan langganan" })
-    } finally {
-      setCancellingSubscription(false)
-    }
-  }
-
-  const handleSaveInfra = async () => {
-    if (!tenantSlug) return
-    setSavingInfra(true)
-    try {
-      const storageConfig = {
-        bucket: infra.s3Bucket,
-        region: infra.s3Region,
-        accessKeyId: infra.s3AccessKey,
-        secretAccessKey: infra.s3SecretKey
-      }
-      const res = await fetch(`/api/tenant/${tenantSlug}/infrastructure`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          databaseUrl: infra.databaseUrl,
-          storageConfig: storageConfig
-        })
-      })
-      if (res.ok) {
-        toast({ title: "Infrastruktur Tersimpan", description: "Pengaturan infrastruktur workspace berhasil diperbarui." })
-        router.refresh()
-      } else {
-        const error = await res.json()
-        toast({ variant: "destructive", title: "Gagal Menyimpan", description: error.error || "Gagal menyimpan pengaturan" })
-      }
-    } catch (err) {
-      toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Gagal menyimpan pengaturan infrastruktur." })
-    } finally {
-      setSavingInfra(false)
-    }
-  }
+  }, [tenantSlug])
 
   useEffect(() => {
-    if (session?.user?.id) fetchBillingData()
-  }, [tenantSlug, session?.user?.id])
+    if (session?.user?.id) void fetchBillingData()
+  }, [session?.user?.id, fetchBillingData])
+
+  // Enterprise workspaces have no "Paket Langganan" tab (see the tab bar
+  // below) — if nothing in the URL asked for a specific tab, land on
+  // Storage instead of the now-hidden Plans section once we know this
+  // workspace is enterprise-licensed. An explicit ?tab=... deep link is
+  // always respected as-is.
+  useEffect(() => {
+    if (isEnterpriseMode && !tabParam && activeSection === 'plans') {
+      setActiveSection('storage')
+    }
+  }, [isEnterpriseMode, tabParam, activeSection])
 
   const formatPrice = (amount: number) => {
     return new Intl.NumberFormat("id-ID", {
@@ -303,24 +320,23 @@ export default function TenantSubscriptionsPage() {
   const currentPlanSlug = subscription?.plan || 'free'
   const currentPlan = plans.find(p => p.id === currentPlanSlug) || plans.find(p => p.id === 'free')
 
-  // Hanya paket workspace standar, pro, dan bisnis (infrastruktur dedicated/BYODB dikelola dari tab Infrastructure > Database & Storage workspace masing-masing)
-  const WORKSPACE_TIERS = ['free', 'pro', 'business']
+  // Every admin-defined workspace tier (free/starter/pro/business/...)
+  // EXCEPT "enterprise" — that one's dedicated-DB provisioning lives in
+  // Infrastructure > Database & Storage, not this checkout grid. A fixed
+  // allow-list here used to silently drop any new tier an admin added
+  // (confirmed live: the new Starter plan never appeared, even though
+  // the API already returned it) — excluding by name instead of
+  // including by name means a future tier shows up by construction.
   const mainPlans = plans
-    .filter(p => {
-      if (p.type !== "workspace") return false
-      const id = (p.id || '').toLowerCase()
-      return WORKSPACE_TIERS.includes(id)
-    })
-    .sort((a, b) => {
-      const order: Record<string, number> = { free: 1, pro: 2, business: 3 }
-      return (order[a.id] || 99) - (order[b.id] || 99)
-    })
-  // Storage-related add-ons (extra storage top-up, dedicated BYODB) get
-  // their own tab instead of sitting in the generic add-on grid, mirroring
-  // the Infrastructure page's "Database & Storage" grouping.
-  const STORAGE_QUOTA_TYPES = ['storage', 'managed_infra']
+    .filter(p => p.type === "workspace" && (p.id || '').toLowerCase() !== 'enterprise')
+    .sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || a.price - b.price)
+  // Storage-related add-ons (extra storage top-up) get their own tab
+  // instead of sitting in the generic add-on grid, mirroring the
+  // Infrastructure page's "Database & Storage" grouping.
+  const STORAGE_QUOTA_TYPES = ['storage']
   const addonPlans = plans.filter(p => p.type === "addons" && p.listed !== false && !STORAGE_QUOTA_TYPES.includes(p.quotaType))
   const storagePlans = plans.filter(p => p.type === "addons" && p.listed !== false && STORAGE_QUOTA_TYPES.includes(p.quotaType))
+  const aiCreditPlans = plans.filter(p => p.type === "ai_plan")
   const storageUsage = usage.find((u) => u.unit === "bytes")
 
   return (
@@ -388,58 +404,32 @@ export default function TenantSubscriptionsPage() {
                 <div className="flex items-center gap-4">
                   <div className="text-right hidden md:block">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Biaya Tahunan</p>
-                    <p className="text-xl font-black text-foreground">{formatPrice((currentPlan?.yearlyPrice !== undefined ? currentPlan?.yearlyPrice : (currentPlan?.price || 0) * 12) * (subscription?.plan === 'free' ? 0 : 1))}</p>
+                    <p className="text-xl font-black text-foreground">{formatPrice((currentPlan?.yearlyPrice !== undefined ? currentPlan?.yearlyPrice : (currentPlan?.price || 0) * 10) * (subscription?.plan === 'free' ? 0 : 1))}</p>
                   </div>
                   {subscription?.status === 'trialing' ? (
                     <Button 
                       variant="default" 
                       className="h-10 px-6 font-bold text-xs rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm"
-                      onClick={() => router.push(`/dashboard/${tenantSlug}/subscriptions/checkout?plan=${subscription?.plan || 'starter'}&interval=year`)}
+                      onClick={() => router.push(`/dashboard/${tenantSlug}/subscriptions/checkout?plan=${subscription?.plan || 'pro'}&interval=year`)}
                     >
                       Bayar Sekarang
                     </Button>
                   ) : currentPlanSlug !== 'free' && subscription?.status === 'active' && !(subscription as any)?.cancelAtPeriodEnd ? (
-                    <div className="flex gap-2.5">
-                      <Button 
-                        variant="outline" 
-                        className="h-10 px-5 font-bold rounded-xl text-xs border-border shadow-xs"
-                        onClick={() => {
-                          const el = document.getElementById('billing-history')
-                          if (el) el.scrollIntoView({ behavior: 'smooth' })
-                        }}
-                      >
-                        Riwayat Tagihan
-                      </Button>
-                      {!showCancelConfirm ? (
-                        <Button
-                          variant="outline"
-                          className="h-10 px-5 font-bold rounded-xl text-xs border-destructive/30 text-destructive hover:bg-destructive/10 hover:border-destructive shadow-xs"
-                          onClick={() => setShowCancelConfirm(true)}
-                        >
-                          Batalkan
-                        </Button>
-                      ) : (
-                        <div className="flex items-center gap-2 border border-destructive/30 rounded-xl px-3 py-1.5 bg-destructive/10">
-                          <span className="text-xs font-bold text-destructive">Batalkan paket?</span>
-                          <Button
-                            size="sm"
-                            className="rounded-lg bg-destructive hover:bg-destructive/90 text-white h-7 px-3 font-bold text-xs shadow-none border-none"
-                            disabled={cancellingSubscription}
-                            onClick={handleCancelSubscription}
-                          >
-                            {cancellingSubscription ? <Loader2 className="h-3 w-3 animate-spin" /> : 'Ya'}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="rounded-lg h-7 px-2.5 font-bold text-xs"
-                            onClick={() => setShowCancelConfirm(false)}
-                          >
-                            Batal
-                          </Button>
-                        </div>
-                      )}
-                    </div>
+                    // A paid, active subscription has no self-service
+                    // cancel action — once billed and active, the only
+                    // option here is reviewing past invoices. Enforced
+                    // server-side too (see subscription/cancel/route.ts),
+                    // not just hidden client-side.
+                    <Button
+                      variant="outline"
+                      className="h-10 px-5 font-bold rounded-xl text-xs border-border shadow-xs"
+                      onClick={() => {
+                        const el = document.getElementById('billing-history')
+                        if (el) el.scrollIntoView({ behavior: 'smooth' })
+                      }}
+                    >
+                      Riwayat Tagihan
+                    </Button>
                   ) : (
                     <Button 
                       variant="outline" 
@@ -464,7 +454,7 @@ export default function TenantSubscriptionsPage() {
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {usage.map((item) => {
-                const percentage = Math.min(100, (item.current / item.limit) * 100)
+                const percentage = item.limit > 0 ? Math.min(100, (item.current / item.limit) * 100) : 0
                 const isNearingLimit = percentage > 80
                 
                 const formatValue = (val: number, unit: string) => {
@@ -503,62 +493,30 @@ export default function TenantSubscriptionsPage() {
             </div>
           </div>
 
-          {/* Plans / Add-ons Section Tabs */}
-          {!isEnterpriseMode && (
-            <div className="flex items-center gap-1 border-b border-border/60">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveSection('plans')
-                  const url = new URL(window.location.href)
-                  url.searchParams.delete('tab')
-                  window.history.replaceState({}, '', url.toString())
-                }}
-                className={cn(
-                  "px-4 py-2.5 text-xs font-bold tracking-tight border-b-2 transition-all flex items-center gap-1.5 -mb-px cursor-pointer",
-                  activeSection === 'plans'
-                    ? "border-primary text-foreground"
-                    : "border-transparent text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Layers className="h-3.5 w-3.5" /> Paket Langganan ({mainPlans.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveSection('storage')
-                  const url = new URL(window.location.href)
-                  url.searchParams.set('tab', 'storage')
-                  window.history.replaceState({}, '', url.toString())
-                }}
-                className={cn(
-                  "px-4 py-2.5 text-xs font-bold tracking-tight border-b-2 transition-all flex items-center gap-1.5 -mb-px cursor-pointer",
-                  activeSection === 'storage'
-                    ? "border-primary text-foreground"
-                    : "border-transparent text-muted-foreground hover:text-foreground"
-                )}
-              >
+          {/* Plans / Storage / Add-ons / AI Credits Section Tabs */}
+          <Tabs value={activeSection} onValueChange={handleSectionTabChange}>
+            <TabsList className={SECTION_TABS_LIST_CLASS}>
+              {/* Enterprise workspaces are covered by the owner's account-level
+                  license, not a workspace plan tier — no plan to pick, so this
+                  tab (and the grid below it) is hidden for them. They still
+                  manage their own storage allocation/top-ups and AI credits,
+                  which is exactly what the remaining tabs are for. */}
+              {!isEnterpriseMode && (
+                <TabsTrigger value="plans" className={SECTION_TAB_TRIGGER_CLASS}>
+                  <Layers className="h-3.5 w-3.5" /> Paket Langganan ({mainPlans.length})
+                </TabsTrigger>
+              )}
+              <TabsTrigger value="storage" className={SECTION_TAB_TRIGGER_CLASS}>
                 <HardDrive className="h-3.5 w-3.5" /> Storage ({storagePlans.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveSection('addons')
-                  const url = new URL(window.location.href)
-                  url.searchParams.set('tab', 'addons')
-                  window.history.replaceState({}, '', url.toString())
-                }}
-                className={cn(
-                  "px-4 py-2.5 text-xs font-bold tracking-tight border-b-2 transition-all flex items-center gap-1.5 -mb-px cursor-pointer",
-                  activeSection === 'addons'
-                    ? "border-primary text-foreground"
-                    : "border-transparent text-muted-foreground hover:text-foreground"
-                )}
-              >
+              </TabsTrigger>
+              <TabsTrigger value="addons" className={SECTION_TAB_TRIGGER_CLASS}>
                 <Package className="h-3.5 w-3.5" /> Add-on & Ekstra Kuota ({addonPlans.length})
-              </button>
-            </div>
-          )}
+              </TabsTrigger>
+              <TabsTrigger value="ai-plans" className={SECTION_TAB_TRIGGER_CLASS}>
+                <Bot className="h-3.5 w-3.5" /> AI Credits ({aiCreditPlans.length})
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
 
           {/* Main Plans Grid */}
           {!isEnterpriseMode && activeSection === 'plans' && (
@@ -566,10 +524,10 @@ export default function TenantSubscriptionsPage() {
               {/* Header Title & Description on Top */}
               <div className="space-y-1">
                 <h2 className="text-xl lg:text-2xl font-black tracking-tight text-foreground">Paket Langganan Workspace</h2>
-                <p className="text-xs sm:text-sm text-muted-foreground">Pilih paket langganan workspace Anda: Standar, Pro, atau Bisnis.</p>
+                <p className="text-xs sm:text-sm text-muted-foreground">Pilih paket langganan workspace Anda: Free, Starter, Pro, atau Business.</p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div className={cn("grid gap-5", planGridCols(mainPlans.length))}>
                 {mainPlans.map((plan) => {
                   const isCurrent = plan.id === currentPlanSlug
                   const displayPrice = plan.yearlyPrice !== undefined ? plan.yearlyPrice : plan.price * 10
@@ -619,9 +577,9 @@ export default function TenantSubscriptionsPage() {
                             <span className="text-2xl font-black text-foreground">{formatPrice(displayPrice)}</span>
                             <span className="text-xs font-semibold text-muted-foreground">/tahun</span>
                           </div>
-                          {plan.price > 0 && (
+                          {displayPrice > 0 && (
                             <p className="text-[10px] text-muted-foreground font-medium mt-0.5">
-                              Setara {formatPrice(plan.price)}/bln (Tagihan Tahunan)
+                              Setara {formatPrice(Math.round(displayPrice / 12))}/bln (Tagihan Tahunan)
                             </p>
                           )}
                         </div>
@@ -663,8 +621,12 @@ export default function TenantSubscriptionsPage() {
             </div>
           )}
 
-          {/* Storage Section */}
-          {!isEnterpriseMode && activeSection === 'storage' && (
+          {/* Storage Section — visible for every workspace, enterprise
+              included: an enterprise workspace's own slice of the pooled
+              license grant (see EnterpriseLicenseBanner's allocation
+              section) is the "plan" storageUsage/storagePlans already
+              reflect, and buying a tier here stacks on top of that slice. */}
+          {activeSection === 'storage' && (
             <div className="space-y-3">
               <div className="space-y-1">
                 <h2 className="text-xl lg:text-2xl font-black tracking-tight text-foreground">Storage & Database</h2>
@@ -715,7 +677,7 @@ export default function TenantSubscriptionsPage() {
           )}
 
           {/* Add-ons Section */}
-          {!isEnterpriseMode && activeSection === 'addons' && (
+          {activeSection === 'addons' && (
             <div className="space-y-3">
               <div className="space-y-1">
                 <h2 className="text-xl lg:text-2xl font-black tracking-tight text-foreground">Add-on & Ekstra Kuota</h2>
@@ -736,9 +698,45 @@ export default function TenantSubscriptionsPage() {
             </div>
           )}
 
+          {/* AI Credits Section — top up the account-wide AI credit balance
+              (not workspace-specific — see plan-enforcement.ts's
+              getUserAiCreditLicense/enforceUserAiCredits, which have no
+              tenant dimension at all) from whichever workspace is
+              convenient. Reachable via ?tab=ai-plans, the same link several
+              other pages (EnterpriseLicenseBanner, the account billing
+              page's "Bayar Sekarang") already point at. */}
+          {activeSection === 'ai-plans' && (
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <h2 className="text-xl lg:text-2xl font-black tracking-tight text-foreground">Top Up AI Credits</h2>
+                <p className="text-xs sm:text-sm text-muted-foreground">Saldo AI Credits berlaku untuk akun Anda secara keseluruhan, bukan hanya workspace ini.</p>
+              </div>
+              {aiBalance && (
+                <div className="flex items-center gap-2 rounded-2xl border border-border/80 bg-card p-4">
+                  <Bot className="h-4 w-4 text-primary" />
+                  <span className="text-xs text-muted-foreground">Sisa kredit Anda:</span>
+                  <span className="text-sm font-black tabular-nums text-foreground">
+                    {aiBalance.isUnlimited ? "Tidak terbatas" : `${aiBalance.remaining.toLocaleString("id-ID")} dari ${aiBalance.total.toLocaleString("id-ID")}`}
+                  </span>
+                </div>
+              )}
+              {aiCreditPlans.length === 0 ? (
+                <div className="text-center py-16 text-muted-foreground border border-dashed border-border/60 rounded-2xl">
+                  <Bot className="h-8 w-8 mx-auto mb-2 text-muted-foreground/30" />
+                  <p className="font-bold text-xs text-foreground">Belum ada paket AI Credits tersedia</p>
+                </div>
+              ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {aiCreditPlans.map((addon) => (
+                  <AddonCard key={addon.id} addon={addon} tenantSlug={tenantSlug} activeAddons={activeAddons} router={router} formatPrice={formatPrice} />
+                ))}
+              </div>
+              )}
+            </div>
+          )}
+
           {/* Invoices */}
-          {!isEnterpriseMode && (
-            <Card id="billing-history" className="border border-border/80 shadow-xs bg-card rounded-2xl overflow-hidden scroll-mt-24">
+          <Card id="billing-history" className="border border-border/80 shadow-xs bg-card rounded-2xl overflow-hidden scroll-mt-24">
               <CardHeader className="bg-muted/20 p-5 border-b border-border/60">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
@@ -747,6 +745,9 @@ export default function TenantSubscriptionsPage() {
                   </div>
                   <Badge variant="secondary" className="font-bold text-[10px] rounded-full">Faktur Terakhir</Badge>
                 </div>
+                <CardDescription className="text-[11px] mt-1">
+                  Lunas: sudah dibayar. Menunggu pembayaran: belum dibayar, harus dibayar dalam {PAYMENT_WINDOW_HOURS} jam sejak order dibuat. Lewat itu, order otomatis kedaluwarsa dan dibatalkan.
+                </CardDescription>
               </CardHeader>
               <CardContent className="p-0">
                 {invoices.length === 0 ? (
@@ -757,151 +758,112 @@ export default function TenantSubscriptionsPage() {
                   </div>
                 ) : (
                   <div className="divide-y divide-border/60">
-                    {invoices.map((inv) => (
-                      <div key={inv.id} className="p-4 px-6 flex items-center justify-between hover:bg-muted/30 transition-colors">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-xl border border-border/80 bg-muted/40 flex items-center justify-center text-primary">
-                            <FileText className="h-4 w-4" />
+                    {invoices.map((inv) => {
+                      const isPending = inv.isTransaction && inv.status === 'pending'
+                      const isPaid = inv.status === 'paid'
+                      const title = inv.planLabel || inv.plan || 'Pembayaran'
+                      const typeLabel = BILLING_ITEM_LABEL[inv.itemType || 'plan'] || 'Pembayaran'
+                      return (
+                        <div key={inv.id} className="p-4 px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between hover:bg-muted/30 transition-colors">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="w-9 h-9 shrink-0 rounded-xl border border-border/80 bg-muted/40 flex items-center justify-center text-primary">
+                              <FileText className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-foreground break-words">{title}</p>
+                              <p className="text-[10px] text-muted-foreground mt-0.5">
+                                {typeLabel} &middot; {new Date(inv.createdAt).toLocaleDateString('id-ID')}
+                                {inv.orderId && <> &middot; <span className="font-mono" title={inv.orderId}>{inv.orderId}</span></>}
+                              </p>
+                              {inv.isTransaction && inv.status === 'expired' && (
+                                <p className="text-[11px] text-muted-foreground mt-1">Lewat batas waktu pembayaran. Order ini otomatis dibatalkan, tidak perlu tindakan.</p>
+                              )}
+                              {isPending && (
+                                <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1">
+                                  {inv.payUrl || inv.itemType !== 'template'
+                                    ? (inv.expiresAt ? `Belum dibayar. Bayar sebelum ${formatDeadline(inv.expiresAt)}, lewat itu otomatis dibatalkan.` : 'Belum dibayar.')
+                                    : 'Belum dibayar dan link pembayarannya tidak tersimpan. Batalkan, lalu beli ulang.'}
+                                </p>
+                              )}
+                            </div>
                           </div>
-                          <div>
-                            <p className="text-xs font-bold text-foreground">{inv.isTransaction ? 'Transaksi' : 'Faktur'} #{inv.id.substring(0, 8).toUpperCase()}</p>
-                            <p className="text-[10px] text-muted-foreground font-mono mt-0.5">
-                              {new Date(inv.createdAt).toLocaleDateString('id-ID')} &middot; IDR {inv.amount.toLocaleString('id-ID')}
-                            </p>
+                          <div className="flex items-center gap-2 sm:gap-3 shrink-0 flex-wrap">
+                            <span className="text-xs font-bold tabular-nums text-foreground mr-1">IDR {inv.amount.toLocaleString('id-ID')}</span>
+                            <Badge className={cn(
+                              "text-[10px] font-bold px-2.5 py-0.5 rounded-full border shadow-none",
+                              BILLING_STATUS_STYLE[inv.status] || 'bg-muted border-border text-muted-foreground'
+                            )}>
+                              {BILLING_STATUS_LABEL[inv.status] || inv.status}
+                            </Badge>
+                            {isPending && inv.payUrl && (
+                              <Button
+                                size="sm"
+                                className="rounded-xl h-8 px-3 text-xs font-bold shadow-xs"
+                                onClick={() => window.open(inv.payUrl as string, '_blank', 'noopener,noreferrer')}
+                              >
+                                Lanjutkan Pembayaran
+                              </Button>
+                            )}
+                            {isPending && !inv.payUrl && inv.itemType !== 'template' && (
+                              <Button
+                                size="sm"
+                                className="rounded-xl h-8 px-3 text-xs font-bold shadow-xs"
+                                onClick={() => router.push(`/dashboard/${tenantSlug}/subscriptions/checkout?plan=${inv.plan}&interval=year`)}
+                              >
+                                Lanjutkan Pembayaran
+                              </Button>
+                            )}
+                            {isPending && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="rounded-xl h-8 px-3 text-xs font-bold"
+                                onClick={() => setCancelTarget(inv)}
+                              >
+                                Batalkan
+                              </Button>
+                            )}
+                            {isPaid && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 rounded-lg hover:bg-muted text-muted-foreground"
+                                title="Unduh PDF Faktur"
+                                onClick={() => generateInvoicePDF({
+                                  orderId: inv.midtransInvoiceId || inv.id,
+                                  amount: inv.amount,
+                                  status: inv.status,
+                                  date: new Date(inv.createdAt).toLocaleDateString('id-ID'),
+                                  customerName: currentTenant?.name || "Workspace",
+                                  planName: inv.planLabel || inv.plan || "SaCMS Cloud Pro",
+                                  description: currentTenant?.name ? `Workspace ${currentTenant.name}` : undefined
+                                })}
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
                           </div>
                         </div>
-                        <div className="flex items-center gap-3">
-                          <Badge className={cn(
-                            "text-[10px] font-bold px-2.5 py-0.5 rounded-full border shadow-none",
-                            inv.status === 'paid' ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-400'
-                          )}>
-                            {inv.status === 'paid' ? 'Lunas' : inv.status}
-                          </Badge>
-                          {inv.isTransaction && inv.status === 'pending' ? (
-                            <Button 
-                              variant="default" 
-                              size="sm" 
-                              className="rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground h-8 px-3 text-xs font-bold shadow-xs"
-                              onClick={() => router.push(`/dashboard/${tenantSlug}/subscriptions/checkout?plan=${inv.plan}&interval=year`)}
-                            >
-                              Bayar Sekarang
-                            </Button>
-                          ) : (
-                            <Button 
-                              variant="ghost" 
-                              size="icon" 
-                              className="h-7 w-7 rounded-lg hover:bg-muted text-muted-foreground"
-                              title="Unduh PDF Faktur"
-                              onClick={() => generateInvoicePDF({
-                                orderId: inv.midtransInvoiceId || inv.id,
-                                amount: inv.amount,
-                                status: inv.status,
-                                date: new Date(inv.createdAt).toLocaleDateString('id-ID'),
-                                customerName: currentTenant?.name || "Workspace",
-                                description: `Langganan Workspace ${currentTenant?.name || ""} (${inv.plan || "Pro"})`
-                              })}
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </CardContent>
             </Card>
-          )}
 
-          {/* Infrastructure Overrides */}
-          {isEnterpriseMode && (
-            <div className="space-y-4 mt-8">
-              <div className="flex justify-between items-center">
-                <div>
-                  <h3 className="text-base font-bold tracking-tight text-foreground">Infrastruktur Khusus Workspace</h3>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Koneksi database dan bucket S3 khusus workspace ini.
-                  </p>
-                </div>
-                <Button onClick={handleSaveInfra} disabled={savingInfra} className="rounded-xl font-bold text-xs h-9 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs">
-                  {savingInfra ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> : <Save className="h-3.5 w-3.5 mr-1.5" />}
-                  Simpan Pengaturan
-                </Button>
-              </div>
+            <ConfirmDialog
+              open={cancelTarget !== null}
+              onOpenChange={(open) => { if (!open) setCancelTarget(null) }}
+              title="Batalkan pembayaran ini?"
+              description={cancelTarget
+                ? `Order ${cancelTarget.orderId ?? ''} untuk "${cancelTarget.planLabel || cancelTarget.plan || 'pembayaran ini'}" akan dibatalkan. Kalau Anda sudah membayarnya, pembayaran tetap diproses dan tidak bisa dibatalkan.`
+                : undefined}
+              confirmLabel="Ya, Batalkan"
+              cancelLabel="Tidak"
+              variant="destructive"
+              onConfirm={handleCancelTransaction}
+            />
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Card className="border border-border/80 shadow-xs rounded-2xl bg-card overflow-hidden">
-                  <CardHeader className="p-4 border-b border-border/60 bg-muted/20">
-                    <CardTitle className="text-xs font-bold flex items-center gap-2 text-foreground">
-                      <Database className="h-4 w-4 text-primary" />
-                      Override Database PostgreSQL
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="p-4 space-y-3">
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-muted-foreground">PostgreSQL Connection URL</label>
-                      <input 
-                        className="flex h-9 w-full rounded-xl border border-border/80 bg-background px-3 py-1 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shadow-xs"
-                        value={infra.databaseUrl} 
-                        onChange={(e) => setInfra({ ...infra, databaseUrl: e.target.value })}
-                        placeholder="postgresql://user:password@host:port/database"
-                        type="password"
-                      />
-                    </div>
-                  </CardContent>
-                </Card>
-
-                <Card className="border border-border/80 shadow-xs rounded-2xl bg-card overflow-hidden">
-                  <CardHeader className="p-4 border-b border-border/60 bg-muted/20">
-                    <CardTitle className="text-xs font-bold flex items-center gap-2 text-foreground">
-                      <Cloud className="h-4 w-4 text-primary" />
-                      Override S3 Storage
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="p-4 space-y-3">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-muted-foreground">Nama Bucket</label>
-                        <input 
-                          className="flex h-9 w-full rounded-xl border border-border/80 bg-background px-3 py-1 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shadow-xs"
-                          value={infra.s3Bucket} 
-                          onChange={(e) => setInfra({ ...infra, s3Bucket: e.target.value })}
-                          placeholder="tenant-bucket"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-muted-foreground">Region</label>
-                        <input 
-                          className="flex h-9 w-full rounded-xl border border-border/80 bg-background px-3 py-1 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shadow-xs"
-                          value={infra.s3Region} 
-                          onChange={(e) => setInfra({ ...infra, s3Region: e.target.value })}
-                          placeholder="auto"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-muted-foreground">Access Key</label>
-                        <input 
-                          className="flex h-9 w-full rounded-xl border border-border/80 bg-background px-3 py-1 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shadow-xs"
-                          value={infra.s3AccessKey} 
-                          onChange={(e) => setInfra({ ...infra, s3AccessKey: e.target.value })}
-                          type="password"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-muted-foreground">Secret Key</label>
-                        <input 
-                          className="flex h-9 w-full rounded-xl border border-border/80 bg-background px-3 py-1 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shadow-xs"
-                          value={infra.s3SecretKey} 
-                          onChange={(e) => setInfra({ ...infra, s3SecretKey: e.target.value })}
-                          type="password"
-                        />
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </div>
-            </div>
-          )}
             </>
           )}
 
@@ -934,7 +896,8 @@ function AddonCard({ addon, tenantSlug, activeAddons, router, formatPrice }: {
                 {addon.icon === 'Bot' && <Bot className="h-4 w-4" />}
                 {addon.icon === 'HardDrive' && <HardDrive className="h-4 w-4" />}
                 {addon.icon === 'FileText' && <FileText className="h-4 w-4" />}
-                {!['Shield', 'ShieldCheck', 'Sparkles', 'Zap', 'Database', 'Bot', 'HardDrive', 'FileText'].includes(addon.icon) && (
+                {addon.icon === 'Server' && <Server className="h-4 w-4" />}
+                {!['Shield', 'ShieldCheck', 'Sparkles', 'Zap', 'Database', 'Bot', 'HardDrive', 'FileText', 'Server'].includes(addon.icon) && (
                   addon.name.toLowerCase().includes('backup') ? <History className="h-4 w-4" /> : <Package className="h-4 w-4" />
                 )}
               </div>
@@ -979,7 +942,11 @@ function AddonCard({ addon, tenantSlug, activeAddons, router, formatPrice }: {
                     ? "bg-muted text-muted-foreground cursor-default hover:bg-muted"
                     : "bg-primary hover:bg-primary/90 text-primary-foreground"
                 )}
-                onClick={() => (addon.isTopup || !activeAddons.includes(addon.id)) && router.push(`/dashboard/${tenantSlug}/subscriptions/checkout?plan=${addon.id}`)}
+                onClick={() => {
+                  if (!addon.isTopup && activeAddons.includes(addon.id)) return
+                  const intervalQuery = addon.billingPeriod === "month" || !addon.isTopup ? "&interval=month" : ""
+                  router.push(`/dashboard/${tenantSlug}/subscriptions/checkout?plan=${addon.id}${intervalQuery}`)
+                }}
                 disabled={!addon.isTopup && activeAddons.includes(addon.id)}
               >
                 {!addon.isTopup && activeAddons.includes(addon.id) ? (
@@ -998,17 +965,9 @@ function AddonCard({ addon, tenantSlug, activeAddons, router, formatPrice }: {
 
 type BillingServices = {
   storageAddons: { id: string; bytes: number; startsAt: string; expiresAt: string; renewed: boolean }[]
-  managedInfra: { status: string; paidUntil: string } | null
 }
 
-const MANAGED_INFRA_STATUS: Record<string, string> = {
-  awaiting_setup: "Menunggu setup tim IT SaCMS",
-  active: "Aktif",
-  expired: "Kedaluwarsa",
-  cancelled: "Dibatalkan",
-}
-
-/** Paid monthly services (storage addons & managed BYODB) of this workspace */
+/** Paid monthly services (storage addons) of this workspace */
 function ActiveServices({ tenantSlug, storageTiers }: { tenantSlug: string; storageTiers: any[] }) {
   const router = useRouter()
   const [services, setServices] = useState<BillingServices | null>(null)
@@ -1022,9 +981,8 @@ function ActiveServices({ tenantSlug, storageTiers }: { tenantSlug: string; stor
   }, [tenantSlug])
 
   const hasStorageAddons = services?.storageAddons && services.storageAddons.length > 0
-  const hasManagedInfra = Boolean(services?.managedInfra)
 
-  if (!hasStorageAddons && !hasManagedInfra) return null
+  if (!hasStorageAddons) return null
   const date = (value: string) => new Date(value).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })
   // Storage tiers are CMS-driven, not fixed ids — renew with whichever
   // currently-catalogued tier matches this row's byte size; if none match
@@ -1064,21 +1022,6 @@ function ActiveServices({ tenantSlug, storageTiers }: { tenantSlug: string; stor
             </div>
           )
         })}
-
-        {/* Managed BYODB Infra */}
-        {services?.managedInfra && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-            <div>
-              <p className="font-semibold text-foreground">Database & Storage Sendiri — {MANAGED_INFRA_STATUS[services.managedInfra.status] ?? services.managedInfra.status}</p>
-              <p className="text-muted-foreground">Dibayar sampai {date(services.managedInfra.paidUntil)}</p>
-            </div>
-            {services.managedInfra.status !== "cancelled" && (
-              <Button size="sm" className="rounded-xl h-8 text-xs" onClick={() => router.push(`/dashboard/${tenantSlug}/subscriptions/checkout?plan=managed_byodb_monthly`)}>
-                Perpanjang 1 Bulan
-              </Button>
-            )}
-          </div>
-        )}
       </CardContent>
     </Card>
   )

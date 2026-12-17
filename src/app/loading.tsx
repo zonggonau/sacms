@@ -2,9 +2,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 
 export default function HomeLoading() {
   return (
-    <div className="overflow-x-hidden">
+    <div className="overflow-x-clip">
       {/* Header skeleton */}
-      <header className="fixed top-0 left-0 right-0 z-50 w-full py-6">
+      <header className="fixed top-0 left-0 right-0 z-30 w-full py-6">
         <div className="container px-6 max-w-7xl mx-auto flex items-center justify-between">
           <Skeleton className="h-8 w-24" />
           <div className="hidden md:flex items-center gap-4">

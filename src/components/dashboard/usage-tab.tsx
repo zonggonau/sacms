@@ -4,7 +4,7 @@ import { useState, useEffect } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
-import { Loader2, Activity, Database, FileText, Globe, CheckCircle2, AlertTriangle } from "lucide-react"
+import { Loader2, Activity, Database, FileText, Globe, AlertTriangle } from "lucide-react"
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts"
 
 interface UsageTabProps {
@@ -53,9 +53,9 @@ export function UsageTab({ tenantSlug }: UsageTabProps) {
 
   const { plan, usage, charts } = data
 
-  const apiPercentage = Math.min(100, Math.round((usage.apiCalls / plan.max_api_calls) * 100)) || 0
-  const storagePercentage = Math.min(100, Math.round((usage.storageMB / plan.max_storage) * 100)) || 0
-  const ctPercentage = Math.min(100, Math.round((usage.contentTypes / plan.max_content_types) * 100)) || 0
+  const apiPercentage = plan.max_api_calls > 0 && plan.max_api_calls < 999999 ? Math.min(100, Math.round((usage.apiCalls / plan.max_api_calls) * 100)) : 0
+  const storagePercentage = plan.max_storage > 0 && plan.max_storage < 999999 ? Math.min(100, Math.round((usage.storageMB / plan.max_storage) * 100)) : 0
+  const ctPercentage = plan.max_content_types > 0 && plan.max_content_types < 999999 ? Math.min(100, Math.round((usage.contentTypes / plan.max_content_types) * 100)) : 0
 
   return (
     <div className="space-y-6">
@@ -150,39 +150,39 @@ export function UsageTab({ tenantSlug }: UsageTabProps) {
           <div className="h-[260px] min-h-[260px] w-full pt-2">
             <ResponsiveContainer width="100%" height="100%" minWidth={100} minHeight={200}>
               <LineChart data={charts?.apiUsage || []} margin={{ top: 5, right: 10, bottom: 5, left: -20 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" opacity={0.6} />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" opacity={0.6} />
                 <XAxis 
                   dataKey="date" 
                   tickFormatter={(val) => {
                     const d = new Date(val)
                     return `${d.getDate()}/${d.getMonth()+1}`
                   }}
-                  stroke="hsl(var(--muted-foreground))"
+                  stroke="var(--muted-foreground)"
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
                 />
                 <YAxis 
-                  stroke="hsl(var(--muted-foreground))" 
+                  stroke="var(--muted-foreground)" 
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
                 />
                 <Tooltip 
                   contentStyle={{ 
-                    backgroundColor: 'hsl(var(--card))', 
-                    borderColor: 'hsl(var(--border))', 
+                    backgroundColor: 'var(--card)', 
+                    borderColor: 'var(--border)', 
                     borderRadius: '12px',
                     fontSize: '11px',
                     boxShadow: '0 4px 12px rgba(0,0,0,0.1)'
                   }}
-                  itemStyle={{ color: 'hsl(var(--foreground))' }}
+                  itemStyle={{ color: 'var(--foreground)' }}
                 />
                 <Line 
                   type="monotone" 
                   dataKey="calls" 
                   name="API Requests" 
-                  stroke="hsl(var(--primary))" 
+                  stroke="var(--primary)" 
                   strokeWidth={2.5}
                   dot={false}
                   activeDot={{ r: 5 }}

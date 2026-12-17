@@ -1,28 +1,16 @@
 "use client"
 
+import type { Session } from "next-auth"
 import { SessionProvider as NextAuthSessionProvider } from "next-auth/react"
-import { useEffect, useState } from "react"
-import { useParams } from "next/navigation"
 import { ThemeProvider } from "next-themes"
-
-
-
-if (typeof window !== "undefined" && process.env.NODE_ENV === "development") {
-  const originalError = console.error;
-  console.error = (...args: any[]) => {
-    if (typeof args[0] === 'string' && args[0].includes('Encountered a script tag while rendering React component')) {
-      return;
-    }
-    originalError.call(console, ...args);
-  };
-}
+import { TooltipProvider } from "@/components/ui/tooltip"
 
 export function Providers({
   children,
   session,
 }: {
   children: React.ReactNode
-  session?: any
+  session?: Session | null
 }) {
   return (
     <ThemeProvider
@@ -31,8 +19,15 @@ export function Providers({
       enableSystem
       disableTransitionOnChange
     >
-      <NextAuthSessionProvider session={session ?? null} refetchOnWindowFocus={false}>
-        {children}
+      {/* IMPORTANT: Never coalesce `undefined` to `null` here (`session ?? null`).
+          In NextAuth v4, `props.session !== undefined` sets `hasInitialSession = true`,
+          which skips `/api/auth/session` completely and locks `useSession()` to
+          `status: "unauthenticated"` across every client page when RootLayout
+          omits `session` for static/ISR compatibility. */}
+      <NextAuthSessionProvider session={session} refetchOnWindowFocus={false}>
+        <TooltipProvider delayDuration={300}>
+          {children}
+        </TooltipProvider>
       </NextAuthSessionProvider>
     </ThemeProvider>
   )

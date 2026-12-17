@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import {
   Dialog,
   DialogContent,
@@ -57,6 +57,45 @@ export function WebhookTestDialog({
   const [sending, setSending] = useState(false)
   const [testResult, setTestResult] = useState<any>(null)
 
+  const webhookId = webhook?.id
+  const webhookEventsKey = webhook?.events?.join(",") ?? ""
+
+  useEffect(() => {
+    if (!open || !webhookId) return
+    const supported = new Set([
+      "content.created",
+      "content.updated",
+      "content.deleted",
+      "content.published",
+      "content.unpublished",
+      "media.uploaded",
+      "media.deleted",
+    ])
+    const eventsList = webhookEventsKey ? webhookEventsKey.split(",") : []
+    const defaultEvent = eventsList.find((e) => supported.has(e)) || "content.created"
+    setSelectedEvent(defaultEvent)
+    setCustomPayload(
+      JSON.stringify(
+        {
+          event: defaultEvent,
+          timestamp: new Date().toISOString(),
+          tenant: { slug: tenantSlug },
+          data: {
+            id: "test_entry_001",
+            contentType: "articles",
+            title: "Judul Berita Uji Coba Webhook SaCMS",
+            slug: "judul-berita-uji-coba-webhook",
+            status: "PUBLISHED",
+            author: "Admin SaCMS",
+          },
+        },
+        null,
+        2,
+      ),
+    )
+    setTestResult(null)
+  }, [webhookId, webhookEventsKey, open, tenantSlug])
+
   // Initialize payload sample when event changes
   const resetPayloadSample = (eventKey: string) => {
     const sample = {
@@ -71,7 +110,6 @@ export function WebhookTestDialog({
         title: "Judul Berita Uji Coba Webhook SaCMS",
         slug: "judul-berita-uji-coba-webhook",
         status: "PUBLISHED",
-        locale: "id",
         author: "Admin SaCMS",
       },
     }
@@ -178,6 +216,7 @@ export function WebhookTestDialog({
                   <SelectItem value="content.updated" className="text-xs">content.updated</SelectItem>
                   <SelectItem value="content.deleted" className="text-xs">content.deleted</SelectItem>
                   <SelectItem value="content.published" className="text-xs">content.published</SelectItem>
+                  <SelectItem value="content.unpublished" className="text-xs">content.unpublished</SelectItem>
                   <SelectItem value="media.uploaded" className="text-xs">media.uploaded</SelectItem>
                   <SelectItem value="media.deleted" className="text-xs">media.deleted</SelectItem>
                 </SelectContent>
@@ -208,11 +247,8 @@ export function WebhookTestDialog({
               <span className="text-[10px] text-muted-foreground">Termasuk header signature HMAC SHA-256</span>
             </div>
             <Textarea
-              value={customPayload || JSON.stringify({
-                event: selectedEvent,
-                timestamp: new Date().toISOString(),
-                data: { id: "test_entry_001", title: "Uji Coba SaCMS Webhook" }
-              }, null, 2)}
+              value={customPayload}
+              placeholder={`{\n  "event": "${selectedEvent}",\n  "data": { "id": "test_entry_001" }\n}`}
               onChange={(e) => setCustomPayload(e.target.value)}
               rows={7}
               className="font-mono text-xs rounded-xl bg-background border-border/80 resize-y"

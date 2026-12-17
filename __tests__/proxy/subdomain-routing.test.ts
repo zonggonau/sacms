@@ -144,6 +144,35 @@ describe("Multi-Subdomain Edge Routing (proxy.ts)", () => {
     expect(res.headers.get("X-Tenant-Slug")).toBe("klinik")
   })
 
+  it("should inject ?ws=<slug> when visiting a direct workspace subdomain's /login, so its white-label branding shows", async () => {
+    const req = new NextRequest("http://klinik.sacms.cloud/login", {
+      headers: {
+        host: "klinik.sacms.cloud",
+      },
+    })
+
+    const res = await proxy(req)
+    const rewrite = res.headers.get("x-middleware-rewrite") || ""
+    expect(rewrite).toContain("/login")
+    expect(rewrite).toContain("ws=klinik")
+    expect(res.headers.get("X-Subdomain-Portal")).toBe("workspace")
+    expect(res.headers.get("X-Tenant-Slug")).toBe("klinik")
+  })
+
+  it("does not inject ?ws= on an owner-account subdomain's /login — that's account-level, not a tenant", async () => {
+    const req = new NextRequest("http://u8f9c1d2e3b4a5f6.sacms.cloud/login", {
+      headers: {
+        host: "u8f9c1d2e3b4a5f6.sacms.cloud",
+      },
+    })
+
+    const res = await proxy(req)
+    const rewrite = res.headers.get("x-middleware-rewrite") || ""
+    expect(rewrite).toContain("/login")
+    expect(rewrite).not.toContain("ws=")
+    expect(res.headers.get("X-Subdomain-Portal")).toBe("owner")
+  })
+
   it("should rewrite direct workspace subdomain admin route klinik.sacms.cloud/admin to /dashboard/klinik", async () => {
     const req = new NextRequest("http://klinik.sacms.cloud/admin", {
       headers: {
@@ -219,6 +248,64 @@ describe("Multi-Subdomain Edge Routing (proxy.ts)", () => {
     const res = await proxy(req)
     expect(res.headers.get("x-middleware-rewrite")).toContain("/dashboard/delvia/cms/media")
     expect(res.headers.get("X-Subdomain-Portal")).toBe("cms")
+  })
+})
+
+describe("CORS origin check (applyCorsHeaders) — substring-match regression", () => {
+  // Real bug found 2026-10-25: origin.includes(rootDomain) matched the whole
+  // origin string as a substring, so an attacker-registered domain merely
+  // containing "sacms.cloud" or "localhost" anywhere in its name would get
+  // Access-Control-Allow-Credentials:true reflected back.
+  it("rejects an attacker domain that merely contains the root domain as a substring", async () => {
+    const req = new NextRequest("http://api.sacms.cloud/delvia/content/posts", {
+      headers: {
+        host: "api.sacms.cloud",
+        origin: "https://sacms.cloud.attacker.com",
+      },
+    })
+
+    const res = await proxy(req)
+    expect(res.headers.get("Access-Control-Allow-Origin")).not.toBe("https://sacms.cloud.attacker.com")
+    expect(res.headers.get("Access-Control-Allow-Credentials")).not.toBe("true")
+  })
+
+  it("rejects an attacker domain that merely contains \"localhost\" as a substring", async () => {
+    const req = new NextRequest("http://api.sacms.cloud/delvia/content/posts", {
+      headers: {
+        host: "api.sacms.cloud",
+        origin: "https://notlocalhost.evil.com",
+      },
+    })
+
+    const res = await proxy(req)
+    expect(res.headers.get("Access-Control-Allow-Origin")).not.toBe("https://notlocalhost.evil.com")
+    expect(res.headers.get("Access-Control-Allow-Credentials")).not.toBe("true")
+  })
+
+  it("still allows a real subdomain of the root domain", async () => {
+    const req = new NextRequest("http://api.sacms.cloud/delvia/content/posts", {
+      headers: {
+        host: "api.sacms.cloud",
+        origin: "https://cms.sacms.cloud",
+      },
+    })
+
+    const res = await proxy(req)
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://cms.sacms.cloud")
+    expect(res.headers.get("Access-Control-Allow-Credentials")).toBe("true")
+  })
+
+  it("still allows real localhost origins for local dev", async () => {
+    const req = new NextRequest("http://api.sacms.cloud/delvia/content/posts", {
+      headers: {
+        host: "api.sacms.cloud",
+        origin: "http://localhost:3000",
+      },
+    })
+
+    const res = await proxy(req)
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("http://localhost:3000")
+    expect(res.headers.get("Access-Control-Allow-Credentials")).toBe("true")
   })
 })
 

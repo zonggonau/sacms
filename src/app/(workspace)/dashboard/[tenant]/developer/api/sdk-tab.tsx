@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
+import { copyToClipboard } from "@/lib/clipboard"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -17,11 +18,15 @@ export function SdkTab({ tenantSlug }: SdkTabProps) {
   const { toast } = useToast()
   const [copiedBlock, setCopiedBlock] = useState<string | null>(null)
   const [packageManager, setPackageManager] = useState<"npm" | "pnpm" | "yarn" | "bun">("npm")
-  const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000"
+  const [origin, setOrigin] = useState("https://sacms.cloud")
+
+  useEffect(() => {
+    setOrigin(window.location.origin)
+  }, [])
 
   const handleCopy = async (text: string, id: string) => {
     try {
-      await navigator.clipboard.writeText(text)
+      copyToClipboard(text)
       setCopiedBlock(id)
       setTimeout(() => setCopiedBlock(null), 2000)
       toast({ title: "Tersalin!", description: "Kode berhasil disalin ke clipboard." })
@@ -63,7 +68,7 @@ export function SdkTab({ tenantSlug }: SdkTabProps) {
           <Button
             variant="ghost"
             size="sm"
-            className="absolute top-3 right-3 h-7 text-[11px] font-bold text-neutral-400 hover:text-white bg-neutral-900/80 hover:bg-neutral-800 border border-neutral-700/60 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity"
+            className="absolute top-3 right-3 h-7 text-[11px] font-bold text-neutral-300 hover:text-white bg-neutral-900/80 hover:bg-neutral-800 border border-neutral-700/60 rounded-lg opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
             onClick={() => handleCopy(code, id)}
           >
             {copiedBlock === id ? <Check className="h-3 w-3 mr-1 text-emerald-400" /> : <Copy className="h-3 w-3 mr-1" />}
@@ -120,6 +125,7 @@ export function SdkTab({ tenantSlug }: SdkTabProps) {
               <Button
                 variant="ghost"
                 size="sm"
+                aria-label="Salin API Base URL"
                 onClick={() => handleCopy(`${origin}/api/public/${tenantSlug}`, "banner-url")}
                 className="h-8 rounded-xl text-xs font-bold"
               >
@@ -137,6 +143,7 @@ export function SdkTab({ tenantSlug }: SdkTabProps) {
               <Button
                 variant="ghost"
                 size="sm"
+                aria-label="Salin Workspace Tenant Slug"
                 onClick={() => handleCopy(tenantSlug, "banner-slug")}
                 className="h-8 rounded-xl text-xs font-bold"
               >
@@ -222,7 +229,6 @@ export const cms = new SaCMS({
   baseUrl: '${origin}',
   tenant: '${tenantSlug}',
   token: process.env.SACMS_API_KEY || 'cf_your_api_key_here',
-  locale: 'id',
 })`} 
               />
             </CardContent>
@@ -238,13 +244,13 @@ export const cms = new SaCMS({
               </CardDescription>
             </CardHeader>
             <CardContent className="p-5 space-y-3">
-              <CodeBlock 
-                id="findMany" 
+              <CodeBlock
+                id="findMany"
                 title="app/blog/page.tsx"
                 code={`// Ambil daftar artikel dengan filter & relasi
 const articles = await cms.collection('articles')
   .query()
-  .where('status', 'eq', 'PUBLISHED')
+  .status('PUBLISHED')
   .populate(['author', 'category'])
   .sort('createdAt:desc')
   .page(1)
@@ -252,7 +258,35 @@ const articles = await cms.collection('articles')
   .fetch()
 
 console.log(articles.data) // Array entri artikel
-console.log(articles.meta.pagination) // { page: 1, pageSize: 10, total: 25 }`} 
+console.log(articles.meta.pagination) // { page: 1, pageSize: 10, total: 25, totalPages: 3 }`}
+              />
+            </CardContent>
+          </Card>
+
+          <Card className="rounded-2xl border border-border/80 shadow-xs bg-card overflow-hidden">
+            <CardHeader className="p-5 pb-3 border-b border-border/60 bg-muted/20">
+              <CardTitle className="text-sm font-bold text-foreground">
+                4. Autentikasi Member (End-User)
+              </CardTitle>
+              <CardDescription className="text-xs text-muted-foreground mt-0.5">
+                Untuk aplikasi dengan akun pengunjung sendiri — terpisah dari API Token workspace di atas, yang mengautentikasi backend Anda, bukan satu pengguna tertentu.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-5 space-y-3">
+              <CodeBlock
+                id="auth"
+                title="Member auth"
+                code={`// Daftar atau masuk
+const session = await cms.auth.login(email, password)
+// session.user, session.accessToken, session.refreshToken, session.expiresIn
+
+// Panggilan terautentikasi pakai accessToken milik member itu, bukan token workspace
+const { user } = await cms.auth.me(session.accessToken)
+await cms.auth.updateMe(session.accessToken, { name: 'Nama Baru' })
+
+// Refresh saat accessToken kedaluwarsa, lalu logout
+const refreshed = await cms.auth.refresh(session.refreshToken)
+await cms.auth.logout(session.refreshToken)`}
               />
             </CardContent>
           </Card>
@@ -274,7 +308,7 @@ console.log(articles.meta.pagination) // { page: 1, pageSize: 10, total: 25 }`}
                 id="native-fetch" 
                 title="utils/api.ts"
                 code={`async function getEntries(contentType: string) {
-  const res = await fetch('${origin}/api/public/${tenantSlug}/content/' + contentType + '?limit=10', {
+  const res = await fetch('${origin}/api/public/${tenantSlug}/content/' + contentType + '?pageSize=10', {
     headers: {
       'Authorization': 'Bearer ' + process.env.SACMS_API_KEY,
       'Content-Type': 'application/json'
@@ -307,10 +341,14 @@ console.log(articles.meta.pagination) // { page: 1, pageSize: 10, total: 25 }`}
                 title="hooks/use-content.ts"
                 code={`import useSWR from 'swr'
 
-const fetcher = (url: string) => 
-  fetch(url, { 
-    headers: { 'Authorization': 'Bearer ' + process.env.NEXT_PUBLIC_SACMS_API_KEY } 
-  }).then(r => r.json())
+// Konten PUBLISHED publik bisa dibaca langsung tanpa API key di browser.
+// Untuk endpoint privat/terautentikasi, proksikan lewat Next.js Route Handler
+// agar SACMS_API_KEY tidak pernah terekspos ke bundle client.
+const fetcher = async (url: string) => {
+  const r = await fetch(url)
+  if (!r.ok) throw new Error(\`HTTP \${r.status}\`)
+  return r.json()
+}
 
 export function useArticles() {
   const { data, error, isLoading } = useSWR(

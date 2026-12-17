@@ -5,7 +5,6 @@ export interface PlanConfig {
   max_team_members: number
   max_api_calls: number
   max_storage: number // in MB
-  max_locales: number
   audit_log_retention: number // in days
   support_level: string
   max_ai_tokens: number // 0 means AI is disabled
@@ -91,57 +90,78 @@ export const AI_CREDIT_PACKS: AiCreditPack[] = [
   }
 ]
 
+// User-reported bug: max_ai_credits was never set for ANY plan here (not
+// even "enterprise") — enforceUserAiCredits() only ever granted real
+// credits through a purchased EnterpriseLicense's own aiCredits field, so
+// every account without one (i.e. every Free/Starter/Pro/Business account,
+// and even an "enterprise"-PLAN account with no actual License row) was
+// stuck at 0 base credits regardless of plan. These are a free per-plan
+// allowance on top of that License path (still unlimited/license-bound)
+// and on top of any manually-purchased AiCreditPack top-up
+// (User.aiCreditsExtra, added separately in getUserEffectiveMax).
 export const USER_PLAN_LIMITS: Record<string, UserPlanConfig> = {
   // === Canonical plan names ===
   free: {
     plan_slug: "free",
     max_workspaces: 1,
+    max_ai_credits: 10,
   },
   starter: {
     plan_slug: "starter",
     max_workspaces: 3,
+    max_ai_credits: 25,
   },
   pro: {
     plan_slug: "pro",
     max_workspaces: 10,
+    max_ai_credits: 100,
   },
   enterprise: {
     plan_slug: "enterprise",
     max_workspaces: 20,
+    max_ai_credits: 300,
   },
   custom: {
     plan_slug: "custom",
     max_workspaces: 9999, // Overridable via CustomPlanOverride
+    max_ai_credits: 300, // Same baseline as enterprise; fine-tune per account via CustomPlanOverride.
   },
 
   // === Backward-compat aliases ===
   standard: {   // legacy → starter
     plan_slug: "starter",
     max_workspaces: 3,
+    max_ai_credits: 25,
   },
   standar: {    // Indonesian alias → starter
     plan_slug: "starter",
     max_workspaces: 3,
+    max_ai_credits: 25,
   },
   professional: { // legacy → pro
     plan_slug: "pro",
     max_workspaces: 10,
+    max_ai_credits: 100,
   },
   profesional: {  // Indonesian alias → pro
     plan_slug: "pro",
     max_workspaces: 10,
+    max_ai_credits: 100,
   },
   business: {     // Indonesian alias → enterprise
     plan_slug: "enterprise",
     max_workspaces: 20,
+    max_ai_credits: 300,
   },
   bisnis: {     // Indonesian alias → enterprise
     plan_slug: "enterprise",
     max_workspaces: 20,
+    max_ai_credits: 300,
   },
   unlimited: {  // legacy → custom
     plan_slug: "custom",
     max_workspaces: 9999,
+    max_ai_credits: 300,
   },
 }
 
@@ -153,7 +173,6 @@ export const DEFAULT_LIMITS: Record<string, PlanConfig> = {
     max_team_members: 1,
     max_api_calls: 1000,
     max_storage: 100, // MB
-    max_locales: 1,
     audit_log_retention: 0,
     support_level: "Community",
     max_ai_tokens: 50000,
@@ -166,7 +185,6 @@ export const DEFAULT_LIMITS: Record<string, PlanConfig> = {
     max_team_members: 3,
     max_api_calls: 10000,
     max_storage: 1024, // 1GB
-    max_locales: 2,
     audit_log_retention: 7,
     support_level: "Email Support",
     max_ai_tokens: 100000,
@@ -179,7 +197,6 @@ export const DEFAULT_LIMITS: Record<string, PlanConfig> = {
     max_team_members: 10,
     max_api_calls: 100000,
     max_storage: 5120, // 5GB
-    max_locales: 5,
     audit_log_retention: 30,
     support_level: "Priority Support",
     max_ai_tokens: 500000,
@@ -192,7 +209,6 @@ export const DEFAULT_LIMITS: Record<string, PlanConfig> = {
     max_team_members: 20,
     max_api_calls: 1000000,
     max_storage: 51200, // 50GB
-    max_locales: 20,
     audit_log_retention: 365,
     support_level: "24/7 Dedicated Support",
     max_ai_tokens: 2000000,
@@ -205,7 +221,6 @@ export const DEFAULT_LIMITS: Record<string, PlanConfig> = {
     max_team_members: 9999,
     max_api_calls: 99999999,
     max_storage: 102400,
-    max_locales: 99,
     audit_log_retention: 9999,
     support_level: "Custom Support",
     max_ai_tokens: 99999999,

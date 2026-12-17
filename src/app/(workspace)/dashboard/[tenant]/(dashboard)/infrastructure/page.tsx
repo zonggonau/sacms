@@ -1,14 +1,15 @@
 "use client"
 
-import { Suspense, useEffect, useMemo, useState } from "react"
+import { Suspense, useCallback, useEffect, useState } from "react"
 import { useParams, useSearchParams } from "next/navigation"
-import { Server, Rocket, Globe, Variable, Database, Cloud, Activity, Cpu } from "lucide-react"
+import { Server, Rocket, Globe, Variable, Database } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 import { HostingDeploymentsView } from "./hosting-deployments-view"
 import { DatabaseStorageView } from "./database-storage-view"
 import { EnvironmentView } from "./environment-view"
+import { checkEnterpriseModeAction } from "@/actions/billing"
 
 type TabKey = "hosting" | "domains" | "database" | "environment"
 
@@ -53,22 +54,37 @@ function InfrastructureShell() {
 
   const urlTab = searchParams.get("tab")
 
-  const [tab, setTab] = useState<TabKey>(() => {
-    if (urlTab === "domains") return "domains"
-    if (urlTab === "database") return "database"
-    if (urlTab === "environment") return "environment"
+  const parseTab = (value: string | null): TabKey => {
+    if (value === "domains") return "domains"
+    if (value === "database") return "database"
+    if (value === "environment") return "environment"
     return "hosting"
-  })
+  }
 
-  // Synchronize ?tab= query parameter in URL
+  const [tab, setTab] = useState<TabKey>(() => parseTab(urlTab))
+
+  // Sync tab when navigating via sidebar/links with ?tab=...
   useEffect(() => {
-    const url = new URL(window.location.href)
-    url.searchParams.set("tab", tab)
-    window.history.replaceState({}, "", url.toString())
-  }, [tab])
+    if (urlTab) {
+      setTab(parseTab(urlTab))
+    }
+  }, [urlTab])
+
+  const selectTab = useCallback((next: TabKey) => {
+    setTab(next)
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href)
+      url.searchParams.set("tab", next)
+      window.history.replaceState({}, "", url.toString())
+    }
+  }, [])
 
   // Keep heavy sub-views mounted once visited so state survives tab switching
-  const [mounted, setMounted] = useState<Record<string, boolean>>({ hosting: true })
+  const [mounted, setMounted] = useState<Record<string, boolean>>(() => ({
+    hosting: tab === "hosting" || tab === "domains",
+    database: tab === "database",
+    environment: tab === "environment",
+  }))
   useEffect(() => {
     setMounted((m) => {
       if (tab === "hosting" || tab === "domains") return m.hosting ? m : { ...m, hosting: true }
@@ -78,36 +94,87 @@ function InfrastructureShell() {
     })
   }, [tab])
 
-  // Live telemetry summary
+  // Live telemetry summary (updated from real endpoints + synced by child views)
   const [telemetry, setTelemetry] = useState({
-    hostingStatus: "Live di SaCMS Cloud",
-    domainsCount: 1,
-    databaseType: "Database Terisolasi",
+    hostingState: "idle" as "live" | "staged" | "idle",
+    hostingStatus: "Memuat status...",
+    domainsCount: 0,
+    databaseType: "Database Bersama (Shared)",
     envCount: 0,
   })
 
   useEffect(() => {
     if (!tenantSlug) return
     Promise.all([
-      fetch(`/api/tenant/${tenantSlug}/settings`).then((r) => (r.ok ? r.json() : null)),
-      fetch(`/api/tenant/${tenantSlug}/environment`).then((r) => (r.ok ? r.json() : null)),
-      fetch(`/api/tenant/${tenantSlug}/infrastructure`).then((r) => (r.ok ? r.json() : null)),
+      checkEnterpriseModeAction(tenantSlug).catch(() => false),
+      fetch(`/api/tenant/${tenantSlug}/environment`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`/api/tenant/${tenantSlug}/infrastructure`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`/api/tenant/${tenantSlug}/ai-builder/deploy`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`/api/tenant/${tenantSlug}/white-label/domain`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ])
-      .then(([settingsData, envData, infraData]) => {
-        const s = settingsData?.settings
-        const hasDb = Boolean(s?.databaseUrl)
-        const envKeys = envData?.variables ? Object.keys(envData.variables).length : 0
-        setTelemetry({
-          hostingStatus: infraData?.deployment?.url ? "Live di SaCMS Cloud" : "Siap Dideploy",
-          domainsCount: infraData?.domains?.length || 1,
-          databaseType: hasDb ? "Dedicated / BYODB" : "Database Bersama (Shared)",
+      .then(([isEnterpriseWorkspace, envData, infraData, deployData, domainData]) => {
+        const envKeys = Array.isArray(envData?.customVars) ? envData.customVars.length : 0
+        const dbLabel = infraData?.isCustomDbConfigured
+          ? isEnterpriseWorkspace
+            ? "Dedicated Enterprise"
+            : "Database Sendiri (BYODB)"
+          : isEnterpriseWorkspace
+            ? "Dedicated Enterprise"
+            : "Database Bersama (Shared)"
+
+        const activeVercelUrl = deployData?.vercelDeploymentUrl || domainData?.vercelDeployment?.url || null
+        const hasProduction = Boolean(activeVercelUrl && deployData?.hasProduction)
+        const hasSource = Boolean(deployData?.sourceRevision)
+        const domainsCount = Array.isArray(domainData?.domains) ? domainData.domains.length : undefined
+
+        setTelemetry((prev) => ({
+          ...prev,
+          databaseType: dbLabel,
           envCount: envKeys,
-        })
+          hostingState: hasProduction ? "live" : hasSource ? "staged" : "idle",
+          hostingStatus: hasProduction
+            ? "Live di SaCMS Cloud"
+            : hasSource
+              ? "Siap Deploy Production"
+              : "Belum Di-deploy",
+          ...(domainsCount !== undefined ? { domainsCount } : {}),
+        }))
       })
-      .catch(() => {})
+      .catch(() => {
+        setTelemetry((prev) => ({
+          ...prev,
+          hostingStatus: prev.hostingStatus === "Memuat status..." ? "Belum Di-deploy" : prev.hostingStatus,
+        }))
+      })
   }, [tenantSlug])
 
-  const hostingSection = useMemo<"hosting" | "domains">(() => (tab === "domains" ? "domains" : "hosting"), [tab])
+  const handleHostingTelemetrySync = useCallback(
+    (patch: { hasProduction?: boolean; hasSource?: boolean; domainsCount?: number }) => {
+      setTelemetry((prev) => ({
+        ...prev,
+        ...(patch.hasProduction !== undefined || patch.hasSource !== undefined
+          ? {
+              hostingState: patch.hasProduction ? "live" : patch.hasSource ? "staged" : "idle",
+              hostingStatus: patch.hasProduction
+                ? "Live di SaCMS Cloud"
+                : patch.hasSource
+                  ? "Siap Deploy Production"
+                  : "Belum Di-deploy",
+            }
+          : {}),
+        ...(patch.domainsCount !== undefined ? { domainsCount: patch.domainsCount } : {}),
+      }))
+    },
+    [],
+  )
+
+  const handleEnvCountChange = useCallback((count: number) => {
+    setTelemetry((prev) => ({ ...prev, envCount: count }))
+  }, [])
+
+  const handleDatabaseLabelChange = useCallback((label: string) => {
+    setTelemetry((prev) => ({ ...prev, databaseType: label }))
+  }, [])
 
   return (
     <div className="flex flex-1 flex-col w-full min-h-[calc(100vh-4rem)] bg-background">
@@ -135,12 +202,27 @@ function InfrastructureShell() {
 
           {/* Telemetry Status Pills */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Edge Gateway Online</span>
-            </div>
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-muted/60 border border-border/60 text-muted-foreground text-xs font-medium">
-              <Rocket className="h-3.5 w-3.5 text-primary" />
+            <div
+              className={cn(
+                "flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-semibold",
+                telemetry.hostingState === "live"
+                  ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                  : telemetry.hostingState === "staged"
+                    ? "bg-amber-500/10 border-amber-500/20 text-amber-600 dark:text-amber-400"
+                    : "bg-muted/60 border-border/60 text-muted-foreground"
+              )}
+            >
+              <span
+                className={cn(
+                  "h-2 w-2 rounded-full",
+                  telemetry.hostingState === "live"
+                    ? "bg-emerald-500 animate-pulse"
+                    : telemetry.hostingState === "staged"
+                      ? "bg-amber-500"
+                      : "bg-muted-foreground/50"
+                )}
+              />
+              <Rocket className="h-3.5 w-3.5" />
               <span>{telemetry.hostingStatus}</span>
             </div>
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-muted/60 border border-border/60 text-muted-foreground text-xs font-medium">
@@ -160,7 +242,7 @@ function InfrastructureShell() {
               return (
                 <button
                   key={item.key}
-                  onClick={() => setTab(item.key)}
+                  onClick={() => selectTab(item.key)}
                   className={cn(
                     "flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap transition-all cursor-pointer group",
                     active
@@ -195,36 +277,37 @@ function InfrastructureShell() {
 
       {/* Main Full-Width Content Pane */}
       <main className="flex-1 w-full max-w-7xl mx-auto p-4 md:p-6 lg:p-8 space-y-6">
-        {/* Tab 1: Hosting */}
-        <div hidden={tab !== "hosting"}>
+        {/* Single mounted instance serves both Tab 1 (Hosting) and Tab 2 (Domains) — prevents duplicate fetches & pings */}
+        <div hidden={tab !== "hosting" && tab !== "domains"}>
           {mounted.hosting && (
             <HostingDeploymentsView
               tenantSlug={tenantSlug}
-              visibleSection="hosting"
-              onNavigate={(t) => setTab(t as TabKey)}
-            />
-          )}
-        </div>
-
-        {/* Tab 2: Domains */}
-        <div hidden={tab !== "domains"}>
-          {mounted.hosting && (
-            <HostingDeploymentsView
-              tenantSlug={tenantSlug}
-              visibleSection="domains"
-              onNavigate={(t) => setTab(t as TabKey)}
+              visibleSection={tab === "domains" ? "domains" : "hosting"}
+              onNavigate={(t) => selectTab(t as TabKey)}
+              onTelemetrySync={handleHostingTelemetrySync}
             />
           )}
         </div>
 
         {/* Tab 3: Database & Storage */}
         <div hidden={tab !== "database"}>
-          {mounted.database && <DatabaseStorageView tenantSlug={tenantSlug} />}
+          {mounted.database && (
+            <DatabaseStorageView
+              tenantSlug={tenantSlug}
+              onDatabaseLabelChange={handleDatabaseLabelChange}
+            />
+          )}
         </div>
 
         {/* Tab 4: Environment */}
         <div hidden={tab !== "environment"}>
-          {mounted.environment && <EnvironmentView tenantSlug={tenantSlug} />}
+          {mounted.environment && (
+            <EnvironmentView
+              tenantSlug={tenantSlug}
+              onCountChange={handleEnvCountChange}
+              onNavigateHosting={() => selectTab("hosting")}
+            />
+          )}
         </div>
       </main>
     </div>

@@ -105,21 +105,23 @@ export async function assignReviewers(
   assignedBy: string,
   client: PrismaClient = db
 ): Promise<void> {
-  // Remove existing assignments
-  await client.contentReviewAssignment.deleteMany({
-    where: { contentEntryId },
-  })
+  await client.$transaction(async (tx) => {
+    await tx.contentReviewAssignment.deleteMany({
+      where: { contentEntryId },
+    })
 
-  // Create new assignments in order
-  await client.contentReviewAssignment.createMany({
-    data: reviewers.map((r, index) => ({
-      contentEntryId,
-      reviewerId: r.userId,
-      reviewerName: r.name || null,
-      order: index,
-      status: "pending",
-      assignedBy,
-    })),
+    if (reviewers.length > 0) {
+      await tx.contentReviewAssignment.createMany({
+        data: reviewers.map((r, index) => ({
+          contentEntryId,
+          reviewerId: r.userId,
+          reviewerName: r.name || null,
+          order: index,
+          status: "pending",
+          assignedBy,
+        })),
+      })
+    }
   })
 }
 
@@ -182,15 +184,22 @@ export async function submitReview(
   }
 
   if (decision === "rejected") {
+    // Cancel remaining pending reviewer steps so a subsequent reviewer cannot approve past a rejection.
+    await Promise.resolve(
+      client.contentReviewAssignment.updateMany({
+        where: { contentEntryId, status: "pending" },
+        data: { status: "cancelled", reviewedAt: new Date() },
+      }),
+    ).catch(() => {})
     return { allApproved: false, rejected: true }
   }
 
-  // Check if all reviewers have approved
-  const remaining = await client.contentReviewAssignment.count({
-    where: { contentEntryId, status: "pending" },
+  // Entry is only fully approved when NO assignments remain pending or rejected.
+  const unresolved = await client.contentReviewAssignment.count({
+    where: { contentEntryId, status: { in: ["pending", "rejected"] } },
   })
 
-  return { allApproved: remaining === 0, rejected: false }
+  return { allApproved: unresolved === 0, rejected: false }
 }
 
 /**

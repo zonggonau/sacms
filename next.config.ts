@@ -1,11 +1,11 @@
 import type { NextConfig } from "next";
-import { withSentryConfig } from "@sentry/nextjs";
 import { execSync } from "child_process";
 
 // Config reload trigger
 
-// Dynamically detect any active local Cloudflare Tunnel or local tunneling tools
+// Dynamically detect any active local Cloudflare Tunnel or local tunneling tools (dev only)
 function getTunnelOrigins(): string[] {
+  if (process.env.NODE_ENV !== "development") return [];
   const origins: string[] = [];
   // Scan common local cloudflared metrics ports (20242, 20241)
   for (const port of [20242, 20241]) {
@@ -26,15 +26,42 @@ function getTunnelOrigins(): string[] {
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  outputFileTracingIncludes: {
+    "/api/mcp/global-schema/\\[\\[\\.\\.\\.transport\\]\\]": [
+      "./src/lib/infrastructure/sacms-global-website-workflow.md",
+    ],
+  },
   /* config options here */
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
   reactStrictMode: false,
-  serverExternalPackages: ["node:inspector"],
+  async headers() {
+    return [
+      {
+        source: "/upload/:path*.svg",
+        headers: [
+          { key: "Content-Security-Policy", value: "default-src 'none'; sandbox" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Content-Disposition", value: "attachment" },
+        ],
+      },
+    ]
+  },
+  async rewrites() {
+    // OAuth discovery (RFC 9728 / RFC 8414) lives at /.well-known/*, which clients
+    // expect at the origin root. The handler sits under /api/oauth/.
+    return [{ source: "/.well-known/:path*", destination: "/api/oauth/well-known/:path*" }]
+  },
+  serverExternalPackages: ["node:inspector", "ssh2", "cpu-features"],
+  experimental: {
+    agentUpgrade: "security",
+  },
   allowedDevOrigins: [
     "localhost:3000",
     "localhost:3001",
+    "sacms.test",
+    "*.sacms.test",
     "sacms.cloud",
     "*.sacms.cloud",
     "developer.sacms.cloud",

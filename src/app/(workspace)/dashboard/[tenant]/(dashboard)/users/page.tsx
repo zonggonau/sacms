@@ -3,14 +3,21 @@ import { getTenantUsersAction } from "@/actions/users"
 import { UsersClient } from "./users-client"
 import { enforcePlanLimit } from "@/lib/plan-enforcement"
 import { getServerSession } from "next-auth"
+import { redirect } from "next/navigation"
 import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
+import { isWorkspaceAdmin } from "@/lib/rbac/staff"
+import { db } from "@/lib/database"
 
 export default async function TenantUsersPage({ params }: { params: Promise<{ tenant: string }> }) {
   const { tenant } = await params
-  
+
   const session = await getServerSession(authOptions)
-  const access = session ? await getTenantAccess(session, tenant) : null
+  if (!session?.user) redirect("/auth/login")
+  const access = await getTenantAccess(session, tenant)
+  if (!access || !isWorkspaceAdmin(access.role)) {
+    redirect(`/dashboard/${tenant}/cms`)
+  }
   
   const usersData = await getTenantUsersAction(tenant)
   
@@ -27,10 +34,15 @@ export default async function TenantUsersPage({ params }: { params: Promise<{ te
 
   let maxLimit = 5
   let currentUsageCount = 0
+  let primaryOwnerId: string | null = null
   if (access) {
-    const enforcement = await enforcePlanLimit(access.tenantId, "team_members")
+    const [enforcement, workspace] = await Promise.all([
+      enforcePlanLimit(access.tenantId, "team_members"),
+      db.tenant.findUnique({ where: { id: access.tenantId }, select: { ownerId: true } }),
+    ])
     maxLimit = enforcement.max
     currentUsageCount = enforcement.current
+    primaryOwnerId = workspace?.ownerId ?? null
   }
 
   // Safely map members since we know the shape returned by the action
@@ -46,6 +58,8 @@ export default async function TenantUsersPage({ params }: { params: Promise<{ te
 
       limit={maxLimit}
       current={currentUsageCount}
+      staffRole={access?.role ?? "viewer"}
+      primaryOwnerId={primaryOwnerId}
     />
   )
 }

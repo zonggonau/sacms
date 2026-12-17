@@ -45,6 +45,7 @@ interface WebhookType {
   url: string
   events: string[]
   enabled: boolean
+  hasSecret?: boolean
   lastTriggeredAt: Date | string | null
   failureCount: number
   createdAt: Date | string
@@ -86,6 +87,7 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
   const [name, setName] = useState("")
   const [url, setUrl] = useState("")
   const [secret, setSecret] = useState("")
+  const [clearSecret, setClearSecret] = useState(false)
   const [selectedEvents, setSelectedEvents] = useState<string[]>([])
   const [enabled, setEnabled] = useState(true)
 
@@ -93,6 +95,7 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
     setName("")
     setUrl("")
     setSecret("")
+    setClearSecret(false)
     setSelectedEvents([])
     setEnabled(true)
     setEditingWebhook(null)
@@ -107,6 +110,8 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
     setEditingWebhook(webhook)
     setName(webhook.name)
     setUrl(webhook.url)
+    setSecret("")
+    setClearSecret(false)
     setSelectedEvents(webhook.events)
     setEnabled(webhook.enabled)
     setShowDialog(true)
@@ -151,7 +156,7 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
       const payload: any = {
         name,
         url,
-        secret: secret || undefined,
+        secret: editingWebhook && clearSecret ? "" : (secret || undefined),
         events: selectedEvents,
         enabled,
         hookType: "async",
@@ -265,6 +270,11 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
                           <div className="flex items-center gap-2">
                             <Webhook className="h-3.5 w-3.5 text-primary" />
                             <span className="text-xs font-bold text-foreground">{webhook.name}</span>
+                            {webhook.hasSecret && (
+                              <Badge variant="outline" className="text-[9px] h-4 px-1.5 font-mono text-emerald-600 border-emerald-500/30 bg-emerald-500/10">
+                                HMAC
+                              </Badge>
+                            )}
                           </div>
                         </TableCell>
                         <TableCell className="py-3">
@@ -353,7 +363,13 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
           )}
 
           {/* Create/Edit Dialog */}
-          <Dialog open={showDialog} onOpenChange={setShowDialog}>
+          <Dialog
+            open={showDialog}
+            onOpenChange={(open) => {
+              setShowDialog(open)
+              if (!open) resetForm()
+            }}
+          >
             <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border-border/80 bg-card">
               <DialogHeader>
                 <DialogTitle className="text-base font-bold text-foreground">
@@ -395,11 +411,33 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
                     <Input
                       id="secret"
                       type="password"
-                      placeholder="Secret key untuk verifikasi payload HMAC-SHA256"
+                      disabled={clearSecret}
+                      placeholder={
+                        editingWebhook?.hasSecret
+                          ? "Biarkan kosong untuk mempertahankan secret lama, atau isi untuk mengganti"
+                          : "Secret key untuk verifikasi payload HMAC-SHA256"
+                      }
                       value={secret}
                       onChange={(e) => setSecret(e.target.value)}
                       className="rounded-xl h-9 text-xs bg-background border-border/80"
                     />
+                    {editingWebhook?.hasSecret && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <input
+                          id="clear-webhook-secret"
+                          type="checkbox"
+                          checked={clearSecret}
+                          onChange={(e) => {
+                            setClearSecret(e.target.checked)
+                            if (e.target.checked) setSecret("")
+                          }}
+                          className="h-3.5 w-3.5 rounded border-border accent-destructive cursor-pointer"
+                        />
+                        <Label htmlFor="clear-webhook-secret" className="text-[11px] text-destructive cursor-pointer">
+                          Hapus signing secret yang tersimpan
+                        </Label>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -425,6 +463,7 @@ export function WebhooksClient({ initialWebhooks, tenantSlug }: WebhooksClientPr
                         </div>
                         <Switch
                           checked={selectedEvents.includes(event.id)}
+                          onClick={(e) => e.stopPropagation()}
                           onCheckedChange={() => handleToggleEvent(event.id)}
                         />
                       </div>

@@ -92,3 +92,59 @@ describe("Auth Password", () => {
     expect(result).toBe(true)
   })
 })
+
+describe("JWT account state", () => {
+  const activeToken = { id: "staff-1", role: "super_admin", plan: "free", tenants: [] }
+
+  it("uses the current role when a platform administrator is demoted", async () => {
+    const { authOptions } = await import("@/lib/auth")
+    const refreshJwt = authOptions.callbacks!.jwt!
+    vi.mocked(db.user.findUnique).mockResolvedValueOnce({
+      email: "staff@example.test", name: "Staff", image: null, role: "employee", plan: "free",
+    } as never)
+
+    const token = await refreshJwt({ token: { ...activeToken }, user: undefined as never, account: null })
+
+    expect(token.role).toBe("employee")
+    expect(db.user.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "staff-1" } }))
+  })
+
+  it("invalidates a JWT whose account was removed", async () => {
+    const { authOptions } = await import("@/lib/auth")
+    const refreshJwt = authOptions.callbacks!.jwt!
+    vi.mocked(db.user.findUnique).mockResolvedValueOnce(null)
+
+    // JWT callback returns token as-is when account deleted (not updated with user data)
+    // Session callback won't populate session when token lacks user data
+    const result = await refreshJwt({ token: { ...activeToken }, user: undefined as never, account: null })
+    expect(result).toEqual({ deleted: true })
+  })
+})
+
+describe("OAuth sign-in and the platform registration mode", () => {
+  const signIn = async (args: Record<string, unknown>) => {
+    const { authOptions } = await import("@/lib/auth")
+    return authOptions.callbacks!.signIn!(args as never)
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("lets an existing account sign in with Google even when registration is closed", async () => {
+    vi.mocked(db.user.findFirst).mockResolvedValueOnce({ id: "user-1" } as never)
+    expect(await signIn({ user: { email: "member@example.test" }, account: { type: "oauth", provider: "google" } })).toBe(true)
+  })
+
+  it("redirects a brand-new OAuth email when the registration policy blocks it", async () => {
+    vi.mocked(db.user.findFirst).mockResolvedValueOnce(null)
+    const policy = await import("@/lib/registration-policy")
+    vi.spyOn(policy, "registrationBlockReason").mockResolvedValueOnce("closed")
+    expect(await signIn({ user: { email: "new@example.test" }, account: { type: "oauth", provider: "github" } })).toBe("/login?error=RegistrationClosed")
+  })
+
+  it("never applies the policy to password sign-in", async () => {
+    expect(await signIn({ user: { email: "member@example.test" }, account: { type: "credentials", provider: "credentials" } })).toBe(true)
+    expect(db.user.findFirst).not.toHaveBeenCalled()
+  })
+})

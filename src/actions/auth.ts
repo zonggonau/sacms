@@ -6,6 +6,18 @@ import { sendVerificationEmail, sendPasswordResetEmail } from "@/lib/mail"
 import crypto from "crypto"
 import { headers } from "next/headers"
 import { checkActionRateLimit } from "@/lib/rate-limit"
+import { revokeUserSessions } from "@/lib/auth-revocation"
+
+type ForgotPasswordResult = { success?: true; message?: string; error?: string }
+
+const INVITED_ACCOUNT_MESSAGE =
+  "Email ini sudah diundang ke sebuah workspace. Aktifkan akun lewat Lupa Kata Sandi di halaman masuk: tautan yang dikirim ke email Anda akan mengatur kata sandi sekaligus mengaktifkan akun."
+
+const FORGOT_PASSWORD_RESPONSE: ForgotPasswordResult = {
+  success: true,
+  message:
+    "Jika email tersebut terdaftar, tautan reset kata sandi akan dikirim. Belum menerima dalam beberapa menit? Periksa folder spam atau coba lagi.",
+}
 
 export async function registerUser(formData: any) {
   try {
@@ -16,6 +28,9 @@ export async function registerUser(formData: any) {
 
     if (!email || !password || !name) {
       return { error: "Semua kolom wajib diisi" }
+    }
+    if (password.length > 128) {
+      return { error: "Kata sandi maksimal 128 karakter" }
     }
 
     const getPasswordStrength = (p: string) => {
@@ -31,6 +46,10 @@ export async function registerUser(formData: any) {
       return { error: "Kata sandi terlalu lemah. Pastikan minimal berstatus 'Kuat'." }
     }
 
+    const { registrationBlockReason } = await import("@/lib/registration-policy")
+    const blocked = await registrationBlockReason(email)
+    if (blocked) return { error: blocked }
+
     const existingUser = await db.user.findUnique({
       where: { email: email.toLowerCase() },
     })
@@ -41,6 +60,12 @@ export async function registerUser(formData: any) {
     if (existingUser) {
       if (existingUser.emailVerified) {
         return { error: "Akun dengan email ini sudah terdaftar dan terverifikasi. Silakan masuk." }
+      } else if (!existingUser.password) {
+        // A passwordless pending account was created by a workspace invite
+        // (Tambah Anggota). It is claimed through Lupa Kata Sandi, whose link
+        // proves inbox ownership; setting a password from this unauthenticated
+        // form would let anyone take over someone else's invite.
+        return { error: INVITED_ACCOUNT_MESSAGE }
       } else {
         if (!hasMailService) {
           // Auto-verify existing unverified user if mail service is not active
@@ -82,14 +107,21 @@ export async function registerUser(formData: any) {
           }
         } catch (mailErr) {
           console.error("Failed to resend verification email:", mailErr)
-          await db.user.update({
-            where: { id: existingUser.id },
-            data: { emailVerified: new Date() }
-          })
+          if (process.env.NODE_ENV !== "production") {
+            await db.user.update({
+              where: { id: existingUser.id },
+              data: { emailVerified: new Date() },
+            })
+            return {
+              success: true,
+              autoVerified: true,
+              message: "Akun Anda telah diaktifkan secara otomatis (mode development). Silakan masuk.",
+            }
+          }
           return {
             success: true,
-            autoVerified: true,
-            message: "Akun Anda telah diaktifkan secara otomatis. Silakan masuk."
+            emailDeliveryWarning: true,
+            message: "Akun sudah terdaftar namun email verifikasi gagal dikirim. Silakan coba kirim ulang verifikasi beberapa saat lagi atau hubungi admin.",
           }
         }
       }
@@ -188,8 +220,11 @@ export async function registerUser(formData: any) {
   }
 }
 
-export async function resendVerificationAction(email: string) {
+export async function resendVerificationAction(email: string): Promise<{ success?: boolean; message?: string; error?: string }> {
   try {
+    const rlError = await checkActionRateLimit("resend_verification", await headers(), 5, 300)
+    if (rlError) return { error: rlError }
+
     if (!email) {
       return { error: "Email wajib diisi" }
     }
@@ -199,17 +234,13 @@ export async function resendVerificationAction(email: string) {
       where: { email: cleanEmail },
     })
 
-    if (!user) {
-      return { 
-        success: true, 
-        message: "Jika email terdaftar dan belum diverifikasi, tautan aktivasi baru telah dikirimkan." 
-      }
+    const genericSuccess = {
+      success: true,
+      message: "Jika email terdaftar dan belum diverifikasi, tautan aktivasi baru telah dikirimkan. Silakan periksa kotak masuk atau spam.",
     }
 
-    if (user.emailVerified) {
-      return { 
-        error: "Akun ini sudah aktif dan terverifikasi. Silakan langsung masuk." 
-      }
+    if (!user || user.emailVerified) {
+      return genericSuccess
     }
 
     // Generate Verification Token (24 hours validity)
@@ -241,7 +272,7 @@ export async function resendVerificationAction(email: string) {
   }
 }
 
-export async function forgotPassword(email: string) {
+export async function forgotPassword(email: string): Promise<ForgotPasswordResult> {
 
   try {
     const rlError = await checkActionRateLimit("forgot-password", await headers(), 5, 60)
@@ -255,35 +286,28 @@ export async function forgotPassword(email: string) {
       where: { email: email.toLowerCase() },
     })
 
-    // If user doesn't exist, we still return success to prevent email enumeration
-    if (!user) {
-      return { 
-        success: true, 
-        message: "Jika akun dengan email tersebut terdaftar, kami telah mengirimkan tautan reset kata sandi." 
-      }
-    }
+    // Registered and unregistered emails must get an identical response, or the
+    // form becomes an account-enumeration oracle. Failures are reported to ops.
+    if (!user) return FORGOT_PASSWORD_RESPONSE
 
-    // Generate Verification Token
     const token = crypto.randomBytes(32).toString("hex")
     const expires = new Date()
-    expires.setHours(expires.getHours() + 1) // 1 hour expiry for reset link
+    expires.setHours(expires.getHours() + 1)
 
-    // Use "reset:" prefix for identifier to distinguish from email verification
-    await db.verificationToken.create({
-      data: {
-        identifier: `reset:${user.email}`,
-        token,
-        expires,
-      },
-    })
-
-    // Send email
-    await sendPasswordResetEmail(user.email, token)
-
-    return { 
-      success: true, 
-      message: "Jika akun dengan email tersebut terdaftar, kami telah mengirimkan tautan reset kata sandi." 
+    try {
+      await db.verificationToken.create({
+        data: { identifier: `reset:${user.email}`, token, expires },
+      })
+      await sendPasswordResetEmail(user.email, token)
+    } catch (err) {
+      await db.verificationToken.deleteMany({ where: { token } }).catch(() => {})
+      console.error("Password reset delivery failed:", err)
+      import("@sentry/nextjs")
+        .then((Sentry) => Sentry.captureException(err, { tags: { action: "forgot-password" } }))
+        .catch(() => {})
     }
+
+    return FORGOT_PASSWORD_RESPONSE
   } catch (error) {
     console.error("Forgot Password Error:", error)
     return { error: "Terjadi kesalahan pada server" }
@@ -341,18 +365,31 @@ export async function resetPassword(formData: any) {
     // Hash new password
     const hashedPassword = await hashPassword(password)
 
-    // Update password
-    await db.user.update({
-      where: { id: user.id },
-      data: {
-        password: hashedPassword,
-      },
-    })
+    const changed = await db.$transaction(async (tx) => {
+      const [account] = await tx.$queryRaw<Array<{ emailVerified: Date | null }>>`
+        SELECT "emailVerified" FROM "users" WHERE id = ${user.id} AND email = ${email} FOR UPDATE
+      `
+      if (!account) return false
+      const consumed = await tx.verificationToken.deleteMany({
+        where: { token, identifier: verificationToken.identifier, expires: { gt: new Date() } },
+      })
+      if (!consumed.count) return false
 
-    // Clean up token
-    await db.verificationToken.delete({
-      where: { token },
+      // Possession of the link sent to this exact inbox proves ownership.
+      await tx.user.update({
+        where: { id: user.id },
+        data: { password: hashedPassword, emailVerified: account.emailVerified ?? new Date() },
+      })
+      await tx.verificationToken.deleteMany({ where: { identifier: verificationToken.identifier } })
+      return true
     })
+    if (!changed) return { error: "Tautan tidak valid atau sudah kadaluarsa" }
+
+    // Immediately invalidate all existing JWT/DB sessions after password reset
+    await Promise.all([
+      revokeUserSessions(user.id),
+      db.session?.deleteMany ? db.session.deleteMany({ where: { userId: user.id } }).catch(() => {}) : Promise.resolve(),
+    ])
 
     return { 
       success: true, 

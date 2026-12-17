@@ -20,21 +20,40 @@ export {
 }
 export type { DomainInfo, ExpectedDnsRecord, DnsDiagnosticsResult }
 
+function resolveDomainVerifySecret(): { secret: string; domainSeparated: boolean } | null {
+  if (process.env.DOMAIN_VERIFY_SECRET) {
+    return { secret: process.env.DOMAIN_VERIFY_SECRET, domainSeparated: false }
+  }
+  if (process.env.NODE_ENV === "production" && process.env.NEXTAUTH_SECRET) {
+    return { secret: process.env.NEXTAUTH_SECRET, domainSeparated: true }
+  }
+  return null
+}
+
 /**
  * Server-only, cryptographically real verification token — HMAC-SHA256
- * keyed on a server secret, unlike domain-parser.ts's buildVerificationToken
- * (base64 of "{tenantId}:hardcoded-string", guessable by anyone who knows a
- * tenantId). This module (`domain-dns.ts`, using Node's `dns/promises`) is
- * never bundled into client code — this file MUST stay server-only, so this
- * is safe to key on a real secret. Falls back to the weaker client-safe
- * token when no secret is configured, matching prior behavior rather than
- * breaking domain verification for deployments that haven't set one yet.
+ * keyed on DOMAIN_VERIFY_SECRET (or a domain-separated derivation from
+ * NEXTAUTH_SECRET in production when DOMAIN_VERIFY_SECRET is unset),
+ * unlike domain-parser.ts's guessable base64 token.
  */
 export function buildServerVerificationToken(tenantId: string): string {
-  const secret = process.env.DOMAIN_VERIFY_SECRET
-  if (!secret) return buildVerificationToken(tenantId)
-  const hmac = createHmac("sha256", secret).update(tenantId).digest("hex").slice(0, 32)
+  const resolved = resolveDomainVerifySecret()
+  if (!resolved) return buildVerificationToken(tenantId)
+  const payload = resolved.domainSeparated ? `domain-verify:${tenantId}` : tenantId
+  const hmac = createHmac("sha256", resolved.secret).update(payload).digest("hex").slice(0, 32)
   return `sacms-verify=${hmac}`
+}
+
+/**
+ * Server-only variant of getExpectedDnsRecords that substitutes the strong
+ * HMAC-SHA256 verification token (when DOMAIN_VERIFY_SECRET is set) into
+ * the TXT record so displayed DNS instructions always match live validation.
+ */
+export function getServerExpectedDnsRecords(domain: string, tenantId: string): ExpectedDnsRecord[] {
+  const token = buildServerVerificationToken(tenantId)
+  return getExpectedDnsRecords(domain, tenantId).map((record) =>
+    record.type === "TXT" ? { ...record, value: token } : record
+  )
 }
 
 /**
@@ -83,7 +102,7 @@ async function queryTxtCandidates(hosts: string[]): Promise<{ allTxts: string[];
  */
 export async function diagnoseDomainDns(domain: string, tenantId: string): Promise<DnsDiagnosticsResult> {
   const info = parseDomainInfo(domain)
-  const expectedRecords = getExpectedDnsRecords(domain, tenantId)
+  const expectedRecords = getServerExpectedDnsRecords(domain, tenantId)
   const evaluatedRecords: ExpectedDnsRecord[] = []
 
   let routingValid = false
@@ -112,9 +131,12 @@ export async function diagnoseDomainDns(domain: string, tenantId: string): Promi
     liveCnames = cnameResult.value
   }
 
-  // Check routing validity
+  // Check routing validity (exact match for CNAME — never substring `.includes()`)
+  const normalizedTargetCname = PUBLIC_CNAME_TARGET.replace(/\.$/, "").toLowerCase()
   const hasValidA = liveIps.includes(PUBLIC_GATEWAY_IP)
-  const hasValidCname = liveCnames.some((c) => c.toLowerCase().includes(PUBLIC_CNAME_TARGET.toLowerCase()))
+  const hasValidCname = liveCnames.some(
+    (c) => c.replace(/\.$/, "").toLowerCase() === normalizedTargetCname
+  )
 
   if (hasValidA || hasValidCname) {
     routingValid = true
@@ -147,27 +169,26 @@ export async function diagnoseDomainDns(domain: string, tenantId: string): Promi
 
   const { allTxts: liveTxts } = await queryTxtCandidates(txtCandidates)
 
-  // 3. Robust token matching (Full token, raw hash, or tenantId, case-insensitive)
+  // 3. Strict token matching — require exact verification token (never bare tenantId)
   let matchedTxtRecord: string | null = null
   let foundMismatchedSacmsChallenge = false
+  const hasServerSecret = Boolean(resolveDomainVerifySecret())
 
   for (const txt of liveTxts) {
-    const isExactToken = txt === expectedToken || txt.includes(expectedToken)
-    const isRawHash = rawTokenHash.length > 8 && (txt === rawTokenHash || txt.includes(rawTokenHash))
-    const isLegacyToken = txt === legacyToken || txt.includes(legacyToken)
-    const isLegacyRawHash = rawLegacyHash.length > 8 && (txt === rawLegacyHash || txt.includes(rawLegacyHash))
-    const isTenantId = tenantId.length > 6 && txt.includes(tenantId)
-    const isCaseInsensitiveHash =
-      rawTokenHash.length > 8 && txt.toLowerCase().includes(rawTokenHash.toLowerCase())
+    const normalizedTxt = txt.trim()
+    const isExactToken = normalizedTxt === expectedToken
+    const isExactRawHash = rawTokenHash.length > 8 && normalizedTxt === rawTokenHash
+    // Legacy client-safe token is only accepted when DOMAIN_VERIFY_SECRET is not configured
+    const isLegacyExact = !hasServerSecret && (normalizedTxt === legacyToken || (rawLegacyHash.length > 8 && normalizedTxt === rawLegacyHash))
 
-    if (isExactToken || isRawHash || isLegacyToken || isLegacyRawHash || isTenantId || isCaseInsensitiveHash) {
+    if (isExactToken || isExactRawHash || isLegacyExact) {
       txtValid = true
       matchedTxtRecord = txt
       break
     } else if (
-      txt.toLowerCase().startsWith("sacms-verify=") ||
-      txt.toLowerCase().startsWith("sacms-challenge=") ||
-      txt.toLowerCase().startsWith("sacms=")
+      normalizedTxt.toLowerCase().startsWith("sacms-verify=") ||
+      normalizedTxt.toLowerCase().startsWith("sacms-challenge=") ||
+      normalizedTxt.toLowerCase().startsWith("sacms=")
     ) {
       // User created a sacms-verify record, but the token value belongs to a different workspace
       foundMismatchedSacmsChallenge = true
@@ -267,10 +288,8 @@ export async function diagnoseDomainDns(domain: string, tenantId: string): Promi
     }
   }
 
-  // 5. Determine overall domain status
-  // Subdomain is verified if routing is valid OR TXT is valid
-  // Apex domain requires valid routing AND (txtValid OR valid A routing)
-  const isFullyVerified = routingValid && (txtValid || !info.isApex)
+  // 5. Determine overall domain status — both apex and subdomains MUST prove ownership via TXT record
+  const isFullyVerified = routingValid && txtValid
   let status: "verified" | "invalid_configuration" | "pending" = "pending"
   let summaryMessage = "Menunggu penyebaran DNS (DNS Propagation). Pastikan record DNS sudah ditambahkan."
 

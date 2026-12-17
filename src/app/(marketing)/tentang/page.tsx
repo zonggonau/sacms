@@ -7,15 +7,15 @@ import { getLandingData } from "@/lib/public-api"
 import { getSiteUrl } from "@/lib/seo"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
-import { Sparkles, ArrowRight, Users2, Shield, HeartHandshake } from "lucide-react"
+import { ArrowRight, Users2 } from "lucide-react"
 
 export const revalidate = 60
 
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = getSiteUrl()
-  const title = "Tentang SaCMS — Visi, Misi & Tim Pengembang"
+  const title = "Tentang SaCMS: Visi, Misi & Tim Pengembang"
   const description =
-    "Pelajari perjalanan SaCMS: Smart Headless CMS multi-tenant pertama dengan AI Builder dan isolasi tenant enterprise, dibangun dari Indonesia untuk tim modern di seluruh dunia."
+    "Pelajari perjalanan SaCMS: Smart Headless CMS multi-tenant dengan integrasi AI IDE lewat MCP dan isolasi tenant enterprise, dibangun sebagai startup digital dari Nabire, Papua Tengah untuk tim modern di seluruh dunia."
 
   return {
     title: { absolute: title },
@@ -26,6 +26,7 @@ export async function generateMetadata(): Promise<Metadata> {
       "Tim Pengembang SaCMS",
       "Visi Misi SaCMS",
       "Headless CMS Multi-Tenant",
+      "Startup Digital Papua Tengah",
     ],
     alternates: {
       canonical: `${siteUrl}/tentang`,
@@ -34,7 +35,7 @@ export async function generateMetadata(): Promise<Metadata> {
       title,
       description,
       url: `${siteUrl}/tentang`,
-      siteName: "SaCMS — Smart Content Management System",
+      siteName: "SaCMS: Smart Content Management System",
       locale: "id_ID",
       type: "website",
     },
@@ -49,6 +50,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function TentangPage() {
   const data = await getLandingData()
   const {
+    tentangHeader,
     about = null,
     owners = [],
     testimonials = [],
@@ -60,21 +62,20 @@ export default async function TentangPage() {
       <main className="flex-1 pt-24 pb-16">
         {/* Page Hero Header */}
         <section className="py-14 sm:py-20 text-center relative overflow-hidden">
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[800px] h-[350px] bg-gradient-to-tr from-purple-500/15 via-primary/10 to-transparent blur-3xl rounded-full pointer-events-none opacity-60" />
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[800px] h-[350px] bg-gradient-to-tr from-primary/15 via-primary/5 to-transparent blur-3xl rounded-full pointer-events-none opacity-60" />
 
           <div className="container px-4 sm:px-6 max-w-4xl mx-auto relative z-10 space-y-4">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-purple-500/30 bg-purple-500/10 text-purple-600 dark:text-purple-400 text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-primary/30 bg-primary/10 text-primary text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
               <Users2 className="h-3.5 w-3.5" />
-              <span>Dedikasi &amp; Komitmen</span>
+              <span>{tentangHeader?.badge || "Tentang SaCMS"}</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-foreground leading-[1.15]">
-              Membangun Standar Baru <br className="hidden sm:inline" />
-              Headless CMS Indonesia
+              {tentangHeader?.title || "Platform Headless CMS & AI Cloud dari Tanah Papua"}
             </h1>
 
             <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl mx-auto leading-relaxed">
-              SaCMS dibangun untuk menjembatani kesenjangan antara fleksibilitas developer dan kemudahan tim marketing, dengan fondasi arsitektur cloud enterprise yang tangguh.
+              {tentangHeader?.description || "Dibangun di Nabire, Papua Tengah untuk menjembatani kecepatan developer & AI IDE dengan kemudahan tim editorial melalui arsitektur multi-tenant berstandar global."}
             </p>
 
             <div className="pt-3 flex flex-wrap items-center justify-center gap-3">
@@ -94,19 +95,13 @@ export default async function TentangPage() {
         </section>
 
         {/* About Story & Metrics */}
-        <div id="about">
-          <AboutSection about={about} />
-        </div>
+        <AboutSection about={about} />
 
         {/* Engineering Team */}
-        <div id="team">
-          <TeamSection owners={owners} />
-        </div>
+        <TeamSection owners={owners} />
 
         {/* Testimonials */}
-        <div id="testimonials">
-          <TestimonialsSection testimonials={testimonials} />
-        </div>
+        <TestimonialsSection testimonials={testimonials} />
 
         {/* CTA Banner */}
         <CtaBanner cta={cta} />

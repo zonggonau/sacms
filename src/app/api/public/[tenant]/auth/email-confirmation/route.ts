@@ -5,6 +5,7 @@ import { getTenantDb } from "@/lib/database"
 import {
   signMemberAccessToken,
   generateRefreshTokenString,
+  hashMemberRefreshToken,
   REFRESH_TOKEN_TTL_DAYS,
 } from "@/lib/member-auth"
 import { guardMemberAuth } from "@/lib/member-auth-guard"
@@ -65,7 +66,7 @@ export async function POST(
     }
 
     const { code } = parsed.data
-    const codeHash = crypto.createHash("sha256").update(code).digest("hex")
+    const codeHash = `verify:${crypto.createHash("sha256").update(code).digest("hex")}`
     const tenantDb = (await getTenantDb(tenant.slug)) as any
 
     const member = await tenantDb.member.findFirst({
@@ -81,10 +82,16 @@ export async function POST(
         { status: 400, headers: cors },
       )
     }
+    if (member.status === "suspended") {
+      return NextResponse.json(
+        { error: "Account is suspended" },
+        { status: 403, headers: cors },
+      )
+    }
 
-    // Idempotent: if already verified, just clear the token and succeed.
-    await tenantDb.member.update({
-      where: { id: member.id },
+    // Atomic consumption prevents concurrent replay of the one-time verification code
+    const consumed = await tenantDb.member.updateMany({
+      where: { id: member.id, passwordResetToken: codeHash },
       data: {
         emailVerified: member.emailVerified ?? new Date(),
         status: member.status === "pending_verification" ? "active" : member.status,
@@ -92,6 +99,12 @@ export async function POST(
         passwordResetExpires: null,
       },
     })
+    if (consumed.count !== 1) {
+      return NextResponse.json(
+        { error: "Invalid or expired confirmation code" },
+        { status: 400, headers: cors },
+      )
+    }
 
     const refreshToken = generateRefreshTokenString()
     const sessionExpires = new Date()
@@ -100,7 +113,7 @@ export async function POST(
       data: {
         memberId: member.id,
         tenantId: tenant.id,
-        refreshToken,
+        refreshToken: hashMemberRefreshToken(refreshToken),
         userAgent: request.headers.get("user-agent"),
         ipAddress: ip,
         expiresAt: sessionExpires,

@@ -4,10 +4,12 @@ import { getServerSession } from "next-auth/next"
 import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { getTenantDb } from "@/lib/database"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { createComponentSchema, updateComponentSchema } from "@/lib/validations"
 import { revalidatePath } from "next/cache"
 import { parseSchemaFieldOptions } from "./content-pipeline"
+import { assertSchemaEditable } from "@/lib/schema-lock"
 
 export async function getComponentsAction(tenantSlug: string) {
   try {
@@ -39,7 +41,6 @@ export async function getComponentsAction(tenantSlug: string) {
               }
             }
           },
-          ...(access.isGlobal ? [{ tenantId: null }] : [])
         ]
       },
       include: {
@@ -52,16 +53,16 @@ export async function getComponentsAction(tenantSlug: string) {
       },
     })
 
-    // Fetch all schema fields to calculate usage
+    // Fetch all schema fields in this workspace (and enabled globals) to calculate usage
     const allFields = await tenantDb.schemaField.findMany({
       where: {
         OR: [
-          { contentType: { tenantId: tenantId } },
-          { singleType: { tenantId: tenantId } },
-          { component: { tenantId: tenantId } },
-          { contentType: { tenantId: null } },
-          { singleType: { tenantId: null } },
-          { component: { tenantId: null } },
+          { contentType: { tenantId: tenantId, draftTemplateId: null } },
+          { singleType: { tenantId: tenantId, draftTemplateId: null } },
+          { component: { tenantId: tenantId, draftTemplateId: null } },
+          { contentType: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: tenantId, enabled: true } } } },
+          { singleType: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: tenantId, enabled: true } } } },
+          { component: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: tenantId, enabled: true } } } },
         ]
       }
     })
@@ -69,14 +70,17 @@ export async function getComponentsAction(tenantSlug: string) {
     const componentsWithFlag = components.map(component => {
       const formattedFields = parseSchemaFieldOptions(component.schemaFields)
 
-      // Calculate usedByCount
+      // Calculate usedByCount (supports direct component fields & repeater allowedComponents)
       const usedByCount = allFields.filter(f => {
         if (!f.options) return false;
         let opts: any = f.options;
         if (typeof opts === 'string') {
           try { opts = JSON.parse(opts); } catch { return false; }
         }
-        return opts.componentSlug === component.slug;
+        return (
+          opts.componentSlug === component.slug ||
+          (Array.isArray(opts.allowedComponents) && opts.allowedComponents.includes(component.slug))
+        );
       }).length;
 
       return {
@@ -89,6 +93,7 @@ export async function getComponentsAction(tenantSlug: string) {
 
     return { components: componentsWithFlag }
   } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) return { error: error.message }
     console.error("Error fetching components:", error)
     return { error: "Internal server error" }
   }
@@ -108,17 +113,17 @@ export async function getComponentBySlugAction(tenantSlug: string, slug: string)
     const rbacContent = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_READ)
     if (!rbacContentType.allowed && !rbacContent.allowed) return { error: "Forbidden" }
 
+    // No draftTemplateId:null filter — single-item lookup by slug is also
+    // how the edit page reaches a template's materialized draft rows.
     const component = await tenantDb.component.findFirst({
       where: {
         slug,
-        draftTemplateId: null,
         OR: [
           { tenantId: access.tenantId },
-          { 
+          {
             tenantId: null,
             tenants: { some: { tenantId: access.tenantId, enabled: true } }
           },
-          ...(access.isGlobal ? [{ tenantId: null }] : [])
         ]
       },
       include: {
@@ -153,6 +158,9 @@ export async function createComponentAction(tenantSlug: string, data: any) {
 
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_TYPE_CREATE)
     if (!rbac.allowed) return { error: "Forbidden" }
+
+    const lockError = await assertSchemaEditable(access.tenantId)
+    if (lockError) return lockError
 
     const result = createComponentSchema.safeParse(data)
     if (!result.success) return { error: result.error.issues[0]?.message ?? "Validation failed" }
@@ -224,14 +232,19 @@ export async function updateComponentAction(tenantSlug: string, id: string, data
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_TYPE_UPDATE)
     if (!rbac.allowed) return { error: "Forbidden" }
 
+    const lockError = await assertSchemaEditable(access.tenantId)
+    if (lockError) return lockError
+
     const tenantDb = await getTenantDb(tenantSlug)
 
     const result = updateComponentSchema.safeParse(data)
     if (!result.success) return { error: result.error.issues[0]?.message ?? "Validation failed" }
     const { name, slug, description, category, fields } = result.data
 
+    // No draftTemplateId:null filter — this is how a template's materialized
+    // draft rows get edited via the normal builder UI during authoring.
     const existingComponent = await tenantDb.component.findFirst({
-      where: { id, draftTemplateId: null },
+      where: { id },
     })
 
     if (!existingComponent) return { error: "Component not found" }
@@ -251,9 +264,11 @@ export async function updateComponentAction(tenantSlug: string, id: string, data
     }
 
     const updatedComponent = await tenantDb.$transaction(async (tx) => {
-      await tx.schemaField.deleteMany({
-        where: { componentId: id },
-      })
+      if (fields !== undefined) {
+        await tx.schemaField.deleteMany({
+          where: { componentId: id },
+        })
+      }
 
       return await tx.component.update({
         where: { id },
@@ -262,21 +277,25 @@ export async function updateComponentAction(tenantSlug: string, id: string, data
           slug,
           description,
           category,
-          schemaFields: fields
-            ? {
-                create: fields.map((field: any, index: number) => ({
-                  name: field.name,
-                  slug: field.slug,
-                  type: field.type,
-                  required: field.required || false,
-                  unique: field.unique || false,
-                  options: field.options || {},
-                  jsonPath: field.jsonPath || null,
-                  relationSlug: field.relationSlug || null,
-                  order: index,
-                })),
-              }
-            : undefined,
+          schemaFields:
+            fields !== undefined
+              ? {
+                  create: fields.map((field: any, index: number) => ({
+                    name: field.name,
+                    slug: field.slug,
+                    type: field.type,
+                    required: field.required || false,
+                    unique: field.unique || false,
+                    options: field.options || {},
+                    jsonPath: field.jsonPath || null,
+                    relationSlug:
+                      field.type === "relation"
+                        ? (field.relationSlug || field.targetSlug || (typeof field.options === "object" ? field.options?.targetSlug : null) || null)
+                        : null,
+                    order: index,
+                  })),
+                }
+              : undefined,
         },
         include: {
           schemaFields: { orderBy: { order: 'asc' } },
@@ -309,10 +328,15 @@ export async function deleteComponentAction(tenantSlug: string, id: string) {
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_TYPE_DELETE)
     if (!rbac.allowed) return { error: "Forbidden" }
 
+    const lockError = await assertSchemaEditable(access.tenantId)
+    if (lockError) return lockError
+
     const tenantDb = await getTenantDb(tenantSlug)
 
+    // No draftTemplateId:null filter — this is how a template's materialized
+    // draft rows get edited via the normal builder UI during authoring.
     const existingComponent = await tenantDb.component.findFirst({
-      where: { id, draftTemplateId: null },
+      where: { id },
     })
 
     if (!existingComponent) return { error: "Component not found" }
@@ -327,12 +351,12 @@ export async function deleteComponentAction(tenantSlug: string, id: string) {
     const allFields = await tenantDb.schemaField.findMany({
       where: {
         OR: [
-          { contentType: { tenantId: access.tenantId } },
-          { singleType: { tenantId: access.tenantId } },
-          { component: { tenantId: access.tenantId } },
-          { contentType: { tenantId: null } },
-          { singleType: { tenantId: null } },
-          { component: { tenantId: null } },
+          { contentType: { tenantId: access.tenantId, draftTemplateId: null } },
+          { singleType: { tenantId: access.tenantId, draftTemplateId: null } },
+          { component: { tenantId: access.tenantId, draftTemplateId: null } },
+          { contentType: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } } },
+          { singleType: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } } },
+          { component: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } } },
         ],
       },
       select: { options: true },
@@ -348,7 +372,11 @@ export async function deleteComponentAction(tenantSlug: string, id: string) {
           return false
         }
       }
-      return parsedOptions.componentSlug === existingComponent.slug
+      return (
+        parsedOptions.componentSlug === existingComponent.slug ||
+        (Array.isArray(parsedOptions.allowedComponents) &&
+          parsedOptions.allowedComponents.includes(existingComponent.slug))
+      )
     }).length
 
     if (usedByCount > 0) {

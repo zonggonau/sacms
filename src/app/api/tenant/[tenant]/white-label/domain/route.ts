@@ -39,7 +39,8 @@ const setDomainSchema = z.object({
       /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$/,
       "Format nama domain tidak valid"
     ),
-  target: z.enum(["cms", "workspace", "api"]).optional().default("cms"),
+  // "api" removed as a selectable portal target — see hosting-deployments-view.tsx.
+  target: z.enum(["cms", "workspace"]).optional().default("cms"),
 })
 
 const verifyOrDeleteSchema = z.object({
@@ -53,7 +54,7 @@ const setPrimarySchema = z.object({
 
 const updateTargetSchema = z.object({
   customDomain: z.string().min(3),
-  target: z.enum(["cms", "workspace", "api"]),
+  target: z.enum(["cms", "workspace"]),
 })
 
 /**
@@ -118,7 +119,7 @@ export const GET = withStaffAuth(
     // since the Hosting tab falls back to this endpoint's vercelDeployment
     // when the other one reports nothing.
     const { resolveTenantHostingStatus } = await import("@/lib/infrastructure/hosting-status")
-    const vercelStatus = await resolveTenantHostingStatus(access.tenantId, rawVercelUrl, rawVercelProjectId)
+    const vercelStatus = await resolveTenantHostingStatus(access.tenantId, rawVercelUrl, rawVercelProjectId, db, tenantRecord.publicSubdomainToken || tenantRecord.slug)
     const vercelUrl = vercelStatus.url
     const vercelProjectId = vercelStatus.projectId
 
@@ -298,10 +299,16 @@ export const PUT = withStaffAuth(
     const redis = getRedis()
     if (diagnostics.verified && tenantRecord) {
       if (redis) {
-        // Store JSON payload so proxy can read both slug AND portal target
+        // Store JSON payload so proxy can read both slug AND portal target.
+        // `id` is included alongside `slug` because the dashboard's own
+        // sidebar links always address a tenant by its raw id (e.g.
+        // /dashboard/<id>/cms/media), never its slug — proxy.ts's
+        // "wrong tenant in URL" guard must accept either, or every click
+        // on a custom domain gets redirected straight back to /cms,
+        // dropping whatever sub-page was actually requested.
         await redis.set(
           `domain:${customDomain}`,
-          JSON.stringify({ slug: tenantRecord.slug, target: updatedDomain.target || "cms" })
+          JSON.stringify({ slug: tenantRecord.slug, id: access.tenantId, target: updatedDomain.target || "cms" })
         )
       }
     } else {
@@ -354,7 +361,7 @@ export const PATCH = withStaffAuth(
         if (redis && tenantRecord) {
           await redis.set(
             `domain:${customDomain}`,
-            JSON.stringify({ slug: tenantRecord.slug, target })
+            JSON.stringify({ slug: tenantRecord.slug, id: access.tenantId, target })
           )
         }
       }

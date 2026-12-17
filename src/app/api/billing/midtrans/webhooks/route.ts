@@ -16,22 +16,32 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid signature" }, { status: 401 })
     }
 
-    const { orderId, status, paymentType, transactionId, transactionTime, fraudStatus } = verified
+    const { orderId, status, paymentType, transactionId, transactionTime, fraudStatus, grossAmount, currency } = verified
 
-    const paymentSuccess = status === "success"
-    const paymentFailed = status === "failed" || status === "cancelled" || status === "expired"
+    const outcome =
+      status === "success"
+        ? "success"
+        : status === "refunded"
+          ? "refunded"
+          : status === "chargeback"
+            ? "chargeback"
+            : status === "failed" || status === "cancelled" || status === "expired"
+              ? "failed"
+              : null
 
-    if (!paymentSuccess && !paymentFailed) {
+    if (!outcome) {
       // Still pending/unresolved on the provider's side — nothing to apply yet.
       return NextResponse.json({ success: true, message: "No terminal status yet" })
     }
 
-    const result = await applyPaymentOutcome(orderId, paymentSuccess ? "success" : "failed", {
+    const result = await applyPaymentOutcome(orderId, outcome, {
       rawProviderPayload: body,
       paymentType: paymentType || null,
       transactionId: transactionId || null,
       transactionTime: transactionTime || null,
       fraudStatus: fraudStatus || null,
+      grossAmount: grossAmount ?? null,
+      currency: currency ?? null,
     })
 
     if (!result.applied) {

@@ -177,8 +177,9 @@ describe("diagnoseDomainDns Live Resolver Diagnostics", () => {
 
     const result = await diagnoseDomainDns("api.intanjayakab.go.id", tenantId)
 
-    // Subdomain is still valid via CNAME routing
-    expect(result.verified).toBe(true)
+    // Subdomain must also prove ownership via TXT record (prevents subdomain hijacking)
+    expect(result.verified).toBe(false)
+    expect(result.status).toBe("pending")
     const txtRow = result.records.find((r) => r.type === "TXT")
     // Should be not_found (Menunggu), NOT invalid (Salah)
     expect(txtRow?.status).toBe("not_found")

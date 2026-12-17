@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/zonggonau/sacms:latest
+    image: ${SACMS_APP_IMAGE:-ghcr.io/zonggonau/sacms:latest}
     ports:
       - "127.0.0.1:3000:3000"
     env_file:
@@ -26,13 +26,25 @@ services:
     mem_limit: ${APP_MEM_LIMIT:-1g}
     cpus: ${APP_CPU_LIMIT:-1.5}
     volumes:
-      - ./scripts/healthcheck.js:/app/scripts/healthcheck.js:ro
       # Persist locally-stored media (used whenever R2/S3 isn't configured,
       # see lib/r2.ts's uploadToLocal) across redeploys/container
       # recreation — without this, every push that triggers a new container
       # wipes every previously uploaded file, since it only ever lived on
       # that one container's disk.
       - media_uploads:/app/public/upload
+    # scripts/healthcheck.js is baked into the image at build time
+    # (Dockerfile: `COPY scripts ./scripts`) — it used to ALSO be bind-
+    # mounted from the host here, which was pure redundancy with a real
+    # cost: every deploy's scp step replaces the host file with a new
+    # inode while THIS deploy's container is still running the old build,
+    # orphaning its view of the bind (shows as "(deleted)"). Docker's own
+    # healthcheck then fails forever until the container is recreated —
+    # and `docker compose up -d` hangs trying to gracefully stop a
+    # container Docker itself considers unhealthy, repeatedly timing out
+    # today's deploys at the SSH step's 30-minute limit. Confirmed live
+    # twice. Removing the bind mount removes the staleness entirely; the
+    # container always runs the healthcheck script baked into its own
+    # image, immune to host-side file changes after it starts.
     healthcheck:
       test: ["CMD", "bun", "scripts/healthcheck.js"]
       interval: 10s
@@ -166,10 +178,30 @@ services:
 
   # Object storage for workspace media: bucket sacms-media, one folder per workspace id.
   # Enabled with COMPOSE_PROFILES=storage; served publicly through Caddy at media.sacms.cloud.
+  #
+  # quay.io/minio/minio + quay.io/minio/mc now return 401 to EVERY pull,
+  # anonymous or authenticated with a fresh token — confirmed live, not a
+  # deleted-tag issue. MinIO privatized those legacy repos. The official
+  # successor, quay.io/minio/aistor/minio, pulls fine but is MinIO's
+  # commercial product — confirmed live it refuses every S3 operation
+  # ("No valid license found, running in offline mode") with no license
+  # key, so it's not a drop-in free replacement. Using bitnamilegacy's
+  # frozen (unmaintained but genuinely open-source, no license wall)
+  # MinIO build instead — confirmed pullable anonymously. Healthcheck
+  # switched from `mc ready local` to the server's own built-in
+  # /minio/health/live HTTP endpoint, since bitnamilegacy's image isn't
+  # confirmed to bundle the mc CLI the official image did.
   minio:
     profiles:
       - storage
-    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
+    image: bitnamilegacy/minio:latest
+    # Bitnami's image drops to a non-root UID that can't write our plain
+    # /data bind (its own auto-chown only covers Bitnami's documented
+    # /bitnami/* paths) — confirmed live ("file access denied, drive may
+    # be faulty") even against a brand-new empty volume. This service is
+    # internal-only (127.0.0.1, reached only through Caddy), so running
+    # it as root to sidestep the permission mismatch is low-risk.
+    user: root
     command: server /data --console-address ":9001"
     ports:
       - "127.0.0.1:9000:9000"
@@ -180,7 +212,7 @@ services:
     volumes:
       - minio_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -190,7 +222,7 @@ services:
   minio-init:
     profiles:
       - storage
-    image: quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z
+    image: bitnamilegacy/minio-client:latest
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}

@@ -22,17 +22,17 @@ export function JsonViewer({ data, className }: JsonViewerProps) {
       return safeJson.replace(
         /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
         (match) => {
-          let cls = "text-orange-600 dark:text-orange-400" // numbers
+          let cls = "text-primary" // numbers
           if (/^"/.test(match)) {
             if (/:$/.test(match)) {
-              cls = "text-blue-600 dark:text-blue-400 font-bold" // keys
+              cls = "text-foreground font-semibold" // keys
             } else {
-              cls = "text-emerald-600 dark:text-emerald-400" // strings
+              cls = "text-muted-foreground" // strings
             }
           } else if (/true|false/.test(match)) {
-            cls = "text-purple-600 dark:text-purple-400" // booleans
+            cls = "text-primary font-medium" // booleans
           } else if (/null/.test(match)) {
-            cls = "text-muted-foreground" // null
+            cls = "text-muted-foreground/70" // null
           }
           return `<span class="${cls}">${match}</span>`
         }
@@ -45,7 +45,7 @@ export function JsonViewer({ data, className }: JsonViewerProps) {
   return (
     <pre
       className={cn(
-        "p-4 rounded-none bg-muted/40 dark:bg-background font-mono text-[11px] overflow-auto max-h-[500px] border border-border text-foreground leading-relaxed",
+        "p-4 rounded-lg bg-muted/40 dark:bg-muted/20 font-mono text-xs overflow-auto max-h-[500px] border border-border text-foreground leading-relaxed",
         className
       )}
       dangerouslySetInnerHTML={{ __html: formatJson(data) }}

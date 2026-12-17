@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/database"
 import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
 import { resolveContentData } from "@/lib/content-resolver"
+import { rewritePublicMediaUrls } from "@/lib/public-media-url"
 import { getCache, setCache } from "@/lib/cache"
 import { SYSTEM_TENANT_SLUG } from "@/lib/constants"
 import { getGlobalWorkspaceId } from "@/lib/settings"
 import { createHash } from "crypto"
 import { secureEquals } from "@/lib/secure-compare"
+import { redactPasswordFields } from "@/lib/content/password-redaction"
 
 /**
  * Public API for Global Single Types (Landing Page components, FAQ, Hero, etc.)
@@ -44,6 +46,10 @@ export async function GET(
       include: { tenant: true },
     }) : null
 
+    if (apiToken?.type === "mcp" || apiToken?.type === "mcp-global-schema") {
+      return NextResponse.json({ error: "MCP tokens cannot be used on public REST API" }, { status: 403 })
+    }
+
     if (!apiToken && !apiKey) {
       const systemApiKeySetting = await db.setting.findUnique({ where: { key: "systemApiKey" } })
       if (!secureEquals(systemApiKeySetting?.value, token)) {
@@ -51,21 +57,17 @@ export async function GET(
       }
     }
 
+    const expiresAt = apiKey?.expiresAt || apiToken?.expiresAt
+    if (expiresAt && expiresAt < new Date()) {
+      return NextResponse.json({ error: "API token expired" }, { status: 401 })
+    }
+
     const tenantId = apiKey?.tenantId || apiToken?.tenantId
     const apiTokenType = apiKey ? "full-access" : apiToken?.type
 
-    const { searchParams } = new URL(request.url)
-    const defaultLocale = tenantId
-      ? (await db.tenantLocale.findFirst({
-          where: { tenantId: tenantId, isDefault: true },
-          select: { locale: true },
-        }))?.locale || "en"
-      : "en"
-    const locale = searchParams.get("locale") || defaultLocale
-
     // Cache check only after authentication.
     const cacheOwner = tenantId ? `${tenantId}:${apiTokenType}` : "system"
-    const cacheKey = `public_api_single_global:${cacheOwner}:${singleTypeSlug}:${locale}`
+    const cacheKey = `public_api_single_global:${cacheOwner}:${singleTypeSlug}`
     const cached = await getCache(cacheKey)
     if (cached) return NextResponse.json(cached, { headers: { "X-Cache": "HIT" } })
 
@@ -82,7 +84,6 @@ export async function GET(
     let assignment = await db.tenantSingleTypeAssignment.findFirst({
       where: {
         singleTypeId: singleType.id,
-        locale,
         OR: [
           { tenantId: null },
           { tenantId: systemTenantId },
@@ -105,12 +106,17 @@ export async function GET(
     // Resolve data
     let rawData = assignment.data ? (typeof assignment.data === 'string' ? JSON.parse(assignment.data) : assignment.data) : {}
     
-    // Resolve dynamic data (Relations and Components)
+    // Resolve dynamic data (Relations and Components) and strip password fields
     const resolvedData = await resolveContentData(null as any, rawData, singleType.schemaFields)
+    const sanitizedData = redactPasswordFields(resolvedData, singleType.schemaFields)
+    // Only a full-access token can reach this with an unpublished
+    // assignment (see the publishedAt check above) — a draft's media must
+    // not become publicly fetchable without a login.
+    const publicData = assignment.publishedAt ? rewritePublicMediaUrls(sanitizedData) : sanitizedData
 
     const responsePayload = {
       data: {
-        ...resolvedData,
+        ...publicData,
         publishedAt: assignment.publishedAt,
         updatedAt: assignment.updatedAt,
       },

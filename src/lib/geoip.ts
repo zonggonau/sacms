@@ -11,9 +11,25 @@ export interface GeoIpResult {
   isp?: string
 }
 
-// In-memory LRU-like cache for fast lookups
+// In-memory bounded cache for fast lookups
 const inMemoryGeoCache = new Map<string, { data: GeoIpResult; expiresAt: number }>()
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24 // 24 hours in-memory
+const MAX_GEO_CACHE_SIZE = 10_000
+
+function setInMemoryGeoCache(key: string, data: GeoIpResult, ttlMs: number): void {
+  if (inMemoryGeoCache.size >= MAX_GEO_CACHE_SIZE && !inMemoryGeoCache.has(key)) {
+    const now = Date.now()
+    for (const [k, v] of inMemoryGeoCache) {
+      if (v.expiresAt <= now) inMemoryGeoCache.delete(k)
+    }
+    while (inMemoryGeoCache.size >= MAX_GEO_CACHE_SIZE) {
+      const oldestKey = inMemoryGeoCache.keys().next().value
+      if (oldestKey === undefined) break
+      inMemoryGeoCache.delete(oldestKey)
+    }
+  }
+  inMemoryGeoCache.set(key, { data, expiresAt: Date.now() + ttlMs })
+}
 
 /**
  * Checks if an IP address belongs to a private/loopback/local range.
@@ -91,10 +107,7 @@ export async function lookupGeoIp(ip?: string | null): Promise<GeoIpResult> {
     try {
       const cachedRedis = (await redis.get(redisKey)) as GeoIpResult | null
       if (cachedRedis) {
-        inMemoryGeoCache.set(targetIp, {
-          data: cachedRedis,
-          expiresAt: Date.now() + CACHE_TTL_MS,
-        })
+        setInMemoryGeoCache(targetIp, cachedRedis, CACHE_TTL_MS)
         return cachedRedis
       }
     } catch {
@@ -130,10 +143,7 @@ export async function lookupGeoIp(ip?: string | null): Promise<GeoIpResult> {
         }
 
         // Save to in-memory & Redis
-        inMemoryGeoCache.set(targetIp, {
-          data: result,
-          expiresAt: Date.now() + CACHE_TTL_MS,
-        })
+        setInMemoryGeoCache(targetIp, result, CACHE_TTL_MS)
 
         if (redis) {
           redis.set(redisKey, result, { ex: 60 * 60 * 24 * 7 }).catch(() => {})
@@ -155,10 +165,7 @@ export async function lookupGeoIp(ip?: string | null): Promise<GeoIpResult> {
     flag: "🌐",
   }
 
-  inMemoryGeoCache.set(targetIp, {
-    data: fallbackResult,
-    expiresAt: Date.now() + 1000 * 60 * 10, // 10 min cache for failed lookups
-  })
+  setInMemoryGeoCache(targetIp, fallbackResult, 1000 * 60 * 10) // 10 min cache for failed lookups
 
   return fallbackResult
 }

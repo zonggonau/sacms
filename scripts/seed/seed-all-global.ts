@@ -148,95 +148,15 @@ const SINGLE_TYPES = [
   }
 ]
 
+// Account/workspace/AI-credit/addon pricing used to be seeded here as plain
+// CMS Content Entries (sacms-account-pricing, sacms-workspace-pricing,
+// sacms-ai-pricing, sacms-addons). That data now lives in its own dedicated
+// tables (WorkspacePlan/AccountPlan/AiCreditPack/Addon), managed from
+// /admin/pricing — every real reader (checkout, dashboards) already reads
+// from there, not from these CMS entries. Deliberately not seeded here
+// anymore so clicking "Setup Global Tenant" can't re-create a second,
+// conflicting source of pricing truth.
 const COLLECTION_TYPES = [
-  {
-    name: "SaCMS Account Plans",
-    slug: "sacms-account-pricing",
-    description: "Account tiers that govern workspace limits",
-    fields: [
-      { slug: "name",        name: "Plan Name",     type: "text",    required: true,  order: 0 },
-      { slug: "plan_slug",   name: "Plan Slug",     type: "text",    required: true,  order: 1 },
-      { slug: "price",       name: "Price",         type: "number",  required: true,  order: 2 },
-      { slug: "yearly_price",name: "Yearly Price",  type: "number",  required: false, order: 3 },
-      { slug: "period",      name: "Period",        type: "text",    required: false, order: 4 },
-      { slug: "max_workspaces", name: "Max Workspaces", type: "number", required: true, order: 5 },
-      { slug: "description", name: "Description",   type: "text",    required: false, order: 6 },
-      { slug: "features",    name: "Features",      type: "json",    required: false, order: 7 },
-      { slug: "is_popular",  name: "Is Popular",    type: "boolean", required: false, order: 8 },
-      { slug: "cta_text",    name: "CTA Text",      type: "text",    required: false, order: 9 },
-      { slug: "cta_href",    name: "CTA URL",       type: "text",    required: false, order: 10 },
-    ],
-  },
-  {
-    name: "SaCMS Workspace Plans",
-    slug: "sacms-workspace-pricing",
-    description: "Pricing tiers for individual workspaces",
-    fields: [
-      { slug: "name",        name: "Plan Name",     type: "text",    required: true,  order: 0 },
-      { slug: "plan_slug",   name: "Plan Slug",     type: "text",    required: true,  order: 1 },
-      { slug: "price",       name: "Price",         type: "number",  required: true,  order: 2 },
-      { slug: "yearly_price",name: "Yearly Price",  type: "number",  required: false, order: 3 },
-      { slug: "period",      name: "Period",        type: "text",    required: false, order: 4 },
-      { slug: "max_content_types",  name: "Max Content Types",  type: "number", required: true, order: 5 },
-      { slug: "max_content_entries",name: "Max Content Entries",type: "number", required: true, order: 6 },
-      { slug: "max_team_members",   name: "Max Team Members",   type: "number", required: true, order: 7 },
-      { slug: "max_storage",        name: "Max Storage (MB)",   type: "number", required: true, order: 8 },
-      { slug: "max_locales",        name: "Max Locales",        type: "number", required: true, order: 9 },
-      { slug: "max_api_calls",      name: "Max API Calls/mo",   type: "number", required: true, order: 10 },
-      // Informational fair-use figure for shared-Vercel-hosting plans
-      // (Cloud Ekonomis: free/pro/business) — NOT a literally metered byte
-      // count (Vercel doesn't expose a stable per-project bandwidth API to
-      // enforce against). It's the marketing-facing number tied to the
-      // max_api_calls quota that IS actually enforced (see
-      // checkApiCallQuota() in lib/plan-enforcement.ts) — every request a
-      // tenant's deployed frontend makes to fetch content lands there.
-      // Left 0/unset for a dedicated/BYODB tenant: its bandwidth is bounded
-      // by its own appliance, not a shared Vercel account.
-      { slug: "fair_use_bandwidth_gb", name: "Fair-Use Bandwidth (GB/bulan)", type: "number", required: false, order: 11 },
-      { slug: "description", name: "Description",   type: "text",    required: false, order: 12 },
-      { slug: "features",    name: "Features",      type: "json",    required: false, order: 13 },
-    ],
-  },
-  {
-    name: "SaCMS AI Credit Packs",
-    slug: "sacms-ai-pricing",
-    description: "Credit packs for AI Frontend and Schema generation",
-    fields: [
-      { slug: "name",        name: "Pack Name",    type: "text",    required: true,  order: 0 },
-      { slug: "pack_slug",   name: "Pack Slug",    type: "text",    required: true,  order: 1 },
-      { slug: "credits",     name: "Credits",      type: "number",  required: true,  order: 2 },
-      { slug: "price_usd",   name: "Price (USD)",  type: "number",  required: true,  order: 3 },
-      { slug: "price",       name: "Price (IDR)",  type: "number",  required: true,  order: 4 },
-      { slug: "badge",       name: "Badge",        type: "text",    required: false, order: 5 },
-      { slug: "description", name: "Description",  type: "text",    required: false, order: 6 },
-      { slug: "features",    name: "Features",     type: "json",    required: false, order: 7 },
-    ],
-  },
-  {
-    name: "SaCMS Addons",
-    slug: "sacms-addons",
-    description: "Layanan tambahan opsional",
-    fields: [
-      { slug: "icon",        name: "Icon",        type: "text",   required: false, order: 0 },
-      { slug: "name",        name: "Name",        type: "text",   required: true,  order: 1 },
-      { slug: "addon_slug",  name: "Addon Slug",  type: "text",   required: true,  order: 2 },
-      { slug: "description", name: "Description", type: "text",   required: false, order: 3 },
-      { slug: "price",       name: "Price",       type: "number", required: false, order: 4 },
-      { slug: "price_label", name: "Price Label", type: "text",   required: false, order: 5 },
-      { slug: "unit",        name: "Unit",        type: "text",   required: false, order: 6 },
-      { slug: "feature_key", name: "Feature Key", type: "text",   required: false, order: 7 },
-      // Fields below support top-up addons (e.g. storage tiers) that need a
-      // checkout alias, a yearly price, and a machine-readable quota amount
-      // in addition to the display fields above.
-      { slug: "plan_slug",     name: "Plan Slug (checkout alias)", type: "text",    required: false, order: 8 },
-      { slug: "yearly_price",  name: "Yearly Price",               type: "number",  required: false, order: 9 },
-      { slug: "is_topup",      name: "Is Top-up",                  type: "boolean", required: false, order: 10 },
-      { slug: "quota_type",    name: "Quota Type",                 type: "text",    required: false, order: 11 },
-      { slug: "amount_units",  name: "Amount Units (bytes)",       type: "number",  required: false, order: 12 },
-      { slug: "billing_period",name: "Billing Period",             type: "text",    required: false, order: 13 },
-      { slug: "features",     name: "Features",                   type: "json",    required: false, order: 14 },
-    ],
-  },
   {
     name: "Posts",
     slug: "posts",
@@ -255,53 +175,26 @@ const COLLECTION_TYPES = [
 // SEED DATA
 // ──────────────────────────────────────────────────────────
 
-// Storage top-up tiers — previously only seeded by the standalone
-// scripts/seed/seed-storage-addons.ts, which the "Seed Data" button never
-// ran. Folded in here so one click provisions these too. Pricing/sizes are
-// the same ones already established there — not re-decided here.
-const GB = 1024 * 1024 * 1024
-const STORAGE_ADDON_TIERS = [
-  { sizeLabel: "5 GB", gb: 5, price: 199_000 },
-  { sizeLabel: "10 GB", gb: 10, price: 349_000 },
-  { sizeLabel: "20 GB", gb: 20, price: 599_000 },
-  { sizeLabel: "50 GB", gb: 50, price: 1_299_000 },
-  { sizeLabel: "100 GB", gb: 100, price: 2_199_000 },
-  { sizeLabel: "1 TB", gb: 1024, price: 14_999_000 },
-].map((tier) => ({
-  addon_slug: `storage_${tier.gb >= 1024 ? "1tb" : `${tier.gb}gb`}_1y`,
-  plan_slug: `storage_${tier.gb >= 1024 ? "1tb" : `${tier.gb}gb`}_1y`,
-  name: `Storage +${tier.sizeLabel} / Tahun`,
-  description: `+${tier.sizeLabel} kapasitas storage workspace, berlaku 1 tahun sejak aktif.`,
-  icon: "HardDrive",
-  price: tier.price,
-  yearly_price: tier.price,
-  unit: "once",
-  is_topup: true,
-  quota_type: "storage",
-  amount_units: tier.gb * GB,
-  billing_period: "year",
-  features: [`+${tier.sizeLabel} Storage`, "Berlaku 1 Tahun", "Aktif Langsung Setelah Bayar", "Bisa Diperpanjang Kapan Saja"],
-}))
-
 const SEED_DATA: Record<string, any> = {
   // ───── LANDING PAGE (Single Type with Components) ─────
   "sacms-landing-page": {
     hero_badge: "",
     hero_title: "Build smarter. Manage easier. Scale faster.",
-    hero_subtitle: "SaCMS (Smart Content Management System) adalah platform Headless CMS multi-tenant modern dengan database terisolasi per workspace, integrasi AI Assistant dari IDE, custom domain untuk brand Anda sendiri, GraphQL API yang fleksibel, dan billing otomatis.",
+    hero_subtitle: "Satu platform untuk membangun, mengelola, dan menskalakan website & produk digital klien Anda — tanpa server terpisah, tanpa ribet tagihan manual. SaCMS (Smart Content Management System) adalah platform Headless CMS multi-tenant modern dengan isolasi data per-tenant (plus opsi Dedicated Database untuk Business & Enterprise), integrasi AI IDE lewat MCP, custom domain untuk brand Anda sendiri, GraphQL API yang fleksibel, dan billing otomatis.",
     hero_cta_primary: "Coba Gratis Sekarang",
     hero_cta_secondary: "Dokumentasi API",
     hero_image: "",
     
     features: [
-      { title: "Hybrid Multi-Tenancy & Dedicated Appliance", description: "Mulai dari shared multi-tenant hemat biaya hingga Dedicated Database & Storage Appliance terisolasi penuh untuk privasi data absolut.", icon: "Layers", is_main: true, tag: "Infrastruktur" },
-      { title: "Deploy Frontend 1-Command via MCP", description: "Kembangkan frontend Next.js/React di AI IDE favorit Anda (Antigravity, VS Code, Cursor), lalu deploy ke SaCMS Cloud Hosting langsung dari editor lewat tool MCP deploy_to_sacms.", icon: "Rocket", is_main: true, tag: "AI Powered" },
-      { title: "Dynamic GraphQL, REST API & MCP", description: "Skema otomatis sesuai data model Anda, query filter canggih yang familiar bagi developer, dan integrasi AI IDE via Model Context Protocol (MCP).", icon: "Database", is_main: true, tag: "Developer" },
-      { title: "SaCMS Custom DNS & Registrar", description: "Manajemen domain instan dengan verifikasi otomatis A-Record Apex, CNAME Subdomain, dan pencarian domain terintegrasi.", icon: "Globe", is_main: false, tag: "Networking" },
-      { title: "Sistem Billing Otomatis Midtrans", description: "Tagihan otomatis berbasis workspace dan akun (QRIS, VA, Kartu Kredit) dengan proteksi akses dan top-up kuota terintegrasi.", icon: "CreditCard", is_main: true, tag: "Fintech" },
-      { title: "Enterprise RBAC & 7-Stage Workflow", description: "Kontrol hak akses tim bertingkat dan alur publikasi konten terstruktur (Draft -> In Review -> Scheduled -> Published) lengkap dengan audit log.", icon: "ShieldCheck", is_main: true, tag: "Keamanan" },
-      { title: "Rate-Limiting Cerdas & Edge Cache", description: "Didukung sistem caching edge performa tinggi — mencegah klien tertentu memonopoli resource API yang bisa memperlambat klien lainnya.", icon: "Activity", is_main: false, tag: "Performa" },
-      { title: "Penyimpanan Media Tanpa Batas", description: "Object storage performa tinggi untuk aset media Anda, dengan biaya egress $0 dan CDN global.", icon: "HardDrive", is_main: false, tag: "Media" },
+      { title: "Infrastruktur yang Tumbuh Bareng Bisnis Anda", description: "Mulai dari shared multi-tenant hemat biaya hingga Dedicated Database & Storage Appliance terisolasi penuh untuk privasi data absolut.", icon: "Layers", is_main: true, tag: "Infrastruktur" },
+      { title: "Dari Kode ke Online dalam Satu Perintah", description: "Kembangkan frontend Next.js/React di AI IDE favorit Anda (Antigravity, VS Code, Cursor), lalu deploy ke SaCMS Cloud Hosting langsung dari editor lewat tool MCP deploy_to_sacms.", icon: "Rocket", is_main: true, tag: "AI Powered" },
+      { title: "Mulai dari Template Siap Pakai, Bukan dari Nol", description: "Jelajahi galeri Website Template siap pakai, lihat live demo langsung di browser, lalu terapkan ke workspace Anda dengan satu klik — skema konten dan frontend langsung terpasang.", icon: "LayoutTemplate", is_main: true, tag: "Template" },
+      { title: "Sambungkan ke Mana Saja, Secepat Anda Mau", description: "Skema otomatis sesuai data model Anda, query filter canggih yang familiar bagi developer, dan integrasi AI IDE via Model Context Protocol (MCP).", icon: "Database", is_main: true, tag: "Developer" },
+      { title: "Domain Sendiri, Terbit dalam Hitungan Menit", description: "Manajemen domain instan dengan verifikasi otomatis A-Record Apex, CNAME Subdomain, dan pencarian domain terintegrasi.", icon: "Globe", is_main: false, tag: "Networking" },
+      { title: "Tagihan Otomatis, Tanpa Invoice Manual", description: "Tagihan otomatis berbasis workspace dan akun (QRIS, VA, Kartu Kredit) dengan proteksi akses dan top-up kuota terintegrasi.", icon: "CreditCard", is_main: true, tag: "Fintech" },
+      { title: "Kontrol Tim & Alur Publikasi yang Rapi", description: "Kontrol hak akses tim bertingkat dan alur publikasi konten terstruktur (Draft -> In Review -> Scheduled -> Published) lengkap dengan audit log.", icon: "ShieldCheck", is_main: true, tag: "Keamanan" },
+      { title: "Performa Stabil Walau Traffic Melonjak", description: "Didukung sistem caching edge performa tinggi — mencegah klien tertentu memonopoli resource API yang bisa memperlambat klien lainnya.", icon: "Activity", is_main: false, tag: "Performa" },
+      { title: "Simpan Aset Media Tanpa Rasa Khawatir", description: "Object storage performa tinggi untuk aset media Anda, dengan biaya egress $0 dan CDN global.", icon: "HardDrive", is_main: false, tag: "Media" },
     ],
 
     workflows: [
@@ -342,44 +235,19 @@ const SEED_DATA: Record<string, any> = {
       }
     ],
 
-    testimonials: [
-      { 
-        name: "Zonggonau Cristoper", 
-        role: "Solo Developer", 
-        company: "Indie Hacker", 
-        content: "Dulu saya harus setup droplet baru tiap kali ada klien web company profile. Sekarang semua masuk ke SaCMS, hemat biaya server 80%!", 
-        avatar_url: "https://api.dicebear.com/7.x/avataaars/svg?seed=Cristoper", 
-        rating: 5 
-      },
-      { 
-        name: "Januar Fonda", 
-        role: "Tech Lead", 
-        company: "Digital Agency", 
-        content: "Fitur auto-billing via Midtrans sangat membantu kami menagih biaya langganan bulanan ke klien tanpa harus kirim invoice manual lagi.", 
-        avatar_url: "https://api.dicebear.com/7.x/avataaars/svg?seed=Januar", 
-        rating: 5 
-      },
-      { 
-        name: "Budi Santoso", 
-        role: "CTO", 
-        company: "Tech Media Group", 
-        content: "Arsitektur multi-tenant dengan isolasi data tingkat enterprise memberi rasa aman bagi klien enterprise kami.",
-        avatar_url: "https://api.dicebear.com/7.x/avataaars/svg?seed=Budi", 
-        rating: 5 
-      }
-    ],
+    testimonials: [],
 
     sectors: [
       { icon: "Building2", label: "Digital Agency & Software House", desc: "Kelola puluhan website klien dari satu dasbor white-label tanpa pusing biaya server terpisah." },
-      { icon: "Landmark", label: "Pemerintah & BUMN", desc: "Keamanan database terisolasi, kedaulatan data lokal, dan kepatuhan audit sistem." },
+      { icon: "Landmark", label: "Pemerintah & BUMN", desc: "Opsi Dedicated Database, kedaulatan data lokal, dan kepatuhan audit sistem." },
       { icon: "ShoppingBag", label: "E-Commerce & Startup", desc: "Manajemen inventaris dinamis, API transaksi kilat, dan integrasi headless storefront modern." },
-      { icon: "Code2", label: "Solo Builders & Developers", desc: "Luncurkan MVP dalam hitungan jam dengan paket ekonomis, visual schema builder, dan AI website assistant." },
+      { icon: "Code2", label: "Solo Builders & Developers", desc: "Luncurkan MVP dalam hitungan jam dengan paket ekonomis, visual schema builder, dan deploy 1-command lewat MCP dari AI IDE favorit Anda." },
     ],
 
     local_pride: {
       badge: "Dibangun di Nabire, Papua Tengah",
       title: "Lahir di Papua. Dibangun untuk Bersaing Secara Global.",
-      description: "SaCMS dirancang dan dikembangkan oleh talenta digital asli Papua di Nabire, Papua Tengah — bukti bahwa produk teknologi kelas dunia tidak harus lahir di Jakarta. Kami percaya UMKM, pemerintah daerah, kreator, dan startup di Papua berhak memakai infrastruktur digital yang sama cepat dan sekuat yang dipakai startup di kota besar, tanpa harus meninggalkan tanah sendiri.",
+      description: "SaCMS dirancang dan dikembangkan oleh talenta digital asli Papua di Nabire, Papua Tengah — bukti bahwa produk teknologi kelas dunia tidak harus lahir di Jakarta. Kami percaya UMKM, pemerintah daerah, kreator, dan startup di Papua berhak memakai infrastruktur digital yang sama cepat dan sekuat yang dipakai startup di kota besar, tanpa harus meninggalkan tanah sendiri. Kenal lebih dekat perjalanan kami di halaman Tentang Kami.",
     },
 
     cta_banner: {
@@ -391,7 +259,7 @@ const SEED_DATA: Record<string, any> = {
 
     about: {
       title: "Tentang SaCMS — Smart Content Management System",
-      description: "<p>SaCMS (Smart Content Management System) lahir dengan moto <strong>'Build smarter. Manage easier. Scale faster.'</strong> — mendemokratisasi teknologi Headless CMS dan Dedicated Appliance kelas enterprise untuk seluruh developer, software house, dan instansi.</p><p class=\"mt-3\">Dengan arsitektur Hybrid Multi-Tenancy dan Dedicated Database Appliance, SaCMS memberikan performa maksimal, privasi data absolut, dan integrasi modern tanpa kompromi.</p>",
+      description: "<p>SaCMS (Smart Content Management System) lahir dengan moto <strong>'Build smarter. Manage easier. Scale faster.'</strong> — mendemokratisasi teknologi Headless CMS dan Dedicated Appliance kelas enterprise untuk seluruh developer, software house, dan instansi.</p><p class=\"mt-3\">SaCMS lahir dari Nabire, Papua Tengah — dibangun oleh talenta digital lokal yang percaya bahwa produk teknologi kelas dunia tidak harus lahir dari Jakarta atau Jawa.</p><p class=\"mt-3\">Dengan arsitektur Hybrid Multi-Tenancy dan Dedicated Database Appliance, SaCMS memberikan performa maksimal, privasi data absolut, dan integrasi modern tanpa kompromi.</p>",
       mission: "Membantu para developer dan bisnis membangun produk digital lebih cerdas (Build smarter), mengelola konten lebih mudah (Manage easier), dan menskalakan infrastruktur lebih cepat (Scale faster).",
       founded: "2026",
       image: ""
@@ -410,244 +278,6 @@ const SEED_DATA: Record<string, any> = {
       copyright: "SaCMS. Hak cipta dilindungi.",
     }
   },
-
-  // ───── ACCOUNT PRICING (Collection) ─────
-  "sacms-account-pricing": [
-    { 
-      name: "Akun Gratis", 
-      plan_slug: "free", 
-      price: 0, 
-      price_usd: 0, 
-      yearly_price: 0, 
-      period: "selamanya", 
-      description: "Mulai tanpa biaya untuk eksplorasi dan pengembangan sandbox.", 
-      max_workspaces: 1,
-      features: [
-        "1 Workspace Mandiri",
-        "Akses Penuh CMS Editor & API",
-        "Dukungan Komunitas"
-      ], 
-      is_popular: false, 
-      cta_text: "Mulai Gratis", 
-      cta_href: "/register" 
-    },
-    { 
-      name: "Akun Standar", 
-      plan_slug: "starter", 
-      price: 49000, 
-      yearly_price: 390000, 
-      period: "bulan", 
-      description: "Sangat ekonomis untuk solo developer, freelance & UMKM.", 
-      max_workspaces: 3,
-      features: [
-        "Hingga 3 Workspace Aktif",
-        "Multi-Project Management UMKM",
-        "Akses REST & GraphQL API",
-        "Dukungan Email Prioritas"
-      ], 
-      is_popular: false, 
-      cta_text: "Pilih Standar", 
-      cta_href: "/register" 
-    },
-    { 
-      name: "Akun Profesional", 
-      plan_slug: "pro", 
-      price: 129000, 
-      yearly_price: 990000, 
-      period: "bulan", 
-      description: "Paling diminati untuk agensi digital, startup & tim produk.", 
-      max_workspaces: 5,
-      features: [
-        "Hingga 5 Workspace Aktif",
-        "Kolaborasi Multi-Tim & RBAC",
-        "Custom Domain Routing",
-        "Audit Log & Security Center",
-        "Dukungan Prioritas 24/7"
-      ], 
-      is_popular: true, 
-      cta_text: "Pilih Pro", 
-      cta_href: "/register" 
-    },
-    { 
-      name: "Akun Bisnis & Agensi", 
-      plan_slug: "enterprise", 
-      price: 299000, 
-      yearly_price: 2490000, 
-      period: "bulan", 
-      description: "Kapasitas besar untuk software house & agensi berskala.", 
-      max_workspaces: 10,
-      features: [
-        "Hingga 10 Workspace Aktif",
-        "Multi-Tenant Enterprise Hub",
-        "Dedicated White-Label Branding",
-        "Custom Role & Fine-Grained Permissions",
-        "Dedicated Account Manager & SLA 99.9%"
-      ], 
-      is_popular: false, 
-      cta_text: "Pilih Bisnis", 
-      cta_href: "/register" 
-    },
-  ],
-
-  // ───── WORKSPACE PRICING (Collection) ─────
-  "sacms-workspace-pricing": [
-    // ─── 1. CLOUD EKONOMIS (SHARED SAAS — 50% MARGIN) ───
-    { 
-      name: "SaCMS Free Forever", 
-      plan_slug: "free", 
-      price: 0, 
-      yearly_price: 0, 
-      period: "selamanya", 
-      description: "Kapasitas dasar gratis untuk belajar, eksplorasi, dan pengembangan sandbox.", 
-      max_content_types: 999999, 
-      max_content_entries: 500, 
-      max_team_members: 1, 
-      max_storage: 100, 
-      max_locales: 1,
-      max_api_calls: 1000,
-      fair_use_bandwidth_gb: 2,
-      features: [
-        "Unlimited Content Schemas & Tipe Data",
-        "500 Entri Konten Dinamis",
-        "1 Anggota Tim",
-        "100 MB Cloud Storage",
-        "1.000 API Calls / bulan",
-        "Fair-Use Bandwidth ~2 GB/bulan (Shared Cloud Edge)",
-        "50 Bonus AI Credits Awal (Top-Up jika habis)",
-        "Community Support"
-      ]
-    },
-    { 
-      name: "SaCMS Cloud Pro", 
-      plan_slug: "pro", 
-      price: 249000, 
-      yearly_price: 1490000, 
-      period: "bulan", 
-      is_popular: true,
-      description: "Paket lengkap all-inclusive untuk bisnis, media, dan startup modern (Tanpa Biaya Tersembunyi).", 
-      max_content_types: 999999, 
-      max_content_entries: 10000, 
-      max_team_members: 10, 
-      max_storage: 5120, 
-      max_locales: 5,
-      max_api_calls: 100000,
-      fair_use_bandwidth_gb: 50,
-      features: [
-        "10.000 Entri Konten & Unlimited Schemas",
-        "10 Anggota Tim & Kolaborasi Multi-Role",
-        "5 GB Cloud Storage Media Assets",
-        "100.000 API Requests / bulan",
-        "Fair-Use Bandwidth ~50 GB/bulan (Shared Cloud Edge)",
-        "500 AI Credits Awal (Top-Up untuk build lanjutan)",
-        "🌐 Cloud Edge Global Hosting SUDAH TERMASUK (Rp 0 Tambahan)",
-        "🏷️ GRATIS 1 Domain Kustom (.com / .id) Selama 1 Tahun",
-        "Sertifikat SSL HTTPS Otomatis & Global Anycast CDN",
-        "Prioritas Support & 99.9% SLA"
-      ]
-    },
-    { 
-      name: "SaCMS Cloud Business", 
-      plan_slug: "business", 
-      price: 490000, 
-      yearly_price: 2900000, 
-      period: "bulan", 
-      is_popular: false,
-      description: "Platform CMS andalan untuk korporasi, portal media nasional, dan traffic tinggi.", 
-      max_content_types: 999999, 
-      max_content_entries: 50000, 
-      max_team_members: 25, 
-      max_storage: 10240, 
-      max_locales: 10,
-      max_api_calls: 1000000,
-      fair_use_bandwidth_gb: 250,
-      features: [
-        "50.000 Entri Konten & Unlimited Schemas",
-        "25 Anggota Tim (Multi-Level Approvals & Workflow)",
-        "10 GB Cloud Storage Media Assets",
-        "1.000.000 API Requests / bulan",
-        "Fair-Use Bandwidth ~250 GB/bulan (Shared Cloud Edge)",
-        "1.500 AI Credits Awal (Top-Up untuk build lanjutan)",
-        "🌐 Cloud Edge Global Hosting SUDAH TERMASUK (Rp 0 Ekstra)",
-        "🏷️ GRATIS 1 Domain Premium (.go.id / .ac.id / .co.id / .com)",
-        "Custom SMTP Mail Transporter & Audit Log Ekstensi",
-        "24/7 Prioritas Support & SLA 99.9%"
-      ]
-    },
-  ],
-
-  // ───── AI PRICING (Collection) ─────
-  "sacms-ai-pricing": [
-    {
-      name: "Starter Credits",
-      pack_slug: "ai_pack_starter",
-      credits: 300,
-      price_usd: 9,
-      price: 149000,
-      badge: "",
-      description: "Top-up 300 AI credits for Next.js frontend builds.",
-      features: [
-        "300 AI Credits",
-        "Sekali Beli (Never Expire)",
-        "Full Next.js Frontend Gen",
-        "Digunakan di Semua Workspace"
-      ]
-    },
-    {
-      name: "Pro Credits",
-      pack_slug: "ai_pack_pro",
-      credits: 1500,
-      price_usd: 29,
-      price: 449000,
-      badge: "Most Popular",
-      description: "Top-up 1,500 AI credits dengan antrean prioritas.",
-      features: [
-        "1.500 AI Credits",
-        "Sekali Beli (Never Expire)",
-        "Iterasi Desain AI Cepat",
-        "Deploy 1-Klik ke SaCMS Cloud Hosting",
-        "Digunakan di Semua Workspace"
-      ]
-    },
-    {
-      name: "Business Credits",
-      pack_slug: "ai_pack_business",
-      credits: 5000,
-      price_usd: 79,
-      price: 1199000,
-      badge: "",
-      description: "Top-up 5,000 AI credits untuk tim produksi.",
-      features: [
-        "5.000 AI Credits",
-        "Sekali Beli (Never Expire)",
-        "Kapasitas Bebas Hambatan",
-        "Export Schema & Kode Lengkap",
-        "Digunakan di Semua Workspace"
-      ]
-    },
-    {
-      name: "Agency Credits",
-      pack_slug: "ai_pack_agency",
-      credits: 15000,
-      price_usd: 149,
-      price: 2299000,
-      badge: "Best Value",
-      description: "Top-up 15,000 AI credits untuk agensi dengan volume tinggi.",
-      features: [
-        "15.000 AI Credits",
-        "Sekali Beli (Never Expire)",
-        "Kecepatan AI Maksimal",
-        "Dukungan Model Lanjutan",
-        "Digunakan di Semua Workspace"
-      ]
-    }
-  ],
-
-  // ───── ADDONS (Collection) ─────
-  "sacms-addons": [
-    { name: "AI Writer", addon_slug: "ai_writer", feature_key: "ai", price_label: "Included in Pro", description: "Generate content effortlessly.", icon: "Sparkles" },
-    { name: "Advanced Audit", addon_slug: "adv_audit", feature_key: "audit", price_label: "Enterprise Only", description: "Keep track of every action.", icon: "ShieldCheck" },
-    ...STORAGE_ADDON_TIERS,
-  ],
 
   // ───── POSTS (Collection) ─────
   "posts": [
@@ -776,30 +406,6 @@ async function main() {
   console.log("🌱 SaCMS Global Seed — Papua Digital")
   console.log("══════════════════════════════════════════════════\n")
 
-  // ─── STEP 0: Ensure Global Tenant exists ───
-  let globalTenantId = "sacms-global";
-  try {
-    const setting = await prisma.setting.findUnique({ where: { key: "globalTenantId" } });
-    if (setting && setting.value) {
-      globalTenantId = setting.value;
-    }
-  } catch (err) {
-    console.error("Error reading globalTenantId setting", err);
-  }
-
-  let globalTenant = await prisma.tenant.findUnique({ where: { id: globalTenantId } })
-  if (!globalTenant) {
-    globalTenant = await prisma.tenant.create({
-      data: {
-        id: globalTenantId,
-        name: "SaCMS Global",
-        slug: globalTenantId,
-        plan: "ENTERPRISE",
-        status: "active"
-      }
-    })
-  }
-
   // ─── STEP 0.5: Hapus schema lama yang digantikan ───
   console.log("🧹 STEP 0.5: Menghapus schema lama yang digantikan (Pembersihan)...")
   
@@ -842,13 +448,13 @@ async function main() {
     if (!singleType) continue
 
     await prisma.tenantSingleTypeAssignment.deleteMany({
-      where: { singleTypeId: singleType.id, tenantId: globalTenant.id },
+      where: { singleTypeId: singleType.id, tenantId: null },
     })
 
     await prisma.tenantSingleTypeAssignment.create({
       data: {
         singleTypeId: singleType.id,
-        tenantId: globalTenant.id,
+        tenantId: null,
         data: seedData as any,
         publishedAt: new Date(),
       },
@@ -867,15 +473,14 @@ async function main() {
     const entries = Array.isArray(seedData) ? seedData : [seedData]
 
     await prisma.contentEntry.deleteMany({
-      where: { contentTypeId: contentType.id, tenantId: globalTenant.id },
+      where: { contentTypeId: contentType.id, tenantId: null },
     })
 
     for (const entry of entries) {
       const created = await prisma.contentEntry.create({
         data: {
           contentTypeId: contentType.id,
-          tenantId: globalTenant.id,
-          locale: "en",
+          tenantId: null,
           status: "PUBLISHED",
           publishedAt: new Date(),
           data: entry,

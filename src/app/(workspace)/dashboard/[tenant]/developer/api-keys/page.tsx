@@ -4,25 +4,27 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { db } from "@/lib/database"
 import { getTenantAccess } from "@/lib/tenant-access"
+import { isPlatformStaff } from "@/lib/platform-roles"
 import { redirect } from "next/navigation"
+import { getWorkspaceApiPolicy } from "@/lib/workspace-api-policy"
 
 export default async function TenantApiKeysPage({ params }: { params: Promise<{ tenant: string }> }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant: tenantSlug } = await params
   const access = await getTenantAccess(session, tenantSlug)
   if (!access) redirect("/dashboard")
 
+  if (access.role !== "owner" && access.role !== "admin" && !isPlatformStaff(session.user.role)) {
+    redirect(`/dashboard/${encodeURIComponent(access.tenant.slug || access.tenant.id)}/cms`)
+  }
+
   const tenant = access.tenant
 
-  const [tokensData, settings, legacyApiKeys, mcpTokens] = await Promise.all([
+  const [tokensData, policy, legacyApiKeys] = await Promise.all([
     getApiTokensAction(tenantSlug),
-    db.setting.findMany({
-      where: {
-        OR: [{ tenantId: tenant.id }, { tenantId: null }]
-      }
-    }),
+    getWorkspaceApiPolicy(tenant.id),
     // Legacy singleton credential (pre-dates the multi-token ApiToken model).
     // Always full-access, with no expiry/permission granularity — surfaced
     // here (masked, revoke-only) so it's no longer an invisible, unmanageable
@@ -33,29 +35,16 @@ export default async function TenantApiKeysPage({ params }: { params: Promise<{ 
       orderBy: { createdAt: "desc" },
       select: { id: true, name: true, createdAt: true, expiresAt: true },
     }),
-    // MCP token — separate from the REST/GraphQL API keys above (only
-    // type "mcp" rows authenticate against the MCP server, see
-    // api/mcp/[[...transport]]/route.ts's resolveToken()). Managed from
-    // this page's "MCP Token" tab now, not from /developer/mcp anymore.
-    db.apiToken.findMany({
-      where: { tenantId: tenant.id, type: "mcp" },
-      select: { id: true, name: true, description: true, type: true, createdAt: true, lastUsedAt: true },
-      orderBy: { createdAt: "desc" },
-    }),
+    // MCP token management lives on /developer/mcp now — nothing to
+    // fetch here anymore (see mcp-client.tsx's self-contained token card).
   ])
-
-  const settingsMap: Record<string, string> = {}
-  settings.forEach((s) => {
-    settingsMap[s.key] = s.value
-  })
 
   const initialSettings = {
     tenantId: tenant.id,
-    apiVersion: settingsMap.apiVersion || "v1",
-    rateLimiting: settingsMap.rateLimiting !== "false",
-    requestsPerMinute: settingsMap.requestsPerMinute || "60",
-    burstLimit: settingsMap.burstLimit || "100",
-    corsOrigins: settingsMap.corsOrigins || "",
+    rateLimiting: policy.rateLimiting,
+    requestsPerMinute: String(policy.requestsPerMinute),
+    burstLimit: String(policy.burstLimit),
+    corsOrigins: policy.corsOrigins,
   }
 
   return (
@@ -66,13 +55,6 @@ export default async function TenantApiKeysPage({ params }: { params: Promise<{ 
         name: k.name,
         createdAt: k.createdAt,
         expiresAt: k.expiresAt,
-      }))}
-      initialMcpTokens={mcpTokens.map(t => ({
-        id: t.id,
-        name: t.name,
-        description: t.description,
-        createdAt: t.createdAt.toISOString(),
-        lastUsedAt: t.lastUsedAt ? t.lastUsedAt.toISOString() : null,
       }))}
       tenantSlug={tenantSlug}
       initialSettings={initialSettings}

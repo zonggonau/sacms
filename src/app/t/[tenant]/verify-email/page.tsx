@@ -54,8 +54,8 @@ function VerifyEmailInner() {
   }, [code, tenant])
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-6">
-      <div className="w-full max-w-sm space-y-6 text-center">
+    <main className="min-h-screen bg-background flex items-center justify-center p-6">
+      <div className="w-full max-w-sm rounded-2xl border border-border/80 bg-card p-6 sm:p-8 shadow-xs space-y-6 text-center">
         <div className="flex justify-center">
           <Logo />
         </div>
@@ -73,14 +73,14 @@ function VerifyEmailInner() {
           </>
         )}
         {state === "error" && (
-          <>
+          <div role="alert" className="space-y-3">
             <XCircle className="mx-auto h-10 w-10 text-destructive" />
             <h1 className="text-lg font-black tracking-tight text-foreground">Konfirmasi gagal</h1>
             <p className="text-sm text-muted-foreground">{message}</p>
-          </>
+          </div>
         )}
       </div>
-    </div>
+    </main>
   )
 }
 

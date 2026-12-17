@@ -12,10 +12,25 @@ export async function OPTIONS(
   return authCorsPreflight(request, tenant)
 }
 
+const safeHttpUrl = z
+  .string()
+  .url()
+  .refine((u) => {
+    try {
+      const protocol = new URL(u).protocol
+      return protocol === "https:" || protocol === "http:"
+    } catch {
+      return false
+    }
+  }, "Avatar URL must use http or https")
+
 const UpdateSchema = z.object({
   name: z.string().max(120).optional(),
-  avatar: z.string().url().optional(),
-  metadata: z.record(z.string(), z.unknown()).optional(),
+  avatar: safeHttpUrl.optional(),
+  metadata: z
+    .record(z.string(), z.unknown())
+    .refine((val) => JSON.stringify(val).length <= 16384, "Metadata payload too large (max 16KB)")
+    .optional(),
 })
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ tenant: string }> }) {
@@ -25,8 +40,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (!auth.ok) return auth.response
 
     const tenantDb = (await getTenantDb(auth.tenant.slug)) as any
-    const member = await tenantDb.member.findUnique({
-      where: { id: auth.payload.sub },
+    const member = await tenantDb.member.findFirst({
+      where: { id: auth.payload.sub, tenantId: auth.tenant.id },
       select: { id: true, email: true, name: true, avatar: true, role: true, status: true, metadata: true, createdAt: true, updatedAt: true, lastLoginAt: true, emailVerified: true },
     })
     if (!member || member.status !== "active") {
@@ -67,7 +82,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     }
 
     const tenantDb = (await getTenantDb(auth.tenant.slug)) as any
-    const existing = await tenantDb.member.findUnique({ where: { id: auth.payload.sub } })
+    const existing = await tenantDb.member.findFirst({ where: { id: auth.payload.sub, tenantId: auth.tenant.id } })
     if (!existing || existing.status !== "active") {
       return NextResponse.json({ error: "Member not found or inactive" }, { status: 404, headers: auth.cors })
     }
@@ -76,11 +91,15 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     if (parsed.data.name !== undefined) data.name = parsed.data.name
     if (parsed.data.avatar !== undefined) data.avatar = parsed.data.avatar
     if (parsed.data.metadata !== undefined) {
-      data.metadata = { ...((existing.metadata as Record<string, unknown>) || {}), ...parsed.data.metadata }
+      const merged = { ...((existing.metadata as Record<string, unknown>) || {}), ...parsed.data.metadata }
+      if (JSON.stringify(merged).length > 16384) {
+        return NextResponse.json({ error: "Total metadata melebihi batas maksimum 16KB" }, { status: 400, headers: auth.cors })
+      }
+      data.metadata = merged
     }
 
     const updated = await tenantDb.member.update({
-      where: { id: auth.payload.sub },
+      where: { id: auth.payload.sub, tenantId: auth.tenant.id },
       data,
       select: { id: true, email: true, name: true, avatar: true, role: true, status: true, metadata: true, createdAt: true, updatedAt: true },
     })

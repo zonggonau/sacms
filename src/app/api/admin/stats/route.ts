@@ -95,12 +95,27 @@ export const GET = withAdminAuth(async () => {
       db.tenant.count({
         where: {
           ...notSystemTenant,
-          databaseUrl: { not: null },
-        }
+          OR: [
+            { databaseUrl: { not: null } },
+            {
+              AND: [
+                { useOwnerInfra: true },
+                {
+                  OR: [
+                    { owner: { is: { masterDatabaseUrl: { not: null } } } },
+                    { members: { some: { role: "owner", user: { masterDatabaseUrl: { not: null } } } } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
       }).catch(() => 0)
     ])
 
-    const mrr = financialReports?.summary?.mrr || monthlyRevenue._sum.amount || 0
+    const rawMrr = financialReports?.summary?.mrr
+    const mrrIsFallback = !(typeof rawMrr === "number" && rawMrr > 0) && Boolean(monthlyRevenue._sum.amount)
+    const mrr = rawMrr || monthlyRevenue._sum.amount || 0
     const grossProfitMrr = financialReports?.summary?.monthlyGrossProfit || 0
     const grossMarginPercent = financialReports?.summary?.grossMarginPercent || 0
 
@@ -116,6 +131,7 @@ export const GET = withAdminAuth(async () => {
       totalRevenue: totalRevenue._sum.amount || 0,
       monthlyRevenue: monthlyRevenue._sum.amount || 0,
       mrr,
+      mrrIsFallback,
       grossProfitMrr,
       grossMarginPercent,
       apiTokenCount,

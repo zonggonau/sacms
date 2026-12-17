@@ -59,6 +59,13 @@ export interface AboutData {
   description: string
   mission?: string
   founded?: string
+  image?: string
+  metric2_label?: string
+  metric2_value?: string
+  metric3_label?: string
+  metric3_value?: string
+  metric4_label?: string
+  metric4_value?: string
 }
 
 export interface OwnerItem {
@@ -88,6 +95,15 @@ export interface SectorItem {
   icon: string
   label: string
   desc?: string
+}
+
+export interface WebsiteTemplateItem {
+  id: string
+  name: string
+  slug: string
+  icon: string
+  description: string
+  demoUrl: string | null
 }
 
 export interface LocalPrideData {
@@ -151,8 +167,15 @@ export interface DigitalInitiativeData {
   status?: string
 }
 
+/** Homepage-only "section intro" copy — badge/title/description, no CTA. */
+export interface SectionIntroData {
+  badge?: string
+  title?: string
+  description?: string
+  cta_label?: string
+}
+
 export interface LandingData {
-  hero: HeroData | null
   features: FeatureItem[]
   pricingAccounts: PricingPlan[]
   pricingWorkspaces: PricingPlan[]
@@ -164,6 +187,7 @@ export interface LandingData {
   testimonials: TestimonialItem[]
   whatsapp: any
   sectors: SectorItem[]
+  websiteTemplates: WebsiteTemplateItem[]
   localPride: LocalPrideData | null
   cta: CtaData | null
   footer: FooterData | null

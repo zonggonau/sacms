@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import { db, getTenantDb } from "@/lib/database"
+import { hashMemberRefreshToken } from "@/lib/member-auth"
 import { authCorsPreflight, authCorsHeaders } from "@/lib/member-auth-cors"
 
 export async function OPTIONS(
@@ -36,8 +37,12 @@ export async function POST(
 
     if (refreshToken && tenant) {
       const tenantDb = (await getTenantDb(tenant.slug)) as any
+      const hashedToken = hashMemberRefreshToken(refreshToken)
       await tenantDb.memberSession.updateMany({
-        where: { refreshToken, tenantId: tenant.id },
+        where: {
+          tenantId: tenant.id,
+          OR: [{ refreshToken: hashedToken }, { refreshToken }],
+        },
         data: { revokedAt: new Date() },
       })
     }

@@ -7,15 +7,15 @@ import { getLandingData } from "@/lib/public-api"
 import { getSiteUrl } from "@/lib/seo"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
-import { Sparkles, ArrowRight, CreditCard, ShieldCheck } from "lucide-react"
+import { ArrowRight, CreditCard } from "lucide-react"
 
 export const revalidate = 60
 
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = getSiteUrl()
-  const title = "Paket & Harga SaCMS — Transparan & Terukur untuk Semua Skala"
+  const title = "Paket & Harga SaCMS: Transparan & Terukur untuk Semua Skala"
   const description =
-    "Daftar paket harga SaCMS: Free Starter, Pro Workspace, Dedicated Database Workspace, dan Enterprise License. Pembayaran otomatis QRIS, Bank Transfer via Midtrans."
+    "Daftar paket harga SaCMS: Free Forever, Starter, Pro, Business Workspace, dan Enterprise License. Pembayaran otomatis QRIS, Bank Transfer via Midtrans."
 
   return {
     title: { absolute: title },
@@ -34,7 +34,7 @@ export async function generateMetadata(): Promise<Metadata> {
       title,
       description,
       url: `${siteUrl}/harga`,
-      siteName: "SaCMS — Smart Content Management System",
+      siteName: "SaCMS: Smart Content Management System",
       locale: "id_ID",
       type: "website",
     },
@@ -49,6 +49,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function HargaPage() {
   const data = await getLandingData()
   const {
+    hargaHeader,
     pricingWorkspaces = [],
     pricingAccounts = [],
     addons = [],
@@ -66,15 +67,15 @@ export default async function HargaPage() {
           <div className="container px-4 sm:px-6 max-w-4xl mx-auto relative z-10 space-y-4">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
               <CreditCard className="h-3.5 w-3.5" />
-              <span>Transparan &amp; Fleksibel</span>
+              <span>{hargaHeader?.badge || "Transparan & Fleksibel"}</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-foreground leading-[1.15]">
-              Paket &amp; Investasi Terukur
+              {hargaHeader?.title || "Pilih Paket SaCMS Sesuai Skala Proyek Anda"}
             </h1>
 
             <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl mx-auto leading-relaxed">
-              Mulai gratis untuk eksperimen dan eksplorasi, lalu upgrade ke dedicated database dan kuota AI tak terbatas saat traffic Anda berkembang.
+              {hargaHeader?.description || "Mulai gratis untuk eksplorasi, lalu tingkatkan kapasitas penyimpanan, API calls, locale, AI Credits top-up fleksibel, hingga Dedicated Database & BYODB/BYOS saat bisnis berkembang."}
             </p>
 
             <div className="pt-3 flex flex-wrap items-center justify-center gap-3">
@@ -94,26 +95,22 @@ export default async function HargaPage() {
         </section>
 
         {/* Workspace Pricing Grid */}
-        <div id="pricing">
+        <div id="pricing" className="scroll-mt-24">
           <PricingGrid plans={pricingWorkspaces} />
         </div>
 
         {/* Account Plans (if any) */}
         {pricingAccounts.length > 0 && (
           <div className="pt-8">
-            <PricingGrid plans={pricingAccounts} bgClass="bg-card" />
+            <PricingGrid plans={pricingAccounts} label="Paket Akun" title="Pilih Paket Akun SaCMS" />
           </div>
         )}
 
         {/* Addons Section */}
-        <div id="addons">
-          <AddonsSection addons={addons} />
-        </div>
+        <AddonsSection addons={addons} />
 
         {/* FAQ Section */}
-        <div id="faq">
-          <FaqSection faq={faq} />
-        </div>
+        <FaqSection faq={faq} />
 
         {/* CTA Banner */}
         <CtaBanner cta={cta} />

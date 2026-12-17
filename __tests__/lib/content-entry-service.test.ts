@@ -20,7 +20,10 @@ import {
   generateDocumentId,
   normalizeScheduledAt,
   createContentEntry,
+  updateContentEntry,
   deleteContentEntry,
+  restoreContentEntry,
+  permanentlyDeleteContentEntry,
 } from "@/lib/content/entry-service"
 
 function makeClient(overrides: any = {}) {
@@ -34,7 +37,7 @@ function makeClient(overrides: any = {}) {
         tenants: [{ tenantId: "t1", enabled: true }],
       }),
     },
-    tenantLocale: { findMany: vi.fn().mockResolvedValue([{ locale: "en", isDefault: true }]) },
+    tenantLocale: { findMany: vi.fn().mockResolvedValue([{ isDefault: true }]) },
     contentEntry: {
       findFirst: vi.fn(),
       create: vi.fn(),
@@ -46,7 +49,9 @@ function makeClient(overrides: any = {}) {
       cb({
         contentEntry: {
           create: vi.fn().mockResolvedValue({ id: "e1", data: { title: "Hi" }, status: "DRAFT" }),
-          update: vi.fn().mockResolvedValue({ id: "e1", documentId: "e1", data: { title: "Hi" }, status: "DRAFT", locale: "en" }),
+          update: vi.fn().mockResolvedValue({ id: "e1", documentId: "e1", data: { title: "Hi" }, status: "DRAFT" }),
+          findUnique: vi.fn().mockResolvedValue({ id: "e1", documentId: "e1", data: { title: "Hi" }, status: "DRAFT" }),
+          findMany: vi.fn().mockResolvedValue([]),
         },
         contentVersion: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn() },
       }),
@@ -104,6 +109,22 @@ describe("createContentEntry", () => {
     if (!res.ok) expect(res.code).toBe("validation")
   })
 
+  it("allows Studio to publish with a hidden field still required for other callers", async () => {
+    const client = makeClient({
+      contentType: { findFirst: vi.fn().mockResolvedValue({
+        id: "ct1", slug: "posts", tenantId: "t1",
+        schemaFields: [
+          { slug: "title", name: "Title", type: "text", required: true },
+          { slug: "internal", name: "Internal", type: "text", required: true, options: { showInCms: false } },
+        ],
+        tenants: [{ tenantId: "t1", enabled: true }],
+      }) },
+    })
+    const input = { contentTypeSlug: "posts", data: { title: "Ready" }, status: "PUBLISHED" }
+    expect(await createContentEntry(ctx(client), { kind: "system" }, input)).toMatchObject({ ok: false, code: "validation" })
+    expect(await createContentEntry({ ...ctx(client), studio: true }, { kind: "system" }, input)).toMatchObject({ ok: true })
+  })
+
   it("creates a DRAFT entry for a system actor", async () => {
     const res = await createContentEntry(ctx(makeClient()), { kind: "system" }, {
       contentTypeSlug: "posts",
@@ -120,6 +141,129 @@ describe("createContentEntry", () => {
     expect(res.ok).toBe(false)
     if (!res.ok) expect(res.code).toBe("not_found")
   })
+})
+
+describe("updateContentEntry — status-only transitions must still validate the effective data", () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  // A real, confirmed bug (chatgpt6.md): UpdateEntryInput.data is
+  // documented as "Omit to change only the status", and the validation
+  // block used to be gated entirely on `input.data` being truthy — so a
+  // DRAFT entry missing a required field (allowed while it's a draft)
+  // could be pushed straight to PUBLISHED via a status-only call with no
+  // `data` at all, never re-validated against PUBLISHED's stricter rules.
+
+  function makeExistingDraftEntry(data: Record<string, unknown>) {
+    return makeClient({
+      contentEntry: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: "e1",
+          documentId: "e1",
+          contentTypeId: "ct1",
+          tenantId: "t1",
+          status: "DRAFT",
+          data,
+          createdBy: null,
+          updatedAt: new Date(),
+        }),
+        update: vi.fn(),
+      },
+    })
+  }
+
+  it("rejects a status-only PUBLISHED transition when the existing draft is missing a required field", async () => {
+    const client = makeExistingDraftEntry({}) // "title" (required) was never filled in
+    const res = await updateContentEntry(ctx(client), { kind: "system" }, {
+      contentTypeSlug: "posts",
+      entryId: "e1",
+      status: "PUBLISHED",
+      // No `data` — status-only, per this field's own documented contract.
+    })
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.code).toBe("validation")
+  })
+
+  it("allows a status-only PUBLISHED transition when the existing data already satisfies required fields", async () => {
+    const client = makeExistingDraftEntry({ title: "Already valid" })
+    const res = await updateContentEntry(ctx(client), { kind: "system" }, {
+      contentTypeSlug: "posts",
+      entryId: "e1",
+      status: "PUBLISHED",
+    })
+    expect(res.ok).toBe(true)
+  })
+
+  it("does not require validation for a status-only transition that stays within DRAFT-tier requirements (e.g. DRAFT -> DRAFT)", async () => {
+    const client = makeExistingDraftEntry({}) // still missing "title", but enforceRequired is false for DRAFT
+    const res = await updateContentEntry(ctx(client), { kind: "system" }, {
+      contentTypeSlug: "posts",
+      entryId: "e1",
+      status: "DRAFT",
+    })
+    expect(res.ok).toBe(true)
+  })
+})
+
+describe("Studio saves", () => {
+  const updatedAt = new Date("2025-01-01T00:00:00Z")
+  const savedEntry = {
+    id: "entry-en",
+    documentId: "entry-en",
+    contentTypeId: "ct1",
+    tenantId: "t1",
+    status: "PUBLISHED",
+    data: { title: "Original" },
+    updatedAt,
+  }
+  const actor = { kind: "staff", role: "owner", userId: "editor" } as const
+
+  it("saves with the selected row's timestamp and preserves publication when status is omitted", async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 1 })
+    const persisted = { ...savedEntry, data: { title: "Edited" } }
+    const client = makeClient({
+      contentEntry: { findFirst: vi.fn().mockResolvedValue(savedEntry) },
+      $transaction: vi.fn(async (run) => run({
+        contentEntry: { updateMany, findUnique: vi.fn().mockResolvedValue(persisted) },
+        contentVersion: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      })),
+    })
+
+    const result = await updateContentEntry(ctx(client), actor, {
+      contentTypeSlug: "posts",
+      entryId: savedEntry.id,
+      expectedUpdatedAt: updatedAt.toISOString(),
+      data: { title: "Edited" },
+    })
+
+    expect(result).toEqual({ ok: true, data: persisted })
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: savedEntry.id, updatedAt, deletedAt: null },
+      data: { updatedBy: "editor", data: { title: "Edited" } },
+    })
+  })
+
+  it("does not snapshot or save when another writer updates the row before the guarded write", async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 0 })
+    const createVersion = vi.fn()
+    const client = makeClient({
+      contentEntry: { findFirst: vi.fn().mockResolvedValue(savedEntry) },
+      $transaction: vi.fn(async (run) => run({
+        contentEntry: { updateMany },
+        contentVersion: { create: createVersion },
+      })),
+    })
+
+    const result = await updateContentEntry(ctx(client), actor, {
+      contentTypeSlug: "posts",
+      entryId: savedEntry.id,
+      expectedUpdatedAt: updatedAt,
+      data: { title: "Edited" },
+    })
+
+    expect(result).toMatchObject({ ok: false, code: "conflict" })
+    expect(createVersion).not.toHaveBeenCalled()
+  })
+
 })
 
 describe("deleteContentEntry", () => {
@@ -150,11 +294,12 @@ describe("deleteContentEntry", () => {
     if (!res.ok) expect(res.code).toBe("forbidden")
   })
 
-  it("lets a member delete their own entry", async () => {
+  it("lets a member delete their own entry (soft-delete, not a hard row delete)", async () => {
+    const update = vi.fn().mockResolvedValue({})
     const client = makeClient({
       contentEntry: {
         findFirst: vi.fn().mockResolvedValue({ id: "e1", createdBy: "m1" }),
-        delete: vi.fn().mockResolvedValue({}),
+        update,
       },
     })
     const res = await deleteContentEntry(
@@ -164,5 +309,69 @@ describe("deleteContentEntry", () => {
     )
     expect(res.ok).toBe(true)
     if (res.ok) expect(res.data.id).toBe("e1")
+    expect(update).toHaveBeenCalledWith({ where: { id: "e1" }, data: { deletedAt: expect.any(Date) } })
+  })
+})
+
+describe("restoreContentEntry", () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it("restores a trashed entry back out of the trash", async () => {
+    const update = vi.fn().mockResolvedValue({})
+    const client = makeClient({
+      contentEntry: {
+        findFirst: vi.fn().mockResolvedValue({ id: "e1", createdBy: "m1", deletedAt: new Date() }),
+        update,
+      },
+    })
+    const res = await restoreContentEntry(
+      ctx(client),
+      { kind: "member", memberId: "m1", ownershipRequired: true },
+      { contentTypeSlug: "posts", entryId: "e1" },
+    )
+    expect(res.ok).toBe(true)
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "e1" },
+      data: { deletedAt: null, status: "DRAFT", publishedAt: null, scheduledAt: null },
+    })
+  })
+
+  it("404s when the entry isn't actually in the trash", async () => {
+    const client = makeClient({
+      contentEntry: { findFirst: vi.fn().mockResolvedValue(null) },
+    })
+    const res = await restoreContentEntry(ctx(client), { kind: "system" }, { contentTypeSlug: "posts", entryId: "e1" })
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.code).toBe("not_found")
+  })
+})
+
+describe("permanentlyDeleteContentEntry", () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it("hard-deletes an entry already in the trash", async () => {
+    const del = vi.fn().mockResolvedValue({})
+    const client = makeClient({
+      contentEntry: {
+        findFirst: vi.fn().mockResolvedValue({ id: "e1", createdBy: "m1", deletedAt: new Date() }),
+        delete: del,
+      },
+    })
+    const res = await permanentlyDeleteContentEntry(
+      ctx(client),
+      { kind: "member", memberId: "m1", ownershipRequired: true },
+      { contentTypeSlug: "posts", entryId: "e1" },
+    )
+    expect(res.ok).toBe(true)
+    expect(del).toHaveBeenCalledWith({ where: { id: "e1" } })
+  })
+
+  it("404s when the entry isn't in the trash", async () => {
+    const client = makeClient({
+      contentEntry: { findFirst: vi.fn().mockResolvedValue(null) },
+    })
+    const res = await permanentlyDeleteContentEntry(ctx(client), { kind: "system" }, { contentTypeSlug: "posts", entryId: "e1" })
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.code).toBe("not_found")
   })
 })

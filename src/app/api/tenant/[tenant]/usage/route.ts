@@ -3,7 +3,8 @@ import { db, getTenantDb } from "@/lib/database"
 import { getTenantPlanConfig } from "@/lib/tenant-plan"
 import { withStaffAuth } from "@/lib/api/route-helpers"
 
-export const GET = withStaffAuth(async (_request, context, { access }) => {
+export const GET = withStaffAuth(
+  async (_request, context, { access }) => {
     const { tenant: tenantSlug } = await context.params
     const tenantId = access.tenantId
     const tenantDb = await getTenantDb(tenantSlug)
@@ -12,7 +13,7 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
     const planConfig = await getTenantPlanConfig(tenantId)
 
     // Resolve dynamic overrides/custom limits
-    const { enforcePlanLimit } = await import("@/lib/plan-enforcement")
+    const { enforcePlanLimit, UNLIMITED_STORAGE_BYTES } = await import("@/lib/plan-enforcement")
     const [ctLimit, storageLimit, apiLimit] = await Promise.all([
       enforcePlanLimit(tenantId, "content_types"),
       enforcePlanLimit(tenantId, "storage"),
@@ -22,7 +23,9 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
     const effectivePlanConfig = {
       ...planConfig,
       max_content_types: ctLimit.max,
-      max_storage: storageLimit.max,
+      // Quota is returned in bytes; the usage tab reads max_storage in MB.
+      // Unlimited (no cap) maps to a sentinel the tab renders as "Unlimited".
+      max_storage: storageLimit.max >= UNLIMITED_STORAGE_BYTES ? 999999999 : Math.round(storageLimit.max / (1024 * 1024)),
       max_api_calls: apiLimit.max,
     }
 
@@ -36,6 +39,8 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
         createdAt: { gte: thirtyDaysAgo },
       },
       select: { createdAt: true },
+      orderBy: { createdAt: "desc" },
+      take: 50000,
     }).catch(() => [])
 
     // Group API calls by Date (YYYY-MM-DD)
@@ -75,16 +80,21 @@ export const GET = withStaffAuth(async (_request, context, { access }) => {
       where: { tenantId },
     }).catch(() => 0)
 
-    return NextResponse.json({
-      plan: effectivePlanConfig,
-      usage: {
-        apiCalls: totalApiCalls,
-        storageMB: totalStorageMB,
-        contentTypes: totalContentTypes,
-        contentEntries: totalContentEntries,
+    return NextResponse.json(
+      {
+        plan: effectivePlanConfig,
+        usage: {
+          apiCalls: totalApiCalls,
+          storageMB: totalStorageMB,
+          contentTypes: totalContentTypes,
+          contentEntries: totalContentEntries,
+        },
+        charts: {
+          apiUsage: apiUsageChart,
+        },
       },
-      charts: {
-        apiUsage: apiUsageChart,
-      }
-    })
-})
+      { headers: { "Cache-Control": "private, no-store" } },
+    )
+  },
+  { minRole: "admin" },
+)

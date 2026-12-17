@@ -18,6 +18,8 @@ jobs:
   build-and-push:
     name: ⚡ Fast Test, Build & Push (GHCR)
     runs-on: ubuntu-latest
+    outputs:
+      image-digest: ${{ steps.image.outputs.digest }}
     env:
       DATABASE_URL: "postgresql://placeholder:placeholder@localhost:5432/placeholder"
       NEXTAUTH_SECRET: "ci-secret-placeholder-must-be-long-enough-32char"
@@ -79,9 +81,10 @@ jobs:
           tags: |
             type=ref,event=branch
             type=sha,prefix=sha-
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/develop' }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' }}
 
       - name: Build & Push Ultra-Fast Image (5s)
+        id: image
         if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6
         with:
@@ -92,9 +95,46 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+  critical-flows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-test
+          POSTGRES_DB: sacms_workflow_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      SACMS_WORKFLOW_CI: "1"
+      DATABASE_URL: postgresql://postgres:ci-test@127.0.0.1:5432/sacms_workflow_ci
+      DIRECT_URL: postgresql://postgres:ci-test@127.0.0.1:5432/sacms_workflow_ci
+      SACMS_DEDICATED_CI_DATABASE_URL: postgresql://postgres:ci-test@127.0.0.1:5432/sacms_dedicated_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun x prisma generate
+      - name: Prepare disposable databases
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'CREATE DATABASE sacms_dedicated_ci'
+          bun x prisma db push --skip-generate
+          DATABASE_URL="$SACMS_DEDICATED_CI_DATABASE_URL" DIRECT_URL="$SACMS_DEDICATED_CI_DATABASE_URL" bun x prisma db push --skip-generate
+      - name: Run tenant, payment, and template integration flows
+        run: bun x vitest run --config vitest.integration.config.ts
+
   deploy:
     name: 🚀 Live Zero-Downtime Deploy (164.68.116.79)
-    needs: [build-and-push]
+    needs: [build-and-push, critical-flows]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/develop'
     # `develop` and `master` both deploy to this one production VPS — there is
@@ -105,55 +145,55 @@ jobs:
     # Settings > Environments with a required reviewer — the environment
     # name alone here does nothing without that protection rule configured.
     environment: ${{ github.ref == 'refs/heads/develop' && 'develop-deploy-approval' || 'production' }}
+    # `develop` and `master` share the one VPS, and nothing serialized this
+    # job before — every push kicked off a fully independent run, so two
+    # deploys could end up SSH'd into the same server at once, each running
+    # `docker compose` against the same project with no lock between them.
+    # Confirmed live: several deploys today "stopped" at the exact same
+    # point (right after seed:pricing, before `docker compose up -d`) for
+    # no single deterministic reason — consistent with two concurrent runs
+    # racing on the same Compose project rather than one repeatable bug.
+    # cancel-in-progress stays false: cancelling a deploy mid-script can
+    # leave the server half-migrated, so a queued run waits its turn
+    # instead of killing one that's already touching the containers.
+    concurrency:
+      group: production-deploy-164.68.116.79
+      cancel-in-progress: false
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Ensure Target Directory Exists on Server
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.SERVER_HOST || '164.68.116.79' }}
-          username: ${{ secrets.SERVER_USER || secrets.SSH_USER || 'root' }}
-          key: ${{ secrets.SERVER_SSH_KEY || secrets.SSH_KEY || secrets.SSH_PRIVATE_KEY }}
-          password: ${{ secrets.SERVER_PASSWORD || secrets.SSH_PASSWORD || secrets.SERVER_PASS }}
-          port: ${{ secrets.SERVER_PORT || 22 }}
-          timeout: 60s
-          command_timeout: 10m
-          script: |
-            mkdir -p /opt/sacms/db/backups
-            mkdir -p /opt/sacms/db/manual-migrations
-            mkdir -p /opt/sacms/caddy_data
-            mkdir -p /opt/sacms/caddy_config
-            mkdir -p /opt/sacms/scripts
-
       - name: Sync Compose and Caddy Config to VPS
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.SERVER_HOST || '164.68.116.79' }}
-          username: ${{ secrets.SERVER_USER || secrets.SSH_USER || 'root' }}
-          key: ${{ secrets.SERVER_SSH_KEY || secrets.SSH_KEY || secrets.SSH_PRIVATE_KEY }}
-          password: ${{ secrets.SERVER_PASSWORD || secrets.SSH_PASSWORD || secrets.SERVER_PASS }}
-          port: ${{ secrets.SERVER_PORT || 22 }}
-          timeout: 60s
-          command_timeout: 10m
-          source: "docker-compose.yml,Caddyfile,scripts/healthcheck.js,docker/cron/crontab,db/manual-migrations/*.sql"
-          target: "/opt/sacms"
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.SERVER_HOST || '164.68.116.79' }}
+          VPS_USER: ${{ secrets.SERVER_USER || secrets.SSH_USER || 'root' }}
+          VPS_KEY: ${{ secrets.SERVER_SSH_KEY || secrets.SSH_KEY || secrets.SSH_PRIVATE_KEY }}
+          VPS_PASSWORD: ${{ secrets.SERVER_PASSWORD || secrets.SSH_PASSWORD || secrets.SERVER_PASS }}
+          VPS_PORT: ${{ secrets.SERVER_PORT || 22 }}
+        run: bash scripts/ci/sync-vps-config.sh
 
       - name: Execute Zero-Downtime Deployment & DB Migration
         uses: appleboy/ssh-action@v1.0.3
         env:
           ENV_CONTENT: ${{ secrets.ENV_PRODUCTION }}
+          RELEASE_IMAGE: ghcr.io/${{ github.repository_owner }}/sacms@${{ needs.build-and-push.outputs.image-digest }}
         with:
           host: ${{ secrets.SERVER_HOST || '164.68.116.79' }}
           username: ${{ secrets.SERVER_USER || secrets.SSH_USER || 'root' }}
           key: ${{ secrets.SERVER_SSH_KEY || secrets.SSH_KEY || secrets.SSH_PRIVATE_KEY }}
-          password: ${{ secrets.SERVER_PASSWORD || secrets.SSH_PASSWORD || secrets.SERVER_PASS }}
           port: ${{ secrets.SERVER_PORT || 22 }}
           timeout: 60s
           command_timeout: 30m
-          envs: ENV_CONTENT
+          envs: ENV_CONTENT,RELEASE_IMAGE
           script: |
             set -e
+            RELEASE_IMAGE=$(printf '%s' "$RELEASE_IMAGE" | tr '[:upper:]' '[:lower:]')
+            if ! printf '%s\n' "$RELEASE_IMAGE" | grep -Eq '^ghcr\.io/[a-z0-9_.-]+/sacms@sha256:[0-9a-f]{64}$'; then
+              echo "Build did not supply a valid immutable image reference."
+              exit 1
+            fi
+            export SACMS_APP_IMAGE="$RELEASE_IMAGE"
             echo "==> [1/7] Checking Docker environment..."
             if ! command -v docker &> /dev/null; then
               echo "Error: Docker is not installed on this server. Run scripts/vps-setup.sh first."
@@ -178,14 +218,36 @@ jobs:
             sed -i 's|@localhost:5432|@postgres:5432|g' /opt/sacms/.env 2>/dev/null || true
             sed -i 's|redis://localhost:6379|redis://redis:6379|g' /opt/sacms/.env 2>/dev/null || true
 
-            # Clean up obsolete PM2 processes to ensure port 3000 is always dedicated to Docker
+            # Clean up obsolete PM2 processes to ensure port 3000 is always dedicated to Docker.
+            # Only remove the specific stale "sacms-dev" process — never `pm2 kill`, which
+            # tears down the WHOLE PM2 daemon and any other unrelated apps it manages on this
+            # shared VPS (e.g. the standalone "mikaday" project), with no automatic recovery
+            # since the pm2-startup systemd unit only resurrects once at boot, not on crash.
             if command -v pm2 &> /dev/null; then
               pm2 stop sacms-dev 2>/dev/null || true
               pm2 delete sacms-dev 2>/dev/null || true
               pm2 save --force 2>/dev/null || true
-              pm2 kill 2>/dev/null || true
             fi
             docker rm -f sacms-redis sacms-postgres 2>/dev/null || true
+
+            # `docker compose run --rm app <cmd>` against the `app` service
+            # (which has `restart: unless-stopped`) can leave its one-off
+            # container running forever: the moment the command inside
+            # exits, the restart policy resurrects the container right as
+            # `--rm` tries to remove it, and `docker compose run`'s own
+            # wait-for-exit then hangs indefinitely waiting for a "stopped"
+            # state the policy never allows. Confirmed live: 10+ leaked,
+            # permanently "unhealthy" sacms-app-run-* containers going back
+            # 40 hours, one from nearly every deploy that got cancelled or
+            # timed out — this, not `docker compose up -d` itself, was the
+            # real recurring hang blamed on several other things today.
+            # Clean up any leftovers from a previous cancelled deploy before
+            # doing anything else, and the same helper runs again after
+            # every one-off `app` invocation below.
+            cleanup_leaked_app_run() {
+              docker ps -aq --filter "name=sacms-app-run-" | xargs -r docker rm -f >/dev/null 2>&1 || true
+            }
+            cleanup_leaked_app_run
 
             # Sync Caddy configuration with host systemd Caddy service
             if [ -f /opt/sacms/Caddyfile ] && [ -d /etc/caddy ]; then
@@ -203,7 +265,30 @@ jobs:
             echo "==> [3/7] Authenticating to GHCR..."
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
 
-            echo "==> [4/7] Pulling latest SaCMS image (with auto-retry)..."
+            # Free disk before pulling. Every deploy leaves an untagged
+            # (dangling) ~3.4 GB app image behind, and the old cleanup below
+            # only runs after a successful deploy, so a failed deploy never
+            # reclaimed anything. The pull then hit "no space left on device"
+            # (2026-11-26). Only dangling images and unused build cache are
+            # removed; running containers and tagged images are untouched.
+            # Images pulled by digest are not "dangling", so `image prune` never
+            # removes them. They piled up until the disk was full (56 images,
+            # 2026-12-17). Keep the 3 newest (current plus rollback); older ones
+            # stay in GHCR. `rmi` without -f refuses images a container uses.
+            prune_old_app_images() {
+              docker images ghcr.io/zonggonau/sacms --format '{{.ID}}' | awk '!seen[$0]++' | tail -n +4 \
+                | xargs -r -n1 docker rmi >/dev/null 2>&1 || true
+            }
+
+            echo "==> Disk before cleanup:"
+            df -h / | tail -1
+            prune_old_app_images
+            docker image prune -f >/dev/null 2>&1 || true
+            docker builder prune -f >/dev/null 2>&1 || true
+            echo "==> Disk after cleanup:"
+            df -h / | tail -1
+
+            echo "==> [4/7] Pulling this run's SaCMS image (with auto-retry)..."
             PULL_SUCCESS=0
             for attempt in 1 2 3 4 5; do
               echo "Pull attempt $attempt/5..."
@@ -252,7 +337,7 @@ jobs:
             for sql in db/manual-migrations/*.sql; do
               [ -e "$sql" ] || continue
               echo "==> Applying reviewed manual migration: $(basename "$sql")"
-              docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_USER" < "$sql" || {
+              docker compose exec -T postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$sql" || {
                 echo "❌ Manual migration $(basename "$sql") failed — aborting deploy."
                 exit 1
               }
@@ -260,11 +345,28 @@ jobs:
             # No --accept-data-loss: a destructive schema diff must be handled via a
             # reviewed idempotent SQL file in db/manual-migrations/ first (see README
             # there), not silently applied by an unattended deploy pipeline.
-            docker compose run --rm app bun x prisma db push --skip-generate
-            docker compose run --rm app bun run seed:permissions || true
+            #
+            if ! timeout -k 10 90 docker compose run --rm --no-deps app bun x prisma db push --skip-generate; then
+              cleanup_leaked_app_run
+              echo "❌ Prisma db push failed or timed out. Deployment stopped."
+              exit 1
+            fi
+            if ! timeout -k 10 240 docker compose run --rm --no-deps app bun scripts/migrate/verify-release-schema.ts; then
+              cleanup_leaked_app_run
+              echo "❌ Release schema verification failed on a configured database. Deployment stopped."
+              exit 1
+            fi
+
+            timeout -k 10 90 docker compose run --rm app bun run seed:permissions || true
+            cleanup_leaked_app_run
+            timeout -k 10 90 docker compose run --rm app bun run seed:pricing || true
+            cleanup_leaked_app_run
 
             echo "==> [6/7] Starting all services (Zero-downtime rolling update)..."
             docker compose up -d --remove-orphans
+            if docker compose config --services | grep -qx cron; then
+              docker compose up -d --no-deps --force-recreate cron
+            fi
 
             echo "==> [7/7] Verifying live system health..."
             HEALTHY=0
@@ -272,10 +374,6 @@ jobs:
               HEALTH_RES=$(curl -sf http://127.0.0.1:3000/api/health 2>/dev/null || echo "")
               if echo "$HEALTH_RES" | grep -q '"status":"healthy"'; then
                 echo "✅ SaCMS App, Database & Services are 100% HEALTHY! 🚀"
-                HEALTHY=1
-                break
-              elif echo "$HEALTH_RES" | grep -q '"database":{"status":"ok"}'; then
-                echo "✅ SaCMS Database is connected and healthy!"
                 HEALTHY=1
                 break
               fi
@@ -291,6 +389,7 @@ jobs:
             fi
 
             echo "==> Cleaning up unused images..."
+            prune_old_app_images
             docker image prune -f
 
             echo "========================================================"

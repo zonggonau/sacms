@@ -2,7 +2,7 @@
 
 import { Suspense, useState } from "react"
 import { useParams, useSearchParams } from "next/navigation"
-import { Loader2, CheckCircle2, Eye, EyeOff } from "lucide-react"
+import { Loader2, CheckCircle2, Eye, EyeOff, AlertCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -27,19 +27,27 @@ function ResetInner() {
   const [show, setShow] = useState(false)
   const [loading, setLoading] = useState(false)
   const [done, setDone] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
+    setFormError(null)
     if (!code || !tenant) {
-      toast.error("Tautan ini tidak memiliki kode reset.")
+      const msg = "Tautan ini tidak memiliki kode reset."
+      setFormError(msg)
+      toast.error(msg)
       return
     }
     if (password.length < 8) {
-      toast.error("Kata sandi minimal 8 karakter.")
+      const msg = "Kata sandi minimal 8 karakter."
+      setFormError(msg)
+      toast.error(msg)
       return
     }
     if (password !== confirm) {
-      toast.error("Kata sandi tidak cocok.")
+      const msg = "Kata sandi tidak cocok."
+      setFormError(msg)
+      toast.error(msg)
       return
     }
     setLoading(true)
@@ -53,23 +61,35 @@ function ResetInner() {
       if (res.ok) {
         setDone(true)
       } else {
-        toast.error(data.error || "Tautan reset ini tidak valid atau sudah kedaluwarsa.")
+        const msg = data.error || "Tautan reset ini tidak valid atau sudah kedaluwarsa."
+        setFormError(msg)
+        toast.error(msg)
       }
     } catch {
-      toast.error("Tidak dapat menghubungi server. Silakan coba lagi.")
+      const msg = "Tidak dapat menghubungi server. Silakan coba lagi."
+      setFormError(msg)
+      toast.error(msg)
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-6">
-      <div className="w-full max-w-sm space-y-6">
+    <main className="min-h-screen bg-background flex items-center justify-center p-6">
+      <div className="w-full max-w-sm rounded-2xl border border-border/80 bg-card p-6 sm:p-8 shadow-xs space-y-6">
         <div className="flex justify-center">
           <Logo />
         </div>
 
-        {done ? (
+        {!code || !tenant ? (
+          <div className="text-center space-y-3" role="alert">
+            <AlertCircle className="mx-auto h-10 w-10 text-destructive" />
+            <h1 className="text-lg font-black tracking-tight text-foreground">Tautan reset tidak valid</h1>
+            <p className="text-sm text-muted-foreground">
+              Kode reset tidak ditemukan pada tautan ini. Silakan minta ulang tautan reset kata sandi dari aplikasi Anda.
+            </p>
+          </div>
+        ) : done ? (
           <div className="text-center space-y-3">
             <CheckCircle2 className="mx-auto h-10 w-10 text-primary" />
             <h1 className="text-lg font-black tracking-tight text-foreground">Kata sandi berhasil diperbarui</h1>
@@ -81,23 +101,32 @@ function ResetInner() {
           <form onSubmit={submit} className="space-y-4">
             <div className="space-y-1 text-center">
               <h1 className="text-lg font-black tracking-tight text-foreground">Pilih kata sandi baru</h1>
-              <p className="text-sm text-muted-foreground">Masukkan kata sandi baru untuk akun Anda.</p>
+              <p className="text-sm text-muted-foreground">Masukkan kata sandi baru minimal 8 karakter untuk akun Anda.</p>
             </div>
+            {formError && (
+              <div role="alert" className="p-3 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{formError}</span>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="password">Kata sandi baru</Label>
               <div className="relative">
                 <Input
                   id="password"
                   type={show ? "text" : "password"}
+                  autoComplete="new-password"
+                  aria-invalid={Boolean(formError)}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
                   minLength={8}
+                  className="pr-10"
                 />
                 <button
                   type="button"
                   onClick={() => setShow((s) => !s)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-md p-0.5"
                   aria-label={show ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
                 >
                   {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -109,20 +138,22 @@ function ResetInner() {
               <Input
                 id="confirm"
                 type={show ? "text" : "password"}
+                autoComplete="new-password"
+                aria-invalid={Boolean(confirm && confirm !== password)}
                 value={confirm}
                 onChange={(e) => setConfirm(e.target.value)}
                 required
                 minLength={8}
               />
             </div>
-            <Button type="submit" className="w-full" disabled={loading}>
+            <Button type="submit" className="w-full rounded-xl" disabled={loading}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Perbarui kata sandi
             </Button>
           </form>
         )}
       </div>
-    </div>
+    </main>
   )
 }
 

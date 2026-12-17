@@ -19,15 +19,15 @@ import {
 } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { 
-  Loader2, Save, Server, RefreshCw, Copy, Database, Check,
+  Loader2, Save, Server, RefreshCw, Database,
   Shield, Image as ImageIcon,
   AlertTriangle, CreditCard, Mail, Send, Eye, EyeOff, Bot, HardDrive,
   Cpu, Zap, Globe, Layers, Key, CheckCircle2, Sliders, Terminal, ExternalLink
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { copyToClipboard } from "@/lib/clipboard"
 import { useConfirm } from "@/components/ui/confirm-dialog"
 import { AdminPageSkeleton } from "@/components/admin/admin-page-skeleton"
-import { v4 as uuidv4 } from "uuid"
 
 export default function AdminSettingsPage() {
   const { data: session, status } = useSession()
@@ -36,13 +36,13 @@ export default function AdminSettingsPage() {
   const { confirm, dialog: confirmDialog } = useConfirm()
 
   const [loading, setLoading] = useState(true)
+  const [savedMaintenanceMode, setSavedMaintenanceMode] = useState(false)
   const [saving, setSaving] = useState(false)
   const [purgingCache, setPurgingCache] = useState(false)
   const [testAiLoading, setTestAiLoading] = useState(false)
   const [testingProvider, setTestingProvider] = useState<string | null>(null)
   const [testEmailLoading, setTestEmailLoading] = useState(false)
   const [testEmailRecipient, setTestEmailRecipient] = useState("")
-  const [copied, setCopied] = useState(false)
   const [showMasks, setShowMasks] = useState<Record<string, boolean>>({})
   const [envStatus, setEnvStatus] = useState<{
     databaseConfigured: boolean
@@ -94,7 +94,6 @@ export default function AdminSettingsPage() {
     defaultUserPlan: "free",
     maxWorkspacesPerUser: "1",
     autoProvisionSeedData: "true",
-    customDomainPolicy: "paid_only",
     defaultStorageLimitMb: "500",
 
     // Tab 2: Security & Gateway
@@ -109,6 +108,7 @@ export default function AdminSettingsPage() {
     aiGatewayApiKey: "",
     aiGatewayBaseUrl: "https://ai-gateway.vercel.sh/v4/ai",
     vercelAccessToken: "",
+    vercelTeamId: "",
     aiSdkDefaultModel: "google/gemini-2.5-flash",
     freePlanAiMonthlyWords: "10000",
 
@@ -138,45 +138,44 @@ export default function AdminSettingsPage() {
     apiLogRetentionDays: "14",
   })
 
-  const generateTenantId = () => {
-    const newId = "wks_" + uuidv4().replace(/-/g, '').substring(0, 24)
-    setSettings((prev) => ({ ...prev, globalTenantId: newId }))
-    toast({ title: "ID Workspace Baru Dibuat", description: "Klik 'Simpan Perubahan' untuk menerapkan pengaturan." })
-  }
-
   useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/login")
+      router.push("/auth/login")
     }
   }, [status, router])
 
-  const fetchSettings = async () => {
-    try {
-      const res = await fetch("/api/admin/settings")
-      if (res.ok) {
-        const data = await res.json()
-        if (data.settings && Object.keys(data.settings).length > 0) {
-          setSettings((prev) => ({ ...prev, ...data.settings }))
-        }
-        if (data.envStatus) {
-          setEnvStatus(data.envStatus)
-        }
-      }
-    } catch (error) {
-      console.error("Failed to fetch settings:", error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
   useEffect(() => {
-    if (session?.user?.role === "super_admin") {
-      fetchSettings()
-      if (session.user.email) {
-        setTestEmailRecipient(session.user.email)
+    if (session?.user?.role !== "super_admin") {
+      if (status === "authenticated") setLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    const load = async () => {
+      try {
+        const res = await fetch("/api/admin/settings", { signal: controller.signal })
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}))
+          if (data.settings && Object.keys(data.settings).length > 0) {
+            setSettings((prev) => ({ ...prev, ...data.settings }))
+            setSavedMaintenanceMode(data.settings.maintenanceMode === "true")
+          }
+          if (data.envStatus) {
+            setEnvStatus(data.envStatus)
+          }
+        }
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return
+        toast({ variant: "destructive", title: "Gagal", description: "Gagal memuat pengaturan platform." })
+      } finally {
+        setLoading(false)
       }
     }
-  }, [session?.user?.id, session?.user?.role, session?.user?.email])
+    load()
+    if (session.user.email) {
+      setTestEmailRecipient(session.user.email)
+    }
+    return () => controller.abort()
+  }, [status, session?.user?.id, session?.user?.role, session?.user?.email, toast])
 
   const handleSave = async () => {
     setSaving(true)
@@ -186,13 +185,15 @@ export default function AdminSettingsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ settings }),
       })
+      const data = await res.json().catch(() => ({}))
       if (res.ok) {
+        setSavedMaintenanceMode(settings.maintenanceMode === "true")
         toast({ title: "Pengaturan Berhasil Disimpan", description: "Seluruh parameter konfigurasi platform berhasil disinkronkan ke database & Redis cache." })
       } else {
-        throw new Error("Failed to save")
+        toast({ variant: "destructive", title: "Validasi Gagal", description: data.error || data.message || "Terjadi kesalahan saat menyimpan pengaturan platform." })
       }
-    } catch (error) {
-      toast({ variant: "destructive", title: "Gagal Menyimpan", description: "Terjadi kesalahan saat menyimpan pengaturan platform." })
+    } catch {
+      toast({ variant: "destructive", title: "Gagal Menyimpan", description: "Terjadi kesalahan jaringan saat menyimpan pengaturan platform." })
     } finally {
       setSaving(false)
     }
@@ -303,9 +304,19 @@ export default function AdminSettingsPage() {
   }
 
   if (session?.user?.role !== "super_admin") {
-    router.push("/dashboard")
-    return null
+    return (
+      <div className="flex flex-1 items-center justify-center p-12 text-center text-muted-foreground">
+        <p>Akses dibatasi khusus untuk Super Administrator.</p>
+      </div>
+    )
   }
+
+  const canonicalOrigin = (
+    settings.siteUrl ||
+    envStatus?.publicAppUrl ||
+    (typeof window !== "undefined" ? window.location.origin : "https://sacms.cloud")
+  ).replace(/\/$/, "")
+  const midtransWebhookUrl = `${canonicalOrigin}/api/billing/midtrans/webhooks`
 
   return (
     <div className="flex flex-1 flex-col w-full">
@@ -338,12 +349,21 @@ export default function AdminSettingsPage() {
             </div>
           </div>
 
-          {/* Maintenance Mode Warning if Active */}
-          {settings.maintenanceMode === "true" && (
-            <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center gap-3 text-amber-700 dark:text-amber-300 shadow-xs">
+          {/* Maintenance Mode Warning — reflects real saved state, plus unsaved draft notice */}
+          {savedMaintenanceMode && (
+            <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center gap-3 text-amber-800 dark:text-amber-300 shadow-xs">
               <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
               <div className="text-xs">
                 <strong className="font-bold">Mode Pemeliharaan Sedang Aktif:</strong> Dashboard workspace tenant saat ini dikunci untuk pengguna biasa.
+                {settings.maintenanceMode !== "true" && " (Draft dimatikan — klik Simpan Perubahan untuk membuka akses kembali.)"}
+              </div>
+            </div>
+          )}
+          {!savedMaintenanceMode && settings.maintenanceMode === "true" && (
+            <div className="p-4 bg-muted/50 border border-amber-500/30 rounded-2xl flex items-center gap-3 text-amber-800 dark:text-amber-300 shadow-xs">
+              <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div className="text-xs">
+                <strong className="font-bold">Belum Disimpan:</strong> Mode Pemeliharaan baru akan aktif mengunci tenant setelah Anda menekan <strong>Simpan Perubahan</strong>.
               </div>
             </div>
           )}
@@ -604,7 +624,7 @@ export default function AdminSettingsPage() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="p-5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1.5">
@@ -624,6 +644,18 @@ export default function AdminSettingsPage() {
                         className="h-9 rounded-xl text-xs bg-muted/20 border-border/80 font-mono"
                       />
                     </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-foreground">Vercel Team ID</Label>
+                      <Input
+                        type="text"
+                        value={settings.vercelTeamId}
+                        onChange={e => setSettings(prev => ({ ...prev, vercelTeamId: e.target.value }))}
+                        placeholder="team_xxxxxxxxxxxxxxxx"
+                        className="h-9 rounded-xl text-xs bg-muted/20 border-border/80 font-mono"
+                      />
+                      <p className="text-[10px] text-muted-foreground">Dipakai di setiap panggilan API bergantung-tim (deploy, domain kustom) & Vercel Sandbox untuk AI Site.</p>
+                    </div>
+
                   </div>
                 </CardContent>
               </Card>
@@ -726,6 +758,16 @@ export default function AdminSettingsPage() {
                         </div>
                       </div>
 
+                      <div className="space-y-1">
+                        <Label className="text-[10px] text-muted-foreground">Pengirim SMTP (From Address)</Label>
+                        <Input
+                          value={settings.smtpFrom}
+                          onChange={e => setSettings(prev => ({ ...prev, smtpFrom: e.target.value }))}
+                          placeholder="SaCMS <noreply@mail.sacms.cloud>"
+                          className="h-9 rounded-xl text-xs bg-background border-border/80"
+                        />
+                      </div>
+
                       <div className="flex items-center justify-between pt-1">
                         <Label className="text-xs text-foreground font-bold">Gunakan SSL/TLS Aman (Port 465)</Label>
                         <Switch 
@@ -807,7 +849,18 @@ export default function AdminSettingsPage() {
                       <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Mode Transaksi</Label>
                       <Select 
                         value={settings.midtransMode}
-                        onValueChange={v => setSettings(prev => ({ ...prev, midtransMode: v as any }))}
+                        onValueChange={async (v) => {
+                          if (v === "production" && settings.midtransMode !== "production") {
+                            const ok = await confirm({
+                              title: "Aktifkan Mode Production Midtrans?",
+                              description: "Seluruh checkout pelanggan akan memproses transaksi uang asli setelah Anda menyimpan pengaturan. Pastikan Server Key dan Client Key sudah merupakan kredensial Production.",
+                              confirmLabel: "Pilih Production",
+                              variant: "destructive",
+                            })
+                            if (!ok) return
+                          }
+                          setSettings(prev => ({ ...prev, midtransMode: v as any }))
+                        }}
                       >
                         <SelectTrigger className="h-9 rounded-xl text-xs bg-muted/20 border-border/80"><SelectValue /></SelectTrigger>
                         <SelectContent className="rounded-xl border-border bg-card">
@@ -865,17 +918,17 @@ export default function AdminSettingsPage() {
                     <div className="space-y-1.5">
                       <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Payment Webhook URL</Label>
                       <div className="flex gap-2">
-                        <Input 
-                          readOnly 
-                          value="https://developer.sacms.cloud/api/billing/midtrans/webhooks"
+                        <Input
+                          readOnly
+                          value={midtransWebhookUrl}
                           className="h-9 rounded-xl text-xs bg-muted/20 border-border/80 font-mono"
                         />
-                        <Button 
-                          variant="outline" 
-                          size="sm" 
+                        <Button
+                          variant="outline"
+                          size="sm"
                           className="h-9 rounded-xl text-xs"
                           onClick={() => {
-                            navigator.clipboard.writeText("https://developer.sacms.cloud/api/billing/midtrans/webhooks")
+                            copyToClipboard(midtransWebhookUrl)
                             toast({ title: "Tersalin", description: "Webhook URL Midtrans berhasil disalin." })
                           }}
                         >
@@ -993,61 +1046,12 @@ export default function AdminSettingsPage() {
             <TabsContent value="workspaces" className="space-y-6">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 
-                {/* Global Master Tenant */}
-                <Card className="rounded-2xl border border-border/80 shadow-xs bg-card">
-                  <CardHeader className="p-5 pb-3 border-b border-border/60 bg-muted/20">
-                    <CardTitle className="text-sm font-bold flex items-center gap-2 text-foreground">
-                      <Database className="h-4 w-4 text-primary" />
-                      ID Workspace Induk (System Master)
-                    </CardTitle>
-                    <CardDescription className="text-xs text-muted-foreground mt-0.5">
-                      Tenant global untuk data publik platform.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="p-5 space-y-4">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="global-tenant-id" className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">ID Tenant Aktif</Label>
-                      <div className="flex gap-2">
-                        <div className="relative flex-1">
-                          <Input 
-                            id="global-tenant-id" 
-                            value={settings.globalTenantId} 
-                            readOnly 
-                            className="pr-9 font-mono text-xs bg-muted/20 border-border/80 rounded-xl h-9 text-foreground" 
-                          />
-                          <Button 
-                            variant="ghost" 
-                            size="icon" 
-                            className="absolute right-0 top-0 h-9 w-9 text-muted-foreground hover:text-foreground rounded-xl"
-                            onClick={() => {
-                              navigator.clipboard.writeText(settings.globalTenantId)
-                              setCopied(true)
-                              setTimeout(() => setCopied(false), 1500)
-                              toast({ title: "Tersalin", description: "ID Workspace berhasil disalin" })
-                            }}
-                          >
-                            {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                          </Button>
-                        </div>
-                        <Button 
-                          variant="outline" 
-                          onClick={generateTenantId}
-                          className="text-xs font-bold rounded-xl border-border/80 h-9 shrink-0"
-                        >
-                          <RefreshCw className="mr-1.5 h-3 w-3 text-muted-foreground" />
-                          Acak Baru
-                        </Button>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-
                 {/* User Registration & Plan */}
                 <Card className="rounded-2xl border border-border/80 shadow-xs bg-card">
                   <CardHeader className="p-5 pb-3 border-b border-border/60 bg-muted/20">
-                    <CardTitle className="text-sm font-bold text-foreground">Registrasi & Kebijakan Domain</CardTitle>
+                    <CardTitle className="text-sm font-bold text-foreground">Registrasi Akun</CardTitle>
                     <CardDescription className="text-xs text-muted-foreground mt-0.5">
-                      Batasan hak akses saat registrasi akun baru.
+                      Berlaku untuk formulir daftar dan login Google/GitHub pertama kali. Invite Only: hanya email yang sudah ditambahkan admin workspace lewat Tambah Anggota. Super admin pertama selalu bisa dibuat.
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="p-5 space-y-4">
@@ -1066,20 +1070,6 @@ export default function AdminSettingsPage() {
                       </Select>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Kebijakan Custom Domain</Label>
-                      <Select 
-                        value={settings.customDomainPolicy} 
-                        onValueChange={v => setSettings(prev => ({ ...prev, customDomainPolicy: v as any }))}
-                      >
-                        <SelectTrigger className="h-9 rounded-xl text-xs bg-muted/20 border-border/80"><SelectValue /></SelectTrigger>
-                        <SelectContent className="rounded-xl border-border bg-card">
-                          <SelectItem value="paid_only" className="text-xs rounded-lg">Hanya Tenant Berlangganan Berbayar (Pro/Enterprise)</SelectItem>
-                          <SelectItem value="all_plans" className="text-xs rounded-lg">Semua Paket Termasuk Free Plan</SelectItem>
-                          <SelectItem value="disabled" className="text-xs rounded-lg">Nonaktifkan Custom Domain</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
                   </CardContent>
                 </Card>
 
@@ -1122,7 +1112,7 @@ export default function AdminSettingsPage() {
                         <Input 
                           value={settings.siteUrl}
                           onChange={e => setSettings(prev => ({ ...prev, siteUrl: e.target.value }))}
-                          placeholder="https://developer.sacms.cloud"
+                          placeholder="https://sacms.cloud"
                           className="h-9 rounded-xl text-xs bg-muted/20 border-border/80 font-mono"
                         />
                       </div>
@@ -1156,7 +1146,18 @@ export default function AdminSettingsPage() {
                       </div>
                       <Switch 
                         checked={settings.maintenanceMode === "true"}
-                        onCheckedChange={c => setSettings(prev => ({ ...prev, maintenanceMode: c ? "true" : "false" }))}
+                        onCheckedChange={async (c) => {
+                          if (c) {
+                            const ok = await confirm({
+                              title: "Aktifkan Mode Pemeliharaan Global?",
+                              description: "Setelah disimpan, seluruh dashboard workspace tenant akan terkunci bagi pengguna biasa (kecuali IP pada whitelist & Super Admin).",
+                              confirmLabel: "Aktifkan di Draft",
+                              variant: "destructive",
+                            })
+                            if (!ok) return
+                          }
+                          setSettings(prev => ({ ...prev, maintenanceMode: c ? "true" : "false" }))
+                        }}
                       />
                     </div>
 
@@ -1166,6 +1167,27 @@ export default function AdminSettingsPage() {
                         value={settings.maintenanceMessage}
                         onChange={e => setSettings(prev => ({ ...prev, maintenanceMessage: e.target.value }))}
                         className="h-9 rounded-xl text-xs bg-muted/20 border-border/80"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">IP Whitelist Maintenance (pisahkan koma)</Label>
+                      <Input
+                        value={settings.maintenanceIpWhitelist}
+                        onChange={e => setSettings(prev => ({ ...prev, maintenanceIpWhitelist: e.target.value }))}
+                        placeholder="127.0.0.1, 203.0.113.10"
+                        className="h-9 rounded-xl text-xs bg-muted/20 border-border/80 font-mono"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">IP Blacklist Global (pisahkan koma)</Label>
+                      <Textarea
+                        value={settings.ipBlacklist}
+                        onChange={e => setSettings(prev => ({ ...prev, ipBlacklist: e.target.value }))}
+                        placeholder="198.51.100.42, 203.0.113.99"
+                        rows={2}
+                        className="rounded-xl text-xs bg-muted/20 border-border/80 font-mono"
                       />
                     </div>
 
@@ -1223,7 +1245,7 @@ export default function AdminSettingsPage() {
                   </CardHeader>
                   <CardContent className="p-5 space-y-4">
                     <p className="text-xs text-muted-foreground leading-relaxed">
-                      Menghapus cache Redis untuk rate-limit, domain mapping, dan pricing.
+                      Menyegarkan cache konten (<code className="font-mono">content:*</code>), katalog harga (<code className="font-mono">pricing:*</code>), dan pengaturan platform di Redis tanpa mengganggu rate-limit, domain routing, atau proteksi lisensi.
                     </p>
                     <Button 
                       variant="destructive"

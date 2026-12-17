@@ -63,13 +63,13 @@ describe("P0-4  /api/admin/users/[userId] PATCH", () => {
   it("a super_admin promoting another user to a normal role works", async () => {
     mockSession.mockResolvedValue({ user: { id: "sa-1", role: "super_admin" } } as any)
     vi.mocked(db.user.findUnique).mockResolvedValue({ id: "u", role: "user" } as any)
-    vi.mocked(db.user.update).mockResolvedValue({ id: "u", role: "admin" } as any)
+    vi.mocked(db.user.update).mockResolvedValue({ id: "u", role: "employee" } as any)
 
     const { PATCH } = await import("@/app/api/admin/users/[userId]/route")
-    const res = await PATCH(jsonReq({ role: "admin" }), ctx({ userId: "u" }) as any)
+    const res = await PATCH(jsonReq({ role: "employee" }), ctx({ userId: "u" }) as any)
     expect(res.status).toBe(200)
     expect(db.user.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ role: "admin" }) }),
+      expect.objectContaining({ data: expect.objectContaining({ role: "employee" }) }),
     )
   })
 })
@@ -88,20 +88,16 @@ describe("P0-4  /api/admin/users/[userId] DELETE", () => {
 })
 
 // ── P0-5: license/activate requires auth ────────────────────────────────────
-describe("P0-5  /api/tenant/[tenant]/license/activate", () => {
+// The per-workspace activate route (/api/tenant/[tenant]/license/activate)
+// this originally covered was removed — license activation is account-level
+// only now (/api/user/license/activate, unlimited-workspace-creation
+// bypass). Same "no session, no activation" property, migrated to match.
+describe("P0-5  /api/user/license/activate", () => {
   it("rejects an unauthenticated POST", async () => {
     mockSession.mockResolvedValue(null as any)
-    const { POST } = await import("@/app/api/tenant/[tenant]/license/activate/route")
-    const res = await POST(jsonReq({ licenseKey: "x" }, "POST"), ctx({ tenant: "acme" }) as any)
+    const { POST } = await import("@/app/api/user/license/activate/route")
+    const res = await POST(jsonReq({ licenseKey: "x" }, "POST") as any)
     expect(res.status).toBe(401)
-  })
-
-  it("rejects a member who is not an owner", async () => {
-    mockSession.mockResolvedValue({ user: { id: "u", role: "user" } } as any)
-    mockAccess.mockResolvedValue({ tenantId: "t1", role: "editor", userId: "u", tenant: { slug: "acme", name: "Acme" }, isGlobal: false } as any)
-    const { POST } = await import("@/app/api/tenant/[tenant]/license/activate/route")
-    const res = await POST(jsonReq({ licenseKey: "x" }, "POST"), ctx({ tenant: "acme" }) as any)
-    expect(res.status).toBe(403)
   })
 })
 
@@ -168,11 +164,20 @@ describe("P1  /api/tenant/[tenant]/members/[memberId] PATCH", () => {
   it("an admin cannot promote a member to owner", async () => {
     mockSession.mockResolvedValue({ user: { id: "admin-1", role: "user" } } as any)
     mockAccess.mockResolvedValue({ tenantId: "t1", role: "admin", userId: "admin-1", tenant: { slug: "acme", name: "A" }, isGlobal: false } as any)
-    vi.mocked(db.tenantMember.findUnique as any).mockResolvedValue({ id: "m", tenantId: "t1", role: "editor", userId: "other" })
+    const updateMember = vi.fn()
+    vi.mocked(db.$transaction).mockImplementationOnce(async (callback: any) => callback({
+      $queryRaw: vi.fn().mockResolvedValue([{ ownerId: "owner-1" }]),
+      tenantMember: {
+        findUnique: vi.fn().mockResolvedValue({ role: "admin" }),
+        findFirst: vi.fn().mockResolvedValue({ id: "m", tenantId: "t1", role: "editor", userId: "other" }),
+        update: updateMember,
+      },
+    }))
 
     const { PATCH } = await import("@/app/api/tenant/[tenant]/members/[memberId]/route")
     const res = await PATCH(jsonReq({ role: "owner" }), ctx({ tenant: "acme", memberId: "m" }) as any)
     expect(res.status).toBe(403)
+    expect(updateMember).not.toHaveBeenCalled()
   })
 
   it("rejects an unknown role string (not in STAFF_ROLES)", async () => {
@@ -183,5 +188,16 @@ describe("P1  /api/tenant/[tenant]/members/[memberId] PATCH", () => {
     const { PATCH } = await import("@/app/api/tenant/[tenant]/members/[memberId]/route")
     const res = await PATCH(jsonReq({ role: "god-mode" }), ctx({ tenant: "acme", memberId: "m" }) as any)
     expect(res.status).toBe(400) // zod enum rejection
+  })
+
+  it("rejects workspace password resets before opening a write transaction", async () => {
+    mockSession.mockResolvedValue({ user: { id: "owner-1", role: "user" } } as any)
+    mockAccess.mockResolvedValue({ tenantId: "t1", role: "owner" } as any)
+
+    const { PATCH } = await import("@/app/api/tenant/[tenant]/members/[memberId]/route")
+    const response = await PATCH(jsonReq({ password: "Example-test-123" }), ctx({ tenant: "acme", memberId: "m" }) as any)
+    expect(response.status).toBe(400)
+    expect(db.user.update).not.toHaveBeenCalled()
+    expect(db.$transaction).not.toHaveBeenCalled()
   })
 })

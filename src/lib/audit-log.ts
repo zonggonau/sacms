@@ -47,6 +47,8 @@ export const AuditAction = {
   CONTENT_PUBLISHED: "content.published",
   CONTENT_UNPUBLISHED: "content.unpublished",
   CONTENT_VERSION_RESTORED: "content.version_restored",
+  CONTENT_TRASH_RESTORED: "content.trash_restored",
+  CONTENT_PERMANENTLY_DELETED: "content.permanently_deleted",
 
   // Single Types
   SINGLE_TYPE_UPDATED: "single_type.updated",
@@ -63,8 +65,29 @@ export const AuditAction = {
   MEMBER_REMOVED: "tenant.member_removed",
   MEMBER_ROLE_CHANGED: "tenant.member_role_changed",
 
+  // Platform Users & IAM
+  USER_CREATED: "user.created",
+  USER_UPDATED: "user.updated",
+  USER_ROLE_CHANGED: "user.role_changed",
+  USER_PASSWORD_RESET: "user.password_reset",
+  USER_DELETED: "user.deleted",
+  USER_SESSIONS_REVOKED: "user.sessions_revoked",
+  USER_OVERRIDE_UPDATED: "user.override_updated",
+  RBAC_UPDATED: "rbac.updated",
+
+  // Enterprise Licenses
+  LICENSE_GENERATED: "license.generated",
+  LICENSE_REVEALED: "license.revealed",
+  LICENSE_UPDATED: "license.updated",
+  LICENSE_REVOKED: "license.revoked",
+  LICENSE_REACTIVATED: "license.reactivated",
+  LICENSE_DELETED: "license.deleted",
+  LICENSE_ACTIVATION_RELEASED: "license.activation_released",
+
   // API Tokens
   TOKEN_CREATED: "api_token.created",
+  TOKEN_UPDATED: "api_token.updated",
+  TOKEN_ROTATED: "api_token.rotated",
   TOKEN_DELETED: "api_token.deleted",
 
   // Webhooks
@@ -72,11 +95,13 @@ export const AuditAction = {
   WEBHOOK_UPDATED: "webhook.updated",
   WEBHOOK_DELETED: "webhook.deleted",
   WEBHOOK_DLQ_REPLAYED: "webhook.dlq_replayed",
+  WEBHOOK_DLQ_DELETED: "webhook.dlq_deleted",
   WEBHOOK_DLQ_PURGED: "webhook.dlq_purged",
 
   // Settings
   SETTINGS_UPDATED: "settings.updated",
   SECRET_REVEALED: "settings.secret_revealed",
+  CACHE_PURGED: "settings.cache_purged",
 
   // Frontend Builder
   FRONTEND_BUILD_GENERATED: "frontend_build.generated",
@@ -84,4 +109,15 @@ export const AuditAction = {
   FRONTEND_BUILD_ITERATED: "frontend_build.iterated",
   FRONTEND_BUILD_UPDATED: "frontend_build.updated",
   FRONTEND_BUILD_DELETED: "frontend_build.deleted",
+
+  // Proposals
+  PROPOSAL_CREATED: "proposal.created",
+  PROPOSAL_UPDATED: "proposal.updated",
+  PROPOSAL_DELETED: "proposal.deleted",
+
+  // Infrastructure
+  VERCEL_PROJECT_DELETED: "vercel_project.deleted",
+  DATABASE_TESTED: "database.tested",
+  DATABASE_COOLDOWN_CLEARED: "database.cooldown_cleared",
+  VPS_ACTION_EXECUTED: "vps.action_executed",
 } as const

@@ -1,6 +1,4 @@
-"use client"
-
-import { Landmark, Store, Newspaper, ShoppingCart, ShieldCheck } from "lucide-react"
+import { Landmark } from "lucide-react"
 import { getIcon } from "../icon-map"
 import type { SectorItem } from "../types"
 
@@ -14,7 +12,7 @@ export function SectorsSection({ sectors = [] }: { sectors?: SectorItem[] }) {
     {
       icon: "Landmark",
       label: "Pemerintah & BUMN",
-      desc: "Keamanan database terisolasi (BYODB), kedaulatan data lokal, dan kepatuhan audit sistem.",
+      desc: "Keamanan database khusus (dedicated), kedaulatan data lokal, dan kepatuhan audit sistem.",
     },
     {
       icon: "ShoppingBag",
@@ -24,7 +22,7 @@ export function SectorsSection({ sectors = [] }: { sectors?: SectorItem[] }) {
     {
       icon: "Code2",
       label: "Solo Builders & Developers",
-      desc: "Luncurkan MVP dalam hitungan jam dengan paket ekonomis, visual schema builder, dan AI website assistant.",
+      desc: "Luncurkan MVP dalam hitungan jam dengan paket ekonomis, AI Schema Generator, dan Website Template siap pakai.",
     },
   ]
 
@@ -34,7 +32,7 @@ export function SectorsSection({ sectors = [] }: { sectors?: SectorItem[] }) {
     <section id="sektor" className="py-20 relative bg-background border-t border-border/50 scroll-mt-24 overflow-hidden">
       {/* Background Effect */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[800px] h-[800px] opacity-10 pointer-events-none">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-blue-500/40 via-transparent to-transparent blur-3xl rounded-full" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-primary/25 via-transparent to-transparent blur-3xl rounded-full" />
       </div>
 
       <div className="container px-6 max-w-6xl mx-auto relative z-10">

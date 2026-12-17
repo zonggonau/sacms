@@ -1,9 +1,7 @@
 /**
  * POST /api/admin/infrastructure/vps/[instanceId]/actions
  * Power-control / add-on actions against SaCMS's own production VPS via the
- * Contabo API. Super admin only, audited. Deliberately limited to
- * start/restart/shutdown + the backup add-on — see lib/contabo.ts for why
- * "stop", reinstall, and cancel are excluded.
+ * Contabo API. Super admin only (enforced by withAdminAuth), audited.
  */
 import { NextResponse } from "next/server"
 import { z } from "zod"
@@ -19,8 +17,11 @@ const ActionSchema = z.object({
 
 export const POST = withAdminAuth(async (request, context, { session }) => {
   const { instanceId: instanceIdParam } = await context.params
+  if (!/^\d+$/.test(instanceIdParam || "")) {
+    return apiError("validation", { message: "instanceId harus berupa angka bulat positif" })
+  }
   const instanceId = Number(instanceIdParam)
-  if (!Number.isFinite(instanceId)) {
+  if (!Number.isSafeInteger(instanceId) || instanceId <= 0) {
     return apiError("validation", { message: "instanceId tidak valid" })
   }
 
@@ -39,10 +40,10 @@ export const POST = withAdminAuth(async (request, context, { session }) => {
 
   logAudit({
     userId: session.user.id,
-    action: AuditAction.SETTINGS_UPDATED,
+    action: AuditAction.VPS_ACTION_EXECUTED,
     entity: "InfrastructureVpsAction",
     entityId: String(instanceId),
-    data: { action },
+    data: { action, status: result.data.status },
   })
 
   return NextResponse.json({ success: true, status: result.data.status })

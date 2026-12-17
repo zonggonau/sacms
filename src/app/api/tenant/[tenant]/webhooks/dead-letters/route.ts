@@ -9,8 +9,10 @@ export const GET = withStaffAuth(
   async (request, _context, { access }) => {
     const { searchParams } = new URL(request.url)
     const status = searchParams.get("status") || undefined
-    const page = Math.max(1, parseInt(searchParams.get("page") || "1"))
-    const pageSize = Math.min(100, Math.max(1, parseInt(searchParams.get("pageSize") || "25")))
+    const rawPage = Number.parseInt(searchParams.get("page") || "1", 10)
+    const rawPageSize = Number.parseInt(searchParams.get("pageSize") || "25", 10)
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1
+    const pageSize = Math.min(100, Number.isFinite(rawPageSize) && rawPageSize >= 1 ? rawPageSize : 25)
 
     const where = {
       webhook: { tenantId: access.tenantId },

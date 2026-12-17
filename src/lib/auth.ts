@@ -9,6 +9,7 @@ import crypto from "crypto"
 import { sendVerificationEmail } from "@/lib/mail"
 
 import { logAudit, AuditAction } from "@/lib/audit-log"
+import { isSessionRevoked } from "@/lib/auth-revocation"
 
 const SALT_ROUNDS = 12
 
@@ -19,9 +20,13 @@ export async function hashPassword(password: string): Promise<string> {
 export async function verifyPassword(password: string, hashedPassword: string): Promise<boolean> {
   // Support legacy simpleHash passwords for migration
   if (!hashedPassword.startsWith("$2")) {
+    if (!/^-?[0-9a-f]{1,8}$/i.test(hashedPassword)) {
+      return false
+    }
     const legacyHash = legacySimpleHash(password)
-    // B7 Fix: Only compare via legacy hash — never compare raw plaintext passwords
-    return hashedPassword === legacyHash
+    const a = Buffer.from(hashedPassword, "utf8")
+    const b = Buffer.from(legacyHash, "utf8")
+    return a.length === b.length && crypto.timingSafeEqual(a, b)
   }
   return bcrypt.compare(password, hashedPassword)
 }
@@ -49,12 +54,15 @@ function legacySimpleHash(password: string): string {
   return hash.toString(16)
 }
 
-const NEXTAUTH_URL = process.env.NEXTAUTH_URL || "http://localhost:3000"
-const isLocalEnv = 
-  process.env.NODE_ENV === "development" ||
-  NEXTAUTH_URL.includes("localhost") || 
-  NEXTAUTH_URL.includes("127.0.0.1") ||
-  NEXTAUTH_URL.startsWith("http://")
+const RAW_NEXTAUTH_URL = process.env.NEXTAUTH_URL || ""
+const isProdEnv = process.env.NODE_ENV === "production"
+const isLocalEnv = isProdEnv
+  ? Boolean(RAW_NEXTAUTH_URL && (RAW_NEXTAUTH_URL.includes("localhost") || RAW_NEXTAUTH_URL.includes("127.0.0.1")))
+  : process.env.NODE_ENV === "development" ||
+    !RAW_NEXTAUTH_URL ||
+    RAW_NEXTAUTH_URL.includes("localhost") ||
+    RAW_NEXTAUTH_URL.includes("127.0.0.1") ||
+    RAW_NEXTAUTH_URL.startsWith("http://")
 
 const ROOT_DOMAIN = (process.env.NEXT_PUBLIC_ROOT_DOMAIN || (isLocalEnv ? "localhost" : "sacms.cloud")).toLowerCase()
 const isLocalhost = isLocalEnv || ROOT_DOMAIN.includes("localhost") || ROOT_DOMAIN.includes("127.0.0.1")
@@ -62,7 +70,7 @@ const isLocalhost = isLocalEnv || ROOT_DOMAIN.includes("localhost") || ROOT_DOMA
 // For localhost (*.localhost:3000), use undefined so host cookies work on HTTP. For production, use '.sacms.cloud'
 const COOKIE_DOMAIN = process.env.NEXTAUTH_COOKIE_DOMAIN || (!isLocalhost ? `.${ROOT_DOMAIN}` : undefined)
 
-const useSecure = !isLocalhost && Boolean(NEXTAUTH_URL.startsWith("https://") || process.env.NODE_ENV === "production")
+const useSecure = !isLocalhost && Boolean(RAW_NEXTAUTH_URL.startsWith("https://") || isProdEnv)
 const cookiePrefix = useSecure ? "__Secure-" : ""
 
 export const authOptions: NextAuthOptions = {
@@ -101,6 +109,16 @@ export const authOptions: NextAuthOptions = {
   },
   session: {
     strategy: "jwt",
+    // Tightened per explicit request: session cookie/JWT now expires after
+    // 1 day of inactivity instead of NextAuth's 30-day default. updateAge
+    // re-signs (slides) it forward on activity at most once per hour, so an
+    // actively-used session doesn't drop mid-work, but a genuinely idle one
+    // is gone within a day.
+    maxAge: 24 * 60 * 60,
+    updateAge: 60 * 60,
+  },
+  jwt: {
+    maxAge: 24 * 60 * 60,
   },
   pages: {
     signIn: "/login",
@@ -132,8 +150,9 @@ export const authOptions: NextAuthOptions = {
           return null
         }
 
+        const normalizedEmail = credentials.email.toLowerCase().trim()
         const user = await db.user.findUnique({
-          where: { email: credentials.email },
+          where: { email: normalizedEmail },
           include: {
             tenants: {
               include: {
@@ -209,16 +228,14 @@ export const authOptions: NextAuthOptions = {
               await sendVerificationEmail(user.email, token, user.name || "User")
             } catch (err) {
               console.error("Failed to send verification email on login:", err)
-              // If email fails to send, auto-verify user to avoid permanent lockout
+              if (process.env.NODE_ENV === "production") {
+                throw new Error("Gagal mengirim email verifikasi. Silakan coba lagi beberapa saat atau hubungi administrator.")
+              }
+              // Non-production dev convenience fallback only
               await db.user.update({
                 where: { id: user.id },
                 data: { emailVerified: new Date() },
               })
-              // Same shape as the main success return below (and the OAuth
-              // path in the jwt callback) — this previously returned the
-              // raw, unmapped Prisma `tenants` relation (with the global
-              // system tenant not filtered out), which broke anything
-              // downstream expecting the flat {id,slug,name,role,...} shape.
               const globalTenantId = await getGlobalWorkspaceId()
               return {
                 id: user.id,
@@ -280,31 +297,68 @@ export const authOptions: NextAuthOptions = {
     }),
   ],
   callbacks: {
-    async jwt({ token, user, account, trigger, session }) {
-      if (trigger === "update") {
-        if (session?.name) {
-          token.name = session.name
-        }
-        if (session?.image !== undefined) {
-          token.picture = session.image
-        }
-        // Securely refetch plan & profile from DB on update trigger
-        if (token.id) {
-          const dbUser = await db.user.findUnique({ where: { id: token.id as string }, select: { plan: true, name: true, image: true } })
-          if (dbUser) {
-            token.plan = dbUser.plan
-            if (dbUser.name) token.name = dbUser.name
-            token.picture = dbUser.image
-          }
-        }
+    // OAuth accounts are created by the adapter on first sign-in, so the
+    // platform registrationMode has to be enforced here for new emails.
+    async signIn({ user, account }) {
+      if (!account || account.type === "credentials") return true
+      if (!user.email) {
+        // Do not let email-less OAuth profiles bypass closed/invite_only registration policies
+        const { registrationBlockReason } = await import("@/lib/registration-policy")
+        return (await registrationBlockReason("")) ? "/login?error=RegistrationClosed" : true
       }
-      
+      const existing = await db.user.findFirst({
+        where: { email: { equals: user.email, mode: "insensitive" } },
+        select: { id: true },
+      })
+      if (existing) return true
+      const { registrationBlockReason } = await import("@/lib/registration-policy")
+      return (await registrationBlockReason(user.email)) ? "/login?error=RegistrationClosed" : true
+    },
+    async jwt({ token, user, account }) {
+      if (!user) {
+        if (typeof token.id !== "string") {
+          // No valid account ID in token - return as-is
+          return token
+        }
+        const currentUser = await db.user.findUnique({
+          where: { id: token.id },
+          select: { name: true, email: true, image: true, role: true, plan: true, emailVerified: true, password: true },
+        })
+        // If account no longer exists, actively wipe token identity so session is invalidated immediately
+        if (!currentUser) {
+          console.debug("[auth] Account deleted, invalidating session for user:", token.id)
+          return { deleted: true } as any
+        }
+        // Invalidate session immediately if password/role/email was changed or admin triggered Force Logout
+        const issuedAtMs =
+          typeof token.authIssuedAtMs === "number"
+            ? token.authIssuedAtMs
+            : typeof token.iat === "number"
+              ? token.iat * 1000
+              : undefined
+        if (await isSessionRevoked(token.id, issuedAtMs)) {
+          console.debug("[auth] Session revoked, invalidating JWT for user:", token.id)
+          return { deleted: true } as any
+        }
+        // If credentials account's verification was revoked, terminate active session too
+        if (currentUser.emailVerified === null && currentUser.password) {
+          console.debug("[auth] Email verification revoked, invalidating JWT for user:", token.id)
+          return { deleted: true } as any
+        }
+        token.role = currentUser.role === "admin" || currentUser.role === "karyawan" ? "user" : currentUser.role
+        token.plan = currentUser.plan
+        token.name = currentUser.name
+        token.email = currentUser.email
+        token.picture = currentUser.image
+      }
+
       if (user) {
         token.id = user.id
-        token.role = user.role || "user"
+        token.role = user.role === "admin" || user.role === "karyawan" ? "user" : (user.role || "user")
         token.plan = user.plan || "free"
         token.tenants = user.tenants || []
         token.picture = user.image
+        token.authIssuedAtMs = Date.now()
       }
       // For OAuth sign-in, load user data from DB
       if (account && account.type !== "credentials" && token.id) {
@@ -318,7 +372,7 @@ export const authOptions: NextAuthOptions = {
           const { getGlobalWorkspaceId } = await import("@/lib/settings")
           const globalTenantId = await getGlobalWorkspaceId()
           
-          token.role = dbUser.role
+          token.role = dbUser.role === "admin" || dbUser.role === "karyawan" ? "user" : dbUser.role
           token.plan = dbUser.plan
           token.picture = dbUser.image
           token.tenants = dbUser.tenants
@@ -335,6 +389,9 @@ export const authOptions: NextAuthOptions = {
       return token
     },
     async session({ session, token }) {
+      if ((token as any)?.deleted || !token?.id) {
+        return { ...session, user: undefined as any }
+      }
       if (token) {
         session.user.id = token.id as string
         session.user.role = token.role as string
@@ -369,6 +426,36 @@ export const authOptions: NextAuthOptions = {
       }
     },
   },
+}
+
+// A browser rejects a Set-Cookie whose Domain doesn't match (or isn't a
+// parent of) the host that served the response — it doesn't fall back to a
+// host-only cookie, it drops the cookie entirely. COOKIE_DOMAIN above
+// (`.sacms.cloud`) only works for the platform's own subdomains. A tenant's
+// external custom domain (e.g. admin.bangparjo.shop) needs a host-only
+// cookie instead, or the session cookie silently never gets stored — login
+// appears to succeed (NextAuth's callback redirects fine) but every
+// subsequent request looks unauthenticated, bouncing straight back to
+// /login. Only the route handler that actually issues Set-Cookie
+// (src/app/api/auth/[...nextauth]/route.ts) needs this; every
+// getServerSession(authOptions)/getToken() call elsewhere only READS
+// incoming cookies, which doesn't depend on the Domain attribute at all.
+export function getAuthOptionsForHost(isPlatform: boolean): NextAuthOptions {
+  if (isPlatform) return authOptions
+  return {
+    ...authOptions,
+    cookies: {
+      ...authOptions.cookies,
+      sessionToken: {
+        name: authOptions.cookies!.sessionToken!.name!,
+        options: { ...authOptions.cookies!.sessionToken!.options, domain: undefined },
+      },
+      callbackUrl: {
+        name: authOptions.cookies!.callbackUrl!.name!,
+        options: { ...authOptions.cookies!.callbackUrl!.options, domain: undefined },
+      },
+    },
+  }
 }
 
 declare module "next-auth" {
@@ -406,6 +493,7 @@ declare module "next-auth/jwt" {
     id: string
     role: string
     plan: string
+    authIssuedAtMs?: number
     tenants: Array<{
       id: string
       slug: string

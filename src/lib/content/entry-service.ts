@@ -23,6 +23,7 @@ import { randomUUID } from "crypto"
 import type { PrismaClient, ContentEntry } from "@/lib/database"
 import { db } from "@/lib/database"
 import { validateContentEntry } from "@/lib/content-validations"
+import { isStudioFieldEnabled } from "@/lib/field-visibility"
 import { validateDynamicContent } from "@/lib/validations/dynamic-validator"
 import { processAutoSlugs } from "@/lib/slug"
 import { parseSchemaFieldOptions, validateScheduledPublicationDate } from "@/actions/content-pipeline"
@@ -31,6 +32,8 @@ import { isWorkflowStatus, type WorkflowStatus } from "@/lib/content-workflow-ru
 import { executeSyncHooks, triggerWebhooks, WebhookEvents } from "@/lib/webhooks"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { invalidatePattern } from "@/lib/cache"
+import { hashPasswordFieldsRecursive, loadTenantComponentFieldMap, redactPasswordFields } from "@/lib/content/password-redaction"
+import { normalizeWorldLocale } from "@/lib/world-locales"
 
 // ── Actor ────────────────────────────────────────────────────────────────
 
@@ -75,7 +78,6 @@ export type ServiceError =
   | "conflict"
   | "rejected_by_hook"
   | "invalid_status"
-  | "locale_not_enabled"
   | "plan_limit"
 
 export type ServiceResult<T> =
@@ -160,29 +162,6 @@ export async function resolveWritableContentType(
   return done({ contentType, fields: parseSchemaFieldOptions(contentType.schemaFields) })
 }
 
-/** Resolve the locale a write lands in and verify it is enabled for the tenant. */
-export async function resolveWriteLocale(
-  client: PrismaClient,
-  tenantId: string | null,
-  requested: string | null | undefined,
-): Promise<ServiceResult<string>> {
-  if (tenantId === null) return done((requested && requested.trim()) || "en")
-
-  const enabled = await client.tenantLocale.findMany({
-    where: { tenantId, isEnabled: true },
-    select: { locale: true, isDefault: true },
-  })
-
-  if (requested && requested.trim()) {
-    const locale = requested.trim()
-    if (enabled.length > 0 && !enabled.some((l) => l.locale === locale)) {
-      return fail("locale_not_enabled", `Locale '${locale}' is not enabled for this workspace`)
-    }
-    return done(locale)
-  }
-  return done(enabled.find((l) => l.isDefault)?.locale ?? enabled[0]?.locale ?? "en")
-}
-
 /** publishedAt / scheduledAt / archivedAt for a target status given a previous one. */
 function timestampsFor(status: WorkflowStatus, prevStatus: WorkflowStatus | null, scheduledAt: Date | null) {
   const out: { publishedAt?: Date | null; scheduledAt?: Date | null; archivedAt?: Date | null } = {}
@@ -201,13 +180,67 @@ function timestampsFor(status: WorkflowStatus, prevStatus: WorkflowStatus | null
   return out
 }
 
-async function snapshotVersion(
+function filterDeclaredStudioData(
+  incoming: Record<string, unknown>,
+  fields: any[],
+  existingData?: Record<string, unknown>,
+): Record<string, unknown> {
+  const allowed = new Set<string>()
+  const hidden = new Set<string>()
+  for (const field of fields) {
+    if (isStudioFieldEnabled(field)) allowed.add(field.slug)
+    else hidden.add(field.slug)
+  }
+  const out: Record<string, unknown> = {}
+  if (existingData) {
+    for (const key of Object.keys(existingData)) {
+      if (hidden.has(key) || allowed.has(key)) out[key] = existingData[key]
+    }
+  }
+  for (const [key, value] of Object.entries(incoming)) {
+    if (allowed.has(key)) out[key] = value
+  }
+  return out
+}
+
+function buildChangeSummary(
+  changeType: "created" | "updated",
+  fields: Array<{ slug: string; name?: string }>,
+  prevData: Record<string, unknown> | null,
+  nextData: Record<string, unknown> | null,
+  statusChange?: { from: string; to: string },
+): string {
+  if (changeType === "created") return "Entri dibuat"
+  const changedLabels: string[] = []
+  if (prevData && nextData) {
+    const labelBySlug = new Map(fields.map((f) => [f.slug, f.name || f.slug]))
+    const keys = new Set([...Object.keys(prevData), ...Object.keys(nextData)])
+    for (const key of keys) {
+      if (JSON.stringify(prevData[key]) !== JSON.stringify(nextData[key])) {
+        changedLabels.push(labelBySlug.get(key) || key)
+      }
+    }
+  }
+  const parts: string[] = []
+  if (changedLabels.length > 0) {
+    const preview = changedLabels.slice(0, 3).join(", ")
+    const extra = changedLabels.length > 3 ? ` (+${changedLabels.length - 3} lainnya)` : ""
+    parts.push(`Memperbarui ${preview}${extra}`)
+  }
+  if (statusChange && statusChange.from !== statusChange.to) {
+    parts.push(`Status: ${statusChange.from} → ${statusChange.to}`)
+  }
+  return parts.length > 0 ? parts.join(" • ") : "Pembaruan konten"
+}
+
+export async function snapshotVersion(
   tx: PrismaClient,
   contentEntryId: string,
   data: unknown,
   changeType: "created" | "updated",
   changedBy: string | null,
   publishedAt: Date | null = null,
+  changeSummary?: string,
 ) {
   const last = await tx.contentVersion.findFirst({
     where: { contentEntryId },
@@ -222,20 +255,24 @@ async function snapshotVersion(
       changeType,
       changedBy,
       publishedAt,
+      ...(changeSummary ? { changeSummary } : {}),
     },
   })
 }
 
-/** Bust the public REST cache + let the caller know which paths to revalidate. */
-export async function invalidateContentCaches(tenantSlug: string, contentTypeSlug: string): Promise<void> {
-  await invalidatePattern(`public_api*:${tenantSlug}:${contentTypeSlug}:*`).catch(() => {})
+/** Refresh cached REST content and GraphQL queries after a write. */
+export async function invalidateContentCaches(tenantSlug: string, contentTypeSlug: string, tenantId: string | null): Promise<void> {
+  const invalidations = [invalidatePattern(`public_api*:${tenantSlug}:${contentTypeSlug}:*`)]
+  if (tenantId) invalidations.push(invalidatePattern(`graphql:${tenantId}:*`))
+  await Promise.allSettled(invalidations)
 }
 
 /** Dashboard paths a mutation should revalidate. Callers pass these to `revalidatePath`. */
 export function contentRevalidatePaths(tenantSlug: string, contentTypeSlug: string): string[] {
   return [
-    `/dashboard/${tenantSlug}/content-types/${contentTypeSlug}`,
-    `/dashboard/${tenantSlug}/single-types/${contentTypeSlug}`,
+    `/dashboard/${tenantSlug}/cms/content/${contentTypeSlug}`,
+    `/dashboard/${tenantSlug}/cms/single-types/${contentTypeSlug}`,
+    `/dashboard/${tenantSlug}/cms`,
   ]
 }
 
@@ -251,6 +288,8 @@ export interface EntryWriteContext {
   isGlobal?: boolean
   /** When true, enforce the workspace plan's content-entry limit on create. */
   enforcePlan?: boolean
+  /** Studio cannot supply fields hidden from its forms. */
+  studio?: boolean
 }
 
 function assertActorStatusAllowed(actor: ContentActor, status: string): ServiceResult<WorkflowStatus> {
@@ -284,8 +323,10 @@ export interface CreateEntryInput {
   contentTypeSlug: string
   data: Record<string, unknown>
   status?: string
-  locale?: string | null
+  locale?: string
   scheduledAt?: Date | string | null
+  /** Existing destination document from the same import, never a source ID. */
+  importDocumentId?: string
 }
 
 export async function createContentEntry(
@@ -308,10 +349,6 @@ export async function createContentEntry(
   if (!ctResult.ok) return ctResult
   const { contentType, fields } = ctResult.data
 
-  const localeResult = await resolveWriteLocale(client, tenantId, input.locale)
-  if (!localeResult.ok) return localeResult
-  const locale = localeResult.data
-
   const scheduledAt = normalizeScheduledAt(input.scheduledAt)
   const scheduleError = validateScheduledPublicationDate(targetStatus, scheduledAt)
   if (scheduleError) return fail("validation", scheduleError)
@@ -331,16 +368,19 @@ export async function createContentEntry(
 
   const enforceRequired = targetStatus !== "DRAFT"
 
-  const schemaValidation = await validateContentEntry(fields as any, input.data, { enforceRequired })
+  const sanitizedInputData = ctx.studio ? filterDeclaredStudioData(input.data, fields) : input.data
+  const validationFields = ctx.studio ? fields.map((field) => ({ ...field, required: field.required && isStudioFieldEnabled(field) })) : fields
+  const schemaValidation = await validateContentEntry(validationFields as any, sanitizedInputData, { enforceRequired })
   if (!schemaValidation.success) {
     return fail("validation", "Validation failed", schemaValidation.errors ?? undefined)
   }
-  const validatedData: Record<string, unknown> = { ...input.data, ...(schemaValidation.data ?? {}) }
+  const validatedData: Record<string, unknown> = { ...sanitizedInputData, ...(schemaValidation.data ?? {}) }
 
   if (tenantId) {
     const dynamic = await validateDynamicContent(contentType.id, tenantId, validatedData, undefined, {
       enforceRequired,
       client,
+      studio: ctx.studio,
     })
     if (!dynamic.success) return fail("validation", "Validation failed", dynamic.errors ?? undefined)
   }
@@ -355,28 +395,67 @@ export async function createContentEntry(
     client,
   )
 
-  let finalData: Record<string, unknown> = dataWithSlugs
+  const componentMap = await loadTenantComponentFieldMap(client, tenantId, fields)
+  let finalData: Record<string, unknown> = await hashPasswordFieldsRecursive(
+    { ...dataWithSlugs },
+    null,
+    fields,
+    componentMap,
+  )
   if (tenantId) {
-    const beforeCreate = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_CREATE, finalData as Record<string, unknown>)
+    const safeBeforeCreate = redactPasswordFields(finalData, fields, componentMap)
+    const beforeCreate = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_CREATE, safeBeforeCreate)
     if (!beforeCreate.allowed) return fail("rejected_by_hook", beforeCreate.rejectMessage || "Rejected by hook")
-    finalData = (beforeCreate.modifiedData as Record<string, unknown>) || finalData
+    if (beforeCreate.modifiedData) {
+      const hookCandidate = ctx.studio
+        ? filterDeclaredStudioData(beforeCreate.modifiedData as Record<string, unknown>, fields, finalData)
+        : (beforeCreate.modifiedData as Record<string, unknown>)
+      const hookCheck = await validateContentEntry(validationFields as any, hookCandidate, { enforceRequired })
+      if (!hookCheck.success) {
+        return fail("validation", "Hook modified data failed schema validation", hookCheck.errors ?? undefined)
+      }
+      finalData = await hashPasswordFieldsRecursive(
+        { ...hookCandidate, ...(hookCheck.data ?? {}) },
+        finalData,
+        fields,
+        componentMap,
+      )
+    }
 
     if (targetStatus === "PUBLISHED") {
-      const beforePublish = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_PUBLISH, finalData as Record<string, unknown>)
+      const safeBeforePublish = redactPasswordFields(finalData, fields, componentMap)
+      const beforePublish = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_PUBLISH, safeBeforePublish)
       if (!beforePublish.allowed) return fail("rejected_by_hook", beforePublish.rejectMessage || "Rejected by publish hook")
-      finalData = (beforePublish.modifiedData as Record<string, unknown>) || finalData
+      if (beforePublish.modifiedData) {
+        const hookCandidate = ctx.studio
+          ? filterDeclaredStudioData(beforePublish.modifiedData as Record<string, unknown>, fields, finalData)
+          : (beforePublish.modifiedData as Record<string, unknown>)
+        const hookCheck = await validateContentEntry(validationFields as any, hookCandidate, { enforceRequired })
+        if (!hookCheck.success) {
+          return fail("validation", "Publish hook modified data failed schema validation", hookCheck.errors ?? undefined)
+        }
+        finalData = await hashPasswordFieldsRecursive(
+          { ...hookCandidate, ...(hookCheck.data ?? {}) },
+          finalData,
+          fields,
+          componentMap,
+        )
+      }
     }
   }
 
   const uid = actorUserId(actor)
   const ts = timestampsFor(targetStatus, null, scheduledAt)
 
+  const entryLocale = normalizeWorldLocale(input.locale, "id")
+
   const entry = await client.$transaction(async (tx) => {
     const created = await tx.contentEntry.create({
       data: {
         contentTypeId: contentType.id,
         tenantId,
-        locale,
+        documentId: input.importDocumentId,
+        locale: entryLocale,
         data: finalData as any,
         status: targetStatus as any,
         publishedAt: ts.publishedAt ?? null,
@@ -385,12 +464,20 @@ export async function createContentEntry(
         updatedBy: uid,
       },
     })
-    // documentId defaults to the row's own id for a first locale.
-    const withDoc = await tx.contentEntry.update({
+    // documentId defaults to the row's own id when no import supplied one.
+    const withDoc = input.importDocumentId ? created : await tx.contentEntry.update({
       where: { id: created.id },
       data: { documentId: created.id },
     })
-    await snapshotVersion(tx as PrismaClient, created.id, finalData, "created", uid, ts.publishedAt ?? null)
+    await snapshotVersion(
+      tx as PrismaClient,
+      created.id,
+      finalData,
+      "created",
+      uid,
+      ts.publishedAt ?? null,
+      buildChangeSummary("created", fields, null, finalData),
+    )
     return withDoc
   })
 
@@ -405,20 +492,20 @@ export async function createContentEntry(
     }
   }
 
-  await invalidateContentCaches(tenantSlug, input.contentTypeSlug)
+  await invalidateContentCaches(tenantSlug, input.contentTypeSlug, tenantId)
   logAudit({
     tenantId: tenantId ?? undefined,
     userId: uid ?? undefined,
     action: AuditAction.CONTENT_CREATED,
     entity: "content_entry",
     entityId: entry.id,
-    data: { contentType: input.contentTypeSlug, status: entry.status, locale },
+    data: { contentType: input.contentTypeSlug, status: entry.status },
   })
 
   return done(entry)
 }
 
-// ── UPDATE (incl. translation flow + shared-field sync) ───────────────────
+// ── UPDATE ───────────────────────────────────────────────────────────────
 
 export interface UpdateEntryInput {
   contentTypeSlug: string
@@ -426,10 +513,10 @@ export interface UpdateEntryInput {
   /** Omit to change only the status. */
   data?: Record<string, unknown>
   status?: string
-  locale?: string | null
+  locale?: string
   scheduledAt?: Date | string | null
   /**
-   * The `updatedAt` the caller's editor last loaded for this entry/locale.
+   * The `updatedAt` the caller's editor last loaded for this entry.
    * When supplied, the write is rejected with a "conflict" if someone else
    * saved in between — otherwise two concurrent editors silently last-write-
    * wins over each other with no signal. Omit to skip the check (e.g. bulk
@@ -453,14 +540,11 @@ export async function updateContentEntry(
   if (!ctResult.ok) return ctResult
   const { contentType, fields } = ctResult.data
 
-  const localeResult = await resolveWriteLocale(client, tenantId, input.locale)
-  if (!localeResult.ok) return localeResult
-  const targetLocale = localeResult.data
-
   const baseEntry = await client.contentEntry.findFirst({
     where: {
       id: input.entryId,
       contentTypeId: contentType.id,
+      deletedAt: null,
       OR: tenantId === null ? [{ tenantId: null }] : [{ tenantId }, { tenantId: null }],
     },
   })
@@ -476,28 +560,16 @@ export async function updateContentEntry(
     return fail("forbidden", "This entry is globally shared and cannot be modified by tenant admins")
   }
 
-  const documentId = baseEntry.documentId || baseEntry.id
-
-  let existingLocaleEntry: ContentEntry | null =
-    baseEntry.locale === targetLocale
-      ? baseEntry
-      : await client.contentEntry.findFirst({
-          where: {
-            documentId,
-            locale: targetLocale,
-            OR: tenantId === null ? [{ tenantId: null }] : [{ tenantId }, { tenantId: null }],
-          },
-        })
-
-  const prevStatus = (existingLocaleEntry?.status ?? "DRAFT") as WorkflowStatus
-  const targetStatusRaw = input.status ?? existingLocaleEntry?.status ?? "DRAFT"
+  const existingEntry: ContentEntry = baseEntry
+  const prevStatus = existingEntry.status as WorkflowStatus
+  const targetStatusRaw = input.status ?? existingEntry?.status ?? "DRAFT"
   const statusCheck = assertActorStatusAllowed(actor, targetStatusRaw)
   if (!statusCheck.ok) return statusCheck
   const targetStatus = statusCheck.data
 
   // Ownership — staff "author"/"contributor" and members with ownershipRequired
   // may only touch entries they created.
-  const ownerId = existingLocaleEntry?.createdBy ?? baseEntry.createdBy
+  const ownerId = existingEntry?.createdBy ?? baseEntry.createdBy
   if (actor.kind === "staff" && (actor.role === "author" || actor.role === "contributor")) {
     if (ownerId !== actor.userId) return fail("forbidden", "You do not have permission to edit content you do not own")
   }
@@ -505,88 +577,162 @@ export async function updateContentEntry(
     return fail("forbidden", "You can only modify entries you created")
   }
 
-  // Optimistic lock — reject if someone else saved this locale's row since
+  // Optimistic lock — reject if someone else saved this entry since
   // the caller's editor last loaded it, instead of silently overwriting
   // their changes (see UpdateEntryInput.expectedUpdatedAt).
-  if (input.expectedUpdatedAt && existingLocaleEntry) {
-    const expected = normalizeScheduledAt(input.expectedUpdatedAt)?.getTime()
-    const actual = existingLocaleEntry.updatedAt.getTime()
-    if (expected !== undefined && expected !== actual) {
-      return fail("conflict", "This entry was changed by someone else since you opened it. Reload it to see the latest version before saving.")
-    }
+  const conflictMessage = "This entry was changed by someone else since you opened it. Reload it to see the latest version before saving."
+  const expectedUpdatedAt = normalizeScheduledAt(input.expectedUpdatedAt)
+  if (
+    (expectedUpdatedAt && expectedUpdatedAt.getTime() !== existingEntry?.updatedAt.getTime())
+  ) {
+    return fail("conflict", conflictMessage)
   }
 
-  const transition = existingLocaleEntry
+  const transition = existingEntry
     ? assertWorkflowTransition(actor, prevStatus, targetStatus)
     : assertWorkflowTransition(actor, "DRAFT", targetStatus)
   if (!transition.ok) return transition
 
   const scheduledAt = normalizeScheduledAt(input.scheduledAt)
-  const effectiveScheduledAt = scheduledAt || existingLocaleEntry?.scheduledAt || null
+  const effectiveScheduledAt = scheduledAt || existingEntry?.scheduledAt || null
   const scheduleError = validateScheduledPublicationDate(targetStatus, effectiveScheduledAt)
   if (scheduleError) return fail("validation", scheduleError)
 
   const enforceRequired = targetStatus !== "DRAFT"
 
-  // Validate the merged data if data was supplied.
+  // Validate whenever data actually changes OR the target status demands
+  // it — a real, confirmed bug without the `enforceRequired` half of this:
+  // a status-only transition ("Omit [data] to change only the status")
+  // never ran this block at all, so a DRAFT missing a required field, or
+  // carrying a `select` value outside its own declared choices, could be
+  // pushed straight to PUBLISHED just by touching status with no `data`.
+  // Publishing must re-check the FULL effective data (existing + whatever
+  // this call touches), not only what this particular call happens to
+  // send.
   let mergedData: Record<string, unknown> | undefined
-  if (input.data) {
-    const existingData =
-      existingLocaleEntry?.data && typeof existingLocaleEntry.data === "object"
-        ? (existingLocaleEntry.data as Record<string, unknown>)
-        : {}
-    const candidate = { ...existingData, ...input.data }
+  const existingData =
+    existingEntry?.data && typeof existingEntry.data === "object"
+      ? (existingEntry.data as Record<string, unknown>)
+      : {}
+  if (input.data || enforceRequired) {
+    const candidate = input.data
+      ? (ctx.studio ? filterDeclaredStudioData(input.data, fields, existingData) : { ...existingData, ...input.data })
+      : { ...existingData }
     const withSlugs = await processAutoSlugs(
       tenantId,
       contentType.id,
       fields,
       candidate as Record<string, any>,
-      existingLocaleEntry?.id,
+      existingEntry?.id,
       "content",
       client,
     )
 
-    const schemaValidation = await validateContentEntry(fields as any, withSlugs, { enforceRequired })
+    const validationFields = ctx.studio ? fields.map((field) => ({ ...field, required: field.required && isStudioFieldEnabled(field) })) : fields
+    const schemaValidation = await validateContentEntry(validationFields as any, withSlugs, { enforceRequired })
     if (!schemaValidation.success) {
       return fail("validation", "Validation failed", schemaValidation.errors ?? undefined)
     }
 
     if (tenantId) {
-      const dynamic = await validateDynamicContent(contentType.id, tenantId, withSlugs, existingLocaleEntry?.id, {
+      const dynamic = await validateDynamicContent(contentType.id, tenantId, withSlugs, existingEntry?.id, {
         enforceRequired,
         client,
+        studio: ctx.studio,
       })
       if (!dynamic.success) return fail("validation", "Validation failed", dynamic.errors ?? undefined)
     }
 
-    mergedData = { ...withSlugs, ...(schemaValidation.data ?? {}) }
+    // Only actually persist a (possibly auto-slugged/coerced) data
+    // rewrite when the caller intended to change data — a pure status
+    // transition must not silently rewrite `data` just because
+    // validation needed to run against it.
+    const componentMapForUpdate = await loadTenantComponentFieldMap(client, tenantId, fields)
+    if (input.data) {
+      mergedData = await hashPasswordFieldsRecursive(
+        { ...withSlugs, ...(schemaValidation.data ?? {}) },
+        existingData,
+        fields,
+        componentMapForUpdate,
+      )
+    }
+  }
+
+  const validationFieldsForHooks = ctx.studio
+    ? fields.map((field) => ({ ...field, required: field.required && isStudioFieldEnabled(field) }))
+    : fields
+  const componentMapForHooks = await loadTenantComponentFieldMap(client, tenantId, fields)
+  let hookFinalData = mergedData
+  if (existingEntry && tenantId) {
+    if (hookFinalData) {
+      const safeBeforeUpdate = redactPasswordFields(hookFinalData, fields, componentMapForHooks)
+      const beforeUpdate = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_UPDATE, safeBeforeUpdate)
+      if (!beforeUpdate.allowed) {
+        return fail("rejected_by_hook", beforeUpdate.rejectMessage || "Rejected by hook")
+      }
+      if (beforeUpdate.modifiedData) {
+        const hookCandidate = ctx.studio
+          ? filterDeclaredStudioData(beforeUpdate.modifiedData as Record<string, unknown>, fields, hookFinalData)
+          : (beforeUpdate.modifiedData as Record<string, unknown>)
+        const hookCheck = await validateContentEntry(validationFieldsForHooks as any, hookCandidate, { enforceRequired })
+        if (!hookCheck.success) {
+          return fail("validation", "Hook modified data failed schema validation", hookCheck.errors ?? undefined)
+        }
+        hookFinalData = await hashPasswordFieldsRecursive(
+          { ...hookCandidate, ...(hookCheck.data ?? {}) },
+          hookFinalData,
+          fields,
+          componentMapForHooks,
+        )
+      }
+    }
+    if (targetStatus === "PUBLISHED" && prevStatus !== "PUBLISHED") {
+      const currentEntryData = (hookFinalData || existingData) as Record<string, unknown>
+      const safePublishData = redactPasswordFields(currentEntryData, fields, componentMapForHooks)
+      const beforePublish = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_PUBLISH, {
+        id: existingEntry.id,
+        data: safePublishData,
+        currentStatus: prevStatus,
+      })
+      if (!beforePublish.allowed) {
+        return fail("rejected_by_hook", beforePublish.rejectMessage || "Rejected by publish hook")
+      }
+      // Only unwrap an explicit modified entry payload — never overwrite entry.data
+      // with the outer { id, data, currentStatus } hook wrapper!
+      if (beforePublish.modifiedData) {
+        const mod = beforePublish.modifiedData as Record<string, unknown>
+        const rawCandidate =
+          mod.data && typeof mod.data === "object" && !Array.isArray(mod.data) && "id" in mod && "currentStatus" in mod
+            ? (mod.data as Record<string, unknown>)
+            : mod
+        const hookCandidate = ctx.studio
+          ? filterDeclaredStudioData(rawCandidate, fields, currentEntryData)
+          : rawCandidate
+        const hookCheck = await validateContentEntry(validationFieldsForHooks as any, hookCandidate, { enforceRequired })
+        if (!hookCheck.success) {
+          return fail("validation", "Publish hook modified data failed schema validation", hookCheck.errors ?? undefined)
+        }
+        hookFinalData = await hashPasswordFieldsRecursive(
+          { ...hookCandidate, ...(hookCheck.data ?? {}) },
+          currentEntryData,
+          fields,
+          componentMapForHooks,
+        )
+      }
+    }
   }
 
   const uid = actorUserId(actor)
 
   const entry = await client.$transaction(async (tx) => {
-    let targetEntryId: string
+    let targetEntryId: string = existingEntry.id
 
-    if (existingLocaleEntry) {
-      let finalData = mergedData
-      if (mergedData && tenantId) {
-        const beforeUpdate = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_UPDATE, mergedData as Record<string, unknown>)
-        if (!beforeUpdate.allowed) throw new Error(beforeUpdate.rejectMessage || "Rejected by hook")
-        finalData = (beforeUpdate.modifiedData as Record<string, unknown>) || mergedData
-      }
-      if (targetStatus === "PUBLISHED" && prevStatus !== "PUBLISHED" && tenantId) {
-        const beforePublish = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_PUBLISH, {
-          id: existingLocaleEntry.id,
-          data: (finalData || existingLocaleEntry.data) as Record<string, unknown>,
-          currentStatus: prevStatus,
-        })
-        if (!beforePublish.allowed) throw new Error(beforePublish.rejectMessage || "Rejected by publish hook")
-        finalData = (beforePublish.modifiedData as Record<string, unknown>) || finalData
-      }
+    if (existingEntry) {
+      const finalData = hookFinalData
 
       const ts = timestampsFor(targetStatus, prevStatus, effectiveScheduledAt)
       const updateData: Record<string, unknown> = { updatedBy: uid }
-      if (!existingLocaleEntry.documentId) updateData.documentId = documentId
+      if (input.locale !== undefined) updateData.locale = normalizeWorldLocale(input.locale, existingEntry.locale || "id")
       if (finalData) updateData.data = finalData as any
       if (input.status || targetStatus !== prevStatus) {
         updateData.status = targetStatus
@@ -594,76 +740,42 @@ export async function updateContentEntry(
         if ("scheduledAt" in ts) updateData.scheduledAt = ts.scheduledAt
         if ("archivedAt" in ts) updateData.archivedAt = ts.archivedAt
       }
-      await tx.contentEntry.update({ where: { id: existingLocaleEntry.id }, data: updateData })
-      targetEntryId = existingLocaleEntry.id
-    } else {
-      // New translation of an existing document.
-      if (!mergedData) throw new Error("Data is required to create a new translation")
-      let finalData: Record<string, unknown> = mergedData
-      if (tenantId) {
-        const beforeCreate = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_CREATE, finalData as Record<string, unknown>)
-        if (!beforeCreate.allowed) throw new Error(beforeCreate.rejectMessage || "Rejected by hook")
-        finalData = (beforeCreate.modifiedData as Record<string, unknown>) || finalData
-        if (targetStatus === "PUBLISHED") {
-          const beforePublish = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_PUBLISH, finalData as Record<string, unknown>)
-          if (!beforePublish.allowed) throw new Error(beforePublish.rejectMessage || "Rejected by publish hook")
-          finalData = (beforePublish.modifiedData as Record<string, unknown>) || finalData
-        }
+      if (expectedUpdatedAt) {
+        const result = await tx.contentEntry.updateMany({
+          where: { id: existingEntry.id, updatedAt: expectedUpdatedAt, deletedAt: null },
+          data: updateData,
+        })
+        if (result.count === 0) return null
+      } else {
+        await tx.contentEntry.update({ where: { id: existingEntry.id }, data: updateData })
       }
-      if (!baseEntry.documentId) {
-        await tx.contentEntry.update({ where: { id: baseEntry.id }, data: { documentId } })
-      }
-      const ts = timestampsFor(targetStatus, null, effectiveScheduledAt)
-      const newEntry = await tx.contentEntry.create({
-        data: {
-          documentId,
-          contentTypeId: baseEntry.contentTypeId,
-          tenantId,
-          locale: targetLocale,
-          data: finalData as any,
-          status: targetStatus as any,
-          publishedAt: ts.publishedAt ?? null,
-          scheduledAt: ts.scheduledAt ?? null,
-          createdBy: uid,
-          updatedBy: uid,
-        },
-      })
-      targetEntryId = newEntry.id
-    }
-
-    // Sync non-localizable (shared) fields across every translation.
-    if (input.data) {
-      const sharedFields = fields.filter((f: any) => !f.localizable)
-      if (sharedFields.length > 0) {
-        const siblings = await tx.contentEntry.findMany({ where: { documentId, NOT: { id: targetEntryId } } })
-        for (const sib of siblings) {
-          const sibData = typeof sib.data === "string" ? JSON.parse(sib.data) : (sib.data as Record<string, unknown>)
-          let changed = false
-          for (const f of sharedFields) {
-            if (input.data[f.slug] !== sibData[f.slug]) {
-              sibData[f.slug] = input.data[f.slug]
-              changed = true
-            }
-          }
-          if (changed) await tx.contentEntry.update({ where: { id: sib.id }, data: { data: sibData as any } })
-        }
-      }
+      targetEntryId = existingEntry.id
     }
 
     const updated = await tx.contentEntry.findUnique({ where: { id: targetEntryId } })
+    const summary = buildChangeSummary(
+      "updated",
+      fields,
+      existingData,
+      (updated?.data && typeof updated.data === "object" ? (updated.data as Record<string, unknown>) : null),
+      { from: prevStatus, to: targetStatus },
+    )
     await snapshotVersion(
       tx as PrismaClient,
       targetEntryId,
       updated?.data,
-      existingLocaleEntry ? "updated" : "created",
+      "updated",
       uid,
+      targetStatus === "PUBLISHED" ? updated?.publishedAt ?? new Date() : null,
+      summary,
     )
     return updated!
   })
 
+  if (!entry) return fail("conflict", conflictMessage)
+
   if (tenantId) {
-    const wasCreate = !existingLocaleEntry
-    triggerWebhooks(tenantId, wasCreate ? WebhookEvents.CONTENT_CREATED : WebhookEvents.CONTENT_UPDATED, {
+    triggerWebhooks(tenantId, WebhookEvents.CONTENT_UPDATED, {
       entry: { id: entry.id, contentType: input.contentTypeSlug, status: entry.status },
     }).catch(() => {})
     if (entry.status === "PUBLISHED" && prevStatus !== "PUBLISHED") {
@@ -677,7 +789,7 @@ export async function updateContentEntry(
     }
   }
 
-  await invalidateContentCaches(tenantSlug, input.contentTypeSlug)
+  await invalidateContentCaches(tenantSlug, input.contentTypeSlug, tenantId)
 
   // Distinguish publish/unpublish from a plain field edit — these used to
   // all collapse into CONTENT_UPDATED, so the audit log couldn't tell a
@@ -685,11 +797,9 @@ export async function updateContentEntry(
   // AuditAction.CONTENT_PUBLISHED/CONTENT_UNPUBLISHED already exist for
   // exactly this (and the webhook events right above already make the
   // same distinction).
-  let auditAction: string = existingLocaleEntry ? AuditAction.CONTENT_UPDATED : AuditAction.CONTENT_CREATED
-  if (existingLocaleEntry) {
-    if (entry.status === "PUBLISHED" && prevStatus !== "PUBLISHED") auditAction = AuditAction.CONTENT_PUBLISHED
-    else if (prevStatus === "PUBLISHED" && entry.status !== "PUBLISHED") auditAction = AuditAction.CONTENT_UNPUBLISHED
-  }
+  let auditAction: string = AuditAction.CONTENT_UPDATED
+  if (entry.status === "PUBLISHED" && prevStatus !== "PUBLISHED") auditAction = AuditAction.CONTENT_PUBLISHED
+  else if (prevStatus === "PUBLISHED" && entry.status !== "PUBLISHED") auditAction = AuditAction.CONTENT_UNPUBLISHED
 
   logAudit({
     tenantId: tenantId ?? undefined,
@@ -697,7 +807,7 @@ export async function updateContentEntry(
     action: auditAction,
     entity: "content_entry",
     entityId: entry.id,
-    data: { contentType: input.contentTypeSlug, status: entry.status, locale: targetLocale },
+    data: { contentType: input.contentTypeSlug, status: entry.status },
   })
 
   return done(entry)
@@ -708,25 +818,40 @@ export async function updateContentEntry(
 export async function transitionContentEntryStatus(
   ctx: EntryWriteContext,
   actor: ContentActor,
-  input: { contentTypeSlug: string; entryId: string; status: string },
+  input: { contentTypeSlug: string; entryId: string; status: string; scheduledAt?: Date | string | null },
 ): Promise<ServiceResult<ContentEntry>> {
-  const existing = await ctx.client.contentEntry.findFirst({
-    where: {
-      id: input.entryId,
-      OR: ctx.tenantId === null ? [{ tenantId: null }] : [{ tenantId: ctx.tenantId }, { tenantId: null }],
-    },
-    select: { locale: true },
-  })
-  if (!existing) return fail("not_found", "Entry not found")
   return updateContentEntry(ctx, actor, {
     contentTypeSlug: input.contentTypeSlug,
     entryId: input.entryId,
     status: input.status,
-    locale: existing.locale,
+    ...(input.scheduledAt !== undefined ? { scheduledAt: input.scheduledAt } : {}),
   })
 }
 
-// ── DELETE ───────────────────────────────────────────────────────────────
+// ── DELETE (soft-delete into trash, with a restore window) ───────────────
+
+// How long a soft-deleted entry stays recoverable before the trash-purge
+// cron (api/cron/purge-trash) hard-deletes it for good.
+export const TRASH_RESTORE_WINDOW_DAYS = 30
+
+function checkDeletionAuthority(actor: ContentActor, entry: { createdBy: string | null }): ServiceResult<never> | null {
+  if (actor.kind === "staff") {
+    if (actor.role === "author" || actor.role === "contributor") {
+      if (entry.createdBy !== actor.userId) {
+        return fail("forbidden", "You do not have permission to delete content you do not own")
+      }
+    } else if (!["admin", "owner", "editor"].includes(actor.role)) {
+      return fail("forbidden", "You do not have permission to delete entries")
+    }
+  } else if (actor.kind === "member") {
+    if (actor.ownershipRequired && entry.createdBy !== actor.memberId) {
+      return fail("forbidden", "You can only delete entries you created")
+    }
+  } else if (actor.kind === "public") {
+    return fail("forbidden", "Authentication is required to delete content")
+  }
+  return null
+}
 
 export async function deleteContentEntry(
   ctx: EntryWriteContext,
@@ -743,6 +868,7 @@ export async function deleteContentEntry(
     where: {
       id: input.entryId,
       contentTypeId: contentType.id,
+      deletedAt: null,
       OR: tenantId === null ? [{ tenantId: null }] : [{ tenantId }, { tenantId: null }],
     },
   })
@@ -754,22 +880,8 @@ export async function deleteContentEntry(
     return fail("forbidden", "This entry is globally shared and cannot be deleted by tenant admins")
   }
 
-  // Deletion authority.
-  if (actor.kind === "staff") {
-    if (actor.role === "author" || actor.role === "contributor") {
-      if (entry.createdBy !== actor.userId) {
-        return fail("forbidden", "You do not have permission to delete content you do not own")
-      }
-    } else if (!["admin", "owner", "editor"].includes(actor.role)) {
-      return fail("forbidden", "You do not have permission to delete entries")
-    }
-  } else if (actor.kind === "member") {
-    if (actor.ownershipRequired && entry.createdBy !== actor.memberId) {
-      return fail("forbidden", "You can only delete entries you created")
-    }
-  } else if (actor.kind === "public") {
-    return fail("forbidden", "Authentication is required to delete content")
-  }
+  const authFailure = checkDeletionAuthority(actor, entry)
+  if (authFailure) return authFailure
 
   if (tenantId) {
     const beforeDelete = await executeSyncHooks(tenantId, WebhookEvents.BEFORE_DELETE, {
@@ -779,7 +891,12 @@ export async function deleteContentEntry(
     if (!beforeDelete.allowed) return fail("rejected_by_hook", beforeDelete.rejectMessage || "Rejected by hook")
   }
 
-  await client.contentEntry.delete({ where: { id: entry.id } })
+  // Soft-delete: move into trash instead of removing the row. The entry
+  // disappears from every normal read path (getEntriesAction, public API,
+  // GraphQL, MCP query_content, relation pickers all filter deletedAt:
+  // null) but stays recoverable via restoreContentEntry until the
+  // trash-purge cron hard-deletes it after TRASH_RESTORE_WINDOW_DAYS.
+  await client.contentEntry.update({ where: { id: entry.id }, data: { deletedAt: new Date() } })
 
   if (tenantId) {
     triggerWebhooks(tenantId, WebhookEvents.CONTENT_DELETED, {
@@ -787,11 +904,98 @@ export async function deleteContentEntry(
     }).catch(() => {})
   }
 
-  await invalidateContentCaches(tenantSlug, input.contentTypeSlug)
+  await invalidateContentCaches(tenantSlug, input.contentTypeSlug, tenantId)
   logAudit({
     tenantId: tenantId ?? undefined,
     userId: actorUserId(actor) ?? undefined,
     action: AuditAction.CONTENT_DELETED,
+    entity: "content_entry",
+    entityId: entry.id,
+    data: { contentType: input.contentTypeSlug },
+  })
+
+  return done({ id: entry.id })
+}
+
+export async function restoreContentEntry(
+  ctx: EntryWriteContext,
+  actor: ContentActor,
+  input: { contentTypeSlug: string; entryId: string },
+): Promise<ServiceResult<{ id: string }>> {
+  const { client, tenantId, tenantSlug } = ctx
+
+  const ctResult = await resolveWritableContentType(client, input.contentTypeSlug, { tenantId, isGlobal: ctx.isGlobal })
+  if (!ctResult.ok) return ctResult
+  const { contentType } = ctResult.data
+
+  const entry = await client.contentEntry.findFirst({
+    where: {
+      id: input.entryId,
+      contentTypeId: contentType.id,
+      deletedAt: { not: null },
+      OR: tenantId === null || ctx.isGlobal ? [{ tenantId: null }, ...(tenantId ? [{ tenantId }] : [])] : [{ tenantId }],
+    },
+  })
+  if (!entry) return fail("not_found", "Entry not found in trash")
+
+  // Same authority as deleting it in the first place — if you couldn't
+  // have deleted it, you can't bring it back either.
+  const authFailure = checkDeletionAuthority(actor, entry)
+  if (authFailure) return authFailure
+
+  // Restore safely as DRAFT so an archived/trashed entry never silently
+  // republishes live on the public API without an explicit review/publish step.
+  await client.contentEntry.update({
+    where: { id: entry.id },
+    data: { deletedAt: null, status: "DRAFT", publishedAt: null, scheduledAt: null },
+  })
+
+  await invalidateContentCaches(tenantSlug, input.contentTypeSlug, tenantId)
+  logAudit({
+    tenantId: tenantId ?? undefined,
+    userId: actorUserId(actor) ?? undefined,
+    action: AuditAction.CONTENT_TRASH_RESTORED,
+    entity: "content_entry",
+    entityId: entry.id,
+    data: { contentType: input.contentTypeSlug },
+  })
+
+  return done({ id: entry.id })
+}
+
+export async function permanentlyDeleteContentEntry(
+  ctx: EntryWriteContext,
+  actor: ContentActor,
+  input: { contentTypeSlug: string; entryId: string },
+): Promise<ServiceResult<{ id: string }>> {
+  const { client, tenantId, tenantSlug } = ctx
+
+  const ctResult = await resolveWritableContentType(client, input.contentTypeSlug, { tenantId, isGlobal: ctx.isGlobal })
+  if (!ctResult.ok) return ctResult
+  const { contentType } = ctResult.data
+
+  // Only ever operates on something already in the trash — this is the
+  // "empty trash" / "delete forever" action, not a shortcut around it.
+  const entry = await client.contentEntry.findFirst({
+    where: {
+      id: input.entryId,
+      contentTypeId: contentType.id,
+      deletedAt: { not: null },
+      OR: tenantId === null || ctx.isGlobal ? [{ tenantId: null }, ...(tenantId ? [{ tenantId }] : [])] : [{ tenantId }],
+    },
+  })
+  if (!entry) return fail("not_found", "Entry not found in trash")
+
+  const authFailure = checkDeletionAuthority(actor, entry)
+  if (authFailure) return authFailure
+
+  await client.contentEntry.delete({ where: { id: entry.id } })
+
+  await invalidateContentCaches(tenantSlug, input.contentTypeSlug, tenantId)
+  logAudit({
+    tenantId: tenantId ?? undefined,
+    userId: actorUserId(actor) ?? undefined,
+    action: AuditAction.CONTENT_PERMANENTLY_DELETED,
     entity: "content_entry",
     entityId: entry.id,
     data: { contentType: input.contentTypeSlug },

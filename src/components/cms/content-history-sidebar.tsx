@@ -1,10 +1,11 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
+import { useTheme } from "next-themes"
 import { 
   History, Clock, RotateCcw, User, 
-  CheckCircle2, FileText, AlertCircle, Loader2,
-  ChevronRight, Calendar, ArrowLeft, GitCompare
+  FileText, Loader2,
+  Calendar, ArrowLeft, GitCompare
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -22,11 +23,14 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 
+import { useIsMobile } from "@/hooks/use-mobile"
+
 interface Version {
   id: string
   version: number
   changeType: string
   changedBy: string | null
+  changedByName?: string | null
   changeSummary: string | null
   createdAt: string
   publishedAt: string | null
@@ -37,7 +41,8 @@ interface ContentHistorySidebarProps {
   contentTypeSlug: string
   entryId: string
   currentData?: any
-  onRestoreSuccess: (newData: any) => void
+  canRestore?: boolean
+  onRestoreSuccess: (data: any, entry: { updatedAt: string; status: string; scheduledAt: string | null }) => void
 }
 
 export function ContentHistorySidebar({
@@ -45,8 +50,11 @@ export function ContentHistorySidebar({
   contentTypeSlug,
   entryId,
   currentData = {},
+  canRestore = true,
   onRestoreSuccess
 }: ContentHistorySidebarProps) {
+  const { resolvedTheme } = useTheme()
+  const isMobile = useIsMobile()
   const { confirm, dialog: confirmDialog } = useConfirm()
   const [open, setOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -56,24 +64,35 @@ export function ContentHistorySidebar({
   const [diffData, setDiffData] = useState<any>(null)
   const [loadingDiff, setLoadingDiff] = useState(false)
 
-  const fetchVersions = async () => {
+  const fetchVersions = useCallback(async (signal?: AbortSignal) => {
     setLoading(true)
     try {
-      const res = await fetch(`/api/tenant/${tenantSlug}/content-types/slug/${contentTypeSlug}/entries/${entryId}/versions`)
+      const res = await fetch(
+        `/api/tenant/${encodeURIComponent(tenantSlug)}/content-types/slug/${encodeURIComponent(contentTypeSlug)}/entries/${encodeURIComponent(entryId)}/versions`,
+        { signal },
+      )
+      if (signal?.aborted) return
       if (res.ok) {
         const data = await res.json()
         setVersions(data.versions || [])
+      } else {
+        toast({ variant: "destructive", title: "Gagal Memuat Riwayat Versi" })
       }
     } catch (error) {
+      if (signal?.aborted) return
       console.error("Error fetching versions:", error)
+      toast({ variant: "destructive", title: "Gagal Memuat Riwayat Versi" })
     } finally {
-      setLoading(false)
+      if (!signal?.aborted) setLoading(false)
     }
-  }
+  }, [tenantSlug, contentTypeSlug, entryId])
 
   useEffect(() => {
-    if (open) fetchVersions()
-  }, [open, entryId])
+    if (!open) return
+    const controller = new AbortController()
+    void fetchVersions(controller.signal)
+    return () => controller.abort()
+  }, [open, fetchVersions])
 
   const handleRestore = async (versionId: string) => {
     if (
@@ -99,7 +118,8 @@ export function ContentHistorySidebar({
           title: "✨ Versi Berhasil Dipulihkan", 
           description: "Data konten telah dikembalikan ke revisi yang dipilih.",
         })
-        onRestoreSuccess(data.entry.data)
+        const { updatedAt, status, scheduledAt } = data.entry
+        onRestoreSuccess(data.entry.data, { updatedAt, status, scheduledAt })
         setOpen(false)
         setDiffVersionId(null)
       } else {
@@ -116,10 +136,15 @@ export function ContentHistorySidebar({
     setLoadingDiff(true)
     setDiffVersionId(versionId)
     try {
-      const res = await fetch(`/api/tenant/${tenantSlug}/content-types/slug/${contentTypeSlug}/entries/${entryId}/versions/${versionId}`)
+      const res = await fetch(
+        `/api/tenant/${encodeURIComponent(tenantSlug)}/content-types/slug/${encodeURIComponent(contentTypeSlug)}/entries/${encodeURIComponent(entryId)}/versions/${encodeURIComponent(versionId)}`,
+      )
       if (res.ok) {
         const data = await res.json()
         setDiffData(data.version.data)
+      } else {
+        toast({ variant: "destructive", title: "Gagal memuat perbandingan versi" })
+        setDiffVersionId(null)
       }
     } catch (error) {
       console.error("Error fetching version data for diff:", error)
@@ -141,7 +166,7 @@ export function ContentHistorySidebar({
           className="h-9 px-3.5 rounded-xl text-xs font-bold border-border/80 hover:bg-muted transition-all text-muted-foreground hover:text-foreground cursor-pointer gap-1.5 shadow-xs"
         >
           <History className="h-3.5 w-3.5 text-primary" />
-          History
+          Riwayat
         </Button>
       </DialogTrigger>
 
@@ -194,14 +219,14 @@ export function ContentHistorySidebar({
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    <div className="rounded-xl border border-border/80 overflow-hidden bg-background">
+                    <div className="rounded-xl border border-border/80 overflow-x-auto bg-background">
                       <ReactDiffViewer 
                         oldValue={JSON.stringify(diffData || {}, null, 2)} 
                         newValue={JSON.stringify(currentData || {}, null, 2)} 
-                        splitView={true}
+                        splitView={!isMobile}
                         leftTitle={`Versi Arsip`}
                         rightTitle={`Data Saat Ini`}
-                        useDarkTheme={false}
+                        useDarkTheme={resolvedTheme === "dark"}
                       />
                     </div>
                     <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
@@ -212,14 +237,16 @@ export function ContentHistorySidebar({
                       >
                         Tutup Diff
                       </Button>
-                      <Button 
-                        onClick={() => handleRestore(diffVersionId)}
-                        disabled={!!restoring}
-                        className="bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl h-9 px-4 text-xs font-bold shadow-xs cursor-pointer gap-1.5"
-                      >
-                        {restoring === diffVersionId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
-                        Pulihkan Versi Ini
-                      </Button>
+                      {canRestore && (
+                        <Button 
+                          onClick={() => handleRestore(diffVersionId)}
+                          disabled={!!restoring}
+                          className="bg-primary hover:bg-primary/90 text-primary-foreground rounded-xl h-9 px-4 text-xs font-bold shadow-xs cursor-pointer gap-1.5"
+                        >
+                          {restoring === diffVersionId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                          Pulihkan Versi Ini
+                        </Button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -274,7 +301,7 @@ export function ContentHistorySidebar({
                         </p>
                         <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground font-medium">
                           <User className="h-3 w-3 text-muted-foreground/70" />
-                          <span>Pengubah: <strong className="text-foreground">{v.changedBy ? v.changedBy.substring(0, 12) : 'Sistem'}</strong></span>
+                          <span>Pengubah: <strong className="text-foreground">{v.changedByName || (v.changedBy ? v.changedBy.substring(0, 12) : "Sistem")}</strong></span>
                         </div>
                       </div>
                       
@@ -289,20 +316,22 @@ export function ContentHistorySidebar({
                             <FileText className="h-3 w-3 text-primary" />
                             Bandingkan
                           </Button>
-                          <Button 
-                            size="sm" 
-                            variant="secondary" 
-                            disabled={!!restoring}
-                            onClick={() => handleRestore(v.id)}
-                            className="h-8 rounded-xl text-xs font-semibold hover:bg-primary/10 hover:text-primary transition-all cursor-pointer gap-1"
-                          >
-                            {restoring === v.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <RotateCcw className="h-3 w-3" />
-                            )}
-                            Pulihkan
-                          </Button>
+                          {canRestore && (
+                            <Button 
+                              size="sm" 
+                              variant="secondary" 
+                              disabled={!!restoring}
+                              onClick={() => handleRestore(v.id)}
+                              className="h-8 rounded-xl text-xs font-semibold hover:bg-primary/10 hover:text-primary transition-all cursor-pointer gap-1"
+                            >
+                              {restoring === v.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <RotateCcw className="h-3 w-3" />
+                              )}
+                              Pulihkan
+                            </Button>
+                          )}
                         </div>
                       )}
                     </div>

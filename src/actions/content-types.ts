@@ -5,10 +5,13 @@ import { getServerSession } from "next-auth/next"
 import { authOptions } from "@/lib/auth"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { getTenantDb } from "@/lib/database"
+import { TenantDatabaseUnavailableError } from "@/lib/tenant-database-error"
 import { checkPermission, PERMISSIONS } from "@/lib/rbac"
 import { createContentTypeSchema, updateContentTypeSchema } from "@/lib/validations/admin"
 import { revalidatePath } from "next/cache"
 import { parseSchemaFieldOptions } from "./content-pipeline"
+import { assertSchemaEditable } from "@/lib/schema-lock"
+import { removeMemberGrantsForContentTypes } from "@/lib/member-permission-cleanup"
 
 export async function getContentTypesAction(tenantSlug: string) {
   try {
@@ -41,7 +44,6 @@ export async function getContentTypesAction(tenantSlug: string) {
               }
             }
           },
-          ...(access.isGlobal ? [{ tenantId: null }] : [])
         ]
       },
       include: {
@@ -76,6 +78,7 @@ export async function getContentTypesAction(tenantSlug: string) {
 
     return { contentTypes: contentTypesWithCounts }
   } catch (error) {
+    if (error instanceof TenantDatabaseUnavailableError) return { error: error.message }
     console.error("Error fetching content types:", error)
     return { error: "Internal server error" }
   }
@@ -95,14 +98,17 @@ export async function getContentTypeAction(tenantSlug: string, id: string) {
 
     const tenantDb = await getTenantDb(tenantSlug)
 
+    // No draftTemplateId:null filter here (unlike the list action above) —
+    // a single-item lookup by id is also how the edit pages reach a
+    // template's materialized draft rows while the SaCMS team edits them
+    // (see schema-templates/[id]/route.ts's PATCH), and slug uniqueness
+    // already means a draft row can't collide with a real one.
     const contentType = await tenantDb.contentType.findFirst({
       where: {
         id,
-        draftTemplateId: null,
         OR: [
           { tenantId: access.tenantId },
           { tenants: { some: { tenantId: access.tenantId, enabled: true } } },
-          ...(access.isGlobal ? [{ tenantId: null }] : [])
         ]
       },
       include: {
@@ -137,14 +143,14 @@ export async function getContentTypeBySlugAction(tenantSlug: string, slug: strin
 
     const tenantDb = await getTenantDb(tenantSlug)
 
+    // Same reasoning as getContentTypeAction above — no draftTemplateId:null
+    // filter, so this also resolves a template's materialized draft rows.
     const contentType = await tenantDb.contentType.findFirst({
       where: {
         slug,
-        draftTemplateId: null,
         OR: [
           { tenantId: access.tenantId },
           { tenants: { some: { tenantId: access.tenantId, enabled: true } } },
-          ...(access.isGlobal ? [{ tenantId: null }] : [])
         ]
       },
       include: {
@@ -176,12 +182,15 @@ export async function createContentTypeAction(tenantSlug: string, data: any) {
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_TYPE_CREATE)
     if (!rbac.allowed) return { error: "Forbidden" }
 
+    const lockError = await assertSchemaEditable(access.tenantId)
+    if (lockError) return lockError
+
     const result = createContentTypeSchema.safeParse(data)
     if (!result.success) {
       console.error("Zod validation error in createContentTypeAction:", result.error)
       return { error: result.error.issues[0]?.message ?? "Validation failed" }
     }
-    const { name, slug, description, showInCms, docxTemplateUrl, fields } = result.data
+    const { name, slug, description, showInCms, docxTemplateUrl, fields, groupId } = result.data
 
     const { enforcePlanLimit } = await import("@/lib/plan-enforcement")
     const enforcement = await enforcePlanLimit(access.tenantId, "content_types", session.user.id)
@@ -190,13 +199,18 @@ export async function createContentTypeAction(tenantSlug: string, data: any) {
     const tenantDb = await getTenantDb(tenantSlug)
 
     const existingContentType = await tenantDb.contentType.findFirst({
-      where: { 
+      where: {
         tenantId: access.tenantId,
         slug: slug
       },
     })
 
     if (existingContentType) return { error: "A content type with this slug already exists" }
+
+    if (groupId) {
+      const group = await tenantDb.contentTypeGroup.findFirst({ where: { id: groupId, tenantId: access.tenantId } })
+      if (!group) return { error: "Grup tidak ditemukan" }
+    }
 
     const contentType = await tenantDb.contentType.create({
       data: {
@@ -206,6 +220,7 @@ export async function createContentTypeAction(tenantSlug: string, data: any) {
         description,
         showInCms: showInCms ?? true,
         docxTemplateUrl,
+        groupId: groupId ?? null,
         isPublished: true,
         schemaFields: {
           create: fields
@@ -255,9 +270,12 @@ export async function updateContentTypeAction(tenantSlug: string, id: string, da
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_TYPE_UPDATE)
     if (!rbac.allowed) return { error: "Forbidden" }
 
+    const lockError = await assertSchemaEditable(access.tenantId)
+    if (lockError) return lockError
+
     const result = updateContentTypeSchema.safeParse(data)
     if (!result.success) return { error: result.error.issues[0]?.message ?? "Validation failed" }
-    const { name, description, showInCms, docxTemplateUrl, fields } = result.data
+    const { name, description, showInCms, docxTemplateUrl, fields, groupId } = result.data
 
     const tenantDb = await getTenantDb(tenantSlug)
 
@@ -270,17 +288,24 @@ export async function updateContentTypeAction(tenantSlug: string, id: string, da
     const isGlobal = existingContentType.tenantId === null
     const isOwnedByOther = existingContentType.tenantId !== null && existingContentType.tenantId !== access.tenantId
 
-    if (isGlobal && !access.isGlobal) {
+    if (isGlobal) {
       return { error: "Global content types cannot be modified by tenant admins" }
     }
     if (isOwnedByOther) {
       return { error: "Cross-tenant content types cannot be modified by tenant admins" }
     }
 
+    if (groupId) {
+      const group = await tenantDb.contentTypeGroup.findFirst({ where: { id: groupId, tenantId: access.tenantId } })
+      if (!group) return { error: "Grup tidak ditemukan" }
+    }
+
     const updatedContentType = await tenantDb.$transaction(async (tx) => {
-      await tx.schemaField.deleteMany({
-        where: { contentTypeId: id }
-      })
+      if (fields !== undefined) {
+        await tx.schemaField.deleteMany({
+          where: { contentTypeId: id }
+        })
+      }
 
       return await tx.contentType.update({
         where: { id },
@@ -289,21 +314,26 @@ export async function updateContentTypeAction(tenantSlug: string, id: string, da
           description,
           showInCms: showInCms !== undefined ? showInCms : (existingContentType as any).showInCms ?? true,
           docxTemplateUrl: docxTemplateUrl !== undefined ? docxTemplateUrl : existingContentType.docxTemplateUrl,
-          schemaFields: {
-            create: fields?.map((field: any, index: number) => ({
-              name: field.name,
-              slug: field.slug,
-              type: field.type,
-              required: field.required || false,
-              unique: field.unique || false,
-              options: field.options || {},
-              jsonPath: field.jsonPath || null,
-              relationSlug: field.type === "relation" 
-                ? (field.relationSlug || field.targetSlug || (typeof field.options === 'object' ? field.options?.targetSlug : null) || null)
-                : null,
-              order: index,
-            })) || [],
-          },
+          groupId: groupId !== undefined ? groupId : existingContentType.groupId,
+          ...(fields !== undefined
+            ? {
+                schemaFields: {
+                  create: fields.map((field: any, index: number) => ({
+                    name: field.name,
+                    slug: field.slug,
+                    type: field.type,
+                    required: field.required || false,
+                    unique: field.unique || false,
+                    options: field.options || {},
+                    jsonPath: field.jsonPath || null,
+                    relationSlug: field.type === "relation"
+                      ? (field.relationSlug || field.targetSlug || (typeof field.options === 'object' ? field.options?.targetSlug : null) || null)
+                      : null,
+                    order: index,
+                  })),
+                },
+              }
+            : {}),
         },
         include: {
           schemaFields: { orderBy: { order: 'asc' } },
@@ -336,6 +366,9 @@ export async function deleteContentTypeAction(tenantSlug: string, id: string) {
     const rbac = await checkPermission(tenantSlug, PERMISSIONS.CONTENT_TYPE_DELETE)
     if (!rbac.allowed) return { error: "Forbidden" }
 
+    const lockError = await assertSchemaEditable(access.tenantId)
+    if (lockError) return lockError
+
     const tenantDb = await getTenantDb(tenantSlug)
 
     const existingContentType = await tenantDb.contentType.findUnique({
@@ -348,7 +381,7 @@ export async function deleteContentTypeAction(tenantSlug: string, id: string) {
     const isGlobal = existingContentType.tenantId === null
     const isOwnedByOther = existingContentType.tenantId !== null && existingContentType.tenantId !== access.tenantId
 
-    if (isGlobal && !access.isGlobal) {
+    if (isGlobal) {
       return { error: "Global content types cannot be deleted by tenant admins" }
     }
     if (isOwnedByOther) {
@@ -361,12 +394,12 @@ export async function deleteContentTypeAction(tenantSlug: string, id: string) {
         relationSlug: existingContentType.slug,
         NOT: { contentTypeId: id },
         OR: [
-          { contentType: { tenantId: access.tenantId } },
-          { singleType: { tenantId: access.tenantId } },
-          { component: { tenantId: access.tenantId } },
-          { contentType: { tenantId: null } },
-          { singleType: { tenantId: null } },
-          { component: { tenantId: null } },
+          { contentType: { tenantId: access.tenantId, draftTemplateId: null } },
+          { singleType: { tenantId: access.tenantId, draftTemplateId: null } },
+          { component: { tenantId: access.tenantId, draftTemplateId: null } },
+          { contentType: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } } },
+          { singleType: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } } },
+          { component: { tenantId: null, draftTemplateId: null, tenants: { some: { tenantId: access.tenantId, enabled: true } } } },
         ],
       },
       include: {
@@ -384,6 +417,7 @@ export async function deleteContentTypeAction(tenantSlug: string, id: string) {
     }
 
     await tenantDb.contentType.delete({ where: { id } })
+    await removeMemberGrantsForContentTypes(tenantDb, access.tenantId, [existingContentType.slug])
 
     revalidatePath(`/dashboard/${tenantSlug}/developer/content-types`)
     revalidatePath(`/dashboard/${tenantSlug}/cms`)

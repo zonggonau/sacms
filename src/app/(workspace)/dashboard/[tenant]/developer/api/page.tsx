@@ -1,8 +1,10 @@
 "use client"
 
 import { useState, useEffect, useMemo, useTransition, Suspense } from "react"
+import Link from "next/link"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { useSession } from "next-auth/react"
+import { copyToClipboard } from "@/lib/clipboard"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -32,6 +34,7 @@ import { useToast } from "@/hooks/use-toast"
 import { getContentTypesAction } from "@/actions/content-types"
 import { getSingleTypesAction } from "@/actions/single-types"
 import { getApiTokensAction } from "@/actions/api-keys"
+import { resolveExplorerUrl } from "@/lib/api/explorer-url"
 import { recallApiTokenPlain } from "@/lib/api-token-storage"
 import { cn } from "@/lib/utils"
 import { GraphQLTab } from "./graphql-tab"
@@ -118,7 +121,7 @@ function ApiExplorerContent() {
 
   useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/login")
+      router.push("/auth/login")
     }
   }, [status, router])
 
@@ -127,11 +130,10 @@ function ApiExplorerContent() {
     const fetchData = async () => {
       if (!tenantSlug || status !== "authenticated") return
       try {
-        const [ctData, stData, tokensData, settingsRes] = await Promise.all([
+        const [ctData, stData, tokensData] = await Promise.all([
           getContentTypesAction(tenantSlug),
           getSingleTypesAction(tenantSlug),
           getApiTokensAction(tenantSlug),
-          fetch(`/api/tenant/${tenantSlug}/settings`).catch(() => null)
         ])
 
         if (ctData && !ctData.error) {
@@ -162,8 +164,12 @@ function ApiExplorerContent() {
         // the API Keys page right after create/regenerate.
         if (tokensData && !tokensData.error && Array.isArray(tokensData.tokens) && tokensData.tokens.length > 0) {
           const t = tokensData.tokens[0]
-          setPrimaryToken({ id: t.id, tenantId: t.tenantId, name: t.name, permissions: Array.isArray(t.permissions) ? t.permissions.filter((p: unknown): p is string => typeof p === "string") : [] })
-          const recalled = recallApiTokenPlain(t.tenantId, t.id)
+          // This page only ever lists a regular, always-tenant-scoped API
+          // key — tenantId is only ever null for the separate platform-level
+          // "mcp-global-schema" token type, which never appears here.
+          const primaryTenantId: string = t.tenantId || ""
+          setPrimaryToken({ id: t.id, tenantId: primaryTenantId, name: t.name, permissions: Array.isArray(t.permissions) ? t.permissions.filter((p: unknown): p is string => typeof p === "string") : [] })
+          const recalled = recallApiTokenPlain(primaryTenantId, t.id)
           if (recalled) setSelectedToken(recalled)
         }
       } catch (err) {
@@ -183,12 +189,12 @@ function ApiExplorerContent() {
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement("a")
       a.href = url
-      a.download = `${tenantSlug}-openapi.yaml`
+      a.download = `${tenantSlug}-openapi.json`
       document.body.appendChild(a)
       a.click()
       window.URL.revokeObjectURL(url)
       document.body.removeChild(a)
-      toast({ title: "OpenAPI Berhasil Diekspor", description: `${tenantSlug}-openapi.yaml telah diunduh.` })
+      toast({ title: "OpenAPI Berhasil Diekspor", description: `${tenantSlug}-openapi.json telah diunduh.` })
     } catch (err: any) {
       toast({ variant: "destructive", title: "Ekspor Gagal", description: err.message })
     } finally {
@@ -302,10 +308,10 @@ function ApiExplorerContent() {
       let type = ""
       
       if (contentIndex !== -1 && parts.length > contentIndex + 1) {
-        cleanSlug = parts[contentIndex + 1].split("/")[0]
+        cleanSlug = parts[contentIndex + 1].split(/[/?#]/)[0]
         type = "content"
       } else if (singleIndex !== -1 && parts.length > singleIndex + 1) {
-        cleanSlug = parts[singleIndex + 1].split("/")[0]
+        cleanSlug = parts[singleIndex + 1].split(/[/?#]/)[0]
         type = "single"
       }
       
@@ -330,11 +336,21 @@ function ApiExplorerContent() {
       return
     }
 
-    if (!selectedToken.trim()) {
+    if (method !== "GET" && !selectedToken.trim()) {
       toast({
         variant: "destructive",
         title: "Autentikasi Diperlukan",
-        description: "Masukkan API Token untuk menguji endpoint publik.",
+        description: "Operasi tulis (POST/PUT/DELETE) memerlukan API Token dengan izin yang sesuai.",
+      })
+      return
+    }
+
+    const url = resolveExplorerUrl(endpoint, window.location.origin, tenantSlug)
+    if (!url) {
+      toast({
+        variant: "destructive",
+        title: "Endpoint tidak didukung",
+        description: "Pilih endpoint API publik workspace ini melalui Quick Path Generator.",
       })
       return
     }
@@ -349,10 +365,12 @@ function ApiExplorerContent() {
     try {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
-        "Authorization": `Bearer ${selectedToken.trim()}`
+      }
+      if (selectedToken.trim()) {
+        headers["Authorization"] = `Bearer ${selectedToken.trim()}`
       }
       
-      const options: RequestInit = { method, headers }
+      const options: RequestInit = { method, headers, redirect: "error" }
       
       if (method !== "GET" && method !== "DELETE") {
         try {
@@ -370,7 +388,7 @@ function ApiExplorerContent() {
         }
       }
 
-      const res = await fetch(endpoint, options)
+      const res = await fetch(url, options)
       const endTime = performance.now()
       setResponseTime(Math.round(endTime - startTime))
       setResponseStatus(res.status)
@@ -408,9 +426,23 @@ function ApiExplorerContent() {
     }
   }
 
+  const appendQueryParam = (param: string, title = "Ditambahkan ke URL") => {
+    if (!endpoint.trim()) {
+      toast({
+        variant: "destructive",
+        title: "Endpoint Kosong",
+        description: "Pilih rute dari Quick Path Generator terlebih dahulu sebelum menambahkan parameter.",
+      })
+      return
+    }
+    const clean = endpoint.includes("?") ? `&${param}` : `?${param}`
+    setEndpoint((prev) => `${prev}${clean}`)
+    toast({ title, description: param })
+  }
+
   const handleCopyResponse = () => {
     if (!response) return
-    navigator.clipboard.writeText(JSON.stringify(response, null, 2))
+    copyToClipboard(JSON.stringify(response, null, 2))
     setCopiedResponse(true)
     setTimeout(() => setCopiedResponse(false), 2000)
     toast({ title: "Tersalin!", description: "Respon JSON disalin ke clipboard." })
@@ -418,11 +450,13 @@ function ApiExplorerContent() {
 
   const generateCurlSnippet = () => {
     const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000"
-    const fullUrl = endpoint.startsWith("http") ? endpoint : `${origin}${endpoint}`
+    const url = resolveExplorerUrl(endpoint, origin, tenantSlug)
+    if (!url) return "Pilih endpoint API publik workspace ini."
+    const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
     
-    let curl = `curl -X ${method} "${fullUrl}" \\\n  -H "Authorization: Bearer ${selectedToken || "YOUR_API_TOKEN"}" \\\n  -H "Content-Type: application/json"`
+    let curl = `curl -X ${method} ${quote(url.href)} \\\n  -H 'Authorization: Bearer YOUR_API_TOKEN' \\\n  -H 'Content-Type: application/json'`
     if (method === "POST" || method === "PUT") {
-      curl += ` \\\n  -d '${requestBody.replace(/\n/g, "")}'`
+      curl += ` \\\n  -d ${quote(requestBody)}`
     }
     return curl
   }
@@ -571,8 +605,8 @@ function ApiExplorerContent() {
                     {!primaryToken
                       ? "Belum ada API Key di workspace ini."
                       : selectedToken
-                      ? "Otomatis terisi dari key yang baru dibuat/di-generate ulang."
-                      : `Key "${primaryToken.name}" sudah ada, tapi nilai aslinya hanya ditampilkan sekali saat dibuat — salin dari halaman API Keys atau generate ulang.`}
+                      ? "Otomatis terisi dari key yang baru dibuat."
+                      : `Key "${primaryToken.name}" sudah ada, tapi nilai aslinya hanya ditampilkan sekali saat dibuat — salin dari tempat Anda menyimpannya, atau buat key baru di halaman API Keys.`}
                   </p>
                 </div>
               </div>
@@ -591,9 +625,9 @@ function ApiExplorerContent() {
                     className="h-9 text-xs rounded-xl border-border/80 shrink-0 font-bold"
                     asChild
                   >
-                    <a href={`/dashboard/${tenantSlug}/developer/api-keys`}>
+                    <Link href={`/dashboard/${tenantSlug}/developer/api-keys`}>
                       + Buat Key
-                    </a>
+                    </Link>
                   </Button>
                 )}
               </div>
@@ -747,24 +781,24 @@ function ApiExplorerContent() {
 
                 <CardContent className="p-4 space-y-3">
                   <Tabs defaultValue="filters" className="w-full">
-                    <TabsList className="bg-muted/40 border border-border/60 p-0.5 rounded-xl grid grid-cols-4 h-8">
-                      <TabsTrigger value="filters" className="rounded-lg text-[10px] font-bold py-1">
+                    <TabsList className="bg-muted/40 border border-border/60 p-0.5 rounded-xl flex overflow-x-auto sm:grid sm:grid-cols-4 h-auto gap-0.5">
+                      <TabsTrigger value="filters" className="rounded-lg text-[10px] font-bold py-1.5 px-2.5 whitespace-nowrap shrink-0">
                         Filters
                       </TabsTrigger>
-                      <TabsTrigger value="pagination" className="rounded-lg text-[10px] font-bold py-1">
+                      <TabsTrigger value="pagination" className="rounded-lg text-[10px] font-bold py-1.5 px-2.5 whitespace-nowrap shrink-0">
                         Paging & Search
                       </TabsTrigger>
-                      <TabsTrigger value="sort" className="rounded-lg text-[10px] font-bold py-1">
+                      <TabsTrigger value="sort" className="rounded-lg text-[10px] font-bold py-1.5 px-2.5 whitespace-nowrap shrink-0">
                         Sort & Fields
                       </TabsTrigger>
-                      <TabsTrigger value="relations" className="rounded-lg text-[10px] font-bold py-1">
+                      <TabsTrigger value="relations" className="rounded-lg text-[10px] font-bold py-1.5 px-2.5 whitespace-nowrap shrink-0">
                         Populate & i18n
                       </TabsTrigger>
                     </TabsList>
 
                     {/* TAB 1: FILTERS */}
                     <TabsContent value="filters" className="space-y-2 pt-2">
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                         {[
                           { op: "$eq", label: "Sama dengan", sample: "filters[title][$eq]=Tutorial" },
                           { op: "$ne", label: "Tidak sama", sample: "filters[status][$ne]=ARCHIVED" },
@@ -777,34 +811,27 @@ function ApiExplorerContent() {
                           { op: "$null", label: "Bernilai NULL", sample: "filters[cover][$null]=true" },
                           { op: "$notNull", label: "Tidak NULL", sample: "filters[cover][$notNull]=true" },
                         ].map((item, idx) => (
-                          <div 
+                          <button
                             key={idx}
-                            onClick={() => {
-                              const clean = endpoint.includes("?") ? `&${item.sample}` : `?${item.sample}`
-                              setEndpoint(prev => `${prev}${clean}`)
-                              toast({ title: "Parameter Ditambahkan", description: item.sample })
-                            }}
-                            className="p-2 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group flex flex-col justify-between"
+                            type="button"
+                            onClick={() => appendQueryParam(item.sample, "Parameter Ditambahkan")}
+                            className="w-full text-left p-2 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
-                            <div className="flex items-center justify-between">
+                            <div className="flex items-center justify-between w-full">
                               <code className="text-[10px] font-mono font-bold text-primary group-hover:underline">
                                 {item.op}
                               </code>
                               <span className="text-[9px] text-muted-foreground group-hover:text-primary font-bold">+ Sisip</span>
                             </div>
                             <p className="text-[10px] text-muted-foreground line-clamp-1 mt-0.5">{item.label}</p>
-                          </div>
+                          </button>
                         ))}
                       </div>
 
-                      <div 
-                        onClick={() => {
-                          const orSample = "filters[$or][0][category][$eq]=news&filters[$or][1][price][$lt]=10000"
-                          const clean = endpoint.includes("?") ? `&${orSample}` : `?${orSample}`
-                          setEndpoint(prev => `${prev}${clean}`)
-                          toast({ title: "Filter OR Ditambahkan" })
-                        }}
-                        className="p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group text-[11px]"
+                      <button
+                        type="button"
+                        onClick={() => appendQueryParam("filters[$or][0][category][$eq]=news&filters[$or][1][price][$lt]=10000", "Filter OR Ditambahkan")}
+                        className="w-full text-left p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group text-[11px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <div className="flex items-center justify-between font-mono text-[10px]">
                           <span className="font-bold text-primary">Logika OR ($or):</span>
@@ -813,7 +840,7 @@ function ApiExplorerContent() {
                         <code className="text-[10px] font-mono text-muted-foreground group-hover:text-foreground block truncate mt-0.5">
                           filters[$or][0][category][$eq]=news&filters[$or][1][price][$lt]=10000
                         </code>
-                      </div>
+                      </button>
                     </TabsContent>
 
                     {/* TAB 2: PAGINATION & SEARCH */}
@@ -823,14 +850,11 @@ function ApiExplorerContent() {
                         { title: "Pagination Format Terstruktur", code: "pagination[page]=1&pagination[pageSize]=25", desc: "Format nested, kompatibel dengan ekosistem headless CMS populer" },
                         { title: "Full-Text Search (FTS)", code: "search=kata_kunci", desc: "Pencarian full-text cepat di seluruh konten" },
                       ].map((item, idx) => (
-                        <div
+                        <button
                           key={idx}
-                          onClick={() => {
-                            const clean = endpoint.includes("?") ? `&${item.code}` : `?${item.code}`
-                            setEndpoint(prev => `${prev}${clean}`)
-                            toast({ title: "Ditambahkan ke URL", description: item.code })
-                          }}
-                          className="p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group"
+                          type="button"
+                          onClick={() => appendQueryParam(item.code)}
+                          className="w-full text-left p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-bold text-foreground">{item.title}</span>
@@ -838,7 +862,7 @@ function ApiExplorerContent() {
                           </div>
                           <code className="text-[11px] font-mono text-primary block mt-0.5">{item.code}</code>
                           <p className="text-[10px] text-muted-foreground mt-0.5">{item.desc}</p>
-                        </div>
+                        </button>
                       ))}
                     </TabsContent>
 
@@ -849,14 +873,11 @@ function ApiExplorerContent() {
                         { title: "Sort Dynamic Field (Asc)", code: "sort=price:asc", desc: "Urutkan berdasarkan field data JSON (misal harga terendah)" },
                         { title: "Field Selection", code: "fields=title,slug,price", desc: "Hanya ambil kolom tertentu untuk menghemat payload data" },
                       ].map((item, idx) => (
-                        <div
+                        <button
                           key={idx}
-                          onClick={() => {
-                            const clean = endpoint.includes("?") ? `&${item.code}` : `?${item.code}`
-                            setEndpoint(prev => `${prev}${clean}`)
-                            toast({ title: "Ditambahkan ke URL", description: item.code })
-                          }}
-                          className="p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group"
+                          type="button"
+                          onClick={() => appendQueryParam(item.code)}
+                          className="w-full text-left p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-bold text-foreground">{item.title}</span>
@@ -864,7 +885,7 @@ function ApiExplorerContent() {
                           </div>
                           <code className="text-[11px] font-mono text-primary block mt-0.5">{item.code}</code>
                           <p className="text-[10px] text-muted-foreground mt-0.5">{item.desc}</p>
-                        </div>
+                        </button>
                       ))}
                     </TabsContent>
 
@@ -873,17 +894,13 @@ function ApiExplorerContent() {
                       {[
                         { title: "Populate Semua Relasi", code: "populate=*", desc: "Ekspansi seluruh data relasi (author, category, tags)" },
                         { title: "Populate Relasi Spesifik", code: "populate=author,category", desc: "Ekspansi relasi tertentu saja" },
-                        { title: "Locale / Bahasa", code: "locale=id", desc: "Ambil entri dalam bahasa/locale tertentu" },
                         { title: "Filter Status (Full Access)", code: "status=DRAFT", desc: "Hanya untuk token full-access untuk melihat draft" },
                       ].map((item, idx) => (
-                        <div
+                        <button
                           key={idx}
-                          onClick={() => {
-                            const clean = endpoint.includes("?") ? `&${item.code}` : `?${item.code}`
-                            setEndpoint(prev => `${prev}${clean}`)
-                            toast({ title: "Ditambahkan ke URL", description: item.code })
-                          }}
-                          className="p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group"
+                          type="button"
+                          onClick={() => appendQueryParam(item.code)}
+                          className="w-full text-left p-2.5 rounded-xl bg-muted/20 border border-border/50 hover:bg-primary/5 hover:border-primary/30 transition-all cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-bold text-foreground">{item.title}</span>
@@ -891,7 +908,7 @@ function ApiExplorerContent() {
                           </div>
                           <code className="text-[11px] font-mono text-primary block mt-0.5">{item.code}</code>
                           <p className="text-[10px] text-muted-foreground mt-0.5">{item.desc}</p>
-                        </div>
+                        </button>
                       ))}
                     </TabsContent>
 
@@ -981,7 +998,7 @@ function ApiExplorerContent() {
                     variant="ghost"
                     size="sm"
                     onClick={() => {
-                      navigator.clipboard.writeText(generateCurlSnippet())
+                      copyToClipboard(generateCurlSnippet())
                       setCopiedSnippet(true)
                       setTimeout(() => setCopiedSnippet(false), 2000)
                       toast({ title: "cURL Tersalin!" })

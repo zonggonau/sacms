@@ -3,19 +3,43 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { db } from "@/lib/database"
 import { getPaymentProvider } from "@/lib/payment"
-import { getDynamicAccountPrices, getDynamicWorkspacePrices } from "@/lib/midtrans"
+import { getDynamicAccountPrices } from "@/lib/midtrans"
 import { validateBody } from "@/lib/validate"
 import { checkoutSchema } from "@/lib/validations"
 import { USER_PLAN_LIMITS } from "@/lib/constants/tenant-limits"
+import { resolveYearlyPrice } from "@/lib/billing/plan-price"
 import { STORAGE_QUOTA_TYPE, storageAddonRenewalRefusal } from "@/lib/billing/storage-addon"
-import {
-  MANAGED_INFRA_MONTHLY_FEE_IDR,
-  MANAGED_INFRA_MONTHLY_ID,
-  MANAGED_INFRA_SETUP_FEE_IDR,
-  MANAGED_INFRA_SETUP_ID,
-  isManagedInfraProduct,
-  managedInfraOrderRefusal,
-} from "@/lib/billing/managed-infra"
+import { rateLimit } from "@/lib/rate-limit"
+import { logAudit } from "@/lib/audit-log"
+
+function isCrossOriginCsrf(request: NextRequest): boolean {
+  const origin = request.headers.get("origin")
+  if (!origin) return false
+  try {
+    const originHost = new URL(origin).host.toLowerCase()
+    const requestHost = (
+      request.headers.get("x-forwarded-host") ||
+      request.headers.get("host") ||
+      request.nextUrl.host ||
+      ""
+    )
+      .split(",")[0]
+      .trim()
+      .toLowerCase()
+    if (!requestHost || originHost === requestHost) return false
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL
+    if (appUrl) {
+      try {
+        if (originHost === new URL(appUrl).host.toLowerCase()) return false
+      } catch {
+        // ignore invalid env
+      }
+    }
+    return true
+  } catch {
+    return true
+  }
+}
 
 /**
  * POST /api/checkout
@@ -24,17 +48,39 @@ import {
  */
 export async function POST(request: NextRequest) {
   try {
+    if (isCrossOriginCsrf(request)) {
+      return NextResponse.json({ error: "Cross-origin request forbidden" }, { status: 403 })
+    }
+
     const session = await getServerSession(authOptions)
 
     if (!session?.user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 
+    const rl = await rateLimit(`billing-checkout:${session.user.id}`, {
+      limit: 10,
+      windowSeconds: 60,
+    })
+    if (!rl.success) {
+      return NextResponse.json(
+        { error: "Terlalu banyak permintaan checkout. Coba lagi dalam 1 menit." },
+        { status: 429 },
+      )
+    }
+
     const result = await validateBody(request, checkoutSchema)
     if ("error" in result) return result.error
-    const { planId, tenantId, interval, type, renewsAddonId } = result.data
+    const { planId, tenantId: rawTenantId, interval, type, renewsAddonId } = result.data
+    const tenantId = rawTenantId ?? undefined
 
-    const isAiCreditPack = type === "ai_credits" || planId.startsWith("ai_pack_")
+    const { getAiCreditPack: lookupAiPack } = await import("@/lib/pricing")
+    const matchedDbAiPack =
+      type === "ai_credits" || planId.startsWith("ai_pack_") || !tenantId
+        ? await lookupAiPack(planId).catch(() => null)
+        : null
+    const isAiCreditPack =
+      type === "ai_credits" || planId.startsWith("ai_pack_") || Boolean(matchedDbAiPack)
     const isAccountPlan = !isAiCreditPack && (type === "account" || !tenantId)
 
     let amount = 0
@@ -48,38 +94,24 @@ export async function POST(request: NextRequest) {
     let dbTenant: any = null;
 
     if (isAiCreditPack) {
-      // Prefer the admin-editable CMS pricing table (sacms-ai-pricing) over
-      // the hardcoded AI_CREDIT_PACKS fallback, mirroring how plan pricing
-      // below already prefers its CMS table — otherwise a pack added only
-      // in the CMS 400s here, and a pack whose price/credits an admin
-      // changed in the CMS still gets charged/granted at the old hardcoded
-      // amount since the UI shows the CMS value but checkout never read it.
+      // Prefer the admin-editable AiCreditPack table over the hardcoded
+      // AI_CREDIT_PACKS fallback, mirroring how plan pricing below already
+      // prefers its own table — otherwise a pack added only there 400s
+      // here, and a pack whose price/credits an admin changed still gets
+      // charged/granted at the old hardcoded amount since the UI shows the
+      // table's value but checkout never read it.
       let packFound = false
       try {
-        const aiPricingType = await db.contentType.findFirst({ where: { slug: "sacms-ai-pricing" } })
-        if (aiPricingType) {
-          const entries = await db.contentEntry.findMany({
-            where: { contentTypeId: aiPricingType.id, status: "PUBLISHED" },
-          })
-          const match = entries.find((e) => {
-            let d = e.data
-            if (typeof d === "string") {
-              try { d = JSON.parse(d) } catch { d = {} }
-            }
-            const data = d as any
-            return (data.pack_slug || e.id) === planId
-          })
-          if (match) {
-            let d = match.data
-            if (typeof d === "string") {
-              try { d = JSON.parse(d) } catch { d = {} }
-            }
-            const data = d as any
-            amount = Number(data.price) || 0
-            planName = data.name || "AI Credits"
-            creditAmount = Number(data.credits) || 0
-            packFound = true
-          }
+        const { getAiCreditPack } = await import("@/lib/pricing")
+        const pack = await getAiCreditPack(planId)
+        if (pack && !pack.isActive) {
+          return NextResponse.json({ error: "AI credit pack is inactive" }, { status: 400 })
+        }
+        if (pack) {
+          amount = pack.price
+          planName = pack.name
+          creditAmount = pack.credits
+          packFound = true
         }
       } catch (e) {
         console.error("Error fetching dynamic AI credit pack price:", e)
@@ -102,10 +134,21 @@ export async function POST(request: NextRequest) {
       isAddon = true
     } else if (isAccountPlan) {
       // Logic for account plan pricing
-      const dynamicPrices = await getDynamicAccountPrices()
-      const prices = dynamicPrices[planId] || { monthly: 0, yearly: 0 }
-      amount = interval === 'year' ? prices.yearly : prices.monthly
-      planName = planId.charAt(0).toUpperCase() + planId.slice(1)
+      const { getAccountPlan } = await import("@/lib/pricing")
+      const plan = await getAccountPlan(planId)
+      if (plan && !plan.isActive) {
+        return NextResponse.json({ error: "Account plan is inactive" }, { status: 400 })
+      }
+      if (plan) {
+        const yearly = resolveYearlyPrice(plan.price, plan.yearlyPrice)
+        amount = interval === "year" ? yearly : plan.price
+        planName = plan.name
+      } else {
+        const dynamicPrices = await getDynamicAccountPrices()
+        const prices = dynamicPrices[planId] || { monthly: 0, yearly: 0 }
+        amount = interval === "year" ? prices.yearly : prices.monthly
+        planName = planId.charAt(0).toUpperCase() + planId.slice(1)
+      }
     } else {
       // Get tenant and verify access
       const tenant = await db.tenant.findFirst({
@@ -116,7 +159,7 @@ export async function POST(request: NextRequest) {
       })
       dbTenant = tenant
 
-      if (!tenant) {
+      if (!tenant || tenant.status === "deleting") {
         return NextResponse.json({ error: "Tenant not found" }, { status: 404 })
       }
 
@@ -139,14 +182,41 @@ export async function POST(request: NextRequest) {
       const BUILTIN_TOPUPS: Record<string, { name: string; price: number; quotaType: string; amountUnits: number }> = {
         topup_ai_500k: { name: "AI Booster (500K Tokens)", price: 25000, quotaType: "ai_tokens", amountUnits: 500000 },
         topup_ai_2m: { name: "AI Power Pack (2M Tokens)", price: 75000, quotaType: "ai_tokens", amountUnits: 2000000 },
-        [MANAGED_INFRA_SETUP_ID]: { name: "Database & Storage Sendiri — Setup + Bulan Pertama", price: MANAGED_INFRA_SETUP_FEE_IDR + MANAGED_INFRA_MONTHLY_FEE_IDR, quotaType: "managed_infra", amountUnits: 1 },
-        [MANAGED_INFRA_MONTHLY_ID]: { name: "Database & Storage Sendiri — Perpanjangan 1 Bulan", price: MANAGED_INFRA_MONTHLY_FEE_IDR, quotaType: "managed_infra", amountUnits: 1 },
+        // Kept short on purpose: checkout appends " Add-on" to this before
+        // sending it to Midtrans as item_details[].name, which has a hard
+        // 50-character limit — the old, longer names ("... — Setup + Bulan
+        // Pertama" / "... — Perpanjangan 1 Bulan") pushed the combined
+        // string past that, and Midtrans's own 400 response for an invalid
+        // item also makes its separate gross_amount/item-sum check fail
+        // (it drops the invalid item before summing), so this single cause
+        // surfaced as two confusing error messages at checkout.
         topup_api_500k: { name: "Extra API Quota (500K Calls)", price: 30000, quotaType: "api_calls", amountUnits: 500000 },
         hosting_annual_1yr: { name: "Cloud Edge Hosting (1 Tahun)", price: 650000, quotaType: "hosting_annual", amountUnits: 1 },
         hosting_bundle_domain_1yr: { name: "Cloud Edge Hosting + Domain .com (1 Tahun)", price: 850000, quotaType: "hosting_bundle", amountUnits: 1 },
       }
 
-      if (BUILTIN_TOPUPS[planId]) {
+      // Always consult admin-editable DB tables FIRST (WorkspacePlan, then Addon by slug or checkoutAlias)
+      // so admin price edits or deactivations immediately take precedence over legacy BUILTIN_TOPUPS defaults.
+      const { getWorkspacePlan, getAddon } = await import("@/lib/pricing")
+      const workspacePlan = await getWorkspacePlan(planId)
+      const addon = workspacePlan ? null : await getAddon(planId)
+      if (workspacePlan?.isActive === false || addon?.isActive === false) {
+        return NextResponse.json({ error: "Plan or add-on is inactive" }, { status: 400 })
+      }
+
+      if (workspacePlan) {
+        const yearlyPrice = resolveYearlyPrice(workspacePlan.price, workspacePlan.yearlyPrice)
+        amount = interval === "year" ? yearlyPrice : workspacePlan.price
+        planName = workspacePlan.name
+      } else if (addon) {
+        const monthlyPrice = addon.price ?? 0
+        const yearlyPrice = resolveYearlyPrice(monthlyPrice, addon.yearlyPrice)
+        amount = interval === "year" ? yearlyPrice : monthlyPrice
+        planName = addon.name
+        isAddon = true
+        addonQuotaType = addon.quotaType || undefined
+        addonAmountUnits = addon.amountUnits !== null && addon.amountUnits !== undefined ? Number(addon.amountUnits) : undefined
+      } else if (BUILTIN_TOPUPS[planId]) {
         const topup = BUILTIN_TOPUPS[planId]
         amount = topup.price
         planName = topup.name
@@ -154,85 +224,12 @@ export async function POST(request: NextRequest) {
         addonQuotaType = topup.quotaType
         addonAmountUnits = topup.amountUnits
       } else {
-        // Storage tiers (5/10/20/50/100GB, 1TB — see scripts/seed/seed-storage-addons.ts)
-        // and any other CMS-only addon resolve here, never as a BUILTIN_TOPUPS entry.
-        const pricingContentTypes = await db.contentType.findMany({
-          where: { slug: { in: ["sacms-workspace-pricing", "platform-pricing", "sacms-addons"] } }
-        })
-
-        if (pricingContentTypes.length > 0) {
-          const contentTypeIds = pricingContentTypes.map(ct => ct.id)
-          const planEntries = await db.contentEntry.findMany({
-            where: { contentTypeId: { in: contentTypeIds }, status: "PUBLISHED" }
-          })
-
-          const planEntry = planEntries.find(e => {
-            let d = e.data
-            if (typeof d === 'string') {
-              try { d = JSON.parse(d) } catch (e) { d = {} }
-            }
-            const data = d as any
-            return data.plan_slug === planId || data.addon_slug === planId || data.id === planId || e.id === planId || data.name?.toLowerCase() === planId.toLowerCase()
-          })
-
-          if (planEntry) {
-            let d = planEntry.data
-            if (typeof d === 'string') {
-              try { d = JSON.parse(d) } catch (e) { d = {} }
-            }
-            const data = d as any
-
-            let rawPrice = data.price || "0"
-            let monthlyPrice = 0
-            let yearlyPrice = 0
-            if (typeof rawPrice === 'string') {
-              monthlyPrice = parseInt(rawPrice.replace(/[^\d]/g, ''), 10) || 0
-            } else {
-              monthlyPrice = Number(rawPrice) || 0
-            }
-
-            if (data.yearly_price !== undefined) {
-              yearlyPrice = Number(data.yearly_price)
-            } else {
-              yearlyPrice = monthlyPrice * 10
-            }
-
-            amount = interval === 'year' ? yearlyPrice : monthlyPrice
-            planName = data.name || planId
-            const addonContentType = pricingContentTypes.find(ct => ct.slug === "sacms-addons")
-            isAddon = addonContentType?.id === planEntry.contentTypeId
-            if (isAddon) {
-              addonQuotaType = data.quota_type || undefined
-              addonAmountUnits = data.amount_units !== undefined ? (Number(data.amount_units) || 0) : undefined
-            }
-          } else {
-            const dynamicPrices = await getDynamicWorkspacePrices()
-            const prices = dynamicPrices[planId] || { monthly: 0, yearly: 0 }
-            amount = interval === 'year' ? prices.yearly : prices.monthly
-            // Fallback to hardcoded PLAN_PRICES if dynamic returns 0
-            if (!amount) {
-              const { PLAN_PRICES } = await import('@/lib/midtrans')
-              const base = PLAN_PRICES[planId] ?? 0
-              amount = interval === 'year' ? base * 10 : base
-            }
-          }
-        } else {
-          const dynamicPrices = await getDynamicWorkspacePrices()
-          const prices = dynamicPrices[planId] || { monthly: 0, yearly: 0 }
-          amount = interval === 'year' ? prices.yearly : prices.monthly
-          // Fallback to hardcoded PLAN_PRICES if dynamic returns 0
-          if (!amount) {
-            const { PLAN_PRICES } = await import('@/lib/midtrans')
-            const base = PLAN_PRICES[planId] ?? 0
-            amount = interval === 'year' ? base * 10 : base
-          }
-        }
+        const { PLAN_PRICES } = await import("@/lib/midtrans")
+        const base = PLAN_PRICES[planId] ?? 0
+        amount = interval === "year" ? resolveYearlyPrice(base) : base
+        planName = planId
       }
 
-      if (isManagedInfraProduct(planId)) {
-        const refusal = await managedInfraOrderRefusal(tenant.id, planId)
-        if (refusal) return NextResponse.json({ error: refusal }, { status: 409 })
-      }
       if (renewsAddonId) {
         const refusal = addonQuotaType === STORAGE_QUOTA_TYPE
           ? await storageAddonRenewalRefusal(tenant.id, renewsAddonId)
@@ -248,11 +245,17 @@ export async function POST(request: NextRequest) {
     // workspaces than the target plan allows, mirroring the same guard in
     // PUT /api/auth/user/plan.
     if (isAccountPlan) {
-      const targetConfig = USER_PLAN_LIMITS[planId]
-      if (targetConfig) {
+      const { getAccountPlan } = await import("@/lib/pricing")
+      const targetDbPlan = await getAccountPlan(planId).catch(() => null)
+      const targetMaxWorkspaces =
+        targetDbPlan?.maxWorkspaces ?? USER_PLAN_LIMITS[planId]?.max_workspaces
+      if (typeof targetMaxWorkspaces === "number" && targetMaxWorkspaces > 0) {
         const currentUser = await db.user.findUnique({ where: { id: session.user.id }, select: { plan: true } })
-        const currentConfig = USER_PLAN_LIMITS[currentUser?.plan || "free"]
-        if ((currentConfig?.max_workspaces ?? 0) > targetConfig.max_workspaces) {
+        const currentSlug = currentUser?.plan || "free"
+        const currentDbPlan = await getAccountPlan(currentSlug).catch(() => null)
+        const currentMaxWorkspaces =
+          currentDbPlan?.maxWorkspaces ?? USER_PLAN_LIMITS[currentSlug]?.max_workspaces ?? 0
+        if (currentMaxWorkspaces > targetMaxWorkspaces) {
           const { getGlobalWorkspaceId } = await import("@/lib/settings")
           const ownedWorkspaces = await db.tenantMember.count({
             where: {
@@ -261,12 +264,12 @@ export async function POST(request: NextRequest) {
               tenantId: { notIn: [await getGlobalWorkspaceId()] },
             },
           })
-          if (ownedWorkspaces > targetConfig.max_workspaces) {
+          if (ownedWorkspaces > targetMaxWorkspaces) {
             return NextResponse.json(
               {
-                error: `Cannot downgrade to "${planId}". You currently own ${ownedWorkspaces} workspaces but the plan allows max ${targetConfig.max_workspaces}. Please delete or transfer workspaces first.`,
+                error: `Cannot downgrade to "${planId}". You currently own ${ownedWorkspaces} workspaces but the plan allows max ${targetMaxWorkspaces}. Please delete or transfer workspaces first.`,
                 currentWorkspaces: ownedWorkspaces,
-                maxAllowed: targetConfig.max_workspaces,
+                maxAllowed: targetMaxWorkspaces,
               },
               { status: 400 },
             )
@@ -287,22 +290,30 @@ export async function POST(request: NextRequest) {
     const prefix = isAiCreditPack ? 'AIC' : (isAccountPlan ? 'ACC' : (isAddon ? 'ADD' : 'SUB'));
     const orderId = `${prefix}-${formattedDate}-${randomSuffix}`;
 
+    const isAccountScoped = isAccountPlan || isAiCreditPack
+
     // Get or create subscription
     let subscription = await db.subscription.findFirst({
-      where: isAccountPlan || isAiCreditPack
-        ? { userId: session.user.id, tenantId: { equals: null } as any } 
-        : { tenantId: dbTenant.id },
+      where: isAccountScoped
+        ? { userId: session.user.id, tenantId: null, tenantSlugSnapshot: null, status: { not: "archived" } }
+        : { tenantId: dbTenant.id, plan: dbTenant.plan, status: { not: "archived" } },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     })
 
     let credit = 0;
-    if (subscription && !isAddon && subscription.status !== 'canceled') {
+    if (subscription?.status === "active" && !isAddon) {
       const { calculateProratedAmount } = await import("@/lib/midtrans")
       const proration = await calculateProratedAmount(
         subscription.plan,
         planId,
         subscription.currentPeriodStart,
         subscription.currentPeriodEnd,
-        isAccountPlan
+        isAccountPlan,
+        {
+          currentBillingInterval: subscription.billingInterval,
+          currentRecurringAmount: subscription.recurringAmount,
+          newInterval: interval,
+        },
       )
       if (proration.isDowngrade && subscription.status === 'active') {
         return NextResponse.json(
@@ -334,7 +345,7 @@ export async function POST(request: NextRequest) {
       subscription = await db.subscription.create({
         data: {
           userId: session.user.id,
-          tenantId: (isAccountPlan || isAiCreditPack) ? null : dbTenant.id,
+          tenantId: isAccountScoped ? null : dbTenant.id,
           // Always start at the unpaid baseline — never the plan being
           // checked out. Writing the intended plan/period here (the old
           // behavior) meant an abandoned, never-paid checkout permanently
@@ -370,7 +381,7 @@ export async function POST(request: NextRequest) {
             ...(addonAmountUnits ? { amountUnits: addonAmountUnits } : {}),
             ...(renewsAddonId && addonQuotaType === STORAGE_QUOTA_TYPE ? { renewsAddonId } : {}),
           }
-        : { intendedPlan: planId, intendedInterval: interval }
+        : { intendedPlan: planId, intendedInterval: interval, intendedRecurringAmount: amount }
 
     // Create payment transaction record
     const transaction = await db.paymentTransaction.create({
@@ -408,14 +419,34 @@ export async function POST(request: NextRequest) {
       ],
     })
 
-    return NextResponse.json({
-      token: paymentResult.token,
-      redirect_url: paymentResult.redirectUrl,
-      provider: provider.name,
-      orderId,
-      subscriptionId: subscription.id,
-      transactionId: transaction.id,
+    logAudit({
+      userId: session.user.id,
+      tenantId: dbTenant?.id ?? undefined,
+      action: "billing.checkout_created",
+      entity: "PaymentTransaction",
+      entityId: transaction.id,
+      data: {
+        orderId,
+        planId,
+        interval,
+        amount: totalAmount,
+        isAccountPlan,
+        isAiCreditPack,
+        isAddon,
+      },
     })
+
+    return NextResponse.json(
+      {
+        token: paymentResult.token,
+        redirect_url: paymentResult.redirectUrl,
+        provider: provider.name,
+        orderId,
+        subscriptionId: subscription.id,
+        transactionId: transaction.id,
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    )
   } catch (error) {
     console.error("Error creating checkout session:", error)
     const message = error instanceof Error ? error.message : String(error)

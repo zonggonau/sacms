@@ -5,7 +5,11 @@
  */
 
 export function getSiteUrl(): string {
-  const envUrl = process.env.NEXTAUTH_URL || process.env.NEXT_PUBLIC_APP_URL || process.env.VERCEL_URL
+  const configured = process.env.NEXTAUTH_URL || process.env.NEXT_PUBLIC_APP_URL || process.env.VERCEL_URL
+  // CI builds with NEXTAUTH_URL=http://localhost:3000, and prerendered pages
+  // would carry that address into production.
+  const isLocal = /\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)([:/]|$)/.test(configured ?? "")
+  const envUrl = process.env.NODE_ENV === "production" && isLocal ? undefined : configured
   if (!envUrl) return "https://sacms.cloud"
   if (envUrl.startsWith("http://") || envUrl.startsWith("https://")) return envUrl.replace(/\/$/, "")
   return `https://${envUrl.replace(/\/$/, "")}`
@@ -16,7 +20,7 @@ export const SEO_CONFIG = {
   brandDetail: "Smart Content Management System",
   slogan: "Build smarter. Manage easier. Scale faster.",
   defaultTitle: "SaCMS — Smart Content Management System | Build smarter. Manage easier. Scale faster.",
-  defaultDescription: "SaCMS (Smart Content Management System) — Platform Headless CMS multi-tenant modern dengan database terisolasi per workspace, integrasi AI Assistant langsung dari IDE, custom domain untuk brand Anda sendiri, GraphQL API yang fleksibel, dan billing otomatis.",
+  defaultDescription: "SaCMS (Smart Content Management System) — Platform Headless CMS multi-tenant modern dengan database terisolasi per workspace, integrasi AI Assistant langsung dari IDE, custom domain untuk brand Anda sendiri, GraphQL API yang fleksibel, dan billing otomatis. Dibangun oleh talenta digital Papua Tengah.",
   keywords: [
     "SaCMS",
     "Smart Content Management System",
@@ -30,8 +34,12 @@ export const SEO_CONFIG = {
     "Strapi Alternative",
     "Custom Domain CMS",
     "Automated Billing CMS",
-    "Unlimited Media Storage",
-    "SaaS Headless CMS"
+    "Multi-Locale Headless CMS",
+    "S3 R2 MinIO Object Storage",
+    "SaaS Headless CMS",
+    "Startup Digital Papua",
+    "CMS Buatan Papua Tengah",
+    "Startup Teknologi Nabire"
   ],
   social: {
     twitter: "@sacms_cloud",
@@ -55,7 +63,7 @@ export function generatePlatformJsonLd() {
         "logo": {
           "@type": "ImageObject",
           "@id": `${baseUrl}/#logo`,
-          "url": `${baseUrl}/logo.svg`,
+          "url": `${baseUrl}/favicon-512.png`,
           "caption": "SaCMS Logo"
         },
         "description": SEO_CONFIG.defaultDescription,
@@ -84,14 +92,15 @@ export function generatePlatformJsonLd() {
           "description": "Free Starter Tier & Dedicated Enterprise Plan"
         },
         "featureList": [
-          "Hybrid Multi-Tenancy & Dedicated Database per Workspace",
-          "AI Schema Generator for Content Types & Relations",
-          "Dynamic GraphQL Schema & REST API",
-          "Model Context Protocol (MCP) Bridge for AI Coding Assistants",
-          "Custom Domain DNS Auto-Verification",
-          "Automated QRIS & Virtual Account Billing via Midtrans",
-          "7-Stage Content Workflow with Granular RBAC Permissions",
-          "Unlimited Object Storage with 0 Egress Fee"
+          "Hybrid Multi-Tenancy & Dedicated PostgreSQL 17 Appliance (BYODB/BYOS)",
+          "Dual Model Context Protocol (MCP v5.4 — 172 Tools, OAuth 2.1 PKCE, Live Sandbox Preview)",
+          "119-Language Multi-Locale + Bahasa Daerah & AI Locale Generator",
+          "AI Authoring Suite (AI Smart Fill, AI Schema Generator, Brand Voice, Media Analyze)",
+          "Dynamic GraphQL Schema & Strapi-Style REST API with Upstash Redis Cache",
+          "Custom Domain DNS Auto-Verification & Edge Routing",
+          "Automated QRIS & Virtual Account Billing via Midtrans Snap",
+          "7-Stage Content Workflow with Granular RBAC Permissions & Audit Log",
+          "Flexible Object Storage (Cloudflare R2 / AWS S3 / MinIO BYOS)"
         ],
         "author": {
           "@id": `${baseUrl}/#organization`
@@ -104,7 +113,7 @@ export function generatePlatformJsonLd() {
 /**
  * Generate JSON-LD for FAQs
  */
-export function generateFaqJsonLd(faqs: Array<{ question: string; answer: string }>) {
+export function generateFaqJsonLd(faqs: Array<{ question?: string | null; answer?: string | null }>) {
   if (!faqs || faqs.length === 0) return null
 
   return {
@@ -112,10 +121,10 @@ export function generateFaqJsonLd(faqs: Array<{ question: string; answer: string
     "@type": "FAQPage",
     "mainEntity": faqs.map((faq) => ({
       "@type": "Question",
-      "name": faq.question,
+      "name": faq.question ?? "",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": faq.answer.replace(/<[^>]*>/g, "")
+        "text": (faq.answer ?? "").replace(/<[^>]*>/g, "")
       }
     }))
   }
@@ -161,7 +170,7 @@ export function generateBlogPostJsonLd(post: {
       "name": "SaCMS — Smart Content Management System",
       "logo": {
         "@type": "ImageObject",
-        "url": `${baseUrl}/logo.svg`
+        "url": `${baseUrl}/favicon-512.png`
       }
     }
   }
@@ -190,7 +199,7 @@ export function generateDocsJsonLd() {
       "name": "SaCMS — Smart Content Management System",
       "logo": {
         "@type": "ImageObject",
-        "url": `${baseUrl}/logo.svg`
+        "url": `${baseUrl}/favicon-512.png`
       }
     }
   }

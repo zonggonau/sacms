@@ -13,6 +13,15 @@ import {
   ArrowRight
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb"
 import { getSiteUrl, SEO_CONFIG, generateBlogPostJsonLd } from "@/lib/seo"
 
 // ISR: Individual blog articles rebuild every 1 hour.
@@ -48,7 +57,7 @@ export async function generateMetadata({ params }: BlogDetailPageProps): Promise
 
   if (!post) {
     return {
-      title: "Artikel Tidak Ditemukan — SaCMS",
+      title: { absolute: "Artikel Tidak Ditemukan | SaCMS" },
       description: "Artikel yang Anda cari tidak ditemukan atau sudah dipindahkan.",
       robots: { index: false, follow: true },
     }
@@ -60,7 +69,7 @@ export async function generateMetadata({ params }: BlogDetailPageProps): Promise
     : [{ url: `${siteUrl}/og-image.png`, width: 1200, height: 630, alt: post.title }]
 
   return {
-    title: `${post.title} — SaCMS Blog`,
+    title: { absolute: `${post.title} | SaCMS Blog` },
     description: cleanDescription,
     keywords: [
       post.category || "Headless CMS",
@@ -76,7 +85,7 @@ export async function generateMetadata({ params }: BlogDetailPageProps): Promise
       title: post.title,
       description: cleanDescription,
       url: articleUrl,
-      siteName: "SaCMS — Smart Content Management System",
+      siteName: "SaCMS: Smart Content Management System",
       type: "article",
       locale: "id_ID",
       publishedTime: post.date,
@@ -152,11 +161,11 @@ export default async function BlogDetailPage({ params }: BlogDetailPageProps) {
       {/* Schema.org Structured Data */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd).replace(/</g, "\\u003c") }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd).replace(/</g, "\\u003c") }}
       />
 
       <main className="flex-1 pt-28 sm:pt-32 pb-24 relative overflow-hidden">
@@ -176,13 +185,29 @@ export default async function BlogDetailPage({ params }: BlogDetailPageProps) {
               <span>Kembali ke Blog</span>
             </Link>
 
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
-              <Link href="/" className="hover:text-foreground">Beranda</Link>
-              <ChevronRight className="w-3 h-3 text-muted-foreground/60" />
-              <Link href="/blog" className="hover:text-foreground">Blog</Link>
-              <ChevronRight className="w-3 h-3 text-muted-foreground/60" />
-              <span className="text-primary font-semibold truncate max-w-[200px]">{post.title}</span>
-            </div>
+            <Breadcrumb>
+              <BreadcrumbList className="gap-1.5 text-xs font-medium">
+                <BreadcrumbItem>
+                  <BreadcrumbLink asChild>
+                    <Link href="/">Beranda</Link>
+                  </BreadcrumbLink>
+                </BreadcrumbItem>
+                <BreadcrumbSeparator>
+                  <ChevronRight className="w-3 h-3 text-muted-foreground/60" />
+                </BreadcrumbSeparator>
+                <BreadcrumbItem>
+                  <BreadcrumbLink asChild>
+                    <Link href="/blog">Blog</Link>
+                  </BreadcrumbLink>
+                </BreadcrumbItem>
+                <BreadcrumbSeparator>
+                  <ChevronRight className="w-3 h-3 text-muted-foreground/60" />
+                </BreadcrumbSeparator>
+                <BreadcrumbItem>
+                  <BreadcrumbPage className="text-primary font-semibold truncate max-w-[200px]">{post.title}</BreadcrumbPage>
+                </BreadcrumbItem>
+              </BreadcrumbList>
+            </Breadcrumb>
           </div>
 
           {/* Article Header */}
@@ -214,13 +239,14 @@ export default async function BlogDetailPage({ params }: BlogDetailPageProps) {
             {/* Author Meta */}
             <div className="flex items-center justify-between pt-4 pb-2 border-y border-border/50">
               <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-full bg-primary/10 overflow-hidden border border-border/80 flex items-center justify-center shrink-0">
-                  {post.author_avatar ? (
-                    <img src={post.author_avatar} alt={post.author || "Author"} className="w-full h-full object-cover" />
-                  ) : (
-                    <User className="w-5 h-5 text-primary" />
+                <Avatar className="w-11 h-11 shrink-0 border border-border/80">
+                  {post.author_avatar && (
+                    <AvatarImage src={post.author_avatar} alt={post.author || "Author"} className="object-cover" />
                   )}
-                </div>
+                  <AvatarFallback className="bg-primary/10">
+                    <User className="w-5 h-5 text-primary" />
+                  </AvatarFallback>
+                </Avatar>
                 <div>
                   <p className="text-sm font-bold text-foreground">{post.author || "Tim SaCMS"}</p>
                   <p className="text-xs text-muted-foreground font-medium">Platform Engineering & Cloud Architecture</p>

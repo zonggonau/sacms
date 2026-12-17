@@ -7,7 +7,7 @@ import { WebhooksClient } from "./webhooks-client"
 
 export default async function TenantWebhooksPage({ params }: { params: Promise<{ tenant: string }> }) {
   const session = await getServerSession(authOptions)
-  if (!session?.user) redirect("/login")
+  if (!session?.user) redirect("/auth/login")
 
   const { tenant } = await params
   const access = await getTenantAccess(session, tenant)

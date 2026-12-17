@@ -7,6 +7,8 @@ import { createSingleTypeSchema, updateSingleTypeSchema } from "@/lib/validation
 import { processAutoSlugs } from "@/lib/slug"
 import { revalidatePath } from "next/cache"
 import { Prisma } from "@prisma/client"
+import { invalidateCache } from "@/lib/cache"
+import { hashPasswordFieldsRecursive, redactPasswordFields } from "@/lib/content/password-redaction"
 
 export async function getAdminSingleTypesAction() {
   try {
@@ -268,8 +270,18 @@ export async function saveAdminSingleTypeDataAction(singleTypeId: string, data: 
     if (!singleType) return { error: "Single type not found" }
 
     let processedData = data
-    if (data) {
-      processedData = await processAutoSlugs(
+    const existingAssignment = await db.tenantSingleTypeAssignment.findFirst({
+      where: { tenantId: null, singleTypeId },
+    })
+    const existingParsed =
+      existingAssignment?.data
+        ? (typeof existingAssignment.data === "string"
+            ? (() => { try { return JSON.parse(existingAssignment.data as string) } catch { return {} } })()
+            : (existingAssignment.data as Record<string, unknown>))
+        : {}
+
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      const slugged = await processAutoSlugs(
         null as any,
         singleTypeId,
         singleType.schemaFields,
@@ -278,11 +290,8 @@ export async function saveAdminSingleTypeDataAction(singleTypeId: string, data: 
         'single',
         db
       )
+      processedData = await hashPasswordFieldsRecursive(slugged, existingParsed, singleType.schemaFields)
     }
-
-    const existingAssignment = await db.tenantSingleTypeAssignment.findFirst({
-      where: { tenantId: null, singleTypeId },
-    })
 
     let assignment
     if (!existingAssignment) {
@@ -291,7 +300,7 @@ export async function saveAdminSingleTypeDataAction(singleTypeId: string, data: 
           tenantId: null,
           singleTypeId,
           enabled: true,
-          data: processedData ? JSON.stringify(processedData) : Prisma.JsonNull,
+          data: processedData ?? Prisma.JsonNull,
           publishedAt: publish ? new Date() : null,
         },
         include: { singleType: true },
@@ -300,20 +309,25 @@ export async function saveAdminSingleTypeDataAction(singleTypeId: string, data: 
       assignment = await db.tenantSingleTypeAssignment.update({
         where: { id: existingAssignment.id },
         data: {
-          data: processedData ? JSON.stringify(processedData) : undefined,
+          data: processedData ?? undefined,
           publishedAt: publish ? new Date() : undefined,
         },
         include: { singleType: true },
       })
     }
 
+    await invalidateCache(`public_api_single_global:*:${singleType.slug}`).catch(() => {})
     revalidatePath(`/admin/single-types`)
     revalidatePath(`/admin/single-types/${singleType.slug}`)
     
+    const finalData = assignment.data
+      ? (typeof assignment.data === 'string' ? JSON.parse(assignment.data) : assignment.data)
+      : null
+
     return {
       singleType: {
         ...assignment.singleType,
-        data: assignment.data ? (typeof assignment.data === 'string' ? JSON.parse(assignment.data) : assignment.data) : null,
+        data: finalData ? redactPasswordFields(finalData, singleType.schemaFields) : null,
         publishedAt: assignment.publishedAt,
       }
     }

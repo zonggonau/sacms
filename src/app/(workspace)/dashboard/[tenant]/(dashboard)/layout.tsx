@@ -9,6 +9,7 @@ import { isEnterpriseTenant } from "@/lib/license"
 import { isPlatformStaff } from "@/lib/platform-roles"
 import { SubscriptionGate } from "./subscription-gate"
 import { DashboardLayoutShell } from "@/components/dashboard/dashboard-layout-shell"
+import { TrialBanner } from "@/components/dashboard/trial-banner"
 
 export async function generateMetadata({
   params,
@@ -51,7 +52,7 @@ export default async function TenantDashboardLayout({
   
   const session = await getServerSession(authOptions)
   if (!session?.user) {
-    redirect("/login")
+    redirect("/auth/login")
   }
 
   if (resolvedParams.tenant === "account") {
@@ -98,12 +99,17 @@ export default async function TenantDashboardLayout({
     }),
   ])
 
-  // Enterprise mode bypasses subscription checks
+  // Explicit admin suspension always locks the workspace; Enterprise only bypasses subscription expiry
   const enterprise = await isEnterpriseTenant(access.tenantId, session.user.id)
-  const isExpired = enterprise ? false : (
-    tenantData?.status === "suspended" || 
-    (subscription?.currentPeriodEnd ? new Date() > subscription.currentPeriodEnd : false)
-  );
+  const isSuspended = tenantData?.status === "suspended"
+  const isExpired = isSuspended || (!enterprise && (
+    subscription?.currentPeriodEnd ? new Date() > subscription.currentPeriodEnd : false
+  ));
+  const lockReason = isSuspended
+    ? "suspended"
+    : subscription?.status === "trialing" || tenantData?.plan === "trial" || tenantData?.plan === "free"
+      ? "trial_expired"
+      : "subscription_expired"
 
   const hasDedicatedInfra = Boolean(
     tenantData?.databaseUrl ||
@@ -111,6 +117,9 @@ export default async function TenantDashboardLayout({
     enterprise
   )
   
+  const trialEndsAt =
+    !enterprise && !isExpired && subscription?.status === "trialing" ? subscription.currentPeriodEnd : null
+
   return (
     <DashboardLayoutShell
       sidebar={
@@ -123,9 +132,18 @@ export default async function TenantDashboardLayout({
         />
       }
       subscriptionGate={
-        <SubscriptionGate isExpired={isExpired} tenantId={access.tenantId}>
-          {children}
-        </SubscriptionGate>
+        <>
+          {trialEndsAt && (
+            <TrialBanner
+              endsAt={trialEndsAt.toISOString()}
+              initialNow={Date.now()}
+              upgradeHref={`/dashboard/${access.tenant.slug || access.tenantId}/subscriptions`}
+            />
+          )}
+          <SubscriptionGate isExpired={isExpired} lockReason={lockReason} tenantId={access.tenantId}>
+            {children}
+          </SubscriptionGate>
+        </>
       }
     />
   )

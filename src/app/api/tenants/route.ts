@@ -8,6 +8,7 @@ import { logAudit, AuditAction } from "@/lib/audit-log"
 import { randomBytes } from "crypto"
 import { provisionTenant } from "@/lib/tenant-provisioning"
 import { slugify } from "@/lib/slug"
+import { withWorkspaceCreation } from "@/lib/workspace-creation-limit"
 
 const createTenantSchema = z.object({
   name: z.string().min(2).max(100),
@@ -73,8 +74,13 @@ export async function GET() {
         daysRemaining = Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)))
       }
 
-      // Only a tenant that connected its own database (BYODB) is off the shared pool.
-      const hasDedicatedInfra = Boolean(t.databaseUrl)
+      // tenant.databaseUrl has no remaining writer since BYODB self-service was
+      // removed — an Enterprise-licensed account's dedicated database lives on
+      // the OWNER's masterDatabaseUrl instead (getOwnerMasterInfra), which this
+      // lightweight list endpoint doesn't resolve per-tenant to avoid N+1
+      // lookups; the plan-name fallback (same heuristic layout.tsx already
+      // uses) keeps this badge accurate for Enterprise tenants in the meantime.
+      const hasDedicatedInfra = Boolean(t.databaseUrl || t.plan?.toLowerCase().includes("enterprise"))
 
       return {
         id: t.id,
@@ -114,34 +120,18 @@ export async function POST(request: NextRequest) {
     const session = await getServerSession(authOptions)
     if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-    // Check workspace limit using centralized enforcement
-    const { enforceUserPlanLimit, validateWorkspacePlanBinding } = await import("@/lib/plan-enforcement")
-    const { getUserPlanConfig } = await import("@/lib/tenant-plan")
-    
-    const workspaceEnforcement = await enforceUserPlanLimit(session.user.id, "workspaces")
-    if (!workspaceEnforcement.allowed) {
-      return NextResponse.json({ 
-        error: workspaceEnforcement.message,
-        current: workspaceEnforcement.current,
-        max: workspaceEnforcement.max,
-        plan: workspaceEnforcement.planSlug,
-      }, { status: 403 })
-    }
-
     const result = await validateBody(request, createTenantSchema)
     if ("error" in result) return result.error
-    const { name, description, plan = "free", aiPrompt, websiteType } = result.data
-
-    // Validate workspace plan doesn't exceed user plan
-    const userPlan = await getUserPlanConfig(session.user.id)
-    const planBinding = validateWorkspacePlanBinding(userPlan.plan_slug, plan)
-    if (!planBinding.allowed) {
-      return NextResponse.json({ error: planBinding.message }, { status: 403 })
-    }
+    const { name, description, plan: requestedPlan, aiPrompt, websiteType } = result.data
+    // Self-service workspaces always start on "free"; paid plans require verified payment fulfillment.
+    const plan =
+      session.user.role === "super_admin" && requestedPlan
+        ? requestedPlan.trim().toLowerCase()
+        : "free"
 
     const slug = await generateUniqueSlug()
 
-    const tenant = await db.$transaction(async (tx) => {
+    const creation = await withWorkspaceCreation(session.user.id, plan, async (tx) => {
       const newTenant = await tx.tenant.create({
         data: {
           name,
@@ -193,6 +183,14 @@ export async function POST(request: NextRequest) {
 
       return newTenant
     })
+    if (!creation.ok) {
+      const { limit } = creation
+      return NextResponse.json({
+        error: creation.error,
+        ...(limit && { current: limit.current, max: limit.max, plan: limit.planSlug }),
+      }, { status: 403 })
+    }
+    const tenant = creation.value
 
     // Provision default content types and demo data asynchronously
     // We don't await here to return 201 faster, OR we await but rely on the provisioning status for UI

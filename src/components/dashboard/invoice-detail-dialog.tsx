@@ -4,10 +4,8 @@ import { useState } from "react"
 import { 
   Dialog, 
   DialogContent, 
-  DialogHeader, 
   DialogTitle, 
   DialogDescription,
-  DialogFooter
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -15,23 +13,17 @@ import {
   Download, 
   CreditCard, 
   RefreshCw, 
-  CheckCircle2, 
-  Clock, 
   XCircle, 
-  Building2, 
   Calendar, 
   Receipt,
-  FileText,
   Copy,
   Check,
   ShieldCheck,
-  Zap,
-  Loader2,
-  ExternalLink
 } from "lucide-react"
-import { generateInvoicePDF, InvoiceData } from "@/lib/pdf-generator"
+import { generateInvoicePDF } from "@/lib/pdf-generator"
 import { toast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
+import { copyToClipboard } from "@/lib/clipboard"
 
 export interface TransactionInvoiceItem {
   id: string
@@ -51,6 +43,8 @@ export interface TransactionInvoiceItem {
     } | null
   } | null
   rawResponse?: any
+  /** Resolved server-side from rawResponse (see resolvePurchaseLabel) — the real item this order was for. */
+  purchasedLabel?: string
 }
 
 interface InvoiceDetailDialogProps {
@@ -94,23 +88,66 @@ export function InvoiceDetailDialog({
     minute: "2-digit"
   })
 
-  // Detect plan or service item name
-  let serviceName = "Langganan Paket SaCMS Cloud"
-  if (invoice.orderId.startsWith("ACC-")) {
-    const rawPlan = invoice.subscription?.plan || "Starter"
-    serviceName = `Paket Akun SaaS (${rawPlan.charAt(0).toUpperCase() + rawPlan.slice(1)}) — Langganan Tahunan`
-  } else if (invoice.orderId.startsWith("SUB-")) {
-    const wsName = invoice.subscription?.tenant?.name || "Workspace"
-    const rawPlan = invoice.subscription?.plan || "Pro"
-    serviceName = `Workspace ${wsName} (${rawPlan.toUpperCase()}) — Langganan Tahunan`
-  } else if (invoice.orderId.startsWith("AI-")) {
-    serviceName = "Paket Booster AI Frontend & Schema Builder Credits"
-  } else if (invoice.rawResponse?.type === "ai_credits") {
-    serviceName = `${invoice.rawResponse.credits || "Booster"} AI Frontend Credits Pack`
+  const isAiCredits = invoice.rawResponse?.type === "ai_credits" || invoice.orderId.startsWith("AIC-") || invoice.orderId.startsWith("ADD-")
+  const isTemplateOrder = invoice.orderId.startsWith("TPL-") || invoice.rawResponse?.type === "website_template"
+  const isDomainOrder = invoice.orderId.startsWith("DOM-") || invoice.rawResponse?.type === "domain"
+  const billingCycleText =
+    invoice.rawResponse?.billingCycle === "monthly" || invoice.rawResponse?.billingInterval === "month"
+      ? "Langganan Bulanan"
+      : invoice.rawResponse?.billingCycle === "yearly" || invoice.rawResponse?.billingInterval === "year"
+        ? "Langganan Tahunan"
+        : null
+
+  let serviceName = invoice.purchasedLabel
+    ? billingCycleText && !isAiCredits && !isTemplateOrder && !isDomainOrder
+      ? `${invoice.purchasedLabel} — ${billingCycleText}`
+      : invoice.purchasedLabel
+    : "Layanan SaCMS Cloud"
+
+  if (!invoice.purchasedLabel) {
+    if (invoice.orderId.startsWith("ACC-")) {
+      const rawPlan = invoice.subscription?.plan || "Starter"
+      serviceName = `Paket Akun SaaS (${rawPlan.charAt(0).toUpperCase() + rawPlan.slice(1)})${billingCycleText ? ` — ${billingCycleText}` : ""}`
+    } else if (invoice.orderId.startsWith("SUB-")) {
+      const wsName = invoice.subscription?.tenant?.name || "Workspace"
+      const rawPlan = invoice.subscription?.plan || "Pro"
+      serviceName = `Workspace ${wsName} (${rawPlan.toUpperCase()})${billingCycleText ? ` — ${billingCycleText}` : ""}`
+    } else if (isAiCredits) {
+      serviceName = `${invoice.rawResponse?.credits || "Booster"} AI Credits Pack`
+    } else if (isTemplateOrder) {
+      serviceName = "Pembelian Lisensi Website Template (Sekali Bayar)"
+    } else if (isDomainOrder) {
+      serviceName = "Registrasi / Perpanjangan Custom Domain"
+    }
   }
 
+  const serviceDescription = isAiCredits
+    ? "Paket tambahan kredit AI untuk penulisan konten, Smart Fill, dan AI Schema Generator."
+    : isTemplateOrder
+      ? "Lisensi Website Template siap pakai beserta skema CMS untuk workspace SaCMS."
+      : isDomainOrder
+        ? "Layanan registrasi dan konfigurasi DNS custom domain untuk situs web workspace."
+        : "Layanan Headless CMS Multi-Tenant, API First Engine, Database, dan Media Storage."
+
+  // PDF-only split of the same data: the catalog name on its own (bold,
+  // primary) plus optional short context underneath — never one long
+  // concatenated sentence that gets ellipsized mid-word in the table cell.
+  const pdfPlanName = invoice.purchasedLabel
+    || (invoice.orderId.startsWith("ACC-")
+      ? `Paket Akun SaaS (${(invoice.subscription?.plan || "Starter").replace(/^./, (c) => c.toUpperCase())})`
+      : invoice.orderId.startsWith("SUB-")
+      ? `Workspace Plan (${(invoice.subscription?.plan || "Pro").toUpperCase()})`
+      : invoice.rawResponse?.type === "ai_credits"
+      ? `${invoice.rawResponse.credits || "Booster"} AI Frontend Credits Pack`
+      : "Langganan Paket SaCMS Cloud")
+  const pdfSubline = invoice.orderId.startsWith("SUB-")
+    ? `Workspace ${invoice.subscription?.tenant?.name || "Workspace"}`
+    : invoice.orderId.startsWith("ACC-")
+    ? "Langganan Akun SaaS"
+    : undefined
+
   const handleCopyOrderId = () => {
-    navigator.clipboard.writeText(invoice.orderId)
+    copyToClipboard(invoice.orderId)
     setCopied(true)
     toast({ title: "Order ID Disalin", description: invoice.orderId })
     setTimeout(() => setCopied(false), 2000)
@@ -128,7 +165,8 @@ export function InvoiceDetailDialog({
       }),
       customerName,
       customerEmail,
-      description: serviceName,
+      planName: pdfPlanName,
+      description: pdfSubline,
       paymentMethod: invoice.paymentType || invoice.paymentMethod || "Midtrans Gateway"
     })
     toast({ title: "Invoice Diunduh", description: `File PDF Invoice #${invoice.orderId} telah dibuat.` })
@@ -146,7 +184,7 @@ export function InvoiceDetailDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl p-0 overflow-hidden rounded-3xl border-border/80 bg-card shadow-2xl max-h-[92vh] flex flex-col">
+      <DialogContent className="sm:max-w-2xl p-0 overflow-hidden rounded-2xl border-border/80 bg-card shadow-2xl max-h-[92vh] flex flex-col">
         
         {/* Invoice Header */}
         <div className="p-6 pb-5 bg-muted/30 border-b border-border/70 shrink-0">
@@ -157,9 +195,13 @@ export function InvoiceDetailDialog({
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="font-black text-lg text-foreground tracking-tight">INVOICE</h3>
+                  <DialogTitle className="font-black text-lg text-foreground tracking-tight">INVOICE</DialogTitle>
+                  <DialogDescription className="sr-only">
+                    Rincian invoice dan status pembayaran untuk pesanan {invoice.orderId}.
+                  </DialogDescription>
                   <button 
                     type="button" 
+                    aria-label="Salin Order ID"
                     onClick={handleCopyOrderId}
                     className="inline-flex items-center gap-1 text-xs font-mono font-bold text-muted-foreground hover:text-foreground bg-muted/80 px-2 py-0.5 rounded-md transition-colors"
                     title="Salin Order ID"
@@ -241,7 +283,7 @@ export function InvoiceDetailDialog({
               <div className="space-y-1 pr-4">
                 <p className="font-bold text-foreground text-xs sm:text-sm">{serviceName}</p>
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Layanan Headless CMS Multi-Tenant, API First Engine, Dedicated Database, dan Media Storage.
+                  {serviceDescription}
                 </p>
               </div>
               <div className="text-right shrink-0">

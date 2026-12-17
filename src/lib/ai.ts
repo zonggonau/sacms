@@ -6,6 +6,7 @@ import { getTenantPlanConfig } from "./tenant-plan"
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 export interface AIConfig {
+  refundOnFailure?: boolean
   maxTokens?: number
   temperature?: number
   responseFormat?: "text" | "json_object"
@@ -23,12 +24,12 @@ interface UsageTotals {
 }
 
 /**
- * Resolve the single configured AI backend: Vercel AI Gateway. One Gateway
- * API key (Admin Settings → Mesin AI) covers every provider/model, so unlike
- * the old per-provider-key resolver there is no priority order to pick
- * between — just one credential and a model id in "provider/model" form.
+ * Builds the Gateway client from the configured credentials — shared by
+ * `resolveGatewayModel` (to make a model) and `fetchGatewayLanguageModels`
+ * (to list the whole catalog), so the apiKey/baseURL resolution can't drift
+ * between the two.
  */
-export async function resolveGatewayModel(overrideModel?: string): Promise<{ model: LanguageModel; modelId: string }> {
+async function buildGatewayFromConfig() {
   const { getResolvedAiConfig } = await import("./settings")
   const config = await getResolvedAiConfig()
 
@@ -51,8 +52,52 @@ export async function resolveGatewayModel(overrideModel?: string): Promise<{ mod
     apiKey: config.aiGatewayApiKey,
     ...(baseURL ? { baseURL } : {}),
   })
+  return { gateway, config }
+}
+
+/**
+ * Resolve the single configured AI backend: Vercel AI Gateway. One Gateway
+ * API key (Admin Settings → Mesin AI) covers every provider/model, so unlike
+ * the old per-provider-key resolver there is no priority order to pick
+ * between — just one credential and a model id in "provider/model" form.
+ */
+export async function resolveGatewayModel(overrideModel?: string): Promise<{ model: LanguageModel; modelId: string }> {
+  const { gateway, config } = await buildGatewayFromConfig()
   const modelId = overrideModel || config.defaultModel
   return { model: gateway(modelId), modelId }
+}
+
+export interface GatewayModelOption {
+  value: string
+  label: string
+  provider: string
+}
+
+let languageModelCatalogCache: { at: number; models: GatewayModelOption[] } | null = null
+const MODEL_CATALOG_CACHE_TTL_MS = 10 * 60 * 1000
+
+/**
+ * The live model catalog from the configured Gateway, language models only
+ * (the same catalog also lists image/video/embedding/speech/etc. models,
+ * which can't serve a chat/tool-calling feature — picking one would just
+ * fail at generation time with a confusing error). Cached in-memory briefly
+ * since this is a stable catalog that rarely changes and every model-picker
+ * render would otherwise re-fetch it from Vercel.
+ */
+export async function fetchGatewayLanguageModels(): Promise<GatewayModelOption[]> {
+  if (languageModelCatalogCache && Date.now() - languageModelCatalogCache.at < MODEL_CATALOG_CACHE_TTL_MS) {
+    return languageModelCatalogCache.models
+  }
+
+  const { gateway } = await buildGatewayFromConfig()
+  const { models } = await gateway.getAvailableModels()
+  const languageModels = models
+    .filter((m) => !m.modelType || m.modelType === "language")
+    .map((m) => ({ value: m.id, label: m.name, provider: m.specification?.provider || m.id.split("/")[0] || "" }))
+    .sort((a, b) => a.label.localeCompare(b.label))
+
+  languageModelCatalogCache = { at: Date.now(), models: languageModels }
+  return languageModels
 }
 
 /**
@@ -119,16 +164,6 @@ export async function withAiRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Pro
  * call refundAiQuota so a failed generation stays free, same as before.
  */
 export async function enforceAiQuota(config: AIConfig): Promise<void> {
-  if (config.userId) {
-    const { reserveUserAiCredits } = await import("./plan-enforcement")
-    const reservation = await reserveUserAiCredits(config.userId, config.creditsCost || 1)
-    if (!reservation.allowed) {
-      const error: any = new Error(reservation.message)
-      error.status = 429
-      throw error
-    }
-  }
-
   if (config.tenantId) {
     const tenant = await db.tenant.findUnique({
       where: { id: config.tenantId },
@@ -149,11 +184,26 @@ export async function enforceAiQuota(config: AIConfig): Promise<void> {
       maxAiTokens += extraTokens
 
       const usedTokens = Number((tenant as any).aiTokensUsed || 0)
-      if (maxAiTokens > 0 && usedTokens >= maxAiTokens) {
-        const error: any = new Error(`AI Quota Exceeded. Used: ${usedTokens}, Limit: ${maxAiTokens}`)
+      if (maxAiTokens <= 0 || usedTokens >= maxAiTokens) {
+        const error: any = new Error(
+          maxAiTokens <= 0
+            ? "AI features are disabled for this workspace plan."
+            : `AI Quota Exceeded. Used: ${usedTokens}, Limit: ${maxAiTokens}`
+        )
         error.status = 429
         throw error
       }
+    }
+  }
+
+  // Nothing that can reject workspace quota comes after reserving account credit.
+  if (config.userId) {
+    const { reserveUserAiCredits } = await import("./plan-enforcement")
+    const reservation = await reserveUserAiCredits(config.userId, config.creditsCost || 1)
+    if (!reservation.allowed) {
+      const error: any = new Error(reservation.message)
+      error.status = 429
+      throw error
     }
   }
 }
@@ -165,33 +215,48 @@ export async function enforceAiQuota(config: AIConfig): Promise<void> {
  * deduct again. Fire-and-forget — never blocks the response.
  */
 export async function recordAiUsage(config: AIConfig, usage: UsageTotals, modelId: string, text: string): Promise<void> {
+  const recordedTokens = usage.totalTokens > 0 ? usage.totalTokens : (config.creditsCost || 1) * 1000
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0
+
   if (config.userId) {
-    db.aiQuotaLedger.create({
-      data: {
-        userId: config.userId,
-        tenantId: config.tenantId || null,
-        action: config.action || "generate",
-        credits: config.creditsCost || 1,
-        tokens: (config.creditsCost || 1) * 1000,
-        model: modelId,
-      },
-    }).catch(err => console.error("[AI Quota Ledger Error]", err))
+    const ops: any[] = [
+      db.aiQuotaLedger.create({
+        data: {
+          userId: config.userId,
+          tenantId: config.tenantId || null,
+          action: config.action || "generate",
+          credits: config.creditsCost || 1,
+          tokens: recordedTokens,
+          words,
+          model: modelId,
+        },
+      }),
+    ]
+    if (config.tenantId && recordedTokens > 0) {
+      ops.push(
+        db.tenant.update({
+          where: { id: config.tenantId },
+          data: { aiTokensUsed: { increment: recordedTokens } },
+        }),
+      )
+    }
+    await db.$transaction(ops).catch((err) => console.error("[AI Quota Ledger Error]", err))
   } else if (config.tenantId && usage.totalTokens > 0) {
-    db.$transaction([
+    await db.$transaction([
       db.tenant.update({
         where: { id: config.tenantId },
-        data: { aiTokensUsed: { increment: usage.totalTokens } }
+        data: { aiTokensUsed: { increment: usage.totalTokens } },
       }),
       db.aiQuotaLedger.create({
         data: {
           tenantId: config.tenantId,
           action: config.action || "generate",
           tokens: usage.totalTokens,
-          words: text.split(/\s+/).length,
-          model: modelId
-        }
-      })
-    ]).catch(err => console.error("[AI Quota Ledger Error]", err))
+          words,
+          model: modelId,
+        },
+      }),
+    ]).catch((err) => console.error("[AI Quota Ledger Error]", err))
   }
 }
 
@@ -221,47 +286,60 @@ export async function safeGenerateContent(
 
   await enforceAiQuota(finalConfig)
 
-  const { model, modelId } = await resolveGatewayModel(finalConfig.overrideModel)
+  const safeMaxTokens = Math.min(Math.max(64, Number(finalConfig.maxTokens) || 4000), 32_000)
 
-  const { text, usage } = await withAiRetry(async () => {
-    if (finalConfig.responseFormat === "json_object") {
-      // generateObject's "no-schema" output mode gives us provider-agnostic
-      // structured JSON (tool-calling or native JSON mode, whichever the
-      // model supports) instead of relying on OpenAI-only response_format
-      // and hand-stripping ```json fences from a text reply.
-      const result = await generateObject({
+  try {
+    const { model, modelId } = await resolveGatewayModel(finalConfig.overrideModel)
+
+    const { text, usage } = await withAiRetry(async () => {
+      if (finalConfig.responseFormat === "json_object") {
+        // generateObject's "no-schema" output mode gives us provider-agnostic
+        // structured JSON (tool-calling or native JSON mode, whichever the
+        // model supports) instead of relying on OpenAI-only response_format
+        // and hand-stripping ```json fences from a text reply.
+        const result = await generateObject({
+          model,
+          output: "no-schema",
+          system: systemPrompt
+            ? `${systemPrompt}\n\nRespond with ONLY raw JSON — no markdown code fences, no commentary before or after.`
+            : "Respond with ONLY raw JSON — no markdown code fences, no commentary before or after.",
+          prompt: userPrompt,
+          maxOutputTokens: safeMaxTokens,
+          temperature: finalConfig.temperature ?? 0.7,
+          maxRetries: 0,
+          abortSignal: AbortSignal.timeout(90_000),
+        })
+        return { text: JSON.stringify(result.object), usage: toUsageTotals(result.usage) }
+      }
+
+      const result = await generateText({
         model,
-        output: "no-schema",
-        system: systemPrompt
-          ? `${systemPrompt}\n\nRespond with ONLY raw JSON — no markdown code fences, no commentary before or after.`
-          : "Respond with ONLY raw JSON — no markdown code fences, no commentary before or after.",
+        system: systemPrompt || undefined,
         prompt: userPrompt,
-        maxOutputTokens: finalConfig.maxTokens || 4000,
+        maxOutputTokens: safeMaxTokens,
         temperature: finalConfig.temperature ?? 0.7,
+        maxRetries: 0,
+        abortSignal: AbortSignal.timeout(90_000),
       })
-      return { text: JSON.stringify(result.object), usage: toUsageTotals(result.usage) }
-    }
-
-    const result = await generateText({
-      model,
-      system: systemPrompt || undefined,
-      prompt: userPrompt,
-      maxOutputTokens: finalConfig.maxTokens || 4000,
-      temperature: finalConfig.temperature ?? 0.7,
+      return { text: result.text, usage: toUsageTotals(result.usage) }
     })
-    return { text: result.text, usage: toUsageTotals(result.usage) }
-  })
 
-  await recordAiUsage(finalConfig, usage, modelId, text)
+    await recordAiUsage(finalConfig, usage, modelId, text)
 
-  return { text, model: modelId, usage }
+    return { text, model: modelId, usage }
+  } catch (error) {
+    // Refund reserved credits by default on failure unless caller explicitly opted out (`refundOnFailure: false`).
+    if (finalConfig.refundOnFailure !== false) {
+      await refundAiQuota(finalConfig).catch((refundError) => console.error("[AI Quota Refund Error]", refundError))
+    }
+    throw error
+  }
 }
 
 export interface GenerateContentParams {
   prompt: string
   contentType?: string
   fieldName?: string
-  locale?: string
   maxTokens?: number
   tone?: "formal" | "casual" | "professional" | "creative" | "technical"
   mode?: "generate" | "correct"
@@ -283,8 +361,8 @@ export interface GenerateContentResult {
 export async function generateContent(
   params: GenerateContentParams
 ): Promise<GenerateContentResult> {
-  const { prompt, contentType, fieldName, locale = "en", tone = "professional", maxTokens, mode = "generate", tenantId } = params
-  const systemPrompt = buildSystemPrompt({ contentType, fieldName, locale, tone, mode })
+  const { prompt, contentType, fieldName, tone = "professional", maxTokens, mode = "generate", tenantId } = params
+  const systemPrompt = buildSystemPrompt({ contentType, fieldName, tone, mode })
 
   const result = await safeGenerateContent(systemPrompt, prompt, { maxTokens, tenantId, action: "generate" })
 
@@ -297,7 +375,6 @@ export async function generateContent(
 export interface SummarizeParams {
   text: string
   maxLength?: number
-  locale?: string
   tenantId?: string
 }
 
@@ -307,8 +384,8 @@ export interface SummarizeParams {
 export async function summarizeContent(
   params: SummarizeParams
 ): Promise<GenerateContentResult> {
-  const { text, maxLength = 200, locale = "en", tenantId } = params
-  const prompt = `You are a content summarizer. Summarize the given text concisely in ${maxLength} characters or less. Output in locale: ${locale}. Return only the summary, no extra commentary.`
+  const { text, maxLength = 200, tenantId } = params
+  const prompt = `You are a content summarizer. Summarize the given text concisely in ${maxLength} characters or less. Return only the summary, no extra commentary.`
 
   const result = await safeGenerateContent("", `${prompt}\n\nText to summarize:\n${text}`, { maxTokens: Math.max(maxLength, 500), tenantId, action: "summarize" })
 
@@ -317,35 +394,9 @@ export async function summarizeContent(
     usage: result.usage
   }
 }
-
-export interface TranslateParams {
-  text: string
-  targetLocale: string
-  sourceLocale?: string
-  tenantId?: string
-}
-
-/**
- * Translate content to a target locale
- */
-export async function translateContent(
-  params: TranslateParams
-): Promise<GenerateContentResult> {
-  const { text, targetLocale, sourceLocale = "auto", tenantId } = params
-  const prompt = `You are a professional translator. Translate the given text${sourceLocale !== "auto" ? ` from ${sourceLocale}` : ""} to ${targetLocale}. Preserve formatting (Markdown, HTML). Return only the translation, no extra commentary.`
-
-  const result = await safeGenerateContent("", `${prompt}\n\nText to translate:\n${text}`, { tenantId, action: "translate" })
-
-  return {
-    content: result.text,
-    usage: result.usage
-  }
-}
-
 function buildSystemPrompt(opts: {
   contentType?: string
   fieldName?: string
-  locale?: string
   tone?: string
   mode?: "generate" | "correct"
 }): string {
@@ -364,9 +415,6 @@ function buildSystemPrompt(opts: {
   }
   if (opts.fieldName) {
     parts.push(`You are generating content for the "${opts.fieldName}" field.`)
-  }
-  if (opts.locale && opts.locale !== "en") {
-    parts.push(`Write in locale: ${opts.locale}.`)
   }
 
   parts.push("Return only the generated content. No extra commentary or labels. Do not include markdown blocks like ```json unless explicitly asked.")

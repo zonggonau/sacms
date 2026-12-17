@@ -17,8 +17,6 @@ export const updateTenantSettingsSchema = z.object({
   ipWhitelist: z.boolean().optional(),
   allowedIps: z.string().max(2000).optional().nullable(),
   auditLogging: z.boolean().optional(),
-  databaseUrl: z.string().max(2000).optional().nullable(),
-  storageConfig: z.any().optional().nullable(),
   smtpHost: z.string().max(200).optional().nullable(),
   smtpPort: z.union([z.string(), z.number()]).optional().nullable(),
   smtpUser: z.string().max(200).optional().nullable(),
@@ -36,18 +34,16 @@ export const saveSingleTypeDataSchema = z.object({
 export const createContentEntrySchema = z.object({
   data: z.record(z.string(), z.any()),
   publish: z.boolean().optional(),
-  locale: z.string().optional(),
 })
 
 export const updateContentEntrySchema = z.object({
   data: z.record(z.string(), z.any()),
   publish: z.boolean().optional(),
-  locale: z.string().optional(),
 })
 
 export const checkoutSchema = z.object({
   planId: z.string().min(1),
-  tenantId: z.string().min(1).optional(),
+  tenantId: z.string().min(1).nullish(),
   type: z.enum(["workspace", "account", "ai_credits"]).optional().default("workspace"),
   interval: z.enum(["month", "year"]).optional().default("month"),
   /** Storage add-on being renewed: the new month starts when that one expires. */
