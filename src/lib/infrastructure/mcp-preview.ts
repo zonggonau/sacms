@@ -146,13 +146,20 @@ async function resolveGlobalTemplateTarget(templateIdOrSlug: string): Promise<Pr
   }
 }
 
+/** A session stuck in starting/editing/stopping for over 5 minutes lost its request (client timeout, restart) and will not finish. */
+const STALE_AFTER_MS = 5 * 60_000
+const isStale = (s: McpPreviewSession) => ["starting", "editing", "stopping"].includes(s.status) && Date.now() - (s.expiresAt.getTime() - lifetime) > STALE_AFTER_MS
+
 const lookupSession = (scope: "workspace" | "global", targetId: string) =>
   db.mcpPreviewSession.findUnique({ where: { scope_targetId: { scope, targetId } } })
 
 
 async function startPreviewCore(t: PreviewTarget) {
   const existing = await lookupSession(t.scope, t.id)
-  if (existing && active(existing)) return describeSession(t.scope, t.slug, existing)
+  if (existing && active(existing) && !isStale(existing)) return describeSession(t.scope, t.slug, existing)
+  if (existing && isStale(existing) && existing.sandbox && existing.vercelProjectId && existing.vercelTeamId) {
+    await Promise.resolve(sessionSandbox(existing).then((old) => old.stop())).catch(() => {})
+  }
   const demo = t.schemaTemplate ? await findSchemaDemoWorkspace(db, t.schemaTemplate) : { id: t.id, slug: t.slug }
   if (!demo) throw Error("Template has no verified demo workspace")
   const resumable = existing && !active(existing) && existing.dirty && existing.status === "ready" ? existing : null
@@ -237,13 +244,14 @@ async function extendPreviewCore(t: PreviewTarget) {
 
 async function stopPreviewCore(t: PreviewTarget, discardChanges = false) {
   const s = await lookupSession(t.scope, t.id)
-  if (!s || !active(s) || (s.dirty && !discardChanges)) return describeSession(t.scope, t.slug, s)
-  if (s.status !== "ready") throw Error("Preview is busy")
-  const box = s.vercelProjectId && s.vercelTeamId ? await sessionSandbox(s) : null
-  const locked = await db.mcpPreviewSession.updateMany({ where: { id: s.id, revision: s.revision, status: "ready" }, data: { status: "stopping" } })
+  if (!s || !active(s) || (s.dirty && !discardChanges && !isStale(s))) return describeSession(t.scope, t.slug, s)
+  const stale = isStale(s)
+  if (s.status !== "ready" && !stale) throw Error("Preview is busy")
+  const box = s.vercelProjectId && s.vercelTeamId && s.sandbox ? await sessionSandbox(s).catch(() => null) : null
+  const locked = await db.mcpPreviewSession.updateMany({ where: { id: s.id, revision: s.revision, status: s.status }, data: { status: "stopping" } })
   if (!locked.count) throw Error("CONFLICT: preview changed")
   try { await box?.stop() } catch (error) {
-    await db.mcpPreviewSession.updateMany({ where: { id: s.id, status: "stopping" }, data: { status: "ready" } })
+    await db.mcpPreviewSession.updateMany({ where: { id: s.id, status: "stopping" }, data: { status: s.status } })
     throw error
   }
   // Revoke short-lived preview ApiToken immediately once the sandbox stops

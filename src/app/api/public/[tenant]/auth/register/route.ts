@@ -120,7 +120,9 @@ export async function POST(
 
     await ensureSystemRoles(tenant.id, tenantDb)
 
-    const requireVerification = !!policy?.requireMemberEmailVerification
+    // A catalog demo workspace has no real mailbox to confirm from, so its test members would stay locked out.
+    const isCatalogDemo = !!policy?.requireMemberEmailVerification && !!(await db.schemaTemplate.findFirst({ where: { demoTenantId: tenant.id }, select: { id: true } }).catch(() => null))
+    const requireVerification = !!policy?.requireMemberEmailVerification && !isCatalogDemo
 
     // Create member
     const member = await tenantDb.member.create({

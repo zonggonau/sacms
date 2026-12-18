@@ -6,7 +6,9 @@ export const SCREENSHOT_VIEWPORTS = { desktop: { width: 1280, height: 800 }, mob
 const MAX_HEIGHT = 4000
 
 export const SCREENSHOT_INSTALL =
-  "mkdir -p /tmp/sacms-shot && cd /tmp/sacms-shot && { [ -d node_modules/puppeteer-core ] || npm install --no-audit --no-fund puppeteer-core@24 @sparticuz/chromium@138; } > /tmp/sacms-shot-install.log 2>&1 || { tail -n 30 /tmp/sacms-shot-install.log; exit 1; }"
+  "mkdir -p /tmp/sacms-shot && cd /tmp/sacms-shot && { [ -d node_modules/puppeteer-core ] || npm install --no-audit --no-fund puppeteer-core@24 @sparticuz/chromium@138; } > /tmp/sacms-shot-install.log 2>&1 || { tail -n 30 /tmp/sacms-shot-install.log; exit 1; }; " +
+  // Amazon Linux has no browser libraries (libnspr4 and others). Install them once when missing; a failure here is not fatal.
+  "ldconfig -p 2>/dev/null | grep -q libnspr4 || sudo -n dnf install -y -q nspr nss atk at-spi2-atk cups-libs libdrm libxkbcommon libXcomposite libXdamage libXfixes libXrandr mesa-libgbm pango alsa-lib libxcb libX11 >> /tmp/sacms-shot-install.log 2>&1 || true"
 
 // Everything variable arrives through the environment, never the script text.
 export const SCREENSHOT_SCRIPT = `

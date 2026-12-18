@@ -119,3 +119,11 @@ describe("submission inbox demo status", () => {
     for (const slug of ["berita", "dokter", "poliklinik"]) expect(isSubmissionInbox(slug)).toBe(false)
   })
 })
+
+describe("archive subdirectory that names the archive's own top folder", () => {
+  it("treats it as the whole archive", async () => {
+    const bytes = tar({ "site/index.html": "<h1>a</h1>", "site/app.js": "1" })
+    expect((await unpackBundle(bytes, "site")).map((f) => f.path).sort()).toEqual(["app.js", "index.html"])
+    expect((await unpackBundle(bytes)).map((f) => f.path).sort()).toEqual(["app.js", "index.html"])
+  })
+})
