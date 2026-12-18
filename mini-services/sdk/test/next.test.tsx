@@ -10,7 +10,7 @@ import { readEnv } from "../src/next/env"
 import { readOptions } from "../src/next/cache"
 import { safeHref, safeUrl, jsonLdString, mediaUrl } from "../src/next/links"
 import { sanitizeRichText, inlineHtml, plainText } from "../src/next/sanitize"
-import { RichText, JsonLd, hasText } from "../src/next/render"
+import { RichText, JsonLd, hasText, ThemeStyle } from "../src/next/render"
 import { CmsText } from "../src/next/markdown"
 import { verifyWebhookSignature, isContentChangeEvent, createRevalidateHandler } from "../src/next/revalidate"
 import { resetSacmsClients } from "../src/next/server"
@@ -77,6 +77,12 @@ describe("sanitize and render", () => {
     expect(inlineHtml("<p>Konten&nbsp;Beranda</p>")).toBe('<span class="cms-line">Konten\u00a0Beranda</span>')
     expect(plainText("<p>Dua &amp; tiga</p>")).toBe("Dua & tiga")
     expect(hasText("<p></p>")).toBe(false)
+  })
+  it("ThemeStyle renders validated theme CSS and nothing without a theme", () => {
+    expect(ThemeStyle({ settings: {} })).toBeNull()
+    expect(ThemeStyle({ settings: null })).toBeNull()
+    const html = renderToStaticMarkup(ThemeStyle({ settings: { theme: { radius: 8 } } }) ?? <></>)
+    expect(html).toMatch(/^<style>.*--radius:8px.*<\/style>$/)
   })
   it("RichText renders sanitized HTML and nothing for empty values", () => {
     expect(renderToStaticMarkup(RichText({ html: "<p>a<script>x</script></p>", className: "prose" }) ?? <></>)).toBe('<div class="prose"><p>a</p></div>')
@@ -159,6 +165,15 @@ describe("content reads keep ok, empty and error apart", () => {
     fetchMock.mockResolvedValueOnce(json({ data: [], meta: {} }))
     expect(await listEntries("event")).toEqual({ status: "empty" })
     expect(await listEntries("../etc")).toEqual({ status: "empty" })
+  })
+  it("listEntries accepts filter operators and drops unknown ones", async () => {
+    fetchMock.mockResolvedValueOnce(json({ data: [{ id: "1" }], meta: {} }))
+    await listEntries("dokter", { where: { poli: { $in: ["a", "b"] }, nama: { $contains: "dr", $evil: "x" } as never } })
+    const url = decodeURIComponent(String(fetchMock.mock.calls.at(-1)![0]))
+    expect(url).toContain("poli")
+    expect(url).toContain("$in")
+    expect(url).toContain("$contains")
+    expect(url).not.toContain("$evil")
   })
   it("getEntry finds by slug, falls back to id, and is empty when gone", async () => {
     fetchMock.mockResolvedValueOnce(json({ data: [{ id: "1", slug: "danau" }], meta: { contentType: { name: "Destinasi" } } }))

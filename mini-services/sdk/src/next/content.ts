@@ -104,6 +104,20 @@ export function getHomepage() {
   return getSingle("homepage")
 }
 
+/** Operators for `where`: { category: { $in: ["a", "b"] } }, { title: { $contains: "x" } }. */
+export interface WhereOperators {
+  $eq?: string | number | boolean
+  $ne?: string | number | boolean
+  $in?: (string | number)[]
+  $contains?: string
+  $gt?: string | number
+  $gte?: string | number
+  $lt?: string | number
+  $lte?: string | number
+}
+
+const OPERATORS = ["$eq", "$ne", "$in", "$contains", "$gt", "$gte", "$lt", "$lte"] as const
+
 export interface ListQuery {
   /** 1-based page, clamped to 1..500. */
   page?: number
@@ -112,7 +126,7 @@ export interface ListQuery {
   /** e.g. "published_date:desc". */
   sort?: string
   /** field → exact value. Fields with unsafe names and empty values are skipped. */
-  where?: Record<string, string | number | boolean>
+  where?: Record<string, string | number | boolean | WhereOperators>
   /** Full-text search, when the Content Type supports it. */
   search?: string
   populate?: string[] | "*"
@@ -123,8 +137,14 @@ async function listUncached(type: string, q: ListQuery): Promise<ListResult> {
   await connection()
   const setup = getSacms()
   if (!setup.ok) return setupError(setup.missing)
-  const filters: Record<string, { $eq: string | number | boolean }> = {}
-  for (const [k, v] of Object.entries(q.where ?? {})) if (FIELD.test(k) && v !== "") filters[k] = { $eq: v }
+  const filters: Record<string, WhereOperators> = {}
+  for (const [k, v] of Object.entries(q.where ?? {})) {
+    if (!FIELD.test(k) || v === "") continue
+    if (typeof v !== "object" || v === null) { filters[k] = { $eq: v }; continue }
+    const ops: Record<string, unknown> = {}
+    for (const op of OPERATORS) if (v[op] !== undefined && v[op] !== "") ops[op] = v[op]
+    if (Object.keys(ops).length) filters[k] = ops as WhereOperators
+  }
   const page = Math.max(1, Math.min(500, Math.round(q.page ?? 1)))
   const pageSize = Math.max(1, Math.min(100, Math.round(q.pageSize ?? 20)))
   try {
@@ -173,18 +193,23 @@ function nameOf(meta: unknown, type: string): string {
 }
 
 /**
- * One entry by its `slug` field, else by id. "empty" when it does not exist,
+ * One entry by its `slug` field, else by id. Pass `{ populate: ["category"] }` (or "*") to get related entries inline. "empty" when it does not exist,
  * so the page can call notFound(). Which Content Types get public pages is
  * the template's choice: check that before calling this with a URL segment.
  */
-export const getEntry = cache(async (type: string, slugOrId: string): Promise<EntryResult> => {
+export function getEntry(type: string, slugOrId: string, options: { populate?: string[] | "*" } = {}): Promise<EntryResult> {
+  return getEntryCached(type, slugOrId, JSON.stringify(options.populate ?? null))
+}
+
+const getEntryCached = cache(async (type: string, slugOrId: string, populateKey: string): Promise<EntryResult> => {
+  const populate = JSON.parse(populateKey) as string[] | "*" | null
   if (!TYPE.test(type) || !SLUG.test(slugOrId)) return { status: "empty" }
   await connection()
   const setup = getSacms()
   if (!setup.ok) return setupError(setup.missing)
   const client = setup.client.collection(type)
   try {
-    const res = await client.findMany({ filters: { slug: { $eq: slugOrId } }, pagination: { page: 1, pageSize: 1 } }, readOptions())
+    const res = await client.findMany({ filters: { slug: { $eq: slugOrId } }, pagination: { page: 1, pageSize: 1 }, ...(populate ? { populate } : {}) }, readOptions())
     const entry = (res.data ?? [])[0] as Item | undefined
     if (entry) return { status: "ok", entry, typeName: nameOf(res.meta, type) }
   } catch (err) {
@@ -194,7 +219,7 @@ export const getEntry = cache(async (type: string, slugOrId: string): Promise<En
     if (!(err instanceof SaCMSError && err.status === 400)) return { status: "error", message: toErrorMessage(err) }
   }
   try {
-    const res = await client.findOne(slugOrId, undefined, readOptions())
+    const res = await client.findOne(slugOrId, populate ? { populate } : undefined, readOptions())
     return res.data ? { status: "ok", entry: res.data as Item, typeName: type } : { status: "empty" }
   } catch (err) {
     if (tenantMissing(err)) return { status: "error", message: toErrorMessage(err) }

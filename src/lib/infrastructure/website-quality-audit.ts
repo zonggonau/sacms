@@ -153,7 +153,9 @@ export function auditWebsiteQuality(input: {
     ) {
       secBlockers.push(`Paparan secret/SACMS_API_KEY di client component: ${f.path}`)
     }
-    if (/dangerouslySetInnerHTML|\bv-html=|\{@html\s|\bset:html=/.test(f.content) && !sanitizedNearby(f, codeFiles)) {
+    // <style dangerouslySetInnerHTML={{ __html: themeCss(...) }}> injects the SDK's own generated CSS, not user HTML.
+    const withoutThemeStyle = f.content.replace(/<style\b[^>]*dangerouslySetInnerHTML=\{\{\s*__html:\s*(?:themeCss|\w*[Tt]heme\w*)\([^)]*\)\s*\}\}[^>]*\/?>/g, "")
+    if (/dangerouslySetInnerHTML|\bv-html=|\{@html\s|\bset:html=/.test(withoutThemeStyle) && !sanitizedNearby(f, codeFiles)) {
       secBlockers.push(`HTML mentah (dangerouslySetInnerHTML / v-html) tanpa sanitizer di: ${f.path}`)
     }
   }
@@ -182,6 +184,8 @@ export function auditWebsiteQuality(input: {
     if (mc && mc.hasMediaFields) {
       if (mc.totalEntries > 0 && mc.entriesWithMedia === 0) {
         brandIssues.push(`0/${mc.totalEntries} entri memiliki media terlampir — impor foto nyata lewat import_media_from_url lalu isi field media.`)
+      } else if (mc.totalEntries >= 4 && mc.entriesWithMedia / mc.totalEntries < 0.5) {
+        brandIssues.push(`Hanya ${mc.entriesWithMedia}/${mc.totalEntries} entri yang memiliki media — kurang dari separuh. Lengkapi gambar agar demo tidak terlihat kosong.`)
       } else if (mc.totalEntries === 0 && (mc.mediaLibraryCount ?? 0) === 0) {
         brandIssues.push("Belum ada konten maupun gambar di Media Library.")
       }

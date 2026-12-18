@@ -167,7 +167,7 @@ async function mergeDemoData(
     for (const [slug, value] of Object.entries(values)) {
       const field = bySlug.get(slug)
       const fieldPath = path ? `${path}.${slug}` : slug
-      if (!field) invalid(`Unknown field '${fieldPath}'.`)
+      if (!field) invalid(`Unknown field '${fieldPath}'. Valid fields${path ? ` in '${path}'` : ""}: ${[...bySlug.keys()].join(", ") || "(none)"}.`)
       const options = fieldOptions(field.options)
       if (value === null || value === "") {
         normalized[slug] = value
@@ -394,12 +394,22 @@ export async function importDemoMediaFromUrl(
   const { fetchRemoteMediaSafely, MediaImportError } = await import("@/lib/infrastructure/media-url-import")
   let fetched
   try {
-    fetched = await fetchRemoteMediaSafely(input.url, {
-      filename: input.filename,
-      optimizeWebp: input.optimizeWebp ?? true,
-      maxBytes: DEMO_MEDIA_MAX_BYTES,
-      allowDocuments: false,
-    })
+    // Image hosts such as Wikimedia answer HTTP 429/503 under load; wait and retry before failing.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fetched = await fetchRemoteMediaSafely(input.url, {
+          filename: input.filename,
+          optimizeWebp: input.optimizeWebp ?? true,
+          maxBytes: DEMO_MEDIA_MAX_BYTES,
+          allowDocuments: false,
+        })
+        break
+      } catch (error) {
+        const transient = error instanceof Error && /HTTP (429|502|503|504)\b/.test(error.message)
+        if (!transient || attempt >= 2) throw error
+        await new Promise((resolve) => setTimeout(resolve, 1500 * 2 ** attempt))
+      }
+    }
   } catch (error) {
     if (error instanceof MediaImportError) {
       throw new DemoContentError(error.code, error.message)

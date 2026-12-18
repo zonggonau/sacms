@@ -25,15 +25,16 @@ function qaGateResponse(message: string) {
   }
 }
 
-async function loadFilesFromUrl(url: string, subdirectory: string | undefined, conflicting: boolean) {
+async function loadFilesFromUrl(url: string | undefined, subdirectory: string | undefined, conflicting: boolean, archiveBase64?: string) {
   const fail = (code: string, message: string) => ({
     ok: false as const,
     response: { content: [{ type: "text" as const, text: `❌ ${message}` }], structuredContent: { ok: false, code, message }, isError: true },
   })
-  if (conflicting) return fail("INVALID_ARGUMENT", "filesUrl menggantikan seluruh bundle: jangan kirim bersama files, changedFiles, deletedFiles, atau restoreFromVersion.")
+  if (conflicting) return fail("INVALID_ARGUMENT", "filesUrl / filesArchiveBase64 menggantikan seluruh bundle: jangan kirim bersama files, changedFiles, deletedFiles, atau restoreFromVersion.")
   try {
-    const { loadBundleFromUrl } = await import("@/lib/infrastructure/bundle-from-url")
-    return { ok: true as const, files: await loadBundleFromUrl(url, subdirectory) }
+    const { loadBundleFromUrl, unpackBundle } = await import("@/lib/infrastructure/bundle-from-url")
+    const files = archiveBase64 ? await unpackBundle(Buffer.from(archiveBase64, "base64"), subdirectory) : await loadBundleFromUrl(url ?? "", subdirectory)
+    return { ok: true as const, files }
   } catch (error) {
     return fail("SOURCE_UNAVAILABLE", error instanceof Error ? error.message : "Sumber tidak bisa diunduh.")
   }
@@ -295,7 +296,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
             "SaCMS merges the default schema and prepares a demo workspace for the backing Schema Template. Mutually exclusive with `schemaTemplateId`.",
           ),
           excludeDefaultContentTypes: z.array(z.string().min(1).max(100)).max(100).optional().describe(
-            "Inline schema only. Omit optional default Content Types by slug, such as kategori, posts or pages.",
+            "Inline schema only. Omit default Content Types by slug. The default schema currently has only `pages`; a wrong slug is rejected with the list of valid ones.",
           ),
           includeGlobalComponents: z.array(z.string().min(1).max(150)).max(100).optional().describe(
             "Inline schema only. Published Global Component slugs (from list_global_components) to add to the default schema. Not merged automatically — include only what this website uses, since Components can't be removed from a template later.",
@@ -305,7 +306,8 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           icon: z.string().max(10).optional().describe("A single emoji shown on the template card, e.g. '🖥️'"),
           description: z.string().max(500).optional().describe("Short catalog-card blurb shown alongside the name/category."),
           filesUrl: z.string().url().optional().describe("Instead of `files`: a public GitHub repository URL (https://github.com/owner/repo, optionally /tree/<branch>) or a .zip / .tar.gz URL. SaCMS downloads it and skips node_modules, build output, lockfiles and real .env files. Private repositories are not supported."),
-          filesSubdirectory: z.string().max(200).optional().describe("With filesUrl: the folder inside the archive that holds the site."),
+          filesArchiveBase64: z.string().max(20_000_000).optional().describe("Instead of `files` or `filesUrl`: a .zip or .tar.gz archive of the site, base64-encoded. One call replaces many inline batches; works for code that is not in a public repository. Same skip rules and size limits as filesUrl."),
+          filesSubdirectory: z.string().max(200).optional().describe("With filesUrl or filesArchiveBase64: the folder inside the archive that holds the site."),
           files: websiteTemplateFilesSchema.optional().describe(
             "[{ path, content, encoding? }, ...] — every source file for the frontend (package.json, app/**, " +
             "components/**, tailwind config, etc.) as plain text, PLUS a `.env.example` documenting its env " +
@@ -330,7 +332,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         ]),
         annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
       },
-      async function createWebsiteTemplateTool({ filesUrl, filesSubdirectory, schemaTemplateId, schema, category, name, icon, description, files, published, deployDemo, idempotencyKey, dryRun, verifyBuild, background, excludeDefaultContentTypes = [], includeGlobalComponents = [] }) {
+      async function createWebsiteTemplateTool({ filesUrl, filesArchiveBase64, filesSubdirectory, schemaTemplateId, schema, category, name, icon, description, files, published, deployDemo, idempotencyKey, dryRun, verifyBuild, background, excludeDefaultContentTypes = [], includeGlobalComponents = [] }) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (published && !dryRun) {
@@ -344,8 +346,8 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           return runToolInBackground("create_website_template", () => createWebsiteTemplateTool({ ...args, background: false }) as Promise<ToolResult>)
         }
 
-        if (filesUrl) {
-          const loaded = await loadFilesFromUrl(filesUrl, filesSubdirectory, files !== undefined)
+        if (filesUrl || filesArchiveBase64) {
+          const loaded = await loadFilesFromUrl(filesUrl, filesSubdirectory, files !== undefined, filesArchiveBase64)
           if (!loaded.ok) return loaded.response
           files = loaded.files
         }
@@ -564,8 +566,21 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           demoDeployment: demo ? { ...describeDemoDeployment(demo), sourceVersion: template.sourceVersion.toISOString() } : { status: "skipped" as const },
           ...(pendingApprovals.length ? { pendingApprovals } : {}),
         }
+        // Without deployDemo nothing seeds the demo, so say so instead of leaving the agent to find an empty demo.
+        const demoEntryCount = !demo && schemaTemplate.demoTenantId
+          ? await db.contentEntry.count({ where: { tenantId: schemaTemplate.demoTenantId, deletedAt: null } }).catch(() => null)
+          : null
+        // An empty demo is filled from the schema's dummyData right away, so create behaves the same with or without deployDemo.
+        let seedNote = ""
+        if (demoEntryCount === 0) {
+          const { resetDemoContent } = await import("@/lib/infrastructure/demo-content")
+          const seeded = await resetDemoContent(schemaTemplate.id).catch(() => null)
+          seedNote = seeded
+            ? `\n\nDemo content seeded from dummyData (status: ${seeded.status}). Types for visitor submissions (registration, complaint, contact) are seeded as DRAFT.${seeded.warnings.length ? " Warnings: " + seeded.warnings.map((w) => `${w.model}: ${w.message}`).join("; ") : ""}`
+            : "\n\nDemo content: seeding failed. Run reset_demo_content (confirmReset: true) to retry."
+        }
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) + warningsNote(bundleWarnings) + approvalNote(pendingApprovals) }],
+          content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) + seedNote + warningsNote(bundleWarnings) + approvalNote(pendingApprovals) }],
           structuredContent: structured,
         }
       },
@@ -593,7 +608,8 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           icon: z.string().max(10).optional().describe("New single-emoji card icon, if changing."),
           description: z.string().max(500).optional().describe("New catalog-card blurb, if changing."),
           filesUrl: z.string().url().optional().describe("Instead of `files`: a public GitHub repository URL (https://github.com/owner/repo, optionally /tree/<branch>) or a .zip / .tar.gz URL. SaCMS downloads it and skips node_modules, build output, lockfiles and real .env files. Private repositories are not supported."),
-          filesSubdirectory: z.string().max(200).optional().describe("With filesUrl: the folder inside the archive that holds the site."),
+          filesArchiveBase64: z.string().max(20_000_000).optional().describe("Instead of `files` or `filesUrl`: a .zip or .tar.gz archive of the site, base64-encoded. One call replaces many inline batches; works for code that is not in a public repository. Same skip rules and size limits as filesUrl."),
+          filesSubdirectory: z.string().max(200).optional().describe("With filesUrl or filesArchiveBase64: the folder inside the archive that holds the site."),
           files: websiteTemplateFilesSchema.optional().describe("Full replacement for the file bundle. Do not combine with changedFiles/deletedFiles — pick one."),
           changedFiles: z.array(websiteTemplateFileSchema).optional().describe("Only the files being added or changed — every other file in the stored bundle is kept as-is. Each one fully replaces the stored file; a binary asset needs encoding: \"base64\" again."),
           deletedFiles: z.array(z.string()).optional().describe("File paths to remove from the stored bundle entirely."),
@@ -619,7 +635,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         // destructive tools behind confirmation must treat this as one.
         annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
       },
-      async function updateWebsiteTemplateTool({ filesUrl, filesSubdirectory, id, name, icon, description, files, changedFiles, deletedFiles, schema, published, expectedVersion, deployDemo, confirmSharedUpdate, confirmRemoveDemoContent, dryRun, verifyBuild, background, restoreFromVersion, restoreSchema }) {
+      async function updateWebsiteTemplateTool({ filesUrl, filesArchiveBase64, filesSubdirectory, id, name, icon, description, files, changedFiles, deletedFiles, schema, published, expectedVersion, deployDemo, confirmSharedUpdate, confirmRemoveDemoContent, dryRun, verifyBuild, background, restoreFromVersion, restoreSchema }) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (published === true && !dryRun) {
@@ -633,8 +649,8 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           return runToolInBackground("update_website_template", () => updateWebsiteTemplateTool({ ...args, background: false }) as Promise<ToolResult>)
         }
 
-        if (filesUrl) {
-          const loaded = await loadFilesFromUrl(filesUrl, filesSubdirectory, files !== undefined || changedFiles !== undefined || deletedFiles !== undefined || restoreFromVersion !== undefined)
+        if (filesUrl || filesArchiveBase64) {
+          const loaded = await loadFilesFromUrl(filesUrl, filesSubdirectory, files !== undefined || changedFiles !== undefined || deletedFiles !== undefined || restoreFromVersion !== undefined, filesArchiveBase64)
           if (!loaded.ok) return loaded.response
           files = loaded.files
         }

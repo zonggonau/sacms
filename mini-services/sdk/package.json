@@ -1,6 +1,6 @@
 {
   "name": "@sacms/sdk",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "TypeScript SDK for SaCMS headless CMS",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -44,6 +44,10 @@
     "./next/markdown": {
       "types": "./dist/next/markdown.d.ts",
       "default": "./dist/next/markdown.js"
+    },
+    "./next/auth": {
+      "types": "./dist/next/auth.d.ts",
+      "default": "./dist/next/auth.js"
     },
     "./next/site": {
       "types": "./dist/next/site.d.ts",
