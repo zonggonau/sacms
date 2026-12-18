@@ -10,6 +10,8 @@ export const SCREENSHOT_INSTALL =
 
 // Everything variable arrives through the environment, never the script text.
 export const SCREENSHOT_SCRIPT = `
+// @sparticuz/chromium unpacks its bundled shared libraries (libnspr4 and others) only when it believes it runs on AWS Lambda. The Sandbox is Amazon Linux 2023, so say so.
+if (!process.env.AWS_EXECUTION_ENV) process.env.AWS_EXECUTION_ENV = "AWS_Lambda_nodejs" + process.versions.node.split(".")[0] + ".x"
 const load = require("node:module").createRequire("/tmp/sacms-shot/")
 const puppeteer = load("puppeteer-core")
 const imported = load("@sparticuz/chromium")

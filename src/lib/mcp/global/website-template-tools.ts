@@ -570,9 +570,15 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         const demoEntryCount = !demo && schemaTemplate.demoTenantId
           ? await db.contentEntry.count({ where: { tenantId: schemaTemplate.demoTenantId, deletedAt: null } }).catch(() => null)
           : null
-        const seedNote = demoEntryCount === 0
-          ? "\n\nDemo content: NOT seeded (0 entries). Run reset_demo_content (confirmReset: true) or seed_demo_sample_content to fill it from the schema's dummyData. Types for visitor submissions (registration, complaint, contact) are seeded as DRAFT."
-          : ""
+        // An empty demo is filled from the schema's dummyData right away, so create behaves the same with or without deployDemo.
+        let seedNote = ""
+        if (demoEntryCount === 0) {
+          const { resetDemoContent } = await import("@/lib/infrastructure/demo-content")
+          const seeded = await resetDemoContent(schemaTemplate.id).catch(() => null)
+          seedNote = seeded
+            ? `\n\nDemo content seeded from dummyData (status: ${seeded.status}). Types for visitor submissions (registration, complaint, contact) are seeded as DRAFT.${seeded.warnings.length ? " Warnings: " + seeded.warnings.map((w) => `${w.model}: ${w.message}`).join("; ") : ""}`
+            : "\n\nDemo content: seeding failed. Run reset_demo_content (confirmReset: true) to retry."
+        }
         return {
           content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) + seedNote + warningsNote(bundleWarnings) + approvalNote(pendingApprovals) }],
           structuredContent: structured,

@@ -104,6 +104,20 @@ export function getHomepage() {
   return getSingle("homepage")
 }
 
+/** Operators for `where`: { category: { $in: ["a", "b"] } }, { title: { $contains: "x" } }. */
+export interface WhereOperators {
+  $eq?: string | number | boolean
+  $ne?: string | number | boolean
+  $in?: (string | number)[]
+  $contains?: string
+  $gt?: string | number
+  $gte?: string | number
+  $lt?: string | number
+  $lte?: string | number
+}
+
+const OPERATORS = ["$eq", "$ne", "$in", "$contains", "$gt", "$gte", "$lt", "$lte"] as const
+
 export interface ListQuery {
   /** 1-based page, clamped to 1..500. */
   page?: number
@@ -112,7 +126,7 @@ export interface ListQuery {
   /** e.g. "published_date:desc". */
   sort?: string
   /** field → exact value. Fields with unsafe names and empty values are skipped. */
-  where?: Record<string, string | number | boolean>
+  where?: Record<string, string | number | boolean | WhereOperators>
   /** Full-text search, when the Content Type supports it. */
   search?: string
   populate?: string[] | "*"
@@ -123,8 +137,14 @@ async function listUncached(type: string, q: ListQuery): Promise<ListResult> {
   await connection()
   const setup = getSacms()
   if (!setup.ok) return setupError(setup.missing)
-  const filters: Record<string, { $eq: string | number | boolean }> = {}
-  for (const [k, v] of Object.entries(q.where ?? {})) if (FIELD.test(k) && v !== "") filters[k] = { $eq: v }
+  const filters: Record<string, WhereOperators> = {}
+  for (const [k, v] of Object.entries(q.where ?? {})) {
+    if (!FIELD.test(k) || v === "") continue
+    if (typeof v !== "object" || v === null) { filters[k] = { $eq: v }; continue }
+    const ops: Record<string, unknown> = {}
+    for (const op of OPERATORS) if (v[op] !== undefined && v[op] !== "") ops[op] = v[op]
+    if (Object.keys(ops).length) filters[k] = ops as WhereOperators
+  }
   const page = Math.max(1, Math.min(500, Math.round(q.page ?? 1)))
   const pageSize = Math.max(1, Math.min(100, Math.round(q.pageSize ?? 20)))
   try {

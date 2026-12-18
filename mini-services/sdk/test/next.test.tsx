@@ -166,6 +166,15 @@ describe("content reads keep ok, empty and error apart", () => {
     expect(await listEntries("event")).toEqual({ status: "empty" })
     expect(await listEntries("../etc")).toEqual({ status: "empty" })
   })
+  it("listEntries accepts filter operators and drops unknown ones", async () => {
+    fetchMock.mockResolvedValueOnce(json({ data: [{ id: "1" }], meta: {} }))
+    await listEntries("dokter", { where: { poli: { $in: ["a", "b"] }, nama: { $contains: "dr", $evil: "x" } as never } })
+    const url = decodeURIComponent(String(fetchMock.mock.calls.at(-1)![0]))
+    expect(url).toContain("poli")
+    expect(url).toContain("$in")
+    expect(url).toContain("$contains")
+    expect(url).not.toContain("$evil")
+  })
   it("getEntry finds by slug, falls back to id, and is empty when gone", async () => {
     fetchMock.mockResolvedValueOnce(json({ data: [{ id: "1", slug: "danau" }], meta: { contentType: { name: "Destinasi" } } }))
     expect(await getEntry("destinasi", "danau")).toEqual({ status: "ok", entry: { id: "1", slug: "danau" }, typeName: "Destinasi" })

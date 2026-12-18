@@ -45,6 +45,10 @@
       "types": "./dist/next/markdown.d.ts",
       "default": "./dist/next/markdown.js"
     },
+    "./next/auth": {
+      "types": "./dist/next/auth.d.ts",
+      "default": "./dist/next/auth.js"
+    },
     "./next/site": {
       "types": "./dist/next/site.d.ts",
       "default": "./dist/next/site.js"
