@@ -14,7 +14,7 @@
  * browser blocks the cross-origin read. Non-browser clients are unaffected.
  */
 
-const BASE_METHODS = "GET, POST, PATCH, OPTIONS"
+const BASE_METHODS = "GET, POST, PATCH, DELETE, OPTIONS"
 const BASE_ALLOW_HEADERS = "Content-Type, Authorization, x-api-key"
 
 export interface AuthCorsTenant {

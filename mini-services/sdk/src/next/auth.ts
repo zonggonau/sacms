@@ -1,5 +1,6 @@
 import "server-only"
 import { cookies } from "next/headers"
+import { SaCMS } from "../client"
 import { getSacms } from "./server"
 import type { MemberUser } from "../auth"
 
@@ -40,7 +41,7 @@ export async function signIn(email: string, password: string): Promise<Result<{ 
 }
 
 /** Create a member account. Signs in when the workspace does not require email verification. */
-export async function signUp(params: { email: string; password: string; name?: string }): Promise<Result<{ verifyEmail: boolean }>> {
+export async function signUp(params: { email: string; password: string; name?: string; metadata?: Record<string, unknown> }): Promise<Result<{ verifyEmail: boolean }>> {
   const setup = getSacms()
   if (!setup.ok) return { ok: false, message: `Env belum lengkap: ${setup.missing.join(", ")}` }
   try {
@@ -68,10 +69,48 @@ export async function signOut(): Promise<void> {
 }
 
 /**
- * The signed-in member, or null. When the access token has expired the refresh
- * token is used once. Cookies can only be written from a Server Action or Route
- * Handler, so a refresh that cannot be saved still returns the member.
+ * A new access token from the refresh cookie, or null. A refresh token is
+ * single-use, and using it twice signs the member out everywhere. A Server
+ * Component cannot save a new one, so there the token is not rotated.
  */
+async function refreshAccess(): Promise<string | null> {
+  const setup = getSacms()
+  const jar = await cookies()
+  const refresh = jar.get(REFRESH)?.value
+  if (!setup.ok || !refresh) return null
+  let writable = true
+  try {
+    jar.set(REFRESH, refresh, cookieOptions(60 * 60 * 24 * 30))
+  } catch {
+    writable = false
+  }
+  try {
+    const next = await setup.client.auth.refresh(refresh, writable ? {} : { rotate: false })
+    if (writable) {
+      jar.set(ACCESS, next.accessToken, cookieOptions(next.expiresIn))
+      jar.set(REFRESH, next.refreshToken, cookieOptions(60 * 60 * 24 * 30))
+    }
+    return next.accessToken
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A client that acts as the signed-in member, or null when nobody is signed in.
+ * Entries it creates belong to that member, and in a private Content Type it
+ * reads only the member's own entries. New submissions are DRAFT, so pass
+ * `status: "DRAFT"` to list them.
+ */
+export async function getMemberClient(): Promise<SaCMS | null> {
+  const setup = getSacms()
+  if (!setup.ok) return null
+  const token = (await cookies()).get(ACCESS)?.value ?? (await refreshAccess())
+  if (!token) return null
+  return new SaCMS({ baseUrl: setup.env.baseUrl, tenant: setup.env.tenant, token, timeoutMs: 10_000 })
+}
+
+/** The signed-in member, or null. An expired access token is refreshed once. */
 export async function getMember(): Promise<MemberUser | null> {
   const setup = getSacms()
   if (!setup.ok) return null
@@ -84,17 +123,10 @@ export async function getMember(): Promise<MemberUser | null> {
       // expired or revoked: try the refresh token below
     }
   }
-  const refresh = jar.get(REFRESH)?.value
-  if (!refresh) return null
+  const renewed = await refreshAccess()
+  if (!renewed) return null
   try {
-    const next = await setup.client.auth.refresh(refresh)
-    try {
-      jar.set(ACCESS, next.accessToken, cookieOptions(next.expiresIn))
-      jar.set(REFRESH, next.refreshToken, cookieOptions(60 * 60 * 24 * 30))
-    } catch {
-      // read-only context (Server Component)
-    }
-    return (await setup.client.auth.me(next.accessToken)).user
+    return (await setup.client.auth.me(renewed)).user
   } catch {
     return null
   }

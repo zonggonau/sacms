@@ -12,6 +12,8 @@ import { EMBEDDED_SKILL_RULES, WORKFLOW_PHASES, buildWorkflowEnvelope } from "@/
 import { WORKSPACE_MCP_VERSION } from "@/lib/mcp/workspace-guidance"
 import { auditWebsiteQuality, type AuditSourceFile, type AuditMediaCoverage } from "@/lib/infrastructure/website-quality-audit"
 import { reportable } from "@/lib/infrastructure/mcp-preview"
+import { readMemberFields } from "@/lib/member-fields"
+import { isOwnOnly } from "@/lib/permissions-engine"
 import { authContext, hasScope, permissionDenied, UNAUTHORIZED, type McpServer } from "./context"
 
 const BuildPlanSchema = z.object({
@@ -664,6 +666,8 @@ export function registerPlanningTools(server: McpServer) {
       outputSchema: {
         allowMemberRegistration: z.boolean(),
         requireMemberEmailVerification: z.boolean(),
+        memberDefaultRole: z.string().describe("Role given to members who register themselves."),
+        memberFields: z.array(z.object({ slug: z.string(), name: z.string(), type: z.string(), required: z.boolean(), options: z.array(z.string()).optional(), editableBy: z.enum(["member", "admin"]) })).describe("Custom profile fields. Send values in `metadata` on /auth/register and PATCH /auth/me. When any field is defined, other keys and admin fields are refused."),
         roles: z.array(
           z.object({
             id: z.string(),
@@ -676,6 +680,7 @@ export function registerPlanningTools(server: McpServer) {
                 contentTypeSlug: z.string(),
                 action: z.string(),
                 granted: z.boolean(),
+                ownOnly: z.boolean().describe("True: the member reaches only entries they created."),
               })
             ),
           })
@@ -690,7 +695,7 @@ export function registerPlanningTools(server: McpServer) {
       const [tenant, tenantDb] = await Promise.all([
         db.tenant.findUnique({
           where: { id: auth.tenantId },
-          select: { allowMemberRegistration: true, requireMemberEmailVerification: true },
+          select: { allowMemberRegistration: true, requireMemberEmailVerification: true, memberFields: true, memberDefaultRole: true },
         }),
         getTenantDb(auth.tenantSlug),
       ])
@@ -704,6 +709,8 @@ export function registerPlanningTools(server: McpServer) {
       const structured = {
         allowMemberRegistration: Boolean(tenant?.allowMemberRegistration),
         requireMemberEmailVerification: Boolean(tenant?.requireMemberEmailVerification),
+        memberDefaultRole: tenant?.memberDefaultRole ?? "authenticated",
+        memberFields: readMemberFields(tenant?.memberFields),
         roles: roles.map((r) => ({
           id: r.id,
           name: r.name,
@@ -714,6 +721,7 @@ export function registerPlanningTools(server: McpServer) {
             contentTypeSlug: p.contentTypeSlug,
             action: p.action,
             granted: p.granted,
+            ownOnly: p.granted && isOwnOnly(p.action, p.conditions),
           })),
         })),
       }

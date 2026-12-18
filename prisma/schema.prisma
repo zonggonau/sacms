@@ -184,6 +184,10 @@ model Tenant {
   // Headless member auth policy
   allowMemberRegistration         Boolean                       @default(true)
   requireMemberEmailVerification  Boolean                       @default(true)
+  /// Custom member fields (src/lib/member-fields.ts). Values live in Member.metadata.
+  memberFields                    Json?
+  /// Role given to members who register themselves.
+  memberDefaultRole               String                        @default("authenticated")
   /// Exact origins allowed to call the credential-issuing auth endpoints with CORS.
   /// Empty = fall back to the tenant's own domains (+ localhost in dev).
   allowedAuthOrigins              String[]                      @default([])

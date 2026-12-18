@@ -8,6 +8,7 @@ import { isWorkspaceAdmin } from "@/lib/rbac/staff"
 import { MembersClient } from "./members-client"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ensureSystemRoles } from "@/lib/permissions-engine"
+import { readMemberFields } from "@/lib/member-fields"
 import { Metadata } from "next"
 
 export const metadata: Metadata = { title: "Pengguna Aplikasi" }
@@ -76,6 +77,8 @@ export default async function MembersPage({
         memberEmailConfirmationRedirect: true,
         memberPasswordResetRedirect: true,
         allowedAuthOrigins: true,
+        memberFields: true,
+        memberDefaultRole: true,
       },
     }),
   ])
@@ -124,7 +127,9 @@ export default async function MembersPage({
           memberEmailConfirmationRedirect: tenant?.memberEmailConfirmationRedirect ?? "",
           memberPasswordResetRedirect: tenant?.memberPasswordResetRedirect ?? "",
           allowedAuthOrigins: tenant?.allowedAuthOrigins ?? [],
+          memberDefaultRole: tenant?.memberDefaultRole ?? "authenticated",
         }}
+        memberFields={readMemberFields(tenant?.memberFields)}
       />
     </Suspense>
   )

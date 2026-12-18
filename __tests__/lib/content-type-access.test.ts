@@ -10,7 +10,7 @@ vi.mock("@/lib/permissions-engine", () => ({
 
 import { resolvePublicAccess, setPublicReadAccess } from "@/lib/content-type-access"
 
-type Perm = { contentTypeSlug: string; action: string; granted: boolean }
+type Perm = { contentTypeSlug: string; action: string; granted: boolean; conditions?: { owner: boolean } }
 
 function client(byRole: Record<string, Perm[]>) {
   const upserts: (Perm & { role: string })[] = []
@@ -18,8 +18,8 @@ function client(byRole: Record<string, Perm[]>) {
     upserts,
     memberRole: { findFirst: vi.fn(async ({ where }: { where: { slug: string } }) => ({ id: where.slug, permissions: byRole[where.slug] ?? [] })) },
     memberRolePermission: {
-      upsert: vi.fn(async ({ create: { memberRoleId, contentTypeSlug, action, granted } }: { create: Perm & { memberRoleId: string } }) =>
-        void upserts.push({ role: memberRoleId, contentTypeSlug, action, granted })),
+      upsert: vi.fn(async ({ create: { memberRoleId, ...row } }: { create: Perm & { memberRoleId: string } }) =>
+        void upserts.push({ role: memberRoleId, ...row })),
     },
   }
 }
@@ -32,14 +32,16 @@ describe("read access per Content Type", () => {
     expect(resolvePublicAccess({ slug: "dokter", publicAccess: "private" })).toBe("private")
   })
 
-  it("closes a private type for visitors AND signed-in members, keeping each role's defaults as *", async () => {
+  it("closes a private type for visitors and limits signed-in members to their own entries, keeping each role's defaults as *", async () => {
     const c = client({})
     await setPublicReadAccess(c as never, "t1", [{ slug: "pengaduan", access: "private" }])
     for (const role of ["public", "authenticated"]) {
       expect(c.upserts.filter((u) => u.role === role && u.contentTypeSlug === "*")).toHaveLength(5)
       expect(c.upserts).toContainEqual({ role, contentTypeSlug: "*", action: "find", granted: true })
-      expect(c.upserts).toContainEqual({ role, contentTypeSlug: "pengaduan", action: "find", granted: false })
-      expect(c.upserts).toContainEqual({ role, contentTypeSlug: "pengaduan", action: "findOne", granted: false })
+    }
+    for (const action of ["find", "findOne"]) {
+      expect(c.upserts).toContainEqual({ role: "public", contentTypeSlug: "pengaduan", action, granted: false })
+      expect(c.upserts).toContainEqual({ role: "authenticated", contentTypeSlug: "pengaduan", action, granted: true, conditions: { owner: true } })
     }
     // a member's default right to submit stays
     expect(c.upserts).toContainEqual({ role: "authenticated", contentTypeSlug: "*", action: "create", granted: true })
@@ -50,6 +52,18 @@ describe("read access per Content Type", () => {
     const c = client({ public: star, authenticated: star })
     await setPublicReadAccess(c as never, "t1", [{ slug: "berita", access: "public" }])
     expect(c.upserts).toEqual([])
+  })
+
+  it("upgrades members from fully denied to own entries, and lifts that limit when reopened", async () => {
+    const star = { contentTypeSlug: "*", action: "find", granted: true }
+    const denied = { authenticated: [star, { contentTypeSlug: "faq", action: "find", granted: false }] }
+    const own = { authenticated: [star, { contentTypeSlug: "faq", action: "find", granted: true, conditions: { owner: true } }] }
+    const a = client(denied)
+    await setPublicReadAccess(a as never, "t1", [{ slug: "faq", access: "private" }])
+    expect(a.upserts).toContainEqual({ role: "authenticated", contentTypeSlug: "faq", action: "find", granted: true, conditions: { owner: true } })
+    const b = client(own)
+    await setPublicReadAccess(b as never, "t1", [{ slug: "faq", access: "public" }])
+    expect(b.upserts).toContainEqual({ role: "authenticated", contentTypeSlug: "faq", action: "find", granted: true, conditions: { owner: false } })
   })
 
   it("reopens a type that was private", async () => {

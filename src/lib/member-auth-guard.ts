@@ -43,6 +43,12 @@ type GuardOptions = {
    * an error result (used by endpoints that must not leak tenant existence).
    */
   allowUnknownTenant?: boolean
+  /**
+   * The request carries a long random token instead of a guessable credential
+   * (refresh). It skips the small per-IP login budget: a site's server sends the
+   * refreshes of all its members from one IP.
+   */
+  tokenBased?: boolean
 }
 
 export type GuardResult =
@@ -65,8 +71,8 @@ export async function guardMemberAuth(
   const ip = getClientIp(request)
 
   // 0. IP-level pre-lookup rate limit BEFORE hitting db.tenant.findFirst
-  const ipFlood = await rateLimit(`member-auth:ip:${ip}`, {
-    limit: IP_FLOOD_LIMIT,
+  const ipFlood = await rateLimit(`member-auth:ip${opts.tokenBased ? "-token" : ""}:${ip}`, {
+    limit: opts.tokenBased ? IP_FLOOD_LIMIT * 10 : IP_FLOOD_LIMIT,
     windowSeconds: IP_FLOOD_WINDOW_SECONDS,
   })
   if (!ipFlood.success) {
@@ -100,11 +106,11 @@ export async function guardMemberAuth(
   const tenantKeyPart = tenant?.id ?? "unknown"
 
   // 1. Shared cross-endpoint bucket.
-  const shared = await rateLimit(`member-auth:${tenantKeyPart}:${ip}`, {
+  const shared = opts.tokenBased ? null : await rateLimit(`member-auth:${tenantKeyPart}:${ip}`, {
     limit: SHARED_LIMIT,
     windowSeconds: SHARED_WINDOW_SECONDS,
   })
-  if (!shared.success) {
+  if (shared && !shared.success) {
     return {
       ok: false,
       status: 429,

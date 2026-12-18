@@ -45,6 +45,15 @@ export interface ChangePasswordParams {
   passwordConfirmation: string
 }
 
+/** One signed-in device of a member. */
+export interface MemberSessionInfo {
+  id: string
+  userAgent: string | null
+  ipAddress: string | null
+  createdAt: string
+  expiresAt: string
+}
+
 export interface ResetPasswordParams {
   code: string
   password: string
@@ -94,11 +103,42 @@ export class AuthClient {
     })
   }
 
-  /** Exchange a refresh token for a new access + refresh token pair (rotates the refresh token). */
-  refresh(refreshToken: string): Promise<Omit<AuthSession, "user" | "message"> & { message: string }> {
+  /** Send the verification email again. Always resolves (never reveals whether the email exists). */
+  resendConfirmation(email: string): Promise<{ ok: true }> {
+    return this.cf.request(`/api/public/${this.cf.getTenant()}/auth/send-email-confirmation`, {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    })
+  }
+
+  /** The member's own active sessions (signed-in devices). */
+  sessions(memberAccessToken: string): Promise<{ sessions: MemberSessionInfo[] }> {
+    return this.cf.request(`/api/public/${this.cf.getTenant()}/auth/sessions`, {
+      headers: { Authorization: `Bearer ${memberAccessToken}` },
+    })
+  }
+
+  /**
+   * Sign devices out: one session (`sessionId`), every other one
+   * (`keepRefreshToken`: the current refresh token), or all when omitted.
+   */
+  revokeSessions(memberAccessToken: string, options: { sessionId?: string; keepRefreshToken?: string } = {}): Promise<{ ok: true; revoked: number }> {
+    return this.cf.request(`/api/public/${this.cf.getTenant()}/auth/sessions`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${memberAccessToken}` },
+      body: JSON.stringify(options),
+    })
+  }
+
+  /**
+   * Exchange a refresh token for a new access + refresh token pair (rotates the
+   * refresh token). With `rotate: false` only the access token is new and the
+   * refresh token stays valid: use it where you cannot store a new one.
+   */
+  refresh(refreshToken: string, options: { rotate?: boolean } = {}): Promise<Omit<AuthSession, "user" | "message"> & { message: string }> {
     return this.cf.request(`/api/public/${this.cf.getTenant()}/auth/refresh`, {
       method: "POST",
-      body: JSON.stringify({ refreshToken }),
+      body: JSON.stringify({ refreshToken, ...options }),
     })
   }
 

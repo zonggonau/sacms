@@ -68,6 +68,8 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { copyToClipboard } from "@/lib/clipboard"
 import { downloadSafeCsv } from "@/lib/csv-client"
 import { toast } from "sonner"
+import type { MemberField } from "@/lib/member-fields"
+import { MemberFieldsCard } from "./member-fields-card"
 
 interface Member {
   id: string
@@ -102,6 +104,7 @@ interface MemberAuthPolicy {
   memberEmailConfirmationRedirect: string
   memberPasswordResetRedirect: string
   allowedAuthOrigins: string[]
+  memberDefaultRole: string
 }
 
 interface Props {
@@ -113,6 +116,7 @@ interface Props {
   initialStats: MemberStats
   initialRoleFilter?: string
   policy: MemberAuthPolicy
+  memberFields: MemberField[]
 }
 
 const STATUS_BADGES: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
@@ -130,6 +134,8 @@ const AUTH_ENDPOINTS = [
   { method: "POST", path: "forgot-password", desc: "Kirim email kode reset kata sandi" },
   { method: "POST", path: "reset-password", desc: "Terapkan kata sandi baru dengan kode" },
   { method: "POST", path: "email-confirmation", desc: "Konfirmasi kode verifikasi email" },
+  { method: "POST", path: "send-email-confirmation", desc: "Kirim ulang email verifikasi" },
+  { method: "GET / DELETE", path: "sessions", desc: "Lihat / cabut sesi perangkat milik sendiri" },
   { method: "POST", path: "logout", desc: "Cabut refresh token saat logout" },
 ] as const
 
@@ -137,10 +143,12 @@ function RegistrationPolicyCard({
   tenantSlug,
   canonicalSlug,
   initial,
+  roles,
 }: {
   tenantSlug: string
   canonicalSlug: string
   initial: MemberAuthPolicy
+  roles: Role[]
 }) {
   const [policy, setPolicy] = useState<MemberAuthPolicy>(initial)
   const [savingToggle, setSavingToggle] = useState<string | null>(null)
@@ -176,6 +184,7 @@ function RegistrationPolicyCard({
           memberEmailConfirmationRedirect: data.policy.memberEmailConfirmationRedirect ?? "",
           memberPasswordResetRedirect: data.policy.memberPasswordResetRedirect ?? "",
           allowedAuthOrigins: Array.isArray(data.policy.allowedAuthOrigins) ? data.policy.allowedAuthOrigins : [],
+          memberDefaultRole: data.policy.memberDefaultRole ?? "authenticated",
         })
       }
       toast.success(opts?.successMsg ?? "Kebijakan Auth Headless diperbarui")
@@ -302,6 +311,34 @@ function RegistrationPolicyCard({
                 )
               }
             />
+          </div>
+          <div className="flex items-center justify-between gap-4 p-3 rounded-lg border bg-muted/20 sm:col-span-2">
+            <div className="space-y-0.5">
+              <Label htmlFor="default-role" className="text-sm font-medium">
+                Peran bawaan pendaftar baru
+              </Label>
+              <p className="text-xs text-muted-foreground">
+                Diberikan otomatis kepada pengguna yang mendaftar sendiri. Pengguna lama tidak berubah.
+              </p>
+            </div>
+            <Select
+              value={policy.memberDefaultRole}
+              disabled={savingToggle === "memberDefaultRole"}
+              onValueChange={(v) =>
+                patchPolicy({ memberDefaultRole: v }, { toggleKey: "memberDefaultRole", successMsg: "Peran bawaan diperbarui" })
+              }
+            >
+              <SelectTrigger id="default-role" className="w-44 shrink-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {roles.map((r) => (
+                  <SelectItem key={r.id} value={r.slug}>
+                    {r.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
@@ -754,6 +791,7 @@ export function MembersClient({
   initialStats,
   initialRoleFilter = "all",
   policy,
+  memberFields,
 }: Props) {
   const [members, setMembers] = useState<Member[]>(initialMembers)
   const [stats, setStats] = useState<MemberStats>(initialStats)
@@ -1125,7 +1163,8 @@ export function MembersClient({
         </button>
       </div>
 
-      <RegistrationPolicyCard tenantSlug={tenantSlug} canonicalSlug={canonicalSlug} initial={policy} />
+      <RegistrationPolicyCard tenantSlug={tenantSlug} canonicalSlug={canonicalSlug} initial={policy} roles={assignableRoles} />
+      <MemberFieldsCard tenantSlug={tenantSlug} initial={memberFields} />
 
       {/* Filters */}
       <div className="flex gap-3 flex-wrap items-center">

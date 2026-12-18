@@ -2,9 +2,9 @@ import type { Prisma, PrismaClient } from "@prisma/client"
 import { DEFAULT_AUTHENTICATED_PERMISSIONS, DEFAULT_PUBLIC_PERMISSIONS, SYSTEM_ROLES, ensureSystemRoles, invalidatePermissionCache, type ContentAction } from "@/lib/permissions-engine"
 
 // Whether visitors may read a Content Type's published entries.
-// "private" denies find/findOne for that type to BOTH system roles: anonymous
-// visitors (Public) and signed-in members (Authenticated), since anyone can
-// register as a member. Only server-side API tokens can read it. A form that
+// "private" denies find/findOne to anonymous visitors (Public). Signed-in
+// members (Authenticated) can read ONLY the entries they created themselves,
+// since anyone can register as a member. Server-side API tokens can read it. A form that
 // writes into it still works, because sites submit with a server-side token.
 
 /** Content Types that receive visitor submissions (registration, complaint,
@@ -26,7 +26,7 @@ export function resolvePublicAccess(model: { slug: string; publicAccess?: unknow
 type Client = PrismaClient | Prisma.TransactionClient
 
 /**
- * Sets read access for the Public role per Content Type. Once a role has any
+ * Sets read access for the system roles per Content Type. Once a role has any
  * permission row, its built-in defaults stop applying, so the defaults are
  * written as "*" rows first; otherwise closing one type would close them all.
  */
@@ -41,14 +41,21 @@ async function setRoleReadAccess(client: Client, tenantId: string, roleSlug: str
   const role = await client.memberRole.findFirst({ where: { tenantId, slug: roleSlug }, include: { permissions: true } })
   if (!role) return
   const has = (slug: string, action: string) => role.permissions.find((p) => p.contentTypeSlug === slug && p.action === action)
-  const writes: { contentTypeSlug: string; action: ContentAction; granted: boolean }[] = []
+  const writes: { contentTypeSlug: string; action: ContentAction; granted: boolean; conditions?: { owner: boolean } }[] = []
+  const ownRead = roleSlug === SYSTEM_ROLES.AUTHENTICATED
   for (const { slug, access } of rules) {
     for (const action of ["find", "findOne"] as const) {
-      const granted = access === "public"
       const current = has(slug, action)
+      if (access === "private" && ownRead) {
+        if (current?.granted && (current.conditions as { owner?: unknown } | null)?.owner === true) continue
+        writes.push({ contentTypeSlug: slug, action, granted: true, conditions: { owner: true } })
+        continue
+      }
+      const granted = access === "public"
+      const limited = (current?.conditions as { owner?: unknown } | null)?.owner === true
       // A public type with no row of its own already follows "*"; leave it alone.
-      if (current ? current.granted === granted : granted) continue
-      writes.push({ contentTypeSlug: slug, action, granted })
+      if (current ? current.granted === granted && !limited : granted) continue
+      writes.push({ contentTypeSlug: slug, action, granted, ...(limited ? { conditions: { owner: false } } : {}) })
     }
   }
   if (!writes.length) return
@@ -59,7 +66,7 @@ async function setRoleReadAccess(client: Client, tenantId: string, roleSlug: str
     await client.memberRolePermission.upsert({
       where: { memberRoleId_contentTypeSlug_action: { memberRoleId: role.id, contentTypeSlug: w.contentTypeSlug, action: w.action } },
       create: { memberRoleId: role.id, ...w },
-      update: { granted: w.granted },
+      update: { granted: w.granted, ...(w.conditions ? { conditions: w.conditions } : {}) },
     })
   }
   await invalidatePermissionCache(tenantId, roleSlug)

@@ -60,7 +60,12 @@ const SYSTEM_DEFAULT_GRANTS: Record<string, Record<Action, boolean>> = {
   authenticated: { find: true, findOne: true, create: true, update: false, delete: false },
 }
 
-const OWNERSHIP_ACTIONS = new Set<Action>(["update", "delete"])
+// Writes are limited to the member's own entries unless opened; reads cover all
+// entries unless limited.
+const OWNERSHIP_ACTIONS = new Set<Action>(["find", "findOne", "update", "delete"])
+const WRITE_ACTIONS = new Set<Action>(["update", "delete"])
+const isOwnerOnly = (action: Action, ownerOnly: boolean | undefined) =>
+  WRITE_ACTIONS.has(action) ? ownerOnly !== false : ownerOnly === true
 
 interface RolePermission {
   contentTypeSlug: string
@@ -108,7 +113,7 @@ function buildInitialMatrix(role: Role): MatrixState {
         if (defaults[action]) {
           m[`*:${action}`] = {
             granted: true,
-            ...(OWNERSHIP_ACTIONS.has(action) && role.slug !== "public" ? { ownerOnly: true } : {}),
+            ...(OWNERSHIP_ACTIONS.has(action) && role.slug !== "public" ? { ownerOnly: WRITE_ACTIONS.has(action) } : {}),
           }
         }
       }
@@ -122,7 +127,7 @@ function buildInitialMatrix(role: Role): MatrixState {
     m[`${p.contentTypeSlug}:${p.action}`] = {
       granted: p.granted,
       ...(OWNERSHIP_ACTIONS.has(p.action) && role.slug !== "public"
-        ? { ownerOnly: p.conditions?.owner !== false }
+        ? { ownerOnly: isOwnerOnly(p.action, p.conditions?.owner) }
         : {}),
     }
   }
@@ -143,7 +148,7 @@ function serializePayload(matrix: MatrixState, roleSlug: string, contentTypeSlug
             action,
             granted: true,
             ...(OWNERSHIP_ACTIONS.has(action) && roleSlug !== "public"
-              ? { conditions: { owner: cell.ownerOnly !== false } }
+              ? { conditions: { owner: isOwnerOnly(action, cell.ownerOnly) } }
               : {}),
           })
         }
@@ -153,7 +158,7 @@ function serializePayload(matrix: MatrixState, roleSlug: string, contentTypeSlug
           action,
           granted: true,
           ...(OWNERSHIP_ACTIONS.has(action) && roleSlug !== "public"
-            ? { conditions: { owner: cell.ownerOnly !== false } }
+            ? { conditions: { owner: isOwnerOnly(action, cell.ownerOnly) } }
             : {}),
         })
       } else if (cell?.granted === false && wildGranted) {
@@ -432,7 +437,7 @@ function PermissionMatrix({
         allowed: wildGranted,
         inherited: false,
         explicitDeny: false,
-        ownerOnly: wild?.ownerOnly !== false,
+        ownerOnly: isOwnerOnly(action, wild?.ownerOnly),
       }
     }
     const cell = matrix[`${slug}:${action}`]
@@ -441,7 +446,7 @@ function PermissionMatrix({
         allowed: true,
         inherited: false,
         explicitDeny: false,
-        ownerOnly: cell.ownerOnly !== false,
+        ownerOnly: isOwnerOnly(action, cell.ownerOnly),
       }
     }
     if (cell?.granted === false && wildGranted) {
@@ -457,7 +462,7 @@ function PermissionMatrix({
         allowed: true,
         inherited: true,
         explicitDeny: false,
-        ownerOnly: wild?.ownerOnly !== false,
+        ownerOnly: isOwnerOnly(action, wild?.ownerOnly),
       }
     }
     return { allowed: false, inherited: false, explicitDeny: false, ownerOnly: true }
@@ -496,7 +501,7 @@ function PermissionMatrix({
         } else {
           next[key] = {
             granted: true,
-            ...(OWNERSHIP_ACTIONS.has(action) && !isPublicRole ? { ownerOnly: true } : {}),
+            ...(OWNERSHIP_ACTIONS.has(action) && !isPublicRole ? { ownerOnly: WRITE_ACTIONS.has(action) } : {}),
           }
         }
         return next
@@ -517,7 +522,7 @@ function PermissionMatrix({
         } else {
           next[key] = {
             granted: true,
-            ...(OWNERSHIP_ACTIONS.has(action) && !isPublicRole ? { ownerOnly: true } : {}),
+            ...(OWNERSHIP_ACTIONS.has(action) && !isPublicRole ? { ownerOnly: WRITE_ACTIONS.has(action) } : {}),
           }
         }
       }
@@ -531,7 +536,7 @@ function PermissionMatrix({
       const wild = prev[`*:${action}`]
       const current = prev[key]
       const currentOwnerOnly =
-        current?.granted === true ? current.ownerOnly !== false : wild?.ownerOnly !== false
+        isOwnerOnly(action, current?.granted === true ? current.ownerOnly : wild?.ownerOnly)
       return {
         ...prev,
         [key]: {
@@ -560,7 +565,7 @@ function PermissionMatrix({
           } else {
             next[key] = {
               granted: true,
-              ...(OWNERSHIP_ACTIONS.has(action) && !isPublicRole ? { ownerOnly: true } : {}),
+              ...(OWNERSHIP_ACTIONS.has(action) && !isPublicRole ? { ownerOnly: WRITE_ACTIONS.has(action) } : {}),
             }
           }
         } else if (allAllowed) {
@@ -571,7 +576,7 @@ function PermissionMatrix({
           else {
             next[key] = {
               granted: true,
-              ...(OWNERSHIP_ACTIONS.has(action) && !isPublicRole ? { ownerOnly: true } : {}),
+              ...(OWNERSHIP_ACTIONS.has(action) && !isPublicRole ? { ownerOnly: WRITE_ACTIONS.has(action) } : {}),
             }
           }
         }
@@ -737,13 +742,19 @@ function PermissionMatrix({
                               type="button"
                               onClick={() => toggleOwnerScope(row.slug, a)}
                               title={
-                                eff.ownerOnly
+                                !WRITE_ACTIONS.has(a)
+                                  ? eff.ownerOnly
+                                    ? "Hanya bisa melihat entri yang ia buat sendiri, termasuk yang masih draf. Klik untuk ubah ke Semua Entri."
+                                    : "Bisa melihat semua entri yang terbit. Klik untuk batasi ke Milik Sendiri (mis. pendaftaran atau pesanan)."
+                                  : eff.ownerOnly
                                   ? "Hanya boleh mengubah/menghapus entri miliknya sendiri. Klik untuk ubah ke Semua Entri."
                                   : "Peringatan: Boleh mengubah/menghapus entri milik siapa saja! Klik untuk batasi ke Milik Sendiri."
                               }
                               className={`text-[10px] px-1.5 py-0.5 rounded border leading-tight transition-colors cursor-pointer ${
                                 eff.ownerOnly
                                   ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20"
+                                  : !WRITE_ACTIONS.has(a)
+                                  ? "border-border bg-muted/40 text-muted-foreground hover:bg-muted"
                                   : "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-400 hover:bg-amber-500/25 font-semibold"
                               }`}
                             >
@@ -776,7 +787,7 @@ function PermissionMatrix({
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <p className="text-[11px] text-muted-foreground">
           {!isPublicRole
-            ? "Tip: Aksi Ubah & Hapus otomatis dibatasi ke \"Milik sendiri\" untuk mencegah akses lintas pengguna (IDOR). Klik label untuk mengubah cakupan."
+            ? "Tip: Ubah & Hapus otomatis dibatasi ke \"Milik sendiri\". Untuk data pribadi seperti pendaftaran atau pesanan, batasi juga Daftar & Baca dengan mengklik labelnya."
             : "Tip: Centang baris \"Semua tipe konten\" lalu hapus centang pada tipe konten tertentu untuk membuat pengecualian (Ditolak)."}
         </p>
         <Button size="sm" onClick={save} disabled={!dirty || saving} className="gap-2 shrink-0">

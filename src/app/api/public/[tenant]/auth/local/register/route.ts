@@ -7,6 +7,7 @@ import { ensureSystemRoles } from "@/lib/permissions-engine"
 import { guardMemberAuth } from "@/lib/member-auth-guard"
 import { authCorsPreflight } from "@/lib/member-auth-cors"
 import { sendMemberVerificationEmail } from "@/lib/mail"
+import { checkMemberMetadata, readMemberFields, resolveDefaultMemberRole } from "@/lib/member-fields"
 
 export async function OPTIONS(
   request: NextRequest,
@@ -20,6 +21,10 @@ const RegisterSchema = z.object({
   username: z.string().min(2).max(60).trim().optional(),
   email: z.string().email().toLowerCase().trim(),
   password: z.string().min(8, "Password minimal 8 karakter").max(128, "Password maksimal 128 karakter"),
+  metadata: z
+    .record(z.string(), z.any())
+    .refine((val) => JSON.stringify(val).length <= 16384, "Metadata payload terlalu besar (maks. 16KB)")
+    .optional(),
 })
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ tenant: string }> }) {
@@ -47,7 +52,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // Registration policy — resolve the full tenant flags.
     const policy = await db.tenant.findUnique({
       where: { id: tenant.id },
-      select: { allowMemberRegistration: true, requireMemberEmailVerification: true },
+      select: { allowMemberRegistration: true, requireMemberEmailVerification: true, memberFields: true, memberDefaultRole: true },
     })
     if (policy && !policy.allowMemberRegistration) {
       return NextResponse.json(
@@ -60,7 +65,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const parsed = RegisterSchema.safeParse(body)
     if (!parsed.success) return NextResponse.json({ error: "Validation failed", details: parsed.error.format() }, { status: 400, headers: CORS_HEADERS })
 
-    const { username, email, password } = parsed.data
+    const { username, email, password, metadata } = parsed.data
+    const metadataError = checkMemberMetadata(readMemberFields(policy?.memberFields), metadata ?? {}, { actor: "member", complete: true })
+    if (metadataError) return NextResponse.json({ error: metadataError }, { status: 400, headers: CORS_HEADERS })
 
     const tenantDb = (await getTenantDb(tenant.slug)) as any
 
@@ -79,7 +86,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         email,
         name: username ?? email.split("@")[0],
         passwordHash,
-        role: "authenticated",
+        role: await resolveDefaultMemberRole(tenantDb, tenant.id, policy?.memberDefaultRole),
+        metadata: metadata ?? {},
         status: requireVerification ? "pending_verification" : "active",
         emailVerified: requireVerification ? null : new Date(),
       },

@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { getTenantDb } from "@/lib/database"
+import { db, getTenantDb } from "@/lib/database"
 import { hashMemberPassword, verifyMemberPassword } from "@/lib/member-auth"
 import { authCorsPreflight } from "@/lib/member-auth-cors"
 import { resolveMemberRequest } from "@/lib/member-request"
 import { rateLimit } from "@/lib/rate-limit"
+import { checkMemberMetadata, readMemberFields } from "@/lib/member-fields"
 
 export async function OPTIONS(
   request: NextRequest,
@@ -93,6 +94,9 @@ export async function PATCH(
     if (parsed.data.name !== undefined) updateData.name = parsed.data.name
     if (parsed.data.avatar !== undefined) updateData.avatar = parsed.data.avatar
     if (parsed.data.metadata !== undefined) {
+      const policy = await db.tenant.findUnique({ where: { id: auth.tenant.id }, select: { memberFields: true } })
+      const metadataError = checkMemberMetadata(readMemberFields(policy?.memberFields), parsed.data.metadata, { actor: "member" })
+      if (metadataError) return NextResponse.json({ error: metadataError }, { status: 400, headers: auth.cors })
       const merged = {
         ...((member.metadata as Record<string, any>) || {}),
         ...parsed.data.metadata,

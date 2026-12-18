@@ -125,7 +125,7 @@ When calling the API from a deployed frontend (not a third-party server), use \`
 - \`GET ${apiBase}/content/{contentTypeSlug}/{id}\` — Get single collection entry by ID
 - \`GET ${apiBase}/single/{singleTypeSlug}\` — Get single type content data
 - \`POST ${apiBase}/graphql\` — Dynamic GraphQL API Endpoint
-- \`POST ${apiBase}/content/{contentTypeSlug}\` with \`{ data: {...} }\` — Form submission. From a Server Action, send \`Authorization: Bearer \${process.env.SACMS_FORM_TOKEN}\`: it can only create entries in a private Content Type (publicAccess "private"), always stored as DRAFT for staff to review. To show a member their own submissions, list the private type server-side with \`SACMS_API_KEY\` and \`?status=DRAFT\` (the default is PUBLISHED only), ALWAYS filtered by the signed-in member's id from the server session.
+- \`POST ${apiBase}/content/{contentTypeSlug}\` with \`{ data: {...} }\` — Form submission. From a Server Action, send \`Authorization: Bearer \${process.env.SACMS_FORM_TOKEN}\`: it can only create entries in a private Content Type (publicAccess "private"), always stored as DRAFT for staff to review. For a SIGNED-IN member, submit with the member's own access token instead (\`getMemberClient()\` from \`@sacms/sdk/next/auth\`): the entry then belongs to that member, and the same client with \`status: "DRAFT"\` returns only their own entries. For entries sent with the form token, list the private type server-side with \`SACMS_API_KEY\` and \`?status=DRAFT\` (the default is PUBLISHED only), ALWAYS filtered by the signed-in member's id from the server session.
 
 ## Advanced Query & Filtering Operators
 - Pagination: \`?pagination[page]=1&pagination[pageSize]=20\`
