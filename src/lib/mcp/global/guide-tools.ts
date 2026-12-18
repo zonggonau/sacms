@@ -1,6 +1,6 @@
 // registerGuideTools — Global MCP tools (split out of route.ts; see context.ts).
 import type { Prisma } from "@prisma/client"
-import { requiredSingleTypes, singleTypesFirstResponse, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
+import { MAIN_SINGLE_TYPES, duplicatedSingleType, requiredSingleTypes, singleTypesFirstResponse, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
 import { db } from "@/lib/database"
 import { join } from "node:path"
@@ -434,7 +434,7 @@ export function registerGuideTools(server: McpServer) {
           excludeDefaultContentTypes: z.array(z.string().min(1).max(100)).max(100).optional().describe(
             "Default Content Type slugs to omit once you know the website's needs. The default schema currently has only `pages`; a wrong slug is rejected with the list of valid ones. Single Types and Components are retained.",
           ),
-          skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for Content Types before the main Single Types are filled."),
+          skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for new models before the main Single Types are filled."),
           includeGlobalComponents: z.array(z.string().min(1).max(150)).max(100).optional().describe(
             "Published Global Component slugs (from list_global_components) to add to the default schema. The catalog is NOT merged in automatically — include only the components this website actually uses, since Components can't be removed from a template later.",
           ),
@@ -493,9 +493,10 @@ export function registerGuideTools(server: McpServer) {
           bundle === parsedSchema.data ? bundleIssues : remapIssuePathsToInput(bundleIssues, bundle, parsedSchema.data),
         )
         if (blocking.length > 0) return referenceIssuesResponse(blocking)
-        if (parsedSchema.data.contentTypes.length && !skipSingleTypeCheck) {
+        const extraSingleTypes = parsedSchema.data.singleTypes.some((model) => !MAIN_SINGLE_TYPES.includes(model.slug))
+        if ((parsedSchema.data.contentTypes.length || extraSingleTypes) && !skipSingleTypeCheck) {
           return singleTypesFirstResponse(
-            "Buat template tanpa Content Types dulu, isi data awal site-settings, app settings, dan homepage pada demo, baru tambahkan lewat update_schema_template(add). Jika pengguna memang meminta Content Types langsung, panggil lagi dengan skipSingleTypeCheck: true.",
+            "Buat template tanpa Content Types dan tanpa Single Type baru dulu. Isi site-settings dan homepage bawaan (serta app-settings bila ada aplikasi mobile) pada demo, baru tambahkan yang memang kurang lewat update_schema_template(add). Jika pengguna memang meminta model itu langsung, panggil lagi dengan skipSingleTypeCheck: true.",
           )
         }
 
@@ -570,7 +571,7 @@ export function registerGuideTools(server: McpServer) {
           expectedVersion: z.string().optional().describe("The `sourceVersion` you last read for this template (from get_schema_template) — NOT `updatedAt`, which also moves on a first demo deploy's one-time bookkeeping write even with no `schema` change. If someone else changed `schema` since, this rejects with code: \"CONFLICT\" instead of silently overwriting their change — re-read and retry with the fresh value."),
           confirmSharedUpdate: z.boolean().optional().describe("Required (after confirming with the user) when `schema` is being changed AND one or more Website Templates already follow this Schema Template — see this tool's own description."),
           confirmRemoveDemoContent: z.boolean().optional().describe("Required after user approval to remove a Content Type that still contains demo entries."),
-          skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for Content Types before the main Single Types are filled."),
+          skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for new models before the main Single Types are filled."),
           contentTypeAccess: z.array(z.object({
             slug: z.string().min(1).describe("Slug of a Content Type already in this Schema Template."),
             publicAccess: z.enum(["public", "private"]).describe("\"private\": visitors cannot read its entries through the public API; a signed-in member can read only the entries they created (server-side API tokens read all). \"public\": anyone can read published entries."),
@@ -667,8 +668,21 @@ export function registerGuideTools(server: McpServer) {
         }
 
         const { findSchemaDemoWorkspace, syncDraftDemoWorkspace, sampleSingleTypeData } = await import("@/lib/infrastructure/demo-tenant")
-        const storedSlugs = new Set(((existing.schema as SchemaBlob | null)?.contentTypes ?? []).map((model) => model.slug))
-        if (!skipSingleTypeCheck && schemaData?.contentTypes.some((model) => !storedSlugs.has(model.slug))) {
+        const stored = existing.schema as SchemaBlob | null
+        const storedSlugs = new Set((stored?.contentTypes ?? []).map((model) => model.slug))
+        const storedSingles = (stored?.singleTypes ?? []).map((model) => model.slug)
+        const newSingles = (schemaData?.singleTypes ?? []).map((model) => model.slug)
+          .filter((slug) => !storedSingles.includes(slug) && !MAIN_SINGLE_TYPES.includes(slug))
+        const twins = newSingles.flatMap((slug) => {
+          const twin = duplicatedSingleType(slug, storedSingles)
+          return twin ? [{ slug, twin }] : []
+        })
+        if (!skipSingleTypeCheck && twins.length) {
+          return singleTypesFirstResponse(
+            `${twins.map(({ slug, twin }) => `'${slug}' menduplikasi Single Type bawaan '${twin}'`).join("; ")}. Pakai yang bawaan: isi dengan update_demo_single_type_entry, dan tambah field yang kurang lewat update_schema_template(add).`,
+          )
+        }
+        if (!skipSingleTypeCheck && (newSingles.length || schemaData?.contentTypes.some((model) => !storedSlugs.has(model.slug)))) {
           const demo = await findSchemaDemoWorkspace(db, existing)
           const unfilled = demo
             ? requiredSingleTypes(
@@ -678,7 +692,7 @@ export function registerGuideTools(server: McpServer) {
             : []
           if (unfilled.length) {
             return singleTypesFirstResponse(
-              `Isi dulu data awal ${unfilled.join(", ")} dengan update_demo_single_type_entry, baru tambahkan Content Type. Jika pengguna memang hanya meminta Content Type, panggil lagi dengan skipSingleTypeCheck: true.`,
+              `Isi dulu data awal ${unfilled.join(", ")} dengan update_demo_single_type_entry (publish: true), baru tambahkan Content Type atau Single Type lain. Jika pengguna memang memintanya langsung, panggil lagi dengan skipSingleTypeCheck: true.`,
               unfilled,
             )
           }

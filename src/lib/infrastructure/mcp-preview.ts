@@ -5,7 +5,8 @@ import { Sandbox } from "@vercel/sandbox"
 import type { createMcpHandler } from "mcp-handler"
 type McpServer = Parameters<Parameters<typeof createMcpHandler>[0]>[0]
 import { z } from "zod"
-import { db } from "@/lib/database"
+import { db, getTenantDb } from "@/lib/database"
+import { EMPTY_HOMEPAGE_NOTE, demoSingleTypeReport, mainSingleTypeReport } from "@/lib/mcp/main-single-types"
 import { findSchemaDemoWorkspace } from "./demo-tenant"
 import { previewCredential, previewRelay, verifyPublicPreview } from "./preview-access"
 import * as frontendEnv from "./frontend-env"
@@ -339,6 +340,12 @@ export async function getDashboardPreviewLogs(tenantId: string, tenantSlug: stri
 }
 
 type Actor = { tokenId: string; tokenName: string }
+async function homepageIsEmpty(t: PreviewTarget) {
+  if (!t.schemaTemplate) return (await mainSingleTypeReport(await getTenantDb(t.slug), t.id, undefined, true)).unfilled.includes("homepage")
+  const demo = await findSchemaDemoWorkspace(db, t.schemaTemplate)
+  return Boolean(demo) && (await demoSingleTypeReport(db, demo!.id)).unfilled.includes("homepage")
+}
+
 export function registerGlobalPreviews(server: McpServer, actor: () => Actor | undefined) {
   registerPreviews(server, actor)
 }
@@ -379,7 +386,10 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
   }
   async function startPreview(input: { templateId?: string; siteId?: string }) {
     const t = await template(input, true)
-    return result(await startPreviewCore(t))
+    const session = await startPreviewCore(t)
+    // Advisory only: a failed check must never stop a preview.
+    const empty = await homepageIsEmpty(t).catch(() => false)
+    return result(empty ? { ...session, contentWarning: EMPTY_HOMEPAGE_NOTE } : session)
   }
 
   const startDescription = "Start or reuse a code preview with published CMS content."

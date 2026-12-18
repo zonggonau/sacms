@@ -1,4 +1,5 @@
 // registerSingleTypeAndComponentTools — Workspace MCP tools (split out of route.ts; see context.ts).
+import { MAIN_SINGLE_TYPES, duplicatedSingleType, requiredSingleTypes, singleTypesFirstResponse, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
 import { db, getTenantDb } from "@/lib/database"
 import { VALID_FIELD_TYPES } from "@/lib/field-types"
@@ -117,7 +118,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
       {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
         title: "Create Single Type",
-        description: "Create a new Single Type (singleton page schema e.g. 'Homepage', 'Contact Page') with fields and optional initial content data.",
+        description: "Create a new Single Type (singleton page schema e.g. 'Homepage', 'Contact Page') with fields and optional initial content data. Analyze the existing Single Types first: fill the default `homepage` and `site-settings`, add a field with update_single_type when one is missing, and create a new Single Type only for a page they do not cover.",
         inputSchema: {
           name: z.string().describe("Display name (e.g. 'Homepage', 'Site Settings')"),
           slug: z.string().describe("URL-friendly slug (e.g. 'homepage', 'site-settings')"),
@@ -132,9 +133,10 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
             })
           ).optional().describe("Field definitions"),
           initialData: z.record(z.string(), z.any()).optional().describe("Initial singleton content values"),
+          skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for this Single Type as is, although the default ones are still empty or already cover it."),
         },
       },
-      async ({ name, slug, description, fields, initialData }) => {
+      async ({ name, slug, description, fields, initialData, skipSingleTypeCheck }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (!hasScope(auth, "schema")) return permissionDenied("schema")
@@ -146,6 +148,23 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
           where: { tenantId: auth.tenantId, slug: cleanSlug, draftTemplateId: null }
         })
         if (existing) return { content: [{ type: "text" as const, text: `❌ Single Type '${cleanSlug}' already exists.` }] }
+
+        if (!skipSingleTypeCheck && !MAIN_SINGLE_TYPES.includes(cleanSlug)) {
+          const models: { slug: string }[] = await tenantDb.singleType.findMany({ where: { tenantId: auth.tenantId, draftTemplateId: null }, select: { slug: true } })
+          const twin = duplicatedSingleType(cleanSlug, models.map((model) => model.slug))
+          if (twin) {
+            return singleTypesFirstResponse(
+              `'${cleanSlug}' menduplikasi Single Type bawaan '${twin}'. Pakai '${twin}': isi dengan update_single_type_content, dan tambah field yang kurang dengan update_single_type.`,
+            )
+          }
+          const unfilled = requiredSingleTypes(await unfilledMainSingleTypes(tenantDb, auth.tenantId), null)
+          if (unfilled.length) {
+            return singleTypesFirstResponse(
+              `Isi dulu data awal ${unfilled.join(", ")} dengan update_single_type_content, baru tambahkan Single Type lain yang memang belum tercakup. Jika pengguna memang memintanya, panggil lagi dengan skipSingleTypeCheck: true.`,
+              unfilled,
+            )
+          }
+        }
 
         const created = await tenantDb.singleType.create({
           data: {
@@ -193,7 +212,7 @@ export function registerSingleTypeAndComponentTools(server: McpServer) {
       {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
         title: "Update Single Type Content",
-        description: "Save or update the singleton content values stored in a Single Type (e.g. hero banner title, footer links).",
+        description: "Save or update the singleton content values stored in a Single Type (e.g. hero banner title, footer links). Publishes immediately and REPLACES all stored values: send every field you want to keep, not only the changed ones.",
         inputSchema: {
           singleTypeSlug: z.string().describe("Slug of the Single Type (e.g. 'homepage')"),
           data: z.record(z.string(), z.any()).describe("JSON object of content values"),

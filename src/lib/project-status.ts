@@ -109,6 +109,18 @@ export interface WorkspaceProjectFacts {
   run: { id: string; stage: string; lastError: string | null } | null
   /** The workspace's preview session, or null when none exists. */
   preview: { active: boolean; expired: boolean; dirty: boolean } | null
+  /** The homepage Single Type exists but has no published content. */
+  homepageEmpty?: boolean
+}
+
+function homepageBlocker(phase: string, tool: string): ProjectBlocker {
+  return {
+    code: "HOMEPAGE_EMPTY",
+    phase,
+    severity: "blocking",
+    message: "Single Type 'homepage' (Beranda) belum berisi data asli yang terbit, jadi halaman depan akan kosong.",
+    fix: `Baca field-nya, isi semua bagian yang dipakai lewat ${tool}, lalu pastikan halaman depan membacanya.`,
+  }
 }
 
 export function deriveWorkspaceProjectStatus(facts: WorkspaceProjectFacts): ProjectStatus {
@@ -174,6 +186,7 @@ export function deriveWorkspaceProjectStatus(facts: WorkspaceProjectFacts): Proj
   ]
 
   const blockers: ProjectBlocker[] = []
+  if (facts.homepageEmpty && !facts.hasSite) blockers.push(homepageBlocker("content", "update_single_type_content"))
   if (facts.schemaFinalized) {
     blockers.push({
       code: "SCHEMA_FINALIZED",
@@ -226,6 +239,13 @@ function nextWorkspaceStep(facts: WorkspaceProjectFacts, s: { hasSchema: boolean
       tool: "apply_website_template",
       arguments: { dryRun: true },
       reason: "Workspace belum punya schema. Terapkan Website Template: kirim templateId (dari dashboard) lalu panggil lagi tanpa dryRun. Dry run dulu untuk melihat rencananya.",
+    }
+  }
+  if (facts.homepageEmpty && !facts.hasSite) {
+    return {
+      tool: "get_single_type",
+      arguments: { singleTypeSlug: "homepage" },
+      reason: "Beranda masih kosong. Baca field-nya, lalu isi lewat update_single_type_content sebelum menambah model atau konten lain.",
     }
   }
   if (facts.entryCount === 0 && !facts.hasSite) {
@@ -305,6 +325,9 @@ export interface GlobalProjectFacts {
   preview: { active: boolean; expired: boolean; dirty: boolean; sourceVersion: string } | null
   /** A publish request that is still waiting for an admin, or null. */
   pendingApproval: { id: string; status: string } | null
+  schemaTemplateId?: string
+  /** The demo's homepage Single Type exists but has no published content. */
+  homepageEmpty?: boolean
 }
 
 export function deriveGlobalProjectStatus(facts: GlobalProjectFacts, websiteTemplateId: string): ProjectStatus {
@@ -371,6 +394,8 @@ export function deriveGlobalProjectStatus(facts: GlobalProjectFacts, websiteTemp
       fix: "Periksa id atau slug, atau buat template baru dengan create_website_template.",
     })
   }
+  const homepageEmpty = Boolean(t && !t.published && facts.homepageEmpty)
+  if (homepageEmpty) blockers.push(homepageBlocker("schema", "update_demo_single_type_entry dengan publish: true"))
   if (facts.preview?.expired && facts.preview.dirty) {
     blockers.push({
       code: "PREVIEW_EXPIRED",
@@ -395,6 +420,8 @@ export function deriveGlobalProjectStatus(facts: GlobalProjectFacts, websiteTemp
     next = { tool: "create_website_template", arguments: {}, reason: "Template belum ada. Buat dengan create_website_template: sertakan schema, files, dan deskripsi." }
   } else if (schemaCount === 0) {
     next = { tool: "update_website_template", arguments: { id: t.id }, reason: "Template belum punya schema. Tambahkan schema lewat update_website_template (list_field_types dulu untuk tipe field)." }
+  } else if (homepageEmpty && facts.schemaTemplateId) {
+    next = { tool: "get_demo_single_type_entry", arguments: { schemaTemplateId: facts.schemaTemplateId, singleTypeSlug: "homepage" }, reason: "Beranda demo masih kosong. Baca field-nya, lalu isi lewat update_demo_single_type_entry dengan publish: true." }
   } else if (facts.fileCount === 0) {
     next = { tool: "update_website_template", arguments: { id: t.id }, reason: "Template belum punya frontend. Tulis frontend-nya (framework bebas, pakai @sacms/sdk), lalu kirim files lewat update_website_template." }
   } else if (!t.description) {

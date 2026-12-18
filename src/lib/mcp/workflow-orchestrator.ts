@@ -195,7 +195,7 @@ const GLOBAL_TRANSITIONS: Record<string, TransitionSpec> = {
     phase: "demo_schema_setup",
     nextRequiredTools: ["get_schema_template", "list_field_types", "update_schema_template"],
     instruction:
-      "Inspect the demo schema via `get_schema_template(includeDemoSchema: true)`, fill `site-settings`, app settings and `homepage` with `update_demo_single_type_entry`, then add the Content Types still missing with `update_schema_template(add, expectedVersion)`.",
+      "Inspect the demo schema via `get_schema_template(includeDemoSchema: true)`, fill and publish the default `site-settings` and `homepage` (app settings only for a mobile app) with `update_demo_single_type_entry(publish: true)`, then add only the models still missing with `update_schema_template(add, expectedVersion)`.",
   },
   get_schema_template: {
     phase: "demo_content_and_media",

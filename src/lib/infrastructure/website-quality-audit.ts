@@ -74,6 +74,8 @@ function normalizePath(f: AuditSourceFile): string {
 export function auditWebsiteQuality(input: {
   files: AuditSourceFile[]
   siteSettingsPopulated?: boolean
+  /** Undefined when the workspace has no database context; from mainSingleTypeReport. */
+  homepage?: { unfilled: boolean; emptyFields: string[] }
   mediaCoverage?: AuditMediaCoverage
 }): WebsiteQualityAuditResult {
   const checks: QualityAuditCheck[] = []
@@ -197,6 +199,21 @@ export function auditWebsiteQuality(input: {
       checks.push({ name: "media_and_branding", status: "warn", detail: brandIssues.join(" ") })
       warnings.push(...brandIssues)
       recommendations.push("Impor foto nyata via import_media_from_url / import_demo_media_from_url dan kirim mediaIds ke seed_sample_content.")
+    }
+  }
+
+  if (input.homepage) {
+    const { unfilled, emptyFields } = input.homepage
+    if (unfilled) {
+      const detail = `Single Type 'homepage' (Beranda) belum berisi data asli${emptyFields.length ? `; field kosong: ${emptyFields.join(", ")}` : ""}. Isi dulu lewat update_single_type_content (workspace) atau update_demo_single_type_entry (template), lalu pastikan halaman depan membacanya.`
+      checks.push({ name: "homepage_content", status: "fail", detail })
+      blockers.push(detail)
+    } else if (emptyFields.length) {
+      const detail = `Field Beranda masih kosong: ${emptyFields.join(", ")}. Isi, atau pastikan bagian itu memang tidak dipakai.`
+      checks.push({ name: "homepage_content", status: "warn", detail })
+      warnings.push(detail)
+    } else {
+      checks.push({ name: "homepage_content", status: "pass", detail: "Semua field Beranda sudah terisi." })
     }
   }
 

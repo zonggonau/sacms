@@ -2,7 +2,7 @@
 // Schema Migration Safety, Member RBAC Introspection & Release Readiness Gate.
 import { auditDependencies, type SourceFile } from "@/lib/infrastructure/dependency-audit"
 import { coreSchemaOutline } from "@/lib/mcp/global/schema-parts"
-import { requiredSingleTypes, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
+import { mainSingleTypeReport, requiredSingleTypes, singleTypeAuditInput, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
 import { db, getTenantDb, getOwnerMasterInfra } from "@/lib/database"
 import { activeSchema, compareSchema } from "@/lib/infrastructure/site-schema-contract"
@@ -914,12 +914,8 @@ export function registerPlanningTools(server: McpServer) {
       }
 
       // 4. Site-settings branding check
-      const siteSettings = await tenantDb.singleType.findFirst({
-        where: { tenantId: auth.tenantId, slug: "site-settings", draftTemplateId: null },
-        include: { tenants: { where: { tenantId: auth.tenantId }, take: 1 } },
-      })
-      const siteData = siteSettings?.tenants?.[0]?.data
-      if (siteData && typeof siteData === "object" && Object.keys(siteData as object).length > 0) {
+      const singleTypes = singleTypeAuditInput(await mainSingleTypeReport(tenantDb, auth.tenantId, undefined, true))
+      if (singleTypes.siteSettingsPopulated) {
         checks.push({ name: "site_settings", status: "pass", detail: "Single Type 'site-settings' sudah terisi." })
       } else {
         checks.push({ name: "site_settings", status: "warn", detail: "Single Type 'site-settings' masih kosong — pertimbangkan mengisi brand-name/logo/warna sebelum rilis." })
@@ -929,7 +925,7 @@ export function registerPlanningTools(server: McpServer) {
       // 5. UI/UX quality gate check
       const uiAudit = auditWebsiteQuality({
         files: files as AuditSourceFile[],
-        siteSettingsPopulated: Boolean(siteData && typeof siteData === "object" && Object.keys(siteData as object).length > 0),
+        ...singleTypes,
       })
       if (uiAudit.blockers.length > 0) {
         checks.push({ name: "ui_quality", status: "fail", detail: `Grade ${uiAudit.grade} (${uiAudit.score}/100): ${uiAudit.blockers.join("; ")}` })
@@ -1027,21 +1023,14 @@ export function registerPlanningTools(server: McpServer) {
         files = savedSnapshot.files as AuditSourceFile[]
       }
 
-      const [siteSettings, contentTypes, mediaCount] = await Promise.all([
-        tenantDb.singleType.findFirst({
-          where: { tenantId: auth.tenantId, slug: "site-settings", draftTemplateId: null },
-          include: { tenants: { where: { tenantId: auth.tenantId }, take: 1 } },
-        }),
+      const [report, contentTypes, mediaCount] = await Promise.all([
+        mainSingleTypeReport(tenantDb, auth.tenantId, undefined, true),
         tenantDb.contentType.findMany({
           where: { tenantId: auth.tenantId, draftTemplateId: null },
           include: { schemaFields: { select: { slug: true, type: true, options: true } } },
         }),
         tenantDb.media.count({ where: { tenantId: auth.tenantId } }),
       ])
-
-      const siteRow = siteSettings?.tenants?.[0]
-      const siteData = (siteRow?.data ?? siteRow?.draftData) as Record<string, unknown> | null
-      const siteSettingsPopulated = Boolean(siteData && typeof siteData === "object" && Object.keys(siteData).length > 0)
 
       const mediaFieldMap = new Map<string, string[]>()
       for (const ct of contentTypes) {
@@ -1076,7 +1065,7 @@ export function registerPlanningTools(server: McpServer) {
         mediaLibraryCount: mediaCount,
       }
 
-      const audit = auditWebsiteQuality({ files, siteSettingsPopulated, mediaCoverage })
+      const audit = auditWebsiteQuality({ files, ...singleTypeAuditInput(report), mediaCoverage })
       const structured = { sourceKind, ...audit }
       return {
         structuredContent: structured,

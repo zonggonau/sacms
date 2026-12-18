@@ -92,6 +92,21 @@ describe("ensureDemoTenantForSchemaTemplate", () => {
     expect(contentTypeFindMany).not.toHaveBeenCalled()
   })
 
+  it("fills a required slug, unique per sample entry", async () => {
+    tenantFindFirst.mockResolvedValue({ id: "demo-tenant-1", slug: "demo-company-profile" })
+    contentTypeFindMany.mockResolvedValue([{
+      id: "posts",
+      slug: "posts",
+      schemaFields: [{ slug: "title", name: "Judul", type: "text", required: true }, { slug: "slug", name: "Slug", type: "slug", required: true }],
+    }])
+
+    await ensureDemoTenantForSchemaTemplate({ ...schemaTemplate, demoTenantId: "demo-tenant-1" }, { seedMissingContent: true })
+
+    const slugs = createContentEntry.mock.calls.map((call) => call[2].data.slug)
+    expect(slugs.every(Boolean)).toBe(true)
+    expect(new Set(slugs).size).toBe(3)
+  })
+
   it("initializes empty models on first release and keeps edited drafts and collection entries", async () => {
     const demo = { id: "demo-tenant-1", slug: "demo-company-profile" }
     tenantFindFirst.mockResolvedValue(demo)
