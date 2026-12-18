@@ -29,8 +29,8 @@ describe("appendSchemaParts", () => {
     })
     expect(issues).toEqual([])
     expect(outlineSchema(schema).contentTypes).toEqual([
-      { slug: "menu", fields: ["nama:text", "harga:number"] },
-      { slug: "promo", fields: [] },
+      { slug: "menu", fields: ["nama:text", "harga:number"], publicAccess: "public" },
+      { slug: "promo", fields: [], publicAccess: "public" },
     ])
     expect(current.contentTypes[0].fields).toHaveLength(1)
   })

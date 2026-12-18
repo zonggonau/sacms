@@ -38,7 +38,17 @@ export function describeSession(scope: string, target: string, session: McpPrevi
     sourceVersion: session?.sourceVersion ?? null }
 }
 
-async function buildPreviewDevEnv(tenantId: string, tenantSlug: string, demoKey: string): Promise<Record<string, string>> {
+/** Read key plus create-only form key for one preview session; both expire with it and share its name, so one deleteMany revokes them. */
+async function mintPreviewKeys(sessionId: string, tenantId: string, expiresAt: Date) {
+  const read = "sacms_live_" + randomBytes(24).toString("hex")
+  const form = "sacms_live_" + randomBytes(24).toString("hex")
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex")
+  await db.apiToken.create({ data: { name: "Template preview " + sessionId, tenantId, type: "preview", permissions: ["read"], token: hash(read), expiresAt } })
+  await db.apiToken.create({ data: { name: "Template preview " + sessionId, tenantId, type: "preview", permissions: ["create"], token: hash(form), expiresAt } })
+  return { read, form }
+}
+
+async function buildPreviewDevEnv(tenantId: string, tenantSlug: string, keys: { read: string; form: string }): Promise<Record<string, string>> {
   // Security: only forward public client-safe (NEXT_PUBLIC_*) custom env vars into
   // untrusted preview sandboxes. Server-side custom secrets (SMTP, payment keys,
   // third-party API secrets) must NEVER enter the sandbox where untrusted template
@@ -60,7 +70,8 @@ async function buildPreviewDevEnv(tenantId: string, tenantSlug: string, demoKey:
   return {
     ...publicCustomVars,
     ...publicSacmsEnv(frontendEnv.resolveApiOrigin(), tenantSlug),
-    SACMS_API_KEY: demoKey,
+    SACMS_API_KEY: keys.read,
+    SACMS_FORM_TOKEN: keys.form,
   }
 }
 
@@ -209,10 +220,7 @@ async function startPreviewCore(t: PreviewTarget) {
     await box.writeFiles(initial)
     const install = await box.runCommand({ cmd: "sh", args: ["-c", `(${INSTALL_COMMAND}) > ${INSTALL_LOG} 2>&1`] })
     if (install.exitCode !== 0) throw Error("Preview dependency install failed:\n" + (await tailLog(box, INSTALL_LOG, 4_000)).log)
-    const demoKey = "sacms_live_" + randomBytes(24).toString("hex")
-    await db.apiToken.create({ data: { name: "Template preview " + id, tenantId: demo.id,
-      type: "preview", permissions: ["read"], token: createHash("sha256").update(demoKey).digest("hex"), expiresAt: s.expiresAt } })
-    const devEnv = await buildPreviewDevEnv(demo.id, demo.slug, demoKey)
+    const devEnv = await buildPreviewDevEnv(demo.id, demo.slug, await mintPreviewKeys(id, demo.id, s.expiresAt))
     await box.runCommand("node", ["-e", disableDebugChannel])
     await box.runCommand({ cmd: "sh", args: ["-c", `${DEV_SERVER} > ${DEV_LOG} 2>&1`], detached: true, env: devEnv })
     const probe = await box.runCommand("node", ["-e", "async function ready(){for(let i=0;i<60;i++){try{if((await fetch('http://localhost:3000')).ok)return}catch{}await new Promise(r=>setTimeout(r,1000))}process.exit(1)}ready()"])
@@ -460,25 +468,15 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
           const demo = t.schemaTemplate ? await findSchemaDemoWorkspace(db, t.schemaTemplate) : { id: t.id, slug: t.slug }
           const demoSlug = demo?.slug ?? t.slug
           const demoId = demo?.id ?? t.id
-          const demoKey = "sacms_live_" + randomBytes(24).toString("hex")
           // Revoke superseded preview token before minting a fresh one for the restarted dev server
           await Promise.resolve(
             (db.apiToken as { deleteMany?: (args: unknown) => Promise<unknown> }).deleteMany?.({
               where: { name: "Template preview " + s.id, type: "preview" },
             }),
           ).catch(() => {})
-          await db.apiToken.create({
-            data: {
-              name: "Template preview " + s.id,
-              tenantId: demoId,
-              type: "preview",
-              permissions: ["read"],
-              token: createHash("sha256").update(demoKey).digest("hex"),
-              expiresAt: s.expiresAt,
-            },
-          })
+          const keys = await mintPreviewKeys(s.id, demoId, s.expiresAt)
           await box.runCommand({ cmd: "sh", args: ["-c", STOP_DEV_SERVER] }).catch(() => {})
-          const restartEnv = await buildPreviewDevEnv(demoId, demoSlug, demoKey)
+          const restartEnv = await buildPreviewDevEnv(demoId, demoSlug, keys)
           await box.runCommand("node", ["-e", disableDebugChannel])
           await box.runCommand({
             cmd: "sh",
@@ -602,7 +600,7 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
       const box = await sessionSandbox(s)
       const tsc = await box.runCommand({ cmd: "sh", args: ["-c", typecheckCommand(40)] })
       const tscOut = await tsc.stdout()
-      const routesScript = `const paths=${JSON.stringify(paths)};const missing=${JSON.stringify(notFoundPaths)};const expectText=${JSON.stringify(expectText)};(async()=>{const out=[];for(const p of missing){try{const r=await fetch('http://127.0.0.1:3000'+p);out.push({path:p,status:r.status,ok:r.status===404,expectedStatus:404,visualIssues:r.status===404?[]:['Seharusnya 404, tetapi mengembalikan HTTP '+r.status]})}catch(e){out.push({path:p,status:0,ok:false,expectedStatus:404,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}for(const p of paths){try{const r=await fetch('http://127.0.0.1:3000'+p);const t=await r.text();const ct=r.headers.get('content-type')||'';if(!/html/i.test(ct)&&!/^\\s*<(!doctype|html)/i.test(t)){out.push({path:p,status:r.status,ok:r.ok,bytes:t.length,contentType:ct,visualIssues:[]});continue}const ok=r.ok&&!/__next_error__|Application error: a server-side exception/i.test(t);const hasStylesheet=/<link[^>]+rel=["']stylesheet["']|<style\\b/i.test(t);const titleMatch=t.match(/<title[^>]*>([^<]+)<\\/title>/i);const hasTitle=Boolean(titleMatch&&titleMatch[1].trim().length>0);const hasMetaDescription=/<meta[^>]+name=["']description["'][^>]+content=["'][^"']+/i.test(t);const hasHeader=/<header\\b/i.test(t);const hasMain=/<main\\b/i.test(t);const hasFooter=/<footer\\b/i.test(t);const sectionCount=(t.match(/<section\\b/gi)||[]).length;const visibleText=t.replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\\s+/g,' ').trim();const rawHtmlLeak=/&lt;(p|strong|em|ul|ol|li|h[1-6]|div|br)\\b/i.test(t);const hasPlaceholderText=/lorem ipsum|via\\.placeholder\\.com|placeholder\\.com/i.test(visibleText);const imgMatches=[...t.matchAll(/<img\\b[^>]*>/gi)];const imgSrcs=[];let imagesMissingAlt=0;for(const m of imgMatches){const tag=m[0];if(!/\\balt\\s*=\\s*["'][^"']*["']/i.test(tag))imagesMissingAlt++;const sm=tag.match(/\\bsrc\\s*=\\s*["']([^"']+)["']/i);if(sm&&sm[1]&&!sm[1].startsWith('data:'))imgSrcs.push(sm[1].replace(/&(amp|#38|#x26);/gi,'&'));}const uniqueImgs=[...new Set(imgSrcs)].slice(0,8);const brokenImageUrls=[];for(const src of uniqueImgs){try{const u=src.startsWith('http')?src:'http://127.0.0.1:3000'+(src.startsWith('/')?src:'/'+src);const ir=await fetch(u,{method:'GET',signal:AbortSignal.timeout(4000)});if(!ir.ok)brokenImageUrls.push(src+' (HTTP '+ir.status+')');}catch{brokenImageUrls.push(src+' (unreachable)');}}const visualIssues=[];if(!hasStylesheet)visualIssues.push('Stylesheet tidak terdeteksi di HTML');if(!hasTitle)visualIssues.push('Tag <title> kosong');if(!hasMetaDescription)visualIssues.push('Meta description belum diisi');if(visibleText.length<120)visualIssues.push('Konten teks terlihat sangat minim ('+visibleText.length+' karakter) — kemungkinan halaman kosong atau gagal fetch CMS');if(rawHtmlLeak)visualIssues.push('Tag HTML mentah (&lt;p&gt;/&lt;strong&gt;) terdeteksi di teks — field richText dirender sebagai string biasa, bukan sanitized HTML');if(hasPlaceholderText)visualIssues.push('Teks/URL placeholder (Lorem ipsum / placeholder.com) masih muncul');if(brokenImageUrls.length>0)visualIssues.push('Gambar broken: '+brokenImageUrls.join(', '));const norm=(s)=>s.replace(/&nbsp;|&#160;/gi,' ').replace(/&quot;/gi,'"').replace(/&#x27;|&#39;/gi,"'").replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/&amp;/gi,'&').replace(/\\s+/g,' ').trim();const plain=norm(t.replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<!--[\\s\\S]*?-->/g,'').replace(/<[^>]+>/g,' '));const textOk=!expectText[p]||t.includes(expectText[p])||plain.includes(norm(expectText[p]));if(!textOk)visualIssues.push('Teks yang diharapkan tidak ditemukan: '+expectText[p]);out.push({path:p,status:r.status,ok:ok&&textOk,bytes:t.length,redirectedTo:r.redirected?r.url.replace('http://127.0.0.1:3000',''):undefined,visualHealth:{hasStylesheet,hasTitle,hasMetaDescription,hasHeader,hasMain,hasFooter,sectionCount,visibleTextLength:visibleText.length,imageCount:imgMatches.length,imagesMissingAlt,brokenImageUrls,rawHtmlLeak,hasPlaceholderText},visualIssues})}catch(e){out.push({path:p,status:0,ok:false,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}console.log(JSON.stringify(out))})()`
+      const routesScript = `const paths=${JSON.stringify(paths)};const missing=${JSON.stringify(notFoundPaths)};const expectText=${JSON.stringify(expectText)};(async()=>{const out=[];for(const p of missing){try{const r=await fetch('http://127.0.0.1:3000'+p);out.push({path:p,status:r.status,ok:r.status===404,expectedStatus:404,visualIssues:r.status===404?[]:['Seharusnya 404, tetapi mengembalikan HTTP '+r.status]})}catch(e){out.push({path:p,status:0,ok:false,expectedStatus:404,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}for(const p of paths){try{const r=await fetch('http://127.0.0.1:3000'+p);const t=await r.text();const ct=r.headers.get('content-type')||'';if(!/html/i.test(ct)&&!/^\\s*<(!doctype|html)/i.test(t)){out.push({path:p,status:r.status,ok:r.ok,bytes:t.length,contentType:ct,visualIssues:[]});continue}const ok=r.ok&&!/__next_error__|Application error: a server-side exception/i.test(t);const hasStylesheet=/<link[^>]+rel=["']stylesheet["']|<style\\b/i.test(t);const titleMatch=t.match(/<title[^>]*>([^<]+)<\\/title>/i);const hasTitle=Boolean(titleMatch&&titleMatch[1].trim().length>0);const hasMetaDescription=/<meta[^>]+name=["']description["'][^>]+content=["'][^"']+/i.test(t);const hasHeader=/<header\\b/i.test(t);const hasMain=/<main\\b/i.test(t);const hasFooter=/<footer\\b/i.test(t);const sectionCount=(t.match(/<section\\b/gi)||[]).length;const visibleText=t.replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<[^>]+>/g,' ').replace(/\\s+/g,' ').trim();const rawHtmlLeak=/&lt;(p|strong|em|ul|ol|li|h[1-6]|div|br)\\b/i.test(t);const hasPlaceholderText=/lorem ipsum|via\\.placeholder\\.com|placeholder\\.com/i.test(visibleText);const imgMatches=[...t.matchAll(/<img\\b[^>]*>/gi)];const imgSrcs=[];let imagesMissingAlt=0;for(const m of imgMatches){const tag=m[0];if(!/\\balt\\s*=\\s*["'][^"']*["']/i.test(tag))imagesMissingAlt++;const sm=tag.match(/\\bsrc\\s*=\\s*["']([^"']+)["']/i);if(sm&&sm[1]&&!sm[1].startsWith('data:'))imgSrcs.push(sm[1].replace(/&(amp|#38|#x26);/gi,'&'));}const uniqueImgs=[...new Set(imgSrcs)].slice(0,8);const brokenImageUrls=[];for(const src of uniqueImgs){try{const u=src.startsWith('http')?src:'http://127.0.0.1:3000'+(src.startsWith('/')?src:'/'+src);const ir=await fetch(u,{method:'GET',signal:AbortSignal.timeout(4000)});if(!ir.ok)brokenImageUrls.push(src+' (HTTP '+ir.status+')');}catch{brokenImageUrls.push(src+' (unreachable)');}}const visualIssues=[];if(!hasStylesheet)visualIssues.push('Stylesheet tidak terdeteksi di HTML');if(!hasTitle)visualIssues.push('Tag <title> kosong');if(!hasMetaDescription)visualIssues.push('Meta description belum diisi');if(visibleText.length<120)visualIssues.push('Konten teks terlihat sangat minim ('+visibleText.length+' karakter) — kemungkinan halaman kosong atau gagal fetch CMS');if(rawHtmlLeak)visualIssues.push('Tag HTML mentah (&lt;p&gt;/&lt;strong&gt;) terdeteksi di teks — field richText dirender sebagai string biasa, bukan sanitized HTML');if(hasPlaceholderText)visualIssues.push('Teks/URL placeholder (Lorem ipsum / placeholder.com) masih muncul');if(brokenImageUrls.length>0)visualIssues.push('Gambar broken: '+brokenImageUrls.join(', '));const norm=(s)=>s.replace(/&nbsp;|&#160;/gi,' ').replace(/&quot;/gi,'"').replace(/&#x27;|&#39;/gi,"'").replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/&amp;/gi,'&').replace(/\\s+/g,' ').trim();const plain=norm(t.replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<!--[\\s\\S]*?-->/g,'').replace(/<[^>]+>/g,' '));const textOk=!expectText[p]||t.includes(expectText[p])||plain.includes(norm(expectText[p]));if(!textOk)visualIssues.push('Teks yang diharapkan tidak ditemukan: '+expectText[p]);out.push({path:p,status:r.status,ok:ok&&textOk,bytes:t.length,...(expectText[p]?{expectText:{text:expectText[p],found:textOk}}:{}),redirectedTo:r.redirected?r.url.replace('http://127.0.0.1:3000',''):undefined,visualHealth:{hasStylesheet,hasTitle,hasMetaDescription,hasHeader,hasMain,hasFooter,sectionCount,visibleTextLength:visibleText.length,imageCount:imgMatches.length,imagesMissingAlt,brokenImageUrls,rawHtmlLeak,hasPlaceholderText},visualIssues})}catch(e){out.push({path:p,status:0,ok:false,error:String(e),visualIssues:['Route tidak dapat diakses: '+String(e)]})}}console.log(JSON.stringify(out))})()`
       const probe = await box.runCommand("node", ["-e", routesScript])
       let routes: Array<{
         path: string

@@ -24,6 +24,7 @@ export const SYSTEM_ENV_VARS = [
   { key: "NEXT_PUBLIC_SACMS_API_URL", note: "URL API SaCMS — di-set otomatis saat deploy" },
   { key: "NEXT_PUBLIC_SACMS_TENANT", note: "Slug workspace — di-set otomatis saat deploy" },
   { key: "SACMS_API_KEY", note: "API key headless — di-generate & di-set otomatis saat deploy" },
+  { key: "SACMS_FORM_TOKEN", note: "Token formulir sisi server: hanya bisa membuat entri di Content Type privat — di-set otomatis" },
 ] as const
 
 export const RESERVED_ENV_KEYS = SYSTEM_ENV_VARS.map((v) => v.key) as string[]
@@ -200,10 +201,18 @@ const FRONTEND_DEPLOY_TOKEN_SETTING_KEY = (tenantId: string) => `${tenantId}_fro
  * still need in a Setting row.
  */
 export async function getFrontendDeployToken(tenantId: string, tenantSlug: string): Promise<string> {
-  const name = `SaCMS Cloud Hosting (${tenantSlug})`
+  return getStoredServiceToken(tenantId, `SaCMS Cloud Hosting (${tenantSlug})`, FRONTEND_DEPLOY_TOKEN_SETTING_KEY(tenantId), ["read"])
+}
+
+/** The create-only form token (SACMS_FORM_TOKEN): it can only add entries to private Content Types. */
+export async function getFrontendFormToken(tenantId: string, tenantSlug: string): Promise<string> {
+  return getStoredServiceToken(tenantId, `SaCMS Form Token (${tenantSlug})`, `${tenantId}_frontend_form_token_plain`, ["create"])
+}
+
+async function getStoredServiceToken(tenantId: string, name: string, settingKey: string, permissions: string[]): Promise<string> {
   const [existing, storedPlain] = await Promise.all([
     db.apiToken.findFirst({ where: { tenantId, name } }),
-    db.setting.findUnique({ where: { key: FRONTEND_DEPLOY_TOKEN_SETTING_KEY(tenantId) } }),
+    db.setting.findUnique({ where: { key: settingKey } }),
   ])
 
   if (existing && storedPlain?.value) {
@@ -230,13 +239,13 @@ export async function getFrontendDeployToken(tenantId: string, tenantSlug: strin
     await db.apiToken.update({ where: { id: existing.id }, data: { token: hashedToken } })
   } else {
     await db.apiToken.create({
-      data: { tenantId, name, token: hashedToken, type: "service", permissions: ["read"] },
+      data: { tenantId, name, token: hashedToken, type: "service", permissions },
     })
   }
   await db.setting.upsert({
-    where: { key: FRONTEND_DEPLOY_TOKEN_SETTING_KEY(tenantId) },
+    where: { key: settingKey },
     update: { value: encryptedToken },
-    create: { key: FRONTEND_DEPLOY_TOKEN_SETTING_KEY(tenantId), tenantId, value: encryptedToken },
+    create: { key: settingKey, tenantId, value: encryptedToken },
   })
   return plainToken
 }
@@ -276,10 +285,12 @@ export async function resolveFrontendEnv(
 ): Promise<Record<string, string>> {
   const custom = await getTenantCustomEnvVars(tenantId).catch(() => ({}))
   const token = await getFrontendDeployToken(tenantId, tenantSlug)
+  const formToken = await getFrontendFormToken(tenantId, tenantSlug)
   return {
     ...custom,
     ...publicSacmsEnv(apiOrigin, tenantSlug),
     SACMS_API_KEY: token,
+    SACMS_FORM_TOKEN: formToken,
   }
 }
 
