@@ -1,29 +1,25 @@
 import Link from "next/link"
-import { MapPin, ArrowRight } from "lucide-react"
+import { MapPin } from "lucide-react"
 import type { LocalPrideData } from "../types"
 
-/**
- * Compact, single-line version of the Papua identity story (full version
- * used to be its own hero-sized section on the homepage — see the deleted
- * papua-pride-section.tsx). Real data (badge/title), not fabricated copy;
- * links through to /tentang for the full story.
- */
+/** One line about where SaCMS is made, linking to the full story at /tentang. */
 export function LocalPrideStrip({ data }: { data?: LocalPrideData | null }) {
   if (!data?.title && !data?.badge) return null
 
   return (
-    <div className="border-t border-border/50 bg-card/30">
-      <Link
-        href="/tentang"
-        className="group container px-4 sm:px-6 max-w-6xl mx-auto flex items-center justify-center gap-2.5 py-4 text-center hover:bg-muted/30 transition-colors"
-      >
-        <MapPin className="h-3.5 w-3.5 text-primary shrink-0" />
-        <span className="text-xs sm:text-sm font-semibold text-foreground">
+    <div className="border-b border-border">
+      <div className="max-w-6xl mx-auto px-5 sm:px-6 py-6 flex flex-wrap items-center gap-x-4 gap-y-1 text-base">
+        <p className="inline-flex items-center gap-2 font-medium text-foreground">
+          {/* The pin marks a real place. */}
+          <MapPin className="h-4 w-4 text-primary shrink-0" aria-hidden />
           {data.badge || "Dibangun di Nabire, Papua Tengah"}
-          {data.title && <span className="text-muted-foreground font-medium"> — {data.title}</span>}
-        </span>
-        <ArrowRight className="h-3.5 w-3.5 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-all shrink-0" />
-      </Link>
+        </p>
+        {data.title && (
+          <Link href="/tentang" className="inline-flex min-h-11 items-center text-muted-foreground underline underline-offset-4 hover:text-foreground">
+            {data.title}
+          </Link>
+        )}
+      </div>
     </div>
   )
 }

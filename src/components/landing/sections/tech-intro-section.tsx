@@ -1,100 +1,38 @@
-"use client"
-
 import Link from "next/link"
-import { Button } from "@/components/ui/button"
-import { getIcon } from "../icon-map"
-import { ArrowRight } from "lucide-react"
+import { sanitizeHtml } from "@/lib/sanitize-html"
+import { SectionHeading } from "../section-heading"
 import type { FeatureItem, SectionIntroData } from "../types"
 
-// Shown only when the admin hasn't marked anything "Fitur Utama" — keeps the
-// teaser non-empty, same fallback idea as FeaturesBento's own
-// defaultFeatures on /fitur.
-const DEFAULT_HIGHLIGHT_FEATURES: FeatureItem[] = [
-  {
-    icon: "Database",
-    title: "Dedicated Database Appliance",
-    description: "Pilihan isolasi total dengan PostgreSQL 17 mandiri per tenant untuk kepatuhan regulasi data enterprise dan audit independen.",
-  },
-  {
-    icon: "Cpu",
-    title: "AI Schema Generator & Website Template",
-    description: "Bangun skema konten dan relasi data kompleks cukup dari satu prompt teks, atau langsung mulai dari galeri Website Template siap pakai dengan live demo.",
-  },
-  {
-    icon: "Globe",
-    title: "Edge Custom DNS & Dynamic API",
-    description: "Routing custom domain instan dengan verifikasi TXT challenge serta auto-generated REST dan GraphQL endpoint.",
-  },
-]
-
-const HIGHLIGHT_ACCENTS = ["text-primary bg-primary/10", "text-foreground bg-muted", "text-primary bg-primary/10"]
-
 /**
- * Homepage's "Teknologi Inti" section — intro copy (badge/title/description/
- * CTA, editable via /admin/cms's "homepage_tech_intro") above 3 feature
- * highlight cards. Which features show is driven by "Fitur Utama" (is_main)
- * on the admin's "Fitur" section, falling back to the first 3 / a static
- * default when nothing is flagged. Shared by the real homepage
- * (modern-landing.tsx) and the /landingbaru design preview.
+ * Homepage summary of the features marked "Fitur Utama" at /admin/cms, as a
+ * plain list beside its title. The full list lives on /fitur.
  */
-export function TechIntroSection({ intro, features = [] }: { intro?: SectionIntroData | null; features?: FeatureItem[] }) {
-  const mainFeatures = features.filter((f: any) => f.is_main)
-  const highlightFeatures = (mainFeatures.length > 0 ? mainFeatures : features).slice(0, 3)
-  const activeHighlights = highlightFeatures.length > 0 ? highlightFeatures : DEFAULT_HIGHLIGHT_FEATURES
+export function TechIntroSection({ intro, features = [] }: { intro?: SectionIntroData | null; features?: readonly FeatureItem[] }) {
+  const main = features.filter((feature) => feature.is_main)
+  const shown = (main.length > 0 ? main : features).slice(0, 4)
+  if (shown.length === 0) return null
 
   return (
-    <section className="py-20 sm:py-28 relative bg-background border-t border-border/50 overflow-hidden">
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[900px] h-[400px] bg-gradient-to-tr from-primary/15 via-primary/5 to-transparent blur-3xl rounded-full pointer-events-none opacity-50" />
-
-      <div className="container px-4 sm:px-6 max-w-6xl mx-auto relative z-10 space-y-12">
-        <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between gap-6">
-          <div className="space-y-3">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-primary/30 bg-primary/10 text-primary text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
-              <span>{intro?.badge || "Teknologi Inti SaCMS"}</span>
-            </div>
-            <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-foreground tracking-tight leading-tight">
-              {intro?.title || "Arsitektur Modern untuk Pengembang"}
-            </h2>
-            <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl leading-relaxed">
-              {intro?.description || "Dirancang dari awal untuk kecepatan, isolasi data pelanggan, dan otomatisasi deployment Next.js 16."}
-            </p>
-          </div>
-
-          <Button asChild variant="outline" className="h-11 px-5 rounded-2xl font-bold text-xs border-border/80 hover:border-primary/50 hover:bg-muted shadow-xs gap-2 shrink-0">
-            <Link href="/fitur">
-              <span>{intro?.cta_label || "Jelajahi Semua Fitur"}</span>
-              <ArrowRight className="h-4 w-4" />
+    <section className="border-b border-border bg-muted/40">
+      <div className="max-w-6xl mx-auto px-5 sm:px-6 py-16 sm:py-24 grid grid-cols-1 lg:grid-cols-12 gap-10">
+        <div className="lg:col-span-4">
+          <SectionHeading className="lg:sticky lg:top-28" title={intro?.title} description={intro?.description}>
+            <Link href="/fitur" className="inline-flex min-h-11 items-center text-base font-medium text-primary underline underline-offset-4">
+              {intro?.cta_label || "Lihat semua fitur"}
             </Link>
-          </Button>
+          </SectionHeading>
         </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {activeHighlights.map((feature, idx) => {
-            const Icon = getIcon(feature.icon)
-            const accent = HIGHLIGHT_ACCENTS[idx % HIGHLIGHT_ACCENTS.length]
-            return (
-              <div
-                key={`${feature.title}-${idx}`}
-                className="group relative p-7 rounded-3xl bg-card/60 backdrop-blur-xl border border-border/60 hover:border-primary/40 hover:shadow-xl hover:shadow-primary/5 transition-all duration-300"
-              >
-                <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-5 group-hover:scale-110 transition-transform ${accent}`}>
-                  <Icon className="h-6 w-6" />
-                </div>
-                <h3 className="text-lg font-bold text-foreground mb-2 group-hover:text-primary transition-colors">
-                  {feature.title}
-                </h3>
-                <p className="text-xs sm:text-sm text-muted-foreground font-medium leading-relaxed mb-4">
-                  {feature.description}
-                </p>
-                <div className="flex items-center text-xs font-bold text-primary gap-1">
-                  <span>Lihat detail fitur</span>
-                  <ArrowRight className="h-3.5 w-3.5 group-hover:translate-x-1 transition-transform" />
-                </div>
-                <Link href="/fitur" className="absolute inset-0" aria-label={feature.title} />
-              </div>
-            )
-          })}
-        </div>
+        <dl className="lg:col-span-7 lg:col-start-6 divide-y divide-border border-y border-border">
+          {shown.map((feature) => (
+            <div key={feature.title} className="py-6">
+              <dt className="text-lg font-semibold text-foreground">{feature.title}</dt>
+              <dd
+                className="mt-1.5 text-base text-muted-foreground leading-relaxed [&_p]:mb-0"
+                dangerouslySetInnerHTML={{ __html: sanitizeHtml(feature.description) }}
+              />
+            </div>
+          ))}
+        </dl>
       </div>
     </section>
   )

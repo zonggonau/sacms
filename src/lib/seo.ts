@@ -19,15 +19,13 @@ export const SEO_CONFIG = {
   brandName: "SaCMS",
   brandDetail: "Smart Content Management System",
   slogan: "Build smarter. Manage easier. Scale faster.",
-  defaultTitle: "SaCMS — Smart Content Management System | Build smarter. Manage easier. Scale faster.",
-  defaultDescription: "SaCMS (Smart Content Management System) — Platform Headless CMS multi-tenant modern dengan database terisolasi per workspace, integrasi AI Assistant langsung dari IDE, custom domain untuk brand Anda sendiri, GraphQL API yang fleksibel, dan billing otomatis. Dibangun oleh talenta digital Papua Tengah.",
+  defaultTitle: "SaCMS: headless CMS untuk banyak website klien",
+  defaultDescription: "SaCMS (Smart Content Management System) adalah headless CMS untuk mengelola banyak website dari satu akun: workspace terpisah per klien, REST dan GraphQL, server MCP untuk AI agent, dan domain sendiri. Dibuat di Nabire, Papua Tengah.",
   keywords: [
     "SaCMS",
     "Smart Content Management System",
     "Headless CMS",
     "Multi-Tenant Headless CMS",
-    "Dedicated Database Hosting",
-    "Headless CMS Modern",
     "Dynamic GraphQL",
     "Model Context Protocol",
     "MCP Server",
@@ -35,7 +33,6 @@ export const SEO_CONFIG = {
     "Custom Domain CMS",
     "Automated Billing CMS",
     "Multi-Locale Headless CMS",
-    "S3 R2 MinIO Object Storage",
     "SaaS Headless CMS",
     "Startup Digital Papua",
     "CMS Buatan Papua Tengah",
@@ -58,7 +55,7 @@ export function generatePlatformJsonLd() {
       {
         "@type": "Organization",
         "@id": `${baseUrl}/#organization`,
-        "name": "SaCMS — Smart Content Management System",
+        "name": "SaCMS: Smart Content Management System",
         "url": baseUrl,
         "logo": {
           "@type": "ImageObject",
@@ -89,18 +86,17 @@ export function generatePlatformJsonLd() {
           "@type": "Offer",
           "price": "0",
           "priceCurrency": "IDR",
-          "description": "Free Starter Tier & Dedicated Enterprise Plan"
+          "description": "Free plan, with paid workspace plans"
         },
         "featureList": [
-          "Hybrid Multi-Tenancy & Dedicated PostgreSQL 17 Appliance (BYODB/BYOS)",
-          "Dual Model Context Protocol (MCP v5.4 — 172 Tools, OAuth 2.1 PKCE, Live Sandbox Preview)",
-          "119-Language Multi-Locale + Bahasa Daerah & AI Locale Generator",
-          "AI Authoring Suite (AI Smart Fill, AI Schema Generator, Brand Voice, Media Analyze)",
-          "Dynamic GraphQL Schema & Strapi-Style REST API with Upstash Redis Cache",
-          "Custom Domain DNS Auto-Verification & Edge Routing",
-          "Automated QRIS & Virtual Account Billing via Midtrans Snap",
-          "7-Stage Content Workflow with Granular RBAC Permissions & Audit Log",
-          "Flexible Object Storage (Cloudflare R2 / AWS S3 / MinIO BYOS)"
+          "Separate workspace for each website: content, media, team members and API keys",
+          "REST and GraphQL content API generated from the workspace schema",
+          "Model Context Protocol (MCP) server for AI agents, with OAuth",
+          "Content in Indonesian, English and one regional language",
+          "Content approval workflow with roles, permissions and an audit log",
+          "Custom domains with automatic HTTPS",
+          "Member registration and login for the published website",
+          "Payment by QRIS, virtual account, e-wallet or card through Midtrans"
         ],
         "author": {
           "@id": `${baseUrl}/#organization`
@@ -167,7 +163,7 @@ export function generateBlogPostJsonLd(post: {
     },
     "publisher": {
       "@type": "Organization",
-      "name": "SaCMS — Smart Content Management System",
+      "name": "SaCMS: Smart Content Management System",
       "logo": {
         "@type": "ImageObject",
         "url": `${baseUrl}/favicon-512.png`
@@ -188,7 +184,7 @@ export function generateDocsJsonLd() {
     "@type": "TechArticle",
     "@id": docsUrl,
     "headline": "SaCMS API & Model Context Protocol (MCP) Documentation",
-    "description": "Comprehensive documentation for SaCMS REST API, Dynamic GraphQL, TypeScript SDK, and MCP Server for AI Coding Assistants.",
+    "description": "Documentation for SaCMS REST API, Dynamic GraphQL, TypeScript SDK, and MCP Server for AI Coding Assistants.",
     "url": docsUrl,
     "author": {
       "@type": "Organization",
@@ -196,7 +192,7 @@ export function generateDocsJsonLd() {
     },
     "publisher": {
       "@type": "Organization",
-      "name": "SaCMS — Smart Content Management System",
+      "name": "SaCMS: Smart Content Management System",
       "logo": {
         "@type": "ImageObject",
         "url": `${baseUrl}/favicon-512.png`

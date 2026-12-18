@@ -13,7 +13,7 @@ import { websiteTemplateAccess } from "@/lib/billing/website-template-access"
 
 export const GET = withStaffAuth(async (_req, _context, { access }) => {
   const templates = await db.websiteTemplate.findMany({
-    where: { published: true, isStarter: false },
+    where: { published: true, deletedAt: null, isStarter: false },
     orderBy: { createdAt: "desc" },
     select: {
       id: true, name: true, slug: true, schemaTemplateId: true, icon: true,

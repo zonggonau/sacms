@@ -3,7 +3,6 @@
 export interface HeroData {
   headline: string
   subheadline?: string
-  badge_text?: string
   cta_primary?: string
   cta_secondary?: string
   cta_href?: string
@@ -14,14 +13,15 @@ export interface FeatureItem {
   icon: string
   title: string
   description: string
-  color?: string
+  /** "Fitur Utama" at /admin/cms. */
+  is_main?: boolean
 }
 
 export interface PricingPlan {
   name: string
   description: string
   price: number
-  yearly_price?: number
+  yearly_price?: number | null
   interval?: string
   period?: string
   features: string[]
@@ -30,19 +30,25 @@ export interface PricingPlan {
 }
 
 export interface WorkflowStep {
-  step: number
+  step: number | string
   title: string
   description: string
-  icon: string
 }
 
 export interface AddonItem {
-  icon: string
   name: string
   description: string
-  price: number
+  price: number | null
   unit?: string
   price_label?: string
+  billing_period?: string
+}
+
+export interface CreditPackItem {
+  name: string
+  credits: number
+  price: number
+  description?: string
 }
 
 export interface TestimonialItem {
@@ -92,7 +98,6 @@ export interface FaqItem {
 }
 
 export interface SectorItem {
-  icon: string
   label: string
   desc?: string
 }
@@ -167,9 +172,8 @@ export interface DigitalInitiativeData {
   status?: string
 }
 
-/** Homepage-only "section intro" copy — badge/title/description, no CTA. */
+/** Title and introduction above a homepage section. */
 export interface SectionIntroData {
-  badge?: string
   title?: string
   description?: string
   cta_label?: string

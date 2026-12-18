@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const { db, settings } = vi.hoisted(() => ({
-  db: { user: { findFirst: vi.fn() } },
+  db: { user: { findFirst: vi.fn() }, setting: { findFirst: vi.fn() } },
   settings: { registrationMode: "open" as "open" | "invite_only" | "closed" },
 }))
 vi.mock("@/lib/database", () => ({ db }))
 vi.mock("@/lib/settings", () => ({ getPlatformSettings: vi.fn(async () => settings) }))
 
-import { getEffectiveRegistrationMode, registrationBlockReason, REGISTRATION_CLOSED_MESSAGE, REGISTRATION_INVITE_ONLY_MESSAGE } from "@/lib/registration-policy"
+import { getPlatformSettings } from "@/lib/settings"
+import { getEffectiveRegistrationMode, getRegistrationModeForStaticPage, registrationBlockReason, REGISTRATION_CLOSED_MESSAGE, REGISTRATION_INVITE_ONLY_MESSAGE } from "@/lib/registration-policy"
 
 describe("registrationBlockReason", () => {
   beforeEach(() => {
@@ -60,5 +61,26 @@ describe("getEffectiveRegistrationMode", () => {
     settings.registrationMode = "closed"
     db.user.findFirst.mockResolvedValueOnce(null)
     expect(await getEffectiveRegistrationMode()).toBe("open")
+  })
+})
+
+describe("getRegistrationModeForStaticPage", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    db.user.findFirst.mockResolvedValue({ id: "admin" })
+  })
+
+  // Redis is read with a no-store fetch, which breaks ISR revalidation and
+  // froze every marketing page on its build-time content.
+  it("reads the setting from the database, never through the Redis-backed settings", async () => {
+    db.setting.findFirst.mockResolvedValue({ value: "closed" })
+    expect(await getRegistrationModeForStaticPage()).toBe("closed")
+    expect(getPlatformSettings).not.toHaveBeenCalled()
+  })
+
+  it("is open when the setting is missing or unknown", async () => {
+    db.setting.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ value: "typo" })
+    expect(await getRegistrationModeForStaticPage()).toBe("open")
+    expect(await getRegistrationModeForStaticPage()).toBe("open")
   })
 })

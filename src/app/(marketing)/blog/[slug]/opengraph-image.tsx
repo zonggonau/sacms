@@ -16,10 +16,9 @@ export default async function Image({
   params: Promise<{ slug: string }>
 }) {
   const { slug } = await params
-  let title = "SaCMS Blog"
-  let category = "Insights"
+  let title = "Blog SaCMS"
   let author = "Tim SaCMS"
-  let date = "2026"
+  let date = ""
 
   try {
     const data = await getLandingData()
@@ -29,9 +28,8 @@ export default async function Image({
     )
     if (post) {
       title = post.title
-      category = post.category || "Headless CMS"
       author = post.author || "Tim SaCMS"
-      date = post.date || "2026"
+      date = post.date || ""
     }
   } catch (e) {
     console.error("Error generating OG image for blog post:", e)
@@ -46,110 +44,26 @@ export default async function Image({
           display: "flex",
           flexDirection: "column",
           justifyContent: "space-between",
-          backgroundColor: "#0b0f19",
-          backgroundImage:
-            "radial-gradient(circle at 25px 25px, #1e293b 2%, transparent 0%), radial-gradient(circle at 75px 75px, #1e293b 2%, transparent 0%)",
-          backgroundSize: "80px 80px",
-          color: "white",
-          padding: "70px",
+          backgroundColor: "#111111",
+          color: "#ffffff",
+          padding: "72px",
           fontFamily: "system-ui, -apple-system, sans-serif",
-          position: "relative",
         }}
       >
-        {/* Glow ambient */}
-        <div
-          style={{
-            position: "absolute",
-            top: "20%",
-            right: "10%",
-            width: "500px",
-            height: "350px",
-            background: "radial-gradient(circle, rgba(249, 115, 22, 0.2) 0%, rgba(99, 102, 241, 0.15) 50%, transparent 80%)",
-            filter: "blur(70px)",
-            borderRadius: "50%",
-          }}
-        />
-
-        {/* Top bar: Brand & Category Badge */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            width: "100%",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-            {/* next/og's Satori renderer needs a plain <img>, not next/image */}
-            <img src={SACMS_ICON_WHITE_PNG_BASE64} width="48" height="48" alt="SaCMS" />
-            <span style={{ fontSize: "32px", fontWeight: "900", letterSpacing: "-1px" }}>
-              Sa<span style={{ color: "#f97316" }}>CMS</span>
-            </span>
-          </div>
-
-          <div
-            style={{
-              padding: "6px 16px",
-              borderRadius: "9999px",
-              background: "rgba(249, 115, 22, 0.15)",
-              border: "1px solid rgba(249, 115, 22, 0.35)",
-              color: "#fb923c",
-              fontSize: "14px",
-              fontWeight: "700",
-              textTransform: "uppercase",
-              letterSpacing: "1px",
-            }}
-          >
-            {category}
-          </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "18px" }}>
+          {/* next/og's Satori renderer needs a plain <img>, not next/image */}
+          <img src={SACMS_ICON_WHITE_PNG_BASE64} width="60" height="60" alt="SaCMS" />
+          <span style={{ fontSize: "44px", fontWeight: 700 }}>SaCMS</span>
         </div>
-
-        {/* Article Title */}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: "16px",
-            maxWidth: "960px",
-          }}
-        >
-          <div
-            style={{
-              fontSize: title.length > 60 ? "46px" : "56px",
-              fontWeight: "900",
-              lineHeight: 1.15,
-              letterSpacing: "-1.5px",
-              color: "#ffffff",
-            }}
-          >
-            {title}
-          </div>
+        <div style={{ display: "flex", fontSize: title.length > 60 ? "52px" : "64px", fontWeight: 700, lineHeight: 1.12, letterSpacing: "-2px", maxWidth: "1000px" }}>
+          {title}
         </div>
-
-        {/* Footer Meta */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            borderTop: "1px solid rgba(255, 255, 255, 0.1)",
-            paddingTop: "24px",
-            width: "100%",
-            color: "#94a3b8",
-            fontSize: "16px",
-            fontWeight: "600",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "24px" }}>
-            <span>✍️ {author}</span>
-            <span>📅 {date}</span>
-          </div>
-          <span style={{ color: "#f97316" }}>sacms.cloud/blog</span>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "26px", color: "#b5b5b5" }}>
+          <span>{[author, date].filter(Boolean).join(", ")}</span>
+          <span>sacms.cloud/blog</span>
         </div>
       </div>
     ),
-    {
-      ...size,
-    }
+    { ...size },
   )
 }

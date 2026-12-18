@@ -16,7 +16,7 @@ export const revalidate = 60
 
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = getSiteUrl()
-  const title = "SaCMS: Smart Content Management System | Build smarter. Manage easier. Scale faster."
+  const title = SEO_CONFIG.defaultTitle
   const description = SEO_CONFIG.defaultDescription
 
   return {

@@ -13,6 +13,23 @@ export const REGISTRATION_INVITE_ONLY_MESSAGE =
  */
 export async function getEffectiveRegistrationMode(): Promise<RegistrationMode> {
   const { registrationMode } = await getPlatformSettings()
+  return resolveRegistrationMode(registrationMode)
+}
+
+/**
+ * The same answer for statically rendered pages. getPlatformSettings() goes
+ * through Redis with a no-store fetch, and Next.js refuses that during a
+ * background revalidation ("Page changed from static to dynamic at runtime"):
+ * every marketing page then stayed frozen on its build-time content, with
+ * fallback prices. This reads the one setting straight from the database.
+ */
+export async function getRegistrationModeForStaticPage(): Promise<RegistrationMode> {
+  const row = await db.setting.findFirst({ where: { tenantId: null, key: "registrationMode" }, select: { value: true } })
+  const mode = row?.value
+  return resolveRegistrationMode(mode === "invite_only" || mode === "closed" ? mode : "open")
+}
+
+async function resolveRegistrationMode(registrationMode: RegistrationMode): Promise<RegistrationMode> {
   if (registrationMode === "open") return "open"
   const hasSuperAdmin = await db.user.findFirst({ where: { role: "super_admin" }, select: { id: true } })
   return hasSuperAdmin ? registrationMode : "open"

@@ -1,21 +1,19 @@
 import type { Metadata } from "next"
-import { FeaturesBento } from "@/components/landing/sections/features-bento"
-import { SectorsSection } from "@/components/landing/sections/sectors-section"
-import { WorkflowSection } from "@/components/landing/sections/workflow-section"
+import { PageHeader } from "@/components/landing/section-heading"
 import { CtaBanner } from "@/components/landing/sections/cta-banner"
 import { getLandingData } from "@/lib/public-api"
 import { getSiteUrl } from "@/lib/seo"
-import { Button } from "@/components/ui/button"
-import Link from "next/link"
-import { Sparkles, ArrowRight } from "lucide-react"
+import { FeaturesBento } from "@/components/landing/sections/features-bento"
+import { SectorsSection } from "@/components/landing/sections/sectors-section"
+import { WorkflowSection } from "@/components/landing/sections/workflow-section"
 
 export const revalidate = 60
 
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = getSiteUrl()
-  const title = "Fitur Lengkap SaCMS: Arsitektur Headless CMS Multi-Tenant Modern"
+  const title = "Fitur SaCMS: workspace, API, MCP, dan alur persetujuan"
   const description =
-    "Eksplorasi fitur komprehensif SaCMS: isolasi data per-tenant dengan opsi Dedicated Database untuk Business & Enterprise, integrasi AI IDE lewat MCP, custom domain untuk brand Anda, GraphQL API fleksibel, Multi-Reviewer Workflow, dan billing otomatis."
+    "Daftar fitur SaCMS: workspace terpisah per klien, REST dan GraphQL, server MCP untuk AI agent, persetujuan konten, domain sendiri, dan pembayaran lokal."
 
   return {
     title: { absolute: title },
@@ -48,64 +46,15 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function FiturPage() {
-  const data = await getLandingData()
-  const {
-    fiturHeader,
-    features = [],
-    sectors = [],
-    workflow = [],
-    cta = null,
-  } = data
+  const { fiturHeader, features, sectors, workflow, cta } = await getLandingData()
 
   return (
-    <>
-      <main className="flex-1 pt-24 pb-16">
-        {/* Page Hero Header */}
-        <section className="py-14 sm:py-20 text-center relative overflow-hidden">
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[800px] h-[350px] bg-gradient-to-tr from-primary/15 via-primary/5 to-transparent blur-3xl rounded-full pointer-events-none opacity-60" />
-
-          <div className="container px-4 sm:px-6 max-w-4xl mx-auto relative z-10 space-y-4">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-primary/30 bg-primary/10 text-primary text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
-              <Sparkles className="h-3.5 w-3.5 text-primary" />
-              <span>{fiturHeader?.badge || "Kapabilitas Lengkap SaCMS"}</span>
-            </div>
-
-            <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-foreground leading-[1.15]">
-              {fiturHeader?.title || "Satu Platform untuk Developer, AI Agent, dan Tim Konten"}
-            </h1>
-
-            <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl mx-auto leading-relaxed">
-              {fiturHeader?.description || "Dari Hybrid Multi-Tenant PostgreSQL 17, Dual MCP Server + Live Sandbox, 119 Bahasa + AI Locale Generator, AI Smart Fill, hingga 7-Stage Approval Workflow, Edge Custom Domain, dan Billing Midtrans otomatis."}
-            </p>
-
-            <div className="pt-3 flex flex-wrap items-center justify-center gap-3">
-              <Button asChild className="h-10 px-6 rounded-full font-bold text-xs bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm gap-1.5">
-                <Link href="/register">
-                  <span>Mulai Coba Gratis</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </Button>
-              <Button asChild variant="outline" className="h-10 px-6 rounded-full font-bold text-xs border-border/80 hover:bg-muted">
-                <Link href="/harga">
-                  <span>Lihat Paket & Harga</span>
-                </Link>
-              </Button>
-            </div>
-          </div>
-        </section>
-
-        {/* Features Bento Grid */}
-        <FeaturesBento features={features} />
-
-        {/* Sectors Solution Section */}
-        <SectorsSection sectors={sectors} />
-
-        {/* Workflow Section */}
-        <WorkflowSection workflow={workflow} />
-
-        {/* CTA Banner */}
-        <CtaBanner cta={cta} />
-      </main>
-    </>
+    <main className="flex-1">
+      <PageHeader title={fiturHeader.title} description={fiturHeader.description} />
+      <FeaturesBento features={features} />
+      <WorkflowSection workflow={workflow} />
+      <SectorsSection sectors={sectors} />
+      <CtaBanner cta={cta} />
+    </main>
   )
 }
