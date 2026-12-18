@@ -30,8 +30,13 @@ const mocks = vi.hoisted(() => {
     updateContentEntry: vi.fn(),
     uploadTenantMedia: vi.fn(),
     invalidatePattern: vi.fn(),
+    setPublicReadAccess: vi.fn(),
   }
 })
+vi.mock("@/lib/content-type-access", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/content-type-access")>()),
+  setPublicReadAccess: mocks.setPublicReadAccess,
+}))
 
 vi.mock("mcp-handler", () => ({
   createMcpHandler: (register: (server: {
@@ -250,6 +255,20 @@ describe("Global MCP starter schema and demo workspace", () => {
     expect(mocks.materialize).toHaveBeenCalledWith(mocks.tx, workspace.id, {
       groups: [], contentTypes: [], singleTypes: [], components: [],
     }, {}, { updateExisting: true })
+  })
+
+  it("closes an existing Content Type with contentTypeAccess without resending the schema", async () => {
+    const result = await call("update_schema_template", { id: stored.id, contentTypeAccess: [{ slug: "posts", publicAccess: "private" }] })
+    expect(result.isError).toBeUndefined()
+    const data = mocks.tx.schemaTemplate.updateMany.mock.calls[0][0].data
+    expect(data.schema.contentTypes.find((model: { slug: string }) => model.slug === "posts").publicAccess).toBe("private")
+    expect(stored.schema.contentTypes[1]).not.toHaveProperty("publicAccess")
+    expect(mocks.materialize).not.toHaveBeenCalled()
+    expect(mocks.setPublicReadAccess).toHaveBeenCalledWith(db, workspace.id, [{ slug: "posts", access: "private" }])
+
+    const unknown = await call("update_schema_template", { id: stored.id, contentTypeAccess: [{ slug: "tidak-ada", publicAccess: "private" }] })
+    expect(unknown.structuredContent.code).toBe("VALIDATION_FAILED")
+    expect(mocks.setPublicReadAccess).toHaveBeenCalledOnce()
   })
 
   it("checks starter exclusions in website dry runs without provisioning a workspace", async () => {
