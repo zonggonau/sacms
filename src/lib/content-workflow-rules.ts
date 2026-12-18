@@ -15,6 +15,19 @@ export const CONTENT_STATUSES = [
 
 export type WorkflowStatus = (typeof CONTENT_STATUSES)[number]
 
+/**
+ * Reads a public API `?status=` value: one status, a comma-separated list, or ALL, in any case.
+ * Absent means PUBLISHED. Null means it names something that is not a status.
+ */
+export function parseStatusFilter(value: string | null): WorkflowStatus[] | null {
+  if (!value) return ["PUBLISHED"]
+  const names = value.split(",").map((name) => name.trim().toUpperCase()).filter(Boolean)
+  if (names.includes("ALL")) return names.length === 1 ? [...CONTENT_STATUSES] : null
+  return names.length && names.every(isWorkflowStatus) ? [...new Set(names)] : null
+}
+
+export const INVALID_STATUS_MESSAGE = `Invalid content status. Use one of ${CONTENT_STATUSES.join(", ")}, several separated by commas, or ALL.`
+
 export const WORKFLOW_TRANSITIONS: Record<WorkflowStatus, WorkflowStatus[]> = {
   DRAFT: ["IN_REVIEW", "PUBLISHED", "SCHEDULED"],
   IN_REVIEW: ["APPROVED", "REJECTED"],

@@ -9,6 +9,7 @@ import type {
   Filters,
   FilterOperators,
   RequestExtras,
+  StatusFilter,
 } from "./types"
 import type { EmptyRegistry, SaCMSRegistryShape } from "./generated-types"
 import { AuthClient } from "./auth"
@@ -418,9 +419,9 @@ export class QueryBuilder<T> {
   }
 
   /**
-   * Filter by status. E.g. .status('PUBLISHED') or .status('DRAFT')
+   * Filter by status. E.g. .status('DRAFT'), .status(['DRAFT', 'PUBLISHED']) or .status('ALL')
    */
-  status(st: string) {
+  status(st: StatusFilter) {
     this.params.status = st
     return this
   }
@@ -511,8 +512,8 @@ function buildQueryString(params?: FindManyParams): string {
     parts.push(`search=${encodeURIComponent(params.search)}`)
   }
 
-  if (params.status) {
-    parts.push(`status=${encodeURIComponent(params.status)}`)
+  if (params.status?.length) {
+    parts.push(`status=${encodeURIComponent(String(params.status))}`)
   }
 
   return parts.length ? `?${parts.join("&")}` : ""

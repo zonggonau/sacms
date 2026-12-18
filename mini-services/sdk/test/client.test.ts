@@ -55,6 +55,16 @@ describe("SaCMS client", () => {
     expect(init.headers.Authorization).toBeUndefined()
   })
 
+  it("findMany sends several statuses as one comma-separated value, and ALL as is", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ data: [], meta: {} }))
+    vi.stubGlobal("fetch", fetchMock)
+    const posts = new SaCMS({ baseUrl: "https://x.test", tenant: "t" }).collection("posts")
+    await posts.findMany({ status: ["DRAFT", "PUBLISHED"] })
+    await posts.findMany({ status: "ALL" })
+    expect(decodeURIComponent(fetchMock.mock.calls[0][0])).toContain("status=DRAFT,PUBLISHED")
+    expect(fetchMock.mock.calls[1][0]).toContain("status=ALL")
+  })
+
   it("findMany builds the expected query string: fields, populate, sort, pagination, search, status", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ data: [], meta: {} }))
     await client()

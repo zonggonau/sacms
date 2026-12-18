@@ -1747,6 +1747,8 @@ model McpPreviewSession {
   sourceVersion String
   files         Json
   expiresAt     DateTime
+  /// Who stopped it and when, so an unexpected stop can be traced.
+  stoppedBy     String?
 
   @@unique([scope, targetId])
   @@map("mcp_preview_sessions")

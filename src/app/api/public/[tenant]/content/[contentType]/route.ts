@@ -5,7 +5,7 @@ import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
 import { checkApiCallQuota } from "@/lib/plan-enforcement"
 import { getCache, setCache } from "@/lib/cache"
 import { logApiRequest } from "@/lib/monitoring"
-import { isWorkflowStatus } from "@/lib/content-workflow-rules"
+import { INVALID_STATUS_MESSAGE, parseStatusFilter } from "@/lib/content-workflow-rules"
 import {
   resolvePublicApiActor,
   authorizeActor,
@@ -37,7 +37,7 @@ import {
  *   ?sort=createdAt:desc         — Sorting
  *   ?pagination[page]=1&pagination[pageSize]=25
  *   ?search=keyword              — Full-text search (basic)
- *   ?status=PUBLISHED            — Status filter (default: PUBLISHED only)
+ *   ?status=DRAFT,PUBLISHED      — Status filter: one, several, or ALL (default: PUBLISHED only)
  */
 export async function GET(
   request: NextRequest,
@@ -168,8 +168,8 @@ export async function GET(
     const pageSize = Math.min(100, Math.max(1, Number.isFinite(rawPageSize) ? rawPageSize : 25))
 
     // Status (default: only PUBLISHED for public API)
-    const statusParam = searchParams.get("status")
-    const wantsUnpublished = !!statusParam && statusParam !== "PUBLISHED"
+    const statuses = parseStatusFilter(searchParams.get("status"))
+    const wantsUnpublished = !statuses || statuses.some((status) => status !== "PUBLISHED")
     const mayReadUnpublished = apiTokenType === "full-access" || ownerId !== null || (wantsUnpublished && await canListPrivateDrafts(actor, contentTypeSlug))
     if (wantsUnpublished && !mayReadUnpublished) {
       return logResponse(NextResponse.json(
@@ -177,10 +177,8 @@ export async function GET(
         { status: 403 }
       ))
     }
-    const status = mayReadUnpublished ? (statusParam || "PUBLISHED") : "PUBLISHED"
-
-    if (!isWorkflowStatus(status)) {
-      return logResponse(NextResponse.json({ error: "Invalid content status" }, { status: 400 }))
+    if (!statuses) {
+      return logResponse(NextResponse.json({ error: INVALID_STATUS_MESSAGE }, { status: 400 }))
     }
 
     // Partition cache strictly by actor class so privileged responses (API token /
@@ -227,7 +225,7 @@ export async function GET(
     const baseWhere: Record<string, unknown> = {
       contentTypeId: contentType.id,
       tenantId: tenantId,
-      status,
+      status: statuses.length === 1 ? statuses[0] : { in: statuses },
       deletedAt: null,
       ...(ownerId ? { createdBy: ownerId } : {}),
     }
@@ -267,10 +265,10 @@ export async function GET(
       const whereParts: string[] = [
         `"contentTypeId" = $1`,
         `"tenantId" = $2`,
-        `"status"::text = $3`,
+        `"status"::text = ANY($3::text[])`,
         `"deletedAt" IS NULL`,
       ]
-      const queryParams: unknown[] = [contentType.id, tenantId, status]
+      const queryParams: unknown[] = [contentType.id, tenantId, statuses]
       let paramIdx = 4
       if (ownerId) {
         whereParts.push(`"createdBy" = $${paramIdx}`)
@@ -382,9 +380,8 @@ export async function GET(
       const shaped = applyFieldSelection(populatedData, selectedFields)
       // Media URLs embedded in this entry's data are only ever safe to
       // rewrite to a publicly-fetchable one when the entry itself is
-      // actually PUBLISHED — `status` here is the single value this whole
-      // batch was queried with (see baseWhere/whereClause above).
-      const publicShaped = status === "PUBLISHED" ? rewritePublicMediaUrls(shaped) : shaped
+      // actually PUBLISHED; one request may mix several statuses.
+      const publicShaped = entry.status === "PUBLISHED" ? rewritePublicMediaUrls(shaped) : shaped
 
       return {
         id: entry.id,

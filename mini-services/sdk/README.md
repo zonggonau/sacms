@@ -210,7 +210,7 @@ await sacms.auth.revokeSessions(session.accessToken, { keepRefreshToken: session
 // Act as the member: entries belong to them, and private types return only their own
 const asMember = new SaCMS({ baseUrl, tenant, token: session.accessToken });
 await asMember.collection("pendaftaran").create({ data: { nama: "Budi" } });
-const mine = await asMember.collection("pendaftaran").findMany({ status: "DRAFT" });
+const mine = await asMember.collection("pendaftaran").findMany({ status: "ALL" }); // or ["DRAFT", "PUBLISHED"]
 // In Next.js: const asMember = await getMemberClient(); from "@sacms/sdk/next/auth"
 ```
 
