@@ -26,6 +26,19 @@ it("only authorizes TLS for a routable live session, including during startup", 
   expect(findFirst).toHaveBeenCalledTimes(2)
 })
 
+it("keeps trying while the certificate for a new preview hostname is being issued", async () => {
+  vi.useFakeTimers()
+  vi.stubEnv("NEXTAUTH_SECRET", "testing-only")
+  const fetch = vi.fn()
+  for (let i = 0; i < 8; i++) fetch.mockRejectedValueOnce(new TypeError("fetch failed"))
+  fetch.mockResolvedValue(new Response(null, { status: 204, headers: { "x-sacms-preview-proof": previewCredential(id, "proof") } }))
+  vi.stubGlobal("fetch", fetch)
+  const verified = verifyPublicPreview(id)
+  await vi.runAllTimersAsync()
+  await verified
+  expect(fetch).toHaveBeenCalledTimes(9)
+})
+
 it("requires the preview proxy's proof even if the public hostname responds", async () => {
   vi.useFakeTimers()
   vi.stubEnv("NEXTAUTH_SECRET", "testing-only")

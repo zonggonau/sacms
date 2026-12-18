@@ -13,10 +13,14 @@ export function matchesPreviewCredential(value: string | undefined, expected: st
 // A successful HEAD must traverse the public TLS endpoint and reach the
 // authenticated relay. The probe grants no access to page content.
 export const previewProbePath = "/.well-known/sacms-preview-health"
+// Every session has a new hostname, so its first request makes Caddy issue a
+// certificate. That can take tens of seconds and must not fail the start.
+const VERIFY_WINDOW_MS = 60_000
 export async function verifyPublicPreview(id: string) {
   const url = `https://${id}.preview.sacms.cloud${previewProbePath}`
   let detail = ""
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const deadline = Date.now() + VERIFY_WINDOW_MS
+  while (Date.now() < deadline) {
     try {
       const response = await fetch(url, {
         method: "HEAD", redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(8000),
@@ -27,7 +31,7 @@ export async function verifyPublicPreview(id: string) {
     } catch {
       detail = "gagal menyambung melalui DNS/TLS"
     }
-    if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 1000))
+    await new Promise(resolve => setTimeout(resolve, 2000))
   }
   throw Error(`Sandbox berjalan, tetapi URL publik ${url} belum dapat diverifikasi (${detail}). Periksa DNS wildcard preview, TLS Caddy, dan koneksi proxy ke Sandbox.`)
 }

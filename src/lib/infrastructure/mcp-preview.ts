@@ -158,6 +158,15 @@ async function resolveGlobalTemplateTarget(templateIdOrSlug: string): Promise<Pr
   }
 }
 
+/** Why a session cannot be used, so "inactive" never leaves the caller guessing. */
+export function inactiveReason(s: McpPreviewSession | null) {
+  if (!s) return "No preview has been started, or its record was replaced. Call start_preview."
+  if (s.status === "failed") return "The last start failed. Call start_preview again."
+  if (s.status === "stopped" || s.status === "stopping") return "The preview was stopped with stop_preview or from the dashboard. Call start_preview again."
+  if (s.expiresAt.getTime() <= Date.now()) return "The preview expired. Call start_preview again."
+  return `The preview is busy (${s.status}). Retry in a few seconds.`
+}
+
 /** A session stuck in starting/editing/stopping for over 5 minutes lost its request (client timeout, restart) and will not finish. */
 const STALE_AFTER_MS = 5 * 60_000
 const isStale = (s: McpPreviewSession) => ["starting", "editing", "stopping"].includes(s.status) && Date.now() - (s.expiresAt.getTime() - lifetime) > STALE_AFTER_MS
@@ -263,6 +272,7 @@ async function stopPreviewCore(t: PreviewTarget, discardChanges = false) {
     await db.mcpPreviewSession.updateMany({ where: { id: s.id, status: "stopping" }, data: { status: s.status } })
     throw error
   }
+  console.info(`[preview] ${s.id} (${t.scope}:${t.slug}) stopped on request, ${Math.round((s.expiresAt.getTime() - Date.now()) / 60_000)} min before expiry`)
   // Revoke short-lived preview ApiToken immediately once the sandbox stops
   await Promise.resolve(
     (db.apiToken as { deleteMany?: (args: unknown) => Promise<unknown> }).deleteMany?.({
@@ -356,7 +366,7 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
   async function current(input: { templateId?: string; siteId?: string }, write = false) {
     const t = await template(input, write)
     const s = await lookup(t.id)
-    if (!s || !active(s) || s.status !== "ready" || !s.sandbox) throw Error("Preview is not ready")
+    if (!s || !active(s) || s.status !== "ready" || !s.sandbox) throw Error("Preview is not ready: " + inactiveReason(s))
     return { t, s }
   }
   const result = (data: Record<string, unknown>) => ({ structuredContent: data, content: [{ type: "text" as const, text: JSON.stringify(data) }] })
@@ -364,7 +374,8 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
   async function getPreview(input: { templateId?: string; siteId?: string }) {
     const t = await template(input)
     const s = await lookup(t.id)
-    return result(describe(t.slug, s && reportable(s) ? s : null))
+    if (s && reportable(s)) return result(describe(t.slug, s))
+    return result({ ...describe(t.slug, null), reason: inactiveReason(s) })
   }
   async function startPreview(input: { templateId?: string; siteId?: string }) {
     const t = await template(input, true)

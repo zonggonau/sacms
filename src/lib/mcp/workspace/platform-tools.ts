@@ -125,7 +125,7 @@ When calling the API from a deployed frontend (not a third-party server), use \`
 - \`GET ${apiBase}/content/{contentTypeSlug}/{id}\` — Get single collection entry by ID
 - \`GET ${apiBase}/single/{singleTypeSlug}\` — Get single type content data
 - \`POST ${apiBase}/graphql\` — Dynamic GraphQL API Endpoint
-- \`POST ${apiBase}/content/{contentTypeSlug}\` with \`{ data: {...} }\` — Form submission. From a Server Action, send \`Authorization: Bearer \${process.env.SACMS_FORM_TOKEN}\`: it can only create entries in a private Content Type (publicAccess "private"), stored as PUBLISHED, so the site reads them back server-side with \`SACMS_API_KEY\` (filter by the member field for a member's history).
+- \`POST ${apiBase}/content/{contentTypeSlug}\` with \`{ data: {...} }\` — Form submission. From a Server Action, send \`Authorization: Bearer \${process.env.SACMS_FORM_TOKEN}\`: it can only create entries in a private Content Type (publicAccess "private"), always stored as DRAFT for staff to review. To show a member their own submissions, list the private type server-side with \`SACMS_API_KEY\` and \`?status=DRAFT\` (the default is PUBLISHED only), ALWAYS filtered by the signed-in member's id from the server session.
 
 ## Advanced Query & Filtering Operators
 - Pagination: \`?pagination[page]=1&pagination[pageSize]=20\`
