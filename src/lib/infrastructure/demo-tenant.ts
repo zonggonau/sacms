@@ -1,3 +1,4 @@
+import { isSubmissionInbox } from "@/lib/content-type-access"
 import { db, getTenantDb } from "@/lib/database"
 import { materializeSchemaIntoTenant, type SchemaBlob } from "@/lib/schema-template-sync"
 import { createContentEntry, updateContentEntry, type EntryWriteContext } from "@/lib/content/entry-service"
@@ -352,10 +353,7 @@ export function findDummyData(blobModels: { slug: string; [key: string]: unknown
  *  contact, booking forms). Their sample rows are seeded as DRAFT so a demo
  *  does not publish what looks like other people's private data. A dummyData
  *  row can override this with `__status: "PUBLISHED" | "DRAFT"`. */
-const SUBMISSION_INBOX = /(pendaftaran|pengaduan|kontak|hubungi|pesan-masuk|submission|inquiry|enquiry|registration|reservasi|booking|complaint|contact|feedback-form|janji|appointment|lamaran|application)/i
-export function isSubmissionInbox(slug: string) {
-  return SUBMISSION_INBOX.test(slug)
-}
+export { isSubmissionInbox }
 
 function buildEntryData(
   fields: SampleField[],

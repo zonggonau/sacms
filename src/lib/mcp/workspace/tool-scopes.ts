@@ -93,6 +93,7 @@ export const WORKSPACE_TOOL_SCOPES: Record<string, Scope> = {
   reset_or_abort_agent_team: "write",
   rollback_website: "write",
   run_preview_command: "write",
+  send_preview_request: "write",
   run_release_readiness_check: "read",
   save_build_plan: "write",
   save_preview_changes: "write",

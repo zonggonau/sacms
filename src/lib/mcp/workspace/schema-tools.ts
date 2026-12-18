@@ -1,3 +1,4 @@
+import { resolvePublicAccess, setPublicReadAccess } from "@/lib/content-type-access"
 // registerSchemaTools — Workspace MCP tools (split out of route.ts; see context.ts).
 import { requiredSingleTypes, singleTypesFirstResponse, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
@@ -202,6 +203,7 @@ export function registerSchemaTools(server: McpServer) {
           slug: z.string().describe("URL-safe slug (e.g. 'articles', 'products')"),
           description: z.string().optional().describe("Description of this collection"),
           showInCms: z.boolean().default(true).describe("Whether to display in CMS sidebar"),
+          publicAccess: z.enum(["public", "private"]).optional().describe("\"private\": visitors cannot read entries through the public API (form inboxes such as registrations or complaints; the site still writes with its server-side form token). Omitted on create: public, except slugs that look like a form inbox, which become private."),
           fields: z.array(
             z.object({
               name: z.string().describe("Field display name (e.g. 'Title', 'Price')"),
@@ -217,7 +219,7 @@ export function registerSchemaTools(server: McpServer) {
           skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for this Content Type before the main Single Types are filled."),
         },
       },
-      async ({ name, slug, description, showInCms, fields, skipSingleTypeCheck }) => {
+      async ({ name, slug, description, showInCms, fields, skipSingleTypeCheck, publicAccess }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (!hasScope(auth, "schema")) return permissionDenied("schema")
@@ -281,10 +283,12 @@ export function registerSchemaTools(server: McpServer) {
           }
         })
 
+        const access = resolvePublicAccess({ slug: created.slug, publicAccess })
+        if (access === "private") await setPublicReadAccess(tenantDb, auth.tenantId, [{ slug: created.slug, access }])
         return {
           content: [{
             type: "text" as const,
-            text: `${slugNotes(slug, fields)}✅ Content Type '${created.name}' (slug: '${created.slug}') created successfully with ${created.schemaFields.length} fields.\n\n${JSON.stringify(created, null, 2)}`
+            text: `${access === "private" ? "🔒 Visitors cannot read this Content Type (publicAccess: private).\n" : ""}${slugNotes(slug, fields)}✅ Content Type '${created.name}' (slug: '${created.slug}') created successfully with ${created.schemaFields.length} fields.\n\n${JSON.stringify(created, null, 2)}`
           }]
         }
       }
@@ -302,6 +306,7 @@ export function registerSchemaTools(server: McpServer) {
           name: z.string().optional().describe("New display name. Omit if unchanged — do not pass null."),
           description: z.string().optional().describe("New description. Omit if unchanged — do not pass null."),
           showInCms: z.boolean().optional().describe("Show in CMS navigation"),
+          publicAccess: z.enum(["public", "private"]).optional().describe("\"private\": visitors cannot read entries through the public API (form inboxes such as registrations or complaints; the site still writes with its server-side form token). Omitted on create: public, except slugs that look like a form inbox, which become private."),
           addFields: z.array(
             z.object({
               name: z.string(),
@@ -328,7 +333,7 @@ export function registerSchemaTools(server: McpServer) {
           ).optional().describe("Full replacement list of fields. If provided (including an empty array), replaces the entire schema field set."),
         },
       },
-      async ({ slug, name, description, showInCms, addFields, fields }) => {
+      async ({ slug, name, description, showInCms, addFields, fields, publicAccess }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (!hasScope(auth, "schema")) return permissionDenied("schema")
@@ -422,6 +427,7 @@ export function registerSchemaTools(server: McpServer) {
           }
         })
 
+        if (publicAccess) await setPublicReadAccess(tenantDb, auth.tenantId, [{ slug: updated.slug, access: publicAccess }])
         return {
           content: [{
             type: "text" as const,

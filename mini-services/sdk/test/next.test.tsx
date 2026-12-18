@@ -83,6 +83,9 @@ describe("sanitize and render", () => {
     expect(ThemeStyle({ settings: null })).toBeNull()
     const html = renderToStaticMarkup(ThemeStyle({ settings: { theme: { radius: 8 } } }) ?? <></>)
     expect(html).toMatch(/^<style>.*--radius:8px.*<\/style>$/)
+    const both = renderToStaticMarkup(ThemeStyle({ settings: { brand: { primary_color: "#112233" }, theme: { radius: 8 } } }) ?? <></>)
+    expect(both).toContain("--radius:8px")
+    expect(both).toBe(`<style>${brandCss({ brand: { primary_color: "#112233" } }) + themeCss({ theme: { radius: 8 } }).css}</style>`)
   })
   it("RichText renders sanitized HTML and nothing for empty values", () => {
     expect(renderToStaticMarkup(RichText({ html: "<p>a<script>x</script></p>", className: "prose" }) ?? <></>)).toBe('<div class="prose"><p>a</p></div>')
