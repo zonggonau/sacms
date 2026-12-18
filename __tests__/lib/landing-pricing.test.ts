@@ -8,6 +8,9 @@ vi.mock("@/lib/database", () => ({
 
 vi.mock("@/lib/pricing", () => ({
   getAccountPlans: vi.fn().mockResolvedValue([]),
+  getAiCreditPacks: vi.fn().mockResolvedValue([
+    { slug: "ai-500", name: "AI 500", credits: 500, price: 50_000, description: null },
+  ]),
   getAddons: vi.fn().mockResolvedValue([]),
   getWorkspacePlans: vi.fn().mockResolvedValue([
     { slug: "pro", name: "Catalog Pro", price: 270_000, yearlyPrice: 1_560_000, features: [] },
@@ -20,6 +23,12 @@ describe("public pricing", () => {
     expect(data.pricingWorkspaces).toMatchObject([
       { plan_slug: "pro", name: "Catalog Pro", price: 270_000, yearly_price: 1_560_000 },
     ])
+  })
+
+  it("lists the AI credit packs, and no add-ons that checkout does not sell", async () => {
+    const data = await getLandingData()
+    expect(data.creditPacks).toEqual([{ name: "AI 500", credits: 500, price: 50_000, description: "" }])
+    expect(data.addons).toEqual([])
   })
 
   it("uses the checkout fallback when the catalog annual price is missing or zero on paid plans", () => {

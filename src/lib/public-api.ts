@@ -2,6 +2,7 @@ import { cache } from "react"
 import { DEFAULT_LANDING_PAGE_DATA } from "@/lib/default-landing-page"
 import { DEFAULT_CMS_LANDING_JSON } from "@/app/(system)/admin/cms/default-cms-landing"
 import { db } from "@/lib/database"
+import { refreshLandingCopy } from "@/lib/landing-copy"
 
 function mergeCmsObject<T extends Record<string, any>>(
   raw: unknown,
@@ -20,11 +21,12 @@ function mergeCmsObject<T extends Record<string, any>>(
 async function getLandingPricing() {
   const defaults = DEFAULT_LANDING_PAGE_DATA
   try {
-    const { getAccountPlans, getWorkspacePlans, getAddons } = await import("@/lib/pricing")
-    const [accountPlanRows, workspacePlanRows, addonRows] = await Promise.all([
+    const { getAccountPlans, getWorkspacePlans, getAddons, getAiCreditPacks } = await import("@/lib/pricing")
+    const [accountPlanRows, workspacePlanRows, addonRows, creditPackRows] = await Promise.all([
       getAccountPlans(),
       getWorkspacePlans(),
       getAddons(),
+      getAiCreditPacks(),
     ])
 
     const pricingAccounts = accountPlanRows.map(p => ({
@@ -34,7 +36,7 @@ async function getLandingPricing() {
       yearly_price: p.yearlyPrice,
       max_workspaces: p.maxWorkspaces,
       description: p.description || "",
-      features: Array.isArray(p.features) ? p.features : [],
+      features: Array.isArray(p.features) ? (p.features as string[]) : [],
       is_popular: p.isPopular,
       cta_text: p.ctaText || "",
       cta_href: p.ctaHref || "",
@@ -59,12 +61,12 @@ async function getLandingPricing() {
       max_api_calls: p.maxApiCalls,
       fair_use_bandwidth_gb: p.fairUseBandwidthGb,
       description: p.description || "",
-      features: Array.isArray(p.features) ? p.features : [],
+      features: Array.isArray(p.features) ? (p.features as string[]) : [],
       is_popular: p.slug === "pro",
     }))
     const pricingWorkspacesList = rawPricingWorkspaces.length > 0
       ? rawPricingWorkspaces
-      : (DEFAULT_LANDING_PAGE_DATA["sacms-workspace-pricing"] || [])
+      : [...defaults["sacms-workspace-pricing"]]
 
     const pricingWorkspaces = pricingWorkspacesList.sort((a: any, b: any) => {
       const slugA = (a.plan_slug || a.id || "").toLowerCase()
@@ -88,19 +90,22 @@ async function getLandingPricing() {
       billing_period: a.billingPeriod || "",
       features: Array.isArray(a.features) ? a.features : [],
     }));
-    return {
-      pricingAccounts: pricingAccounts.length > 0 ? pricingAccounts : (defaults["sacms-account-pricing"] || []),
-      pricingWorkspaces,
-      addons: addons.length > 0 ? addons : (defaults["sacms-addons"] || []),
-    }
+    const creditPacks = creditPackRows.map(p => ({
+      name: p.name,
+      credits: p.credits,
+      price: p.price,
+      description: p.description || "",
+    }))
+    return { pricingAccounts, pricingWorkspaces, addons, creditPacks }
   } catch (error) {
     if (process.env.NODE_ENV === "production" && process.env.NEXT_PHASE !== "phase-production-build") {
       console.warn("[LandingPricing] Catalog lookup failed:", error)
     }
     return {
       pricingAccounts: [],
-      pricingWorkspaces: defaults["sacms-workspace-pricing"] || [],
-      addons: defaults["sacms-addons"] || [],
+      pricingWorkspaces: [...defaults["sacms-workspace-pricing"]],
+      addons: [],
+      creditPacks: [],
     }
   }
 }
@@ -171,10 +176,9 @@ export const getLandingData = cache(async function getLandingData() {
     }, {} as Record<string, any>)
 
     // Mapping format baru: "sacms-landing-page" berisi object komplit dari /admin/cms
-    const lp = singleTypesData?.["sacms-landing-page"] || {};
-
     const def = DEFAULT_LANDING_PAGE_DATA
     const cmsDef = DEFAULT_CMS_LANDING_JSON
+    const lp = refreshLandingCopy(singleTypesData?.["sacms-landing-page"] || {}, cmsDef)
 
     return {
       hero: mergeCmsObject(lp.hero, cmsDef.hero),

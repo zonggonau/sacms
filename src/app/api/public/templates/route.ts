@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
     const limit = Math.min(MAX_LIMIT, Math.max(1, Number(searchParams.get("limit")) || DEFAULT_LIMIT))
 
     const rows = await db.websiteTemplate.findMany({
-      where: { published: true, isStarter: false },
+      where: { published: true, deletedAt: null, isStarter: false },
       select: { id: true, name: true, slug: true, icon: true, description: true, demoUrl: true },
       orderBy: { createdAt: "desc" },
       skip: offset,

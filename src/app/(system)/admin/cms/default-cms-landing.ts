@@ -1,205 +1,185 @@
 import type { CmsSectionConfig } from "./cms-section-config"
 
 /**
- * Data default lengkap untuk seluruh 18 section CMS Frontend (/admin/cms)
- * pada entri `sacms-landing-page`. Mengontrol seluruh halaman publik SaCMS
- * (/, /fitur, /harga, /tentang, /templates, Footer & WhatsApp) kecuali /docs.
+ * Default copy for every section of the public site, edited at /admin/cms.
+ * Used for the fields an admin left empty.
  *
- * Seluruh klaim selaras 100% dengan PRD & kapabilitas nyata codebase SaCMS:
- * - Agency Wedge: Multi-tenant native tanpa VPS terpisah per klien (<15 menit setup)
- * - Dual MCP Server v5.4 (172 tools: 110 workspace + 62 global) + OAuth 2.1 PKCE + Live Sandbox QA
- * - 119 Bahasa Dunia + Bahasa Daerah (`local`) + AI Locale Generator (Single Types & Content Entries)
- * - AI Authoring Suite: AI Smart Fill (semua model Gateway, default Gemini 2.5 Flash), Brand Voice, Media Analyze, AI Schema Generator
- * - Hybrid Multi-Tenant PostgreSQL 17 + Dedicated Appliance & BYODB/BYOS (R2/S3/MinIO)
- * - 7-Stage Editorial Workflow, Granular RBAC, Audit Log, Edge Custom Domain DNS, Webhook DLQ, Midtrans Snap
+ * Writing rules (from the anti-slop filter): say what the product does in
+ * plain Indonesian, name the thing instead of praising it, no em dashes, no
+ * numbers or claims that the code cannot back up, no sample testimonials.
+ * When a feature is removed from the product, remove it here too.
  */
 export const DEFAULT_CMS_LANDING_JSON = {
   hero: {
-    badge_text: "SaCMS v5.4: Multi-Tenant Headless CMS + AI MCP",
-    headline: "Build smarter. Manage easier. Scale faster.",
+    headline: "CMS untuk mengelola banyak website klien dari satu akun",
     subheadline:
-      "Satu platform Headless CMS multi-tenant untuk membangun, mengelola, dan menskalakan website klien dari 119 bahasa tanpa server terpisah. Dilengkapi Dual MCP Server (OAuth 2.1 + Live Sandbox), AI Smart Fill, Hybrid Dedicated PostgreSQL 17, Dynamic REST & GraphQL, Edge Custom DNS, dan Billing Midtrans otomatis.",
-    cta_primary: "Mulai Gratis Sekarang",
-    cta_secondary: "Dokumentasi MCP & API",
+      "Setiap klien mendapat workspace sendiri. Tim konten mengisi lewat dashboard, website mengambil isinya lewat REST atau GraphQL, dan AI agent Anda bisa ikut bekerja lewat MCP.",
+    cta_primary: "Buat akun gratis",
+    cta_secondary: "Baca dokumentasi",
   },
   templates_intro: {
-    badge: "Galeri Website Template",
-    title: "Mulai dari Template Siap Pakai, Bukan dari Nol",
+    title: "Website yang bisa langsung Anda pakai",
     description:
-      "Jelajahi katalog template website Next.js 16 siap pakai, uji live demo langsung di browser, lalu terapkan ke workspace Anda dalam sekali klik. Skema CMS, Single Types, dan struktur halaman langsung terpasang.",
+      "Buka demonya, lalu terapkan ke workspace Anda. Tipe konten dan halamannya ikut terpasang, tinggal Anda ganti isinya.",
   },
   ai_agent_frontend: {
-    badge: "Dual MCP v5.4 · OAuth 2.1 · Live Sandbox",
-    title: "Bangun & Uji Frontend Langsung dari AI IDE Favorit Anda",
+    title: "Bangun frontend dengan AI agent yang sudah Anda pakai",
     description:
-      "Hubungkan Antigravity, Cursor, VS Code Copilot, Claude, atau ChatGPT ke 110+ Workspace MCP Tools via OAuth 2.1 PKCE. AI merancang skema, mengisi konten multibahasa, mem-build frontend Next.js di Live Sandbox Preview, menjalankan audit kualitas otomatis, lalu siap dirilis ke production.",
+      "SaCMS punya server MCP. Setelah Anda memberi izin, AI agent bisa membaca skema, menulis konten, menjalankan pratinjau, dan menerbitkan website. Framework dan tampilannya Anda yang menentukan.",
   },
   tech_intro: {
-    badge: "Keunggulan Arsitektur SaCMS",
-    title: "Semua Infrastruktur Modern dalam Satu Workspace",
-    description:
-      "Dirancang khusus untuk agensi digital, startup, UMKM, dan instansi agar memangkas setup backend dari berminggu-minggu menjadi hitungan menit dengan isolasi data tingkat enterprise.",
-    cta_label: "Jelajahi Semua Fitur",
+    title: "Yang Anda dapat di setiap workspace",
+    description: "Bagian dasar yang biasanya dibuat ulang untuk setiap klien baru.",
+    cta_label: "Lihat semua fitur",
   },
   fitur_header: {
-    badge: "Kapabilitas Lengkap SaCMS",
-    title: "Satu Platform untuk Developer, AI Agent, dan Tim Konten",
+    title: "Fitur SaCMS",
     description:
-      "Dari Hybrid Multi-Tenant PostgreSQL 17, Dual MCP Server + Live Sandbox, 119 Bahasa + AI Locale Generator, AI Smart Fill, hingga 7-Stage Approval Workflow, Edge Custom Domain, dan Billing Midtrans otomatis.",
+      "Apa yang bisa dikerjakan tim konten, developer, dan AI agent Anda di dalam satu workspace.",
   },
   harga_header: {
-    badge: "Transparan & Fleksibel",
-    title: "Pilih Paket SaCMS Sesuai Skala Proyek Anda",
+    title: "Harga",
     description:
-      "Mulai gratis untuk eksplorasi, lalu tingkatkan kapasitas penyimpanan, API calls, locale, AI Credits top-up fleksibel, hingga Dedicated Database & BYODB/BYOS saat bisnis berkembang.",
+      "Mulai dari paket gratis. Naik paket saat entri konten, anggota tim, atau permintaan API Anda sudah melewati batasnya.",
   },
   tentang_header: {
-    badge: "Tentang SaCMS",
-    title: "Platform Headless CMS & AI Cloud dari Tanah Papua",
+    title: "Dibuat di Nabire, Papua Tengah",
     description:
-      "Dibangun di Nabire, Papua Tengah untuk menjembatani kecepatan developer & AI IDE dengan kemudahan tim editorial melalui arsitektur multi-tenant berstandar global.",
+      "SaCMS adalah headless CMS yang dirancang dan dikembangkan oleh tim di Nabire untuk agensi, media, sekolah, dan instansi di Indonesia.",
   },
   features: [
     {
-      icon: "Bot",
-      title: "Dual MCP Server v5.4 (172 Tools) + OAuth 2.1 & Live Sandbox",
-      description:
-        "Integrasi native untuk Antigravity, Cursor, Claude, ChatGPT, dan VS Code Copilot dengan 110 Workspace Tools + 62 Global Tools, autentikasi OAuth 2.1 PKCE, Live Sandbox Preview, dan audit kualitas otomatis sebelum rilis production.",
-      tag: "AI & MCP",
-      is_main: true,
-    },
-    {
       icon: "Layers",
-      title: "Hybrid Multi-Tenant & Dedicated PostgreSQL 17 (BYODB/BYOS)",
+      title: "Satu workspace untuk setiap klien",
       description:
-        "Kelola puluhan hingga ribuan workspace klien dari satu dashboard hemat biaya, atau tingkatkan kapan saja ke Dedicated PostgreSQL 17 + MinIO/R2/S3 Storage terisolasi penuh (BYODB/BYOS) untuk regulasi enterprise.",
-      tag: "Core Infrastructure",
+        "Konten, media, anggota tim, dan kunci API setiap klien terpisah. Anda berpindah antar klien dari dashboard yang sama, tanpa memasang server baru.",
+      tag: "Workspace",
       is_main: true,
-    },
-    {
-      icon: "Languages",
-      title: "119 Bahasa Dunia + Bahasa Daerah & AI Locale Generator",
-      description:
-        "Dukungan multi-locale untuk Content Entries dan Single Types (default Indonesia + 118 bahasa dunia & slot Bahasa Daerah) lengkap dengan penerjemahan otomatis berbasis AI yang mempertahankan struktur JSON, media, dan link.",
-      tag: "Global & Lokal",
-      is_main: true,
-    },
-    {
-      icon: "Sparkles",
-      title: "AI Authoring Suite: Smart Fill, Schema Generator & Brand Voice",
-      description:
-        "Rancang struktur database otomatis dari prompt atau upload dokumen (.docx/.pdf/.xlsx), isi konten via sidebar AI Smart Fill dengan seluruh model Vercel AI Gateway (default Gemini 2.5 Flash), analisis media, dan jaga konsistensi Brand Voice.",
-      tag: "AI Studio",
-      is_main: false,
-    },
-    {
-      icon: "LayoutTemplate",
-      title: "Galeri Website Template Siap Pakai dengan Live Demo",
-      description:
-        "Pilih template website Next.js 16 + Tailwind v4 + shadcn/ui siap pakai, tinjau demo langsung di browser, dan terapkan ke workspace hanya dengan satu klik beserta skema CMS lengkapnya.",
-      tag: "Starter Kits",
-      is_main: false,
     },
     {
       icon: "Database",
-      title: "Visual Schema Builder, REST API & Dynamic GraphQL",
+      title: "Tipe konten sesuai kebutuhan",
       description:
-        "Buat Content Types, Single Types, dan Global Components tanpa coding. Konsumsi data lewat REST API (filter canggih ala Strapi + full-text search + `?locale=`) dan Dynamic GraphQL berkecepatan tinggi dengan cache Upstash Redis.",
-      tag: "Headless API",
+        "Buat tipe konten, halaman tunggal, dan komponen dari dashboard. REST dan GraphQL langsung mengikuti skema yang Anda buat.",
+      tag: "API",
+      is_main: true,
+    },
+    {
+      icon: "Bot",
+      title: "Server MCP untuk AI agent",
+      description:
+        "Hubungkan Claude, Antigravity, VS Code, Cursor, atau Dyad. Agent hanya bisa menyentuh workspace dan izin yang Anda berikan.",
+      tag: "AI",
+      is_main: true,
+    },
+    {
+      icon: "ShieldCheck",
+      title: "Persetujuan sebelum terbit",
+      description:
+        "Konten berjalan dari draf, ditinjau, disetujui, lalu terbit atau dijadwalkan. Peran menentukan siapa boleh melakukan apa, dan setiap perubahan tercatat.",
+      tag: "Tim",
+      is_main: true,
+    },
+    {
+      icon: "PenLine",
+      title: "Bantuan AI saat menulis",
+      description:
+        "Minta AI mengisi field yang masih kosong, menyusun skema dari dokumen Word, Excel, atau PDF, atau menerjemahkan isi halaman. Anda tetap memeriksa hasilnya sebelum terbit.",
+      tag: "AI",
+      is_main: false,
+    },
+    {
+      icon: "Languages",
+      title: "Bahasa Indonesia, Inggris, dan bahasa daerah",
+      description:
+        "Satu entri bisa punya beberapa versi bahasa, termasuk satu slot untuk bahasa daerah yang Anda beri nama sendiri.",
+      tag: "Bahasa",
       is_main: false,
     },
     {
       icon: "Globe",
-      title: "Custom Domain & Edge Routing ala Vercel + White-Label",
+      title: "Domain klien sendiri",
       description:
-        "Pasang apex domain (A-Record) maupun subdomain (CNAME) dengan verifikasi DNS TXT otomatis, routing Edge berlatensi rendah, dan branding White-Label penuh untuk setiap workspace klien.",
-      tag: "Domains & Edge",
+        "Pasang domain utama atau subdomain. Dashboard menampilkan record DNS yang harus dibuat, lalu sertifikat HTTPS terbit otomatis.",
+      tag: "Domain",
       is_main: false,
     },
     {
-      icon: "ShieldCheck",
-      title: "7-Stage Approval Workflow, Granular RBAC & Audit Log",
+      icon: "Users",
+      title: "Login untuk pengunjung website",
       description:
-        "Kendalikan publikasi konten secara disiplin (Draft → In Review → Approved → Scheduled → Published → Archived → Rejected), RBAC tim & Member Auth publik terisolasi, serta catatan audit keamanan menyeluruh.",
-      tag: "Governance",
+        "Tambahkan pendaftaran dan login anggota di website klien, lengkap dengan peran dan izin per tipe konten.",
+      tag: "Member",
       is_main: false,
     },
     {
       icon: "CreditCard",
-      title: "Billing Midtrans Snap, Webhook DLQ & Object Storage Mandiri",
+      title: "Pembayaran lokal",
       description:
-        "Pembayaran langganan workspace, add-on kapasitas, dan top-up AI Credits otomatis via Midtrans Snap (QRIS, VA, Kartu Kredit), dilengkapi Webhook retry Dead Letter Queue dan storage R2/S3/MinIO.",
-      tag: "Billing & Ops",
+        "Langganan, tambahan storage, dan AI credits dibayar lewat Midtrans: QRIS, Virtual Account, e-wallet, atau kartu kredit.",
+      tag: "Tagihan",
       is_main: false,
     },
   ],
   workflows: [
     {
       step: "1",
-      title: "Buat Workspace & Rancang Skema",
-      description:
-        "Dirikan workspace klien baru dalam hitungan detik. Pilih Website Template siap pakai atau biarkan AI Schema Generator merancang seluruh Content Types, Single Types, dan relasi dari prompt atau dokumen.",
-      icon: "PlusCircle",
+      title: "Buat workspace",
+      description: "Satu workspace untuk satu website. Mulai kosong, atau pilih template yang sudah berisi skema.",
     },
     {
       step: "2",
-      title: "Kelola Konten Multibahasa & AI Copilot",
-      description:
-        "Lengkapi halaman dengan AI Smart Fill (Gemini 2.5 Flash atau model pilihan), terjemahkan ke 119 bahasa via AI Locale Generator, dan review lewat alur persetujuan 7 tahap.",
-      icon: "FileEdit",
+      title: "Susun skema dan isi konten",
+      description: "Tentukan tipe konten, undang tim, lalu isi. AI bisa membantu mengisi draf pertama.",
     },
     {
       step: "3",
-      title: "Bangun & Uji di Live Sandbox via MCP",
-      description:
-        "Hubungkan AI IDE via OAuth 2.1 MCP untuk membangun frontend Next.js, jalankan Live Sandbox Preview, verifikasi build, dan lakukan audit kualitas UI otomatis.",
-      icon: "Bot",
+      title: "Bangun website",
+      description: "Ambil konten lewat API dengan framework pilihan Anda, atau minta AI agent membangunnya lewat MCP.",
     },
     {
       step: "4",
-      title: "Rilis Production & Pasang Custom Domain",
-      description:
-        "Terbitkan versi terverifikasi ke SaCMS Hosting, hubungkan domain kustom dengan verifikasi DNS otomatis, dan konsumsi REST/GraphQL API cepat dengan cache Redis.",
-      icon: "Rocket",
+      title: "Terbitkan dan pasang domain",
+      description: "Terbitkan ke SaCMS Cloud Hosting atau server Anda sendiri, lalu hubungkan domain klien.",
     },
   ],
   faqs: [
     {
-      question: "Apa keunggulan SaCMS dibandingkan Headless CMS seperti Strapi?",
+      question: "Apa bedanya dengan memasang Strapi sendiri?",
       answer:
-        "Strapi umumnya menuntut satu server/instance terpisah untuk setiap klien sehingga biaya dan perawatan membengkak. SaCMS adalah SaaS multi-tenant native yang memungkinkan Anda mengelola banyak workspace klien dari satu dashboard, sekaligus tetap menyediakan Dedicated PostgreSQL 17 + MinIO/R2/S3 (BYODB/BYOS) untuk kebutuhan isolasi penuh.",
+        "Strapi dipasang dan dirawat di server Anda, biasanya satu instalasi untuk satu proyek. Di SaCMS Anda membuat workspace baru untuk setiap klien di akun yang sama, dan kami yang merawat server, database, serta pembaruannya.",
     },
     {
-      question: "Bagaimana cara kerja integrasi Dual MCP Server v5.4 di SaCMS?",
+      question: "Bagaimana AI agent terhubung ke SaCMS?",
       answer:
-        "SaCMS menyediakan 110 Workspace MCP Tools dan 62 Global MCP Tools yang terhubung aman lewat OAuth 2.1 PKCE ke Antigravity, Cursor, VS Code Copilot, Claude, dan ChatGPT. AI dapat merancang skema, mengelola konten, membuat frontend di Live Sandbox Preview, memverifikasi build & audit kualitas, hingga siap dirilis ke production.",
+        "Salin alamat MCP dari menu Developer di workspace, tempel di Claude, Cursor, VS Code, atau agent lain, lalu setujui izinnya. Agent hanya bisa bekerja di workspace itu, sesuai izin yang Anda berikan.",
     },
     {
-      question: "Apakah SaCMS mendukung website multibahasa dan bahasa daerah?",
+      question: "Apakah frontend harus memakai Next.js?",
       answer:
-        "Ya. Baik Content Entries maupun Single Types mendukung 119 bahasa dunia (default Bahasa Indonesia `id`, English `en`, plus slot Bahasa Daerah `local`), dilengkapi fitur AI Locale Generator untuk menerjemahkan seluruh teks & SEO antar bahasa sambil mempertahankan gambar, link, dan warna tema.",
+        "Tidak. Konten diambil lewat REST atau GraphQL, jadi framework apa pun bisa dipakai, termasuk HTML biasa dan aplikasi mobile. Tersedia juga paket @sacms/sdk untuk proyek JavaScript.",
     },
     {
-      question: "Bagaimana sistem kuota AI dan metode pembayaran di SaCMS?",
+      question: "Bagaimana kuota AI dan pembayarannya?",
       answer:
-        "Setiap paket menyediakan kuota AI Credits yang transparan dan bisa di-top-up kapan saja (kredit otomatis dikembalikan bila generasi AI gagal). Semua transaksi langganan, add-on kapasitas, dan top-up diproses otomatis melalui Midtrans Snap (QRIS, Virtual Account, e-wallet, dan Kartu Kredit).",
+        "Fitur AI di dashboard memakai AI credits. Kalau habis, Anda bisa membeli tambahan, dan credits dikembalikan bila prosesnya gagal. Pembayaran lewat Midtrans: QRIS, Virtual Account, e-wallet, dan kartu kredit.",
     },
     {
-      question: "Apakah data antar workspace atau klien benar-benar aman dan terisolasi?",
+      question: "Apakah data klien saya tercampur dengan data orang lain?",
       answer:
-        "Sangat aman. Pada mode Shared Pool, seluruh query konten, media, dan Member Auth diisolasi ketat per tenantId dengan RBAC granular, rate limiting Edge, CSP anti-clickjacking, dan audit log lengkap. Untuk instansi atau enterprise, tersedia pula Dedicated Database & Storage (BYODB/BYOS).",
+        "Tidak. Setiap permintaan dibatasi ke workspace pemiliknya. Kalau Anda butuh database terpisah, Lisensi Enterprise menyediakan satu database PostgreSQL khusus untuk semua workspace di akun Anda.",
     },
     {
-      question: "Bisakah saya memakai domain sendiri dan branding White-Label?",
+      question: "Bisa pakai domain sendiri?",
       answer:
-        "Bisa. Setiap workspace mendukung manajemen custom domain ala Vercel untuk root/apex domain (A-Record + TXT) maupun subdomain (CNAME + TXT) dengan verifikasi DNS otomatis, SSL HTTPS, serta pengaturan branding White-Label.",
+        "Bisa, baik domain utama maupun subdomain. Dashboard menampilkan record DNS yang perlu dibuat, dan HTTPS aktif otomatis setelah domain terverifikasi. Lihat daftar paket untuk mengetahui paket yang mencakup domain sendiri.",
     },
   ],
   owners: [
     {
       name: "Tim Inti SaCMS",
-      role: "Founder & Cloud Architecture",
-      bio: "Membangun platform Headless CMS multi-tenant modern, Dual MCP AI workflow, dan infrastruktur cloud enterprise dari Nabire, Papua Tengah untuk developer, agensi, UMKM, dan instansi di seluruh Indonesia.",
+      role: "Nabire, Papua Tengah",
+      bio: "Merancang, membangun, dan merawat SaCMS setiap hari.",
       avatar_url: "",
       linkedin: "",
     },
@@ -208,75 +188,68 @@ export const DEFAULT_CMS_LANDING_JSON = {
   testimonials: [],
   sectors: [
     {
-      icon: "Landmark",
-      label: "Pemerintahan & Layanan Publik",
-      desc: "Portal resmi daerah, keterbukaan informasi publik, dan layanan digital terpadu dengan dukungan bahasa daerah & Dedicated Database.",
+      label: "Agensi dan software house",
+      desc: "Satu akun untuk banyak klien, dengan logo agensi Anda di dashboard.",
     },
     {
-      icon: "Code2",
-      label: "Agensi Digital & Software House",
-      desc: "Kelola puluhan website dari satu dashboard multi-tenant dengan Website Template & Dual MCP.",
+      label: "Pemerintah daerah",
+      desc: "Pengumuman, layanan, dan dokumen publik, dengan persetujuan sebelum terbit.",
     },
     {
-      icon: "ShoppingBag",
-      label: "UMKM, Ritel & Katalog Bisnis",
-      desc: "Katalog produk cepat terindeks SEO, manajemen promo multibahasa, dan update konten mudah lewat AI Smart Fill.",
+      label: "Media dan penerbit",
+      desc: "Penulis, editor, dan jadwal terbit dalam satu alur kerja redaksi.",
     },
     {
-      icon: "Newspaper",
-      label: "Media, Berita & Publikasi",
-      desc: "Alur redaksi 7 tahap, penjadwalan artikel otomatis, pencarian teks penuh, serta distribusi cepat lewat REST & GraphQL.",
+      label: "Sekolah dan kampus",
+      desc: "Setiap unit mengelola halamannya sendiri lewat peran dan izin.",
     },
     {
-      icon: "GraduationCap",
-      label: "Pendidikan & Akademik",
-      desc: "Website kampus, sekolah, direktori prodi, dan portal pengumuman akademik multibahasa dengan kontrol akses per unit.",
+      label: "Toko dan UMKM",
+      desc: "Katalog produk yang bisa diperbarui sendiri tanpa memanggil developer.",
     },
     {
-      icon: "Palmtree",
-      label: "Pariwisata & Ekonomi Kreatif",
-      desc: "Promosi destinasi wisata dan produk lokal dalam 119 bahasa dunia termasuk terjemahan otomatis AI untuk wisatawan mancanegara.",
+      label: "Pariwisata",
+      desc: "Informasi destinasi dalam Bahasa Indonesia, Inggris, dan bahasa daerah.",
     },
   ],
   local_pride: {
     badge: "Dibangun di Nabire, Papua Tengah",
-    title: "Inovasi Headless CMS & AI Cloud SaaS dari Tanah Papua untuk Indonesia",
+    title: "Kenali tim di balik SaCMS",
     description:
-      "SaCMS membuktikan bahwa platform Headless CMS enterprise, arsitektur multi-tenant hybrid, dukungan 119 bahasa + bahasa daerah, dan ekosistem AI MCP berstandar global dapat lahir dan berkembang dari Papua Tengah.",
+      "SaCMS dirancang dan dikembangkan di Nabire, Papua Tengah, untuk dipakai di seluruh Indonesia.",
   },
   cta_banner: {
-    title: "Siap Bangun Backend & Website Klien 10x Lebih Cepat?",
+    title: "Coba dengan satu website dulu",
     description:
-      "Mulai gratis hari ini. Pilih Website Template atau sambungkan AI IDE via OAuth 2.1 MCP, kelola konten dalam 119 bahasa, dan terbitkan ke custom domain Anda dalam hitungan menit.",
-    button_primary_text: "Mulai Gratis Sekarang",
-    button_secondary_text: "Lihat Paket & Harga",
+      "Paket gratis cukup untuk mencoba satu website dari awal sampai tampil. Anda bisa naik paket kapan saja.",
+    button_primary_text: "Buat akun gratis",
+    button_secondary_text: "Baca dokumentasi",
   },
   about: {
-    title: "Build smarter. Manage easier. Scale faster.",
+    title: "Kenapa kami membuat SaCMS",
     description:
-      "<p><strong>SaCMS (Smart Content Management System)</strong> adalah platform Headless CMS multi-tenant modern berbasis Next.js 16 dan PostgreSQL 17 yang dibangun di Nabire, Papua Tengah untuk menjembatani kecepatan developer &amp; AI IDE dengan kemudahan tim konten.</p><p>Berangkat dari tantangan nyata agensi, startup, UMKM, dan instansi yang sering terjebak biaya server terpisah dan integrasi rumit, SaCMS menghadirkan satu platform terpadu: Dual MCP Server v5.4 (172 tools + OAuth 2.1 + Live Sandbox), AI Smart Fill &amp; Schema Generator, dukungan 119 bahasa + Bahasa Daerah, Dynamic REST &amp; GraphQL API, Edge Custom Domain, Hybrid BYODB/BYOS (PostgreSQL 17 + R2/S3/MinIO), hingga Billing Midtrans otomatis.</p>",
+      "<p>Agensi kecil sering memasang satu CMS di satu server untuk setiap klien. Semakin banyak klien, semakin banyak server yang harus diperbarui, dicadangkan, dan dibayar.</p><p>SaCMS menyatukan semuanya dalam satu akun. Setiap klien punya workspace sendiri, sedangkan server, database, dan pembaruan kami yang urus. Developer tetap bebas memilih framework untuk website-nya.</p>",
     mission:
-      "Mendemokratisasi infrastruktur Headless CMS & AI-ready cloud berstandar enterprise dari Tanah Papua agar setiap pengembang, agensi, UMKM, dan instansi dapat membangun produk digital yang aman, cepat, multibahasa, dan mudah diskalakan.",
+      "Kami ingin tim di daerah mana pun bisa membangun dan mengelola website dengan alat yang sama baiknya, tanpa harus pindah ke kota besar.",
     founded: "2026",
     image: "",
-    metric2_label: "Arsitektur",
-    metric2_value: "Hybrid Multi-Tenant",
-    metric3_label: "Protokol API & AI",
-    metric3_value: "REST, GraphQL & MCP",
-    metric4_label: "Penyimpanan",
-    metric4_value: "R2 / S3 / MinIO (BYOS)",
+    metric2_label: "Berbasis di",
+    metric2_value: "Nabire, Papua Tengah",
+    metric3_label: "Cara mengambil konten",
+    metric3_value: "REST, GraphQL, MCP",
+    metric4_label: "Penyimpanan media",
+    metric4_value: "Kompatibel S3",
   },
   whatsapp: {
     phone: "6282199220551",
-    message: "Halo tim SaCMS, saya ingin berkonsultasi mengenai workspace, template, dan paket layanan SaCMS.",
+    message: "Halo tim SaCMS, saya ingin bertanya tentang SaCMS.",
     label: "Hubungi Kami",
     is_active: true,
   },
   footer: {
     brand_name: "SaCMS",
-    description:
-      "Platform Headless CMS multi-tenant modern dengan Dual MCP v5.4, Live Sandbox, 119 Bahasa + AI Smart Fill, Hybrid PostgreSQL 17 (BYODB/BYOS), Dynamic REST & GraphQL, Edge Custom DNS, dan Billing Midtrans otomatis.",
-    copyright: "© 2026 SaCMS: Smart Content Management System. Dibangun dengan dedikasi dari Nabire, Papua Tengah.",
+    description: "Headless CMS untuk mengelola banyak website dari satu akun. Dibuat di Nabire, Papua Tengah.",
+    copyright: "Hak cipta dilindungi.",
   },
 } as const
 

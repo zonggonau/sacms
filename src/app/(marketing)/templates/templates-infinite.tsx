@@ -74,25 +74,25 @@ export function TemplatesInfinite({
       {loading && (
         <div className="flex items-center justify-center gap-2 py-10 text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />
-          <span className="text-xs font-semibold">Memuat template lainnya...</span>
+          <span className="text-sm">Memuat template lainnya...</span>
         </div>
       )}
 
       {loadError && !loading && (
         <div className="flex flex-col items-center justify-center gap-2.5 py-8 text-center">
-          <p className="text-xs text-muted-foreground font-medium">
+          <p className="text-sm text-muted-foreground">
             Gagal memuat daftar template berikutnya.
           </p>
-          <Button type="button" variant="outline" size="sm" onClick={loadMore} className="rounded-xl text-xs gap-1.5">
+          <Button type="button" variant="outline" onClick={loadMore} className="h-11 gap-1.5">
             <RefreshCw className="h-3.5 w-3.5" />
-            Coba Lagi
+            Coba lagi
           </Button>
         </div>
       )}
 
       {!hasMore && templates.length > PAGE_SIZE && (
-        <p className="text-center text-xs text-muted-foreground font-medium py-10">
-          Anda telah melihat semua template.
+        <p className="text-sm text-muted-foreground py-10">
+          Semua template sudah ditampilkan.
         </p>
       )}
 
@@ -101,7 +101,7 @@ export function TemplatesInfinite({
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
           aria-label="Kembali ke atas"
-          className="fixed bottom-22 right-6 z-40 h-11 w-11 rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/25 flex items-center justify-center hover:scale-110 transition-transform cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+          className="fixed bottom-20 right-5 z-40 h-12 w-12 rounded-full border border-border bg-background text-foreground flex items-center justify-center hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ArrowUp className="h-5 w-5" />
         </button>

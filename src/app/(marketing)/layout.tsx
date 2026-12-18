@@ -3,7 +3,7 @@ import { FooterSection } from "@/components/landing/sections/footer-section"
 import { WhatsAppButton } from "@/components/landing/whatsapp-button"
 import { MarketingPageTransition } from "@/components/landing/marketing-page-transition"
 import { getLandingData } from "@/lib/public-api"
-import { getEffectiveRegistrationMode } from "@/lib/registration-policy"
+import { getRegistrationModeForStaticPage } from "@/lib/registration-policy"
 
 export default async function MarketingLayout({
   children,
@@ -12,7 +12,7 @@ export default async function MarketingLayout({
 }) {
   const [data, registrationMode] = await Promise.all([
     getLandingData(),
-    getEffectiveRegistrationMode().catch(() => "open" as const),
+    getRegistrationModeForStaticPage().catch(() => "open" as const),
   ])
   const wa = data.whatsapp || {
     phone: "6282199220551",
@@ -22,8 +22,8 @@ export default async function MarketingLayout({
   }
 
   return (
-    <div className="flex flex-col min-h-screen bg-card text-foreground selection:bg-primary/30">
-      <LandingHeader brandName={data.footer?.brand_name} registrationOpen={registrationMode === "open"} />
+    <div className="flex flex-col min-h-screen bg-background text-foreground selection:bg-primary/30">
+      <LandingHeader registrationOpen={registrationMode === "open"} />
       <MarketingPageTransition>{children}</MarketingPageTransition>
       <FooterSection footer={data.footer} />
       <WhatsAppButton

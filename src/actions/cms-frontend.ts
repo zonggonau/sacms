@@ -6,6 +6,8 @@ import { authOptions } from "@/lib/auth"
 import { db } from "@/lib/database"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { revalidatePath } from "next/cache"
+import { refreshLandingCopy } from "@/lib/landing-copy"
+import { DEFAULT_CMS_LANDING_JSON } from "@/app/(system)/admin/cms/default-cms-landing"
 
 const LANDING_PAGE_SLUG = "sacms-landing-page"
 const BLOG_CONTENT_TYPE_SLUG = "posts"
@@ -122,7 +124,7 @@ export async function getCmsLandingDataAction() {
       where: { singleTypeId: singleType.id, tenantId: null },
     })
 
-    const lp = parseLandingPayload(assignment?.data)
+    const lp: Record<string, unknown> = refreshLandingCopy(parseLandingPayload(assignment?.data), DEFAULT_CMS_LANDING_JSON)
 
     return {
       data: {

@@ -1,62 +1,45 @@
 "use client"
 
-import { Button } from "@/components/ui/button"
 import Link from "next/link"
-import type { CtaData } from "../types"
 import { useSession } from "next-auth/react"
-import { LayoutDashboard } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { sanitizeHtml } from "@/lib/sanitize-html"
+import type { CtaData } from "../types"
 
 export function CtaBanner({ cta }: { cta: CtaData | null }) {
   const { data: session, status } = useSession()
+  if (!cta) return null
 
   const defaultTenantSlug = session?.user?.tenants?.[0]?.slug || session?.user?.tenants?.[0]?.id
   const dashboardUrl = defaultTenantSlug ? `/dashboard/${defaultTenantSlug}` : "/dashboard"
   const isAuthenticated = status === "authenticated" && session?.user
 
-  const title = cta?.title || "Build smarter. Manage easier. Scale faster."
-  const description = cta?.description || "Mulai gunakan SaCMS (Smart Content Management System) hari ini. Nikmati arsitektur multi-tenant murni, performa secepat kilat, dan tagihan otomatis."
-  const buttonPrimary = cta?.button_primary_text || "Mulai Gratis Sekarang"
-  const buttonSecondary = cta?.button_secondary_text || "Baca Dokumentasi API"
-
   return (
-    <section className="py-24 lg:py-32 relative overflow-hidden bg-background">
-      <div className="container px-6 max-w-6xl mx-auto relative z-10">
-        <div className="relative rounded-[2.5rem] overflow-hidden bg-primary px-6 py-12 sm:px-12 sm:py-20 text-center shadow-2xl shadow-primary/20">
-          {/* Intense Gradient Background inside the banner */}
-          <div className="absolute inset-0 opacity-80 pointer-events-none">
-            <div className="absolute -top-[50%] -left-[10%] w-[120%] h-[150%] bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-white/15 via-primary to-primary/80 blur-2xl" />
-          </div>
-          
-          <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 blur-3xl rounded-full translate-x-1/2 -translate-y-1/2 pointer-events-none" />
-          <div className="absolute bottom-0 left-0 w-64 h-64 bg-black/20 blur-3xl rounded-full -translate-x-1/2 translate-y-1/2 pointer-events-none" />
-
-          <div className="relative z-10 max-w-3xl mx-auto">
-            <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-primary-foreground mb-4 tracking-tight leading-tight">
-              {title}
-            </h2>
-            <div 
-              className="text-sm sm:text-base md:text-lg text-primary-foreground/90 font-medium mb-8 leading-relaxed max-w-2xl mx-auto [&>p]:mb-0 [&_p]:mb-0"
-              dangerouslySetInnerHTML={{ __html: sanitizeHtml(description) }}
-            />
-            <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center">
-              {isAuthenticated ? (
-                <Button asChild size="lg" className="w-full sm:w-auto h-11 px-8 bg-white text-primary hover:bg-white/90 rounded-full font-bold text-sm shadow-xl shadow-black/10 transition-all hover:scale-105 gap-2">
-                  <Link href={dashboardUrl}>
-                    <LayoutDashboard className="w-4 h-4" />
-                    Buka Dashboard
-                  </Link>
-                </Button>
-              ) : (
-                <Button asChild size="lg" className="w-full sm:w-auto h-11 px-8 bg-white text-primary hover:bg-white/90 rounded-full font-bold text-sm shadow-xl shadow-black/10 transition-all hover:scale-105">
-                  <Link href="/register">{buttonPrimary}</Link>
-                </Button>
-              )}
-              <Button asChild size="lg" variant="outline" className="w-full sm:w-auto h-11 px-8 rounded-full border-white/40 text-white bg-white/10 backdrop-blur-md hover:bg-white/20 hover:border-white/60 font-bold text-sm transition-all hover:scale-105">
-                <Link href="/docs">{buttonSecondary}</Link>
-              </Button>
-            </div>
-          </div>
+    // The one filled brand-colour area on the page: it marks the last action.
+    <section className="bg-primary text-primary-foreground">
+      <div className="max-w-6xl mx-auto px-5 sm:px-6 py-14 sm:py-16 flex flex-col lg:flex-row lg:items-end justify-between gap-8">
+        <div className="max-w-2xl space-y-3">
+          <h2 className="text-2xl sm:text-4xl font-semibold tracking-tight text-balance">{cta.title}</h2>
+          <div
+            className="text-base sm:text-lg leading-relaxed [&_p]:mb-0"
+            dangerouslySetInnerHTML={{ __html: sanitizeHtml(cta.description) }}
+          />
+        </div>
+        <div className="flex flex-wrap gap-3 shrink-0">
+          <Button asChild className="h-12 px-6 text-base bg-primary-foreground text-primary hover:bg-primary-foreground/90">
+            {isAuthenticated ? (
+              <Link href={dashboardUrl}>Buka dashboard</Link>
+            ) : (
+              <Link href="/register">{cta.button_primary_text}</Link>
+            )}
+          </Button>
+          <Button
+            asChild
+            variant="outline"
+            className="h-12 px-6 text-base bg-transparent dark:bg-transparent border-primary-foreground dark:border-primary-foreground text-primary-foreground hover:bg-primary-foreground/10 dark:hover:bg-primary-foreground/10 hover:text-primary-foreground"
+          >
+            <Link href="/docs">{cta.button_secondary_text}</Link>
+          </Button>
         </div>
       </div>
     </section>

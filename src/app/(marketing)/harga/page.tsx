@@ -1,21 +1,19 @@
 import type { Metadata } from "next"
-import { PricingGrid } from "@/components/landing/sections/pricing-grid"
-import { AddonsSection } from "@/components/landing/sections/addons-section"
-import { FaqSection } from "@/components/landing/sections/faq-section"
+import { PageHeader } from "@/components/landing/section-heading"
 import { CtaBanner } from "@/components/landing/sections/cta-banner"
 import { getLandingData } from "@/lib/public-api"
 import { getSiteUrl } from "@/lib/seo"
-import { Button } from "@/components/ui/button"
-import Link from "next/link"
-import { ArrowRight, CreditCard } from "lucide-react"
+import { PricingGrid } from "@/components/landing/sections/pricing-grid"
+import { AddonsSection } from "@/components/landing/sections/addons-section"
+import { FaqSection } from "@/components/landing/sections/faq-section"
 
 export const revalidate = 60
 
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = getSiteUrl()
-  const title = "Paket & Harga SaCMS: Transparan & Terukur untuk Semua Skala"
+  const title = "Harga SaCMS: paket workspace, paket akun, dan tambahan"
   const description =
-    "Daftar paket harga SaCMS: Free Forever, Starter, Pro, Business Workspace, dan Enterprise License. Pembayaran otomatis QRIS, Bank Transfer via Midtrans."
+    "Harga setiap paket SaCMS per bulan dan per tahun, harga tambahan dan AI credits, serta apa saja yang termasuk di dalamnya. Pembayaran lewat Midtrans."
 
   return {
     title: { absolute: title },
@@ -47,74 +45,45 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function HargaPage() {
-  const data = await getLandingData()
-  const {
-    hargaHeader,
-    pricingWorkspaces = [],
-    pricingAccounts = [],
-    addons = [],
-    faq = [],
-    cta = null,
-  } = data
+  const { hargaHeader, pricingWorkspaces, pricingAccounts, addons, creditPacks, faq, cta, whatsapp } = await getLandingData()
+  const phone = whatsapp?.is_active ? String(whatsapp.phone ?? "").replace(/[^0-9]/g, "") : ""
 
   return (
-    <>
-      <main className="flex-1 pt-24 pb-16">
-        {/* Hero Section */}
-        <section className="py-14 sm:py-20 text-center relative overflow-hidden">
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[800px] h-[350px] bg-gradient-to-tr from-emerald-500/15 via-primary/10 to-transparent blur-3xl rounded-full pointer-events-none opacity-60" />
-
-          <div className="container px-4 sm:px-6 max-w-4xl mx-auto relative z-10 space-y-4">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
-              <CreditCard className="h-3.5 w-3.5" />
-              <span>{hargaHeader?.badge || "Transparan & Fleksibel"}</span>
+    <main className="flex-1">
+      <PageHeader title={hargaHeader.title} description={hargaHeader.description} />
+      <PricingGrid
+        plans={pricingWorkspaces}
+        title="Paket workspace"
+        description="Dibayar per workspace. Satu workspace dipakai untuk satu website."
+      />
+      <PricingGrid
+        plans={pricingAccounts}
+        title="Paket akun"
+        description="Menentukan berapa workspace yang bisa Anda buat di satu akun. Terpisah dari paket workspace."
+      />
+      <AddonsSection addons={addons} creditPacks={creditPacks} />
+      {phone && (
+        <section className="border-b border-border">
+          <div className="max-w-6xl mx-auto px-5 sm:px-6 py-12 max-sm:space-y-4 sm:flex items-center justify-between gap-8">
+            <div className="max-w-2xl space-y-2">
+              <h2 className="text-xl font-semibold tracking-tight text-foreground">Lisensi Enterprise</h2>
+              <p className="text-base text-muted-foreground leading-relaxed">
+                Untuk organisasi dengan banyak workspace. Satu lisensi per akun, dengan database PostgreSQL khusus dan kontrak tertulis.
+              </p>
             </div>
-
-            <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-foreground leading-[1.15]">
-              {hargaHeader?.title || "Pilih Paket SaCMS Sesuai Skala Proyek Anda"}
-            </h1>
-
-            <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl mx-auto leading-relaxed">
-              {hargaHeader?.description || "Mulai gratis untuk eksplorasi, lalu tingkatkan kapasitas penyimpanan, API calls, locale, AI Credits top-up fleksibel, hingga Dedicated Database & BYODB/BYOS saat bisnis berkembang."}
-            </p>
-
-            <div className="pt-3 flex flex-wrap items-center justify-center gap-3">
-              <Button asChild className="h-10 px-6 rounded-full font-bold text-xs bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm gap-1.5">
-                <Link href="/register">
-                  <span>Daftar Akun Gratis</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </Button>
-              <Button asChild variant="outline" className="h-10 px-6 rounded-full font-bold text-xs border-border/80 hover:bg-muted">
-                <Link href="/fitur">
-                  <span>Pelajari Fitur Lengkap</span>
-                </Link>
-              </Button>
-            </div>
+            <a
+              href={`https://wa.me/${phone}?text=${encodeURIComponent("Halo tim SaCMS, saya ingin bertanya tentang Lisensi Enterprise.")}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 shrink-0 items-center text-base font-medium text-primary underline underline-offset-4"
+            >
+              Tanya harga lewat WhatsApp
+            </a>
           </div>
         </section>
-
-        {/* Workspace Pricing Grid */}
-        <div id="pricing" className="scroll-mt-24">
-          <PricingGrid plans={pricingWorkspaces} />
-        </div>
-
-        {/* Account Plans (if any) */}
-        {pricingAccounts.length > 0 && (
-          <div className="pt-8">
-            <PricingGrid plans={pricingAccounts} label="Paket Akun" title="Pilih Paket Akun SaCMS" />
-          </div>
-        )}
-
-        {/* Addons Section */}
-        <AddonsSection addons={addons} />
-
-        {/* FAQ Section */}
-        <FaqSection faq={faq} />
-
-        {/* CTA Banner */}
-        <CtaBanner cta={cta} />
-      </main>
-    </>
+      )}
+      <FaqSection faq={faq} />
+      <CtaBanner cta={cta} />
+    </main>
   )
 }

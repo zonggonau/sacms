@@ -1,21 +1,19 @@
 import type { Metadata } from "next"
-import { AboutSection } from "@/components/landing/sections/about-section"
-import { TeamSection } from "@/components/landing/sections/team-section"
-import { TestimonialsSection } from "@/components/landing/sections/testimonials-section"
+import { PageHeader } from "@/components/landing/section-heading"
 import { CtaBanner } from "@/components/landing/sections/cta-banner"
 import { getLandingData } from "@/lib/public-api"
 import { getSiteUrl } from "@/lib/seo"
-import { Button } from "@/components/ui/button"
-import Link from "next/link"
-import { ArrowRight, Users2 } from "lucide-react"
+import { AboutSection } from "@/components/landing/sections/about-section"
+import { TeamSection } from "@/components/landing/sections/team-section"
+import { TestimonialsSection } from "@/components/landing/sections/testimonials-section"
 
 export const revalidate = 60
 
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = getSiteUrl()
-  const title = "Tentang SaCMS: Visi, Misi & Tim Pengembang"
+  const title = "Tentang SaCMS, dibuat di Nabire, Papua Tengah"
   const description =
-    "Pelajari perjalanan SaCMS: Smart Headless CMS multi-tenant dengan integrasi AI IDE lewat MCP dan isolasi tenant enterprise, dibangun sebagai startup digital dari Nabire, Papua Tengah untuk tim modern di seluruh dunia."
+    "Siapa yang membuat SaCMS, kenapa dibuat, dan di mana timnya bekerja: Nabire, Papua Tengah."
 
   return {
     title: { absolute: title },
@@ -48,64 +46,15 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function TentangPage() {
-  const data = await getLandingData()
-  const {
-    tentangHeader,
-    about = null,
-    owners = [],
-    testimonials = [],
-    cta = null,
-  } = data
+  const { tentangHeader, about, owners, testimonials, cta } = await getLandingData()
 
   return (
-    <>
-      <main className="flex-1 pt-24 pb-16">
-        {/* Page Hero Header */}
-        <section className="py-14 sm:py-20 text-center relative overflow-hidden">
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-[800px] h-[350px] bg-gradient-to-tr from-primary/15 via-primary/5 to-transparent blur-3xl rounded-full pointer-events-none opacity-60" />
-
-          <div className="container px-4 sm:px-6 max-w-4xl mx-auto relative z-10 space-y-4">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-primary/30 bg-primary/10 text-primary text-xs font-bold tracking-wide backdrop-blur-md shadow-xs">
-              <Users2 className="h-3.5 w-3.5" />
-              <span>{tentangHeader?.badge || "Tentang SaCMS"}</span>
-            </div>
-
-            <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-foreground leading-[1.15]">
-              {tentangHeader?.title || "Platform Headless CMS & AI Cloud dari Tanah Papua"}
-            </h1>
-
-            <p className="text-sm sm:text-base text-muted-foreground font-medium max-w-2xl mx-auto leading-relaxed">
-              {tentangHeader?.description || "Dibangun di Nabire, Papua Tengah untuk menjembatani kecepatan developer & AI IDE dengan kemudahan tim editorial melalui arsitektur multi-tenant berstandar global."}
-            </p>
-
-            <div className="pt-3 flex flex-wrap items-center justify-center gap-3">
-              <Button asChild className="h-10 px-6 rounded-full font-bold text-xs bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm gap-1.5">
-                <Link href="/register">
-                  <span>Mulai Sekarang</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              </Button>
-              <Button asChild variant="outline" className="h-10 px-6 rounded-full font-bold text-xs border-border/80 hover:bg-muted">
-                <Link href="/fitur">
-                  <span>Eksplorasi Fitur</span>
-                </Link>
-              </Button>
-            </div>
-          </div>
-        </section>
-
-        {/* About Story & Metrics */}
-        <AboutSection about={about} />
-
-        {/* Engineering Team */}
-        <TeamSection owners={owners} />
-
-        {/* Testimonials */}
-        <TestimonialsSection testimonials={testimonials} />
-
-        {/* CTA Banner */}
-        <CtaBanner cta={cta} />
-      </main>
-    </>
+    <main className="flex-1">
+      <PageHeader title={tentangHeader.title} description={tentangHeader.description} />
+      <AboutSection about={about} />
+      <TeamSection owners={owners} />
+      <TestimonialsSection testimonials={testimonials} />
+      <CtaBanner cta={cta} />
+    </main>
   )
 }

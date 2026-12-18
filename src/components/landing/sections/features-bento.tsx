@@ -1,98 +1,45 @@
+import { sanitizeHtml } from "@/lib/sanitize-html"
 import { getIcon } from "../icon-map"
 import type { FeatureItem } from "../types"
-import { sanitizeHtml } from "@/lib/sanitize-html"
 
-export function FeaturesBento({ features = [] }: { features?: FeatureItem[] }) {
-  // Default localized features fallback
-  const defaultFeatures = [
-    {
-      icon: "Layers",
-      title: "Infrastruktur yang Tumbuh Bareng Bisnis Anda",
-      description: "Mulai dari shared multi-tenant hemat biaya hingga PostgreSQL 17 + MinIO Appliance terisolasi penuh untuk privasi data absolut.",
-    },
-    {
-      icon: "Rocket",
-      title: "Dari Kode ke Online dalam Satu Perintah",
-      description: "Kembangkan frontend Next.js/React di AI IDE favorit Anda (Antigravity, VS Code, Cursor, dll), lalu deploy ke SaCMS Cloud Hosting langsung dari editor lewat tool MCP deploy_to_sacms.",
-    },
-    {
-      icon: "LayoutTemplate",
-      title: "Mulai dari Template Siap Pakai, Bukan dari Nol",
-      description: "Jelajahi galeri Website Template siap pakai, lihat live demo langsung di browser, lalu terapkan ke workspace Anda dengan satu klik. Skema konten dan frontend langsung terpasang.",
-    },
-    {
-      icon: "Database",
-      title: "Sambungkan ke Mana Saja, Secepat Anda Mau",
-      description: "Skema otomatis sesuai data model Anda, query filter canggih ala Strapi, dan integrasi AI IDE via Model Context Protocol (MCP).",
-    },
-    {
-      icon: "Globe",
-      title: "Domain Sendiri, Terbit dalam Hitungan Menit",
-      description: "Manajemen domain instan dengan verifikasi otomatis A-Record Apex, CNAME Subdomain, dan pencarian domain terintegrasi.",
-    },
-    {
-      icon: "CreditCard",
-      title: "Tagihan Otomatis, Tanpa Invoice Manual",
-      description: "Tagihan otomatis berbasis workspace dan akun (QRIS, VA, Kartu Kredit) dengan proteksi akses dan top-up kuota terintegrasi.",
-    },
-    {
-      icon: "ShieldCheck",
-      title: "Kontrol Tim & Alur Publikasi yang Rapi",
-      description: "Kontrol hak akses tim bertingkat dan alur publikasi konten terstruktur (Draft -> In Review -> Scheduled -> Published) lengkap dengan audit log.",
-    },
-  ]
-
-  const activeFeatures = features && features.length > 0 ? features : defaultFeatures
+/** Full feature list: main features large, the rest as a compact list. */
+export function FeaturesBento({ features = [] }: { features?: readonly FeatureItem[] }) {
+  const main = features.filter((feature) => feature.is_main)
+  const rest = features.filter((feature) => !feature.is_main)
 
   return (
-    <section id="fitur" className="py-20 relative bg-background overflow-hidden scroll-mt-24">
-      {/* Abstract Background Elements */}
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-[1000px] h-[600px] opacity-30 pointer-events-none">
-        <div className="absolute inset-0 bg-gradient-to-b from-primary/20 via-primary/5 to-transparent blur-3xl rounded-full" />
-      </div>
-
-      <div className="container px-6 max-w-6xl mx-auto relative z-10">
-        <div className="text-center mb-16 space-y-3">
-          <div className="inline-flex items-center justify-center px-4 py-1.5 rounded-full bg-primary/10 border border-primary/20 text-primary text-xs font-bold uppercase tracking-widest backdrop-blur-sm shadow-sm shadow-primary/20">
-            Keunggulan Platform
-          </div>
-          <h2 className="text-3xl md:text-4xl font-black text-foreground tracking-tight max-w-3xl mx-auto leading-tight">
-            Dibangun untuk Skalabilitas, Kecepatan & Keamanan Maksimal
-          </h2>
-          <p className="text-muted-foreground text-sm sm:text-base max-w-2xl mx-auto font-medium leading-relaxed">
-            Arsitektur headless API-first yang memberi Anda kebebasan penuh untuk mendistribusikan konten ke berbagai platform.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
-          {activeFeatures.map((feature, i) => {
-            const Icon = getIcon(feature.icon)
-
-            return (
-              <div 
-                key={i} 
-                className="group relative overflow-hidden rounded-2xl border border-border/50 bg-card/40 backdrop-blur-xl shadow-md transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-primary/10 hover:border-primary/40 flex flex-col p-6 min-h-[200px]"
-              >
-                <div className="absolute top-0 left-0 w-full h-full bg-gradient-to-br from-white/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
-
-                <div className="relative z-10 flex flex-col h-full">
-                  <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center mb-4 transition-transform duration-300 group-hover:scale-110">
-                    <Icon className="w-5 h-5 text-primary" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-bold tracking-tight text-foreground mb-2 group-hover:text-primary transition-colors duration-300">
-                      {feature.title}
-                    </h3>
-                    <div 
-                      className="text-muted-foreground leading-relaxed text-xs sm:text-sm [&>p]:mb-0 [&_p]:mb-0" 
-                      dangerouslySetInnerHTML={{ __html: sanitizeHtml(feature.description) }}
-                    />
-                  </div>
+    <section id="fitur" className="scroll-mt-20 border-b border-border">
+      <div className="max-w-6xl mx-auto px-5 sm:px-6 py-16 sm:py-20 space-y-16">
+        {main.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-16 gap-y-12">
+            {main.map((feature) => {
+              const Icon = getIcon(feature.icon)
+              return (
+                <div key={feature.title}>
+                  <Icon className="h-6 w-6 text-primary" aria-hidden />
+                  <h2 className="mt-4 text-xl sm:text-2xl font-semibold tracking-tight text-foreground">{feature.title}</h2>
+                  <div
+                    className="mt-2 text-base text-muted-foreground leading-relaxed [&_p]:mb-0"
+                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(feature.description) }}
+                  />
                 </div>
+              )
+            })}
+          </div>
+        )}
+        {rest.length > 0 && (
+          <dl className="divide-y divide-border border-y border-border">
+            {rest.map((feature) => (
+              <div key={feature.title} className="py-5 grid grid-cols-1 md:grid-cols-12 gap-x-6 gap-y-1">
+                <dt className="md:col-span-4 text-base font-semibold text-foreground">{feature.title}</dt>
+                <dd
+                  className="md:col-span-8 text-base text-muted-foreground leading-relaxed [&_p]:mb-0"
+                  dangerouslySetInnerHTML={{ __html: sanitizeHtml(feature.description) }}
+                />
               </div>
-            )
-          })}
-        </div>
+            ))}
+          </dl>
+        )}
       </div>
     </section>
   )

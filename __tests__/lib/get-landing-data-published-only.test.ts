@@ -20,6 +20,7 @@ vi.mock("@/lib/database", () => ({
 
 vi.mock("@/lib/pricing", () => ({
   getAccountPlans: vi.fn().mockResolvedValue([]),
+  getAiCreditPacks: vi.fn().mockResolvedValue([]),
   getWorkspacePlans: vi.fn().mockResolvedValue([]),
   getAddons: vi.fn().mockResolvedValue([]),
 }))
