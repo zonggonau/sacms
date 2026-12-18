@@ -348,13 +348,23 @@ function findDummyData(blobModels: { slug: string; [key: string]: unknown }[] | 
  * caller can surface them (checkDummyData already warns about them at
  * dryRun/create time too).
  */
+/** Content Types that receive visitor submissions (registration, complaint,
+ *  contact, booking forms). Their sample rows are seeded as DRAFT so a demo
+ *  does not publish what looks like other people's private data. A dummyData
+ *  row can override this with `__status: "PUBLISHED" | "DRAFT"`. */
+const SUBMISSION_INBOX = /(pendaftaran|pengaduan|kontak|hubungi|pesan-masuk|submission|inquiry|enquiry|registration|reservasi|booking|complaint|contact|feedback-form|janji|appointment|lamaran|application)/i
+export function isSubmissionInbox(slug: string) {
+  return SUBMISSION_INBOX.test(slug)
+}
+
 function buildEntryData(
   fields: SampleField[],
   index: number,
   dummyRow: Record<string, unknown> | undefined,
 ): { data: Record<string, unknown>; autoFilled: string[] } {
   if (!dummyRow) return { data: buildSampleData(fields, index), autoFilled: [] }
-  const data: Record<string, unknown> = { ...dummyRow }
+  const { __status: _status, ...rest } = dummyRow
+  const data: Record<string, unknown> = { ...rest }
   const autoFilled: string[] = []
   for (const field of fields) {
     if (!field.required) continue
@@ -501,10 +511,12 @@ export async function seedSampleContent(tenantDb: Awaited<ReturnType<typeof getT
       // string as if it were an id.
       for (const rf of relationFields) delete data[rf.slug]
 
+      const requested = dummyRow?.__status
+      const status = requested === "DRAFT" || requested === "PUBLISHED" ? requested : isSubmissionInbox(contentType.slug) ? "DRAFT" : "PUBLISHED"
       const result = await createContentEntry(ctx, { kind: "system" }, {
         contentTypeSlug: contentType.slug,
         data,
-        status: "PUBLISHED",
+        status,
       }).catch((err): null => {
         console.warn(`[demo-tenant] Failed to seed sample entry for ${contentType.slug}:`, err)
         return null

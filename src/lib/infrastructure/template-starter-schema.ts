@@ -49,7 +49,7 @@ export async function composeTemplateStarterSchema(additions: Bundle, excluded: 
   const excludedSlugs = new Set(excluded)
   const issues = excluded.flatMap((slug, index) => defaultSlugs.has(slug)
     ? []
-    : [{ path: `excludeDefaultContentTypes[${index}]`, message: `'${slug}' is not a starter Content Type.` }])
+    : [{ path: `excludeDefaultContentTypes[${index}]`, message: `'${slug}' is not a default Content Type. Valid slugs: ${[...defaultSlugs].join(", ") || "(none)"}.` }])
   const conflicting = additions.contentTypes.filter(({ slug }) => excludedSlugs.has(slug))
   for (const { slug } of conflicting) {
     issues.push({ path: "excludeDefaultContentTypes", message: `'${slug}' is also defined in schema.contentTypes. Either keep it or exclude it.` })

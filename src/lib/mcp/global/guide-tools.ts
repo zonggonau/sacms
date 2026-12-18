@@ -431,7 +431,7 @@ export function registerGuideTools(server: McpServer) {
             "Omit to load the full default schema. Supplied models are merged by slug unless authoring the platform default with isDefault: true.",
           ),
           excludeDefaultContentTypes: z.array(z.string().min(1).max(100)).max(100).optional().describe(
-            "Optional default Content Type slugs to omit once you know the website's needs, such as kategori, posts or pages. Single Types and Components are retained.",
+            "Default Content Type slugs to omit once you know the website's needs. The default schema currently has only `pages`; a wrong slug is rejected with the list of valid ones. Single Types and Components are retained.",
           ),
           skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for Content Types before the main Single Types are filled."),
           includeGlobalComponents: z.array(z.string().min(1).max(150)).max(100).optional().describe(

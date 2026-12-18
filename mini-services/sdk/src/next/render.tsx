@@ -1,5 +1,6 @@
 import { sanitizeRichText, plainText } from "./sanitize"
 import { jsonLdString } from "./links"
+import { themeCss } from "./theme/settings"
 
 // Unstyled render helpers for CMS values. Styling is the template's job:
 // pass className. These are the only places a template needs
@@ -16,6 +17,18 @@ export function RichText({ html, className }: { html: unknown; className?: strin
 export function JsonLd({ data }: { data: unknown }) {
   if (!data) return null
   return <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdString(data) }} />
+}
+
+/**
+ * The theme from site-settings as a <style> tag. `themeCss` validates every
+ * value, so this is the one place a template needs raw style injection and it
+ * does not have to write dangerouslySetInnerHTML itself. Load `themeCss(...).fonts`
+ * separately if you want custom Google Fonts.
+ */
+export function ThemeStyle({ settings }: { settings: Record<string, unknown> | null | undefined }) {
+  const { css } = themeCss(settings ?? {})
+  if (!css) return null
+  return <style dangerouslySetInnerHTML={{ __html: css }} />
 }
 
 /** True when a field has visible text (an HTML value like "<p></p>" does not). */

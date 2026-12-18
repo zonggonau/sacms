@@ -95,3 +95,27 @@ describe("TypeScript types from the schema", () => {
     expect(code).not.toContain("secret")
   })
 })
+
+describe("TypeScript types: repeatable components and member relations", () => {
+  it("types a repeatable component as an array and a member relation as a union", () => {
+    const code = generateTypeScript({
+      components: [{ slug: "jadwal", fields: [{ slug: "hari", type: "text" }] }],
+      contentTypes: [{ slug: "dokter", fields: [
+        { slug: "jadwal", type: "component", options: { componentSlug: "jadwal", repeatable: true } },
+        { slug: "profil", type: "component", options: { componentSlug: "jadwal" } },
+        { slug: "pasien", type: "relation", options: { targetModel: "member", relationType: "manyToOne" } },
+      ] }],
+    })
+    expect(code).toContain("jadwal?: Array<Jadwal>")
+    expect(code).toContain("profil?: Jadwal\n")
+    expect(code).toContain("pasien?: string | SaCMSMember")
+  })
+})
+
+describe("submission inbox demo status", () => {
+  it("seeds visitor-submission types as drafts", async () => {
+    const { isSubmissionInbox } = await import("@/lib/infrastructure/demo-tenant")
+    for (const slug of ["pendaftaran-online", "pengaduan", "kontak", "contact-messages"]) expect(isSubmissionInbox(slug)).toBe(true)
+    for (const slug of ["berita", "dokter", "poliklinik"]) expect(isSubmissionInbox(slug)).toBe(false)
+  })
+})
