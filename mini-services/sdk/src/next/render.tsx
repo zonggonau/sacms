@@ -1,6 +1,7 @@
 import { sanitizeRichText, plainText } from "./sanitize"
 import { jsonLdString } from "./links"
 import { themeCss } from "./theme/settings"
+import { brandCss } from "./theme/brand"
 
 // Unstyled render helpers for CMS values. Styling is the template's job:
 // pass className. These are the only places a template needs
@@ -20,13 +21,15 @@ export function JsonLd({ data }: { data: unknown }) {
 }
 
 /**
- * The theme from site-settings as a <style> tag. `themeCss` validates every
+ * Brand colors and theme from site-settings as one <style> tag (`brandCss`,
+ * then `themeCss`, so an explicit theme palette wins). Both validate every
  * value, so this is the one place a template needs raw style injection and it
  * does not have to write dangerouslySetInnerHTML itself. Load `themeCss(...).fonts`
  * separately if you want custom Google Fonts.
  */
 export function ThemeStyle({ settings }: { settings: Record<string, unknown> | null | undefined }) {
-  const { css } = themeCss(settings ?? {})
+  const data = settings ?? {}
+  const css = brandCss(data) + themeCss(data).css
   if (!css) return null
   return <style dangerouslySetInnerHTML={{ __html: css }} />
 }

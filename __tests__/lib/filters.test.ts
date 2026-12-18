@@ -343,3 +343,18 @@ describe("parseFilters — condition cap", () => {
     expect(rejected).toHaveLength(2)
   })
 })
+
+describe("filtering on the entry id", () => {
+  it("accepts equality operators on id and uses the id column", () => {
+    const params = new URLSearchParams("filters[id][$in][0]=a&filters[id][$in][1]=b")
+    const { conditions, rejected } = parseFilters(params, new Set(["title"]))
+    expect(rejected).toEqual([])
+    const { fragments, params: values } = buildFilterSQL(conditions, [])
+    expect(fragments.join(" ")).toContain(`"id" IN`)
+    expect(values).toEqual(["a", "b"])
+  })
+  it("rejects range operators on id", () => {
+    const { rejected } = parseFilters(new URLSearchParams("filters[id][$gt]=a"), new Set(["title"]))
+    expect(rejected).toEqual(["filters[id][$gt]"])
+  })
+})

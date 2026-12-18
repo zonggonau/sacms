@@ -41,6 +41,15 @@ const ALLOWED_OPERATORS = new Set([
   "$notNull",
 ])
 
+// The entry's own id is filterable even though it is not a schema field, for
+// "these entries" lookups (a relation's ids). Only equality operators make sense on it.
+const ID_OPERATORS = new Set(["$eq", "$ne", "$in", "$notIn"])
+
+function fieldOperatorAllowed(allowedFields: Set<string>, field: string, op: string) {
+  if (field === "id" && !allowedFields.has("id")) return ID_OPERATORS.has(op)
+  return allowedFields.has(field) && ALLOWED_OPERATORS.has(op)
+}
+
 // Max filter depth to prevent abuse
 const MAX_FILTER_DEPTH = 4
 // Max number of filter conditions
@@ -112,7 +121,7 @@ export function parseFilters(
       const field = p3
       const op = p4
 
-      if (!allowedFields.has(field) || !ALLOWED_OPERATORS.has(op)) {
+      if (!fieldOperatorAllowed(allowedFields, field, op)) {
         rejected.push(key)
         continue
       }
@@ -126,7 +135,7 @@ export function parseFilters(
       const field = p3
       const op = p4
 
-      if (!allowedFields.has(field) || !ALLOWED_OPERATORS.has(op)) {
+      if (!fieldOperatorAllowed(allowedFields, field, op)) {
         rejected.push(key)
         continue
       }
@@ -139,7 +148,7 @@ export function parseFilters(
       const op = p2
       const idx = parseInt(p3, 10)
 
-      if (!allowedFields.has(field) || (op !== "$in" && op !== "$notIn") || idx > 100) {
+      if (!fieldOperatorAllowed(allowedFields, field, op) || (op !== "$in" && op !== "$notIn") || idx > 100) {
         rejected.push(key)
         continue
       }
@@ -153,7 +162,7 @@ export function parseFilters(
       const field = p1
       const op = p2
 
-      if (!allowedFields.has(field) || !ALLOWED_OPERATORS.has(op)) {
+      if (!fieldOperatorAllowed(allowedFields, field, op)) {
         rejected.push(key)
         continue
       }
@@ -243,7 +252,8 @@ function conditionToSQL(
   // and don't silently "fix" a hostile field by stripping characters out of it.
   if (!isSafeFieldIdentifier(cond.field)) return null
   const field = cond.field
-  const jsonPath = `"data"->>'${field}'`
+  // "id" is the entry column itself (see fieldOperatorAllowed), not a key inside data.
+  const jsonPath = field === "id" ? `"id"` : `"data"->>'${field}'`
   const numericPath = `("data"->>'${field}')::numeric`
 
   switch (cond.operator) {

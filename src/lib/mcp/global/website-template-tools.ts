@@ -12,6 +12,7 @@ import { composeTemplateStarterSchema, protectedSchemaModelIssues } from "@/lib/
 import { getOperation } from "@/lib/infrastructure/global-mcp-operations"
 import { recordTemplateVersion, type VersionFile } from "@/lib/infrastructure/template-versions"
 import { checkQaGate } from "@/lib/mcp/agent-team/qa-gate"
+import { withRetryDraft } from "./create-retry-draft"
 import { type SchemaBlob } from "@/lib/schema-template-sync"
 import { DemoContentError } from "@/lib/infrastructure/demo-content"
 import { GLOBAL_MCP_VERSION } from "@/lib/mcp/global-guidance"
@@ -305,6 +306,9 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           name: z.string().min(1).max(150).describe("Template display name, e.g. 'Company Profile — Modern Dark'"),
           icon: z.string().max(10).optional().describe("A single emoji shown on the template card, e.g. '🖥️'"),
           description: z.string().max(500).optional().describe("Short catalog-card blurb shown alongside the name/category."),
+          retryDraftId: z.string().optional().describe("From a failed create's response: reuse its stored payload and send only the fix. Values you pass replace the stored ones (pass dryRun: false to really create after a failed dry run)."),
+          changedFiles: z.array(websiteTemplateFileSchema).max(400).optional().describe("With retryDraftId: files to add or replace in the stored payload."),
+          deletedFiles: z.array(z.string().min(1).max(300)).max(400).optional().describe("With retryDraftId: file paths to drop from the stored payload."),
           filesUrl: z.string().url().optional().describe("Instead of `files`: a public GitHub repository URL (https://github.com/owner/repo, optionally /tree/<branch>) or a .zip / .tar.gz URL. SaCMS downloads it and skips node_modules, build output, lockfiles and real .env files. Private repositories are not supported."),
           filesArchiveBase64: z.string().max(20_000_000).optional().describe("Instead of `files` or `filesUrl`: a .zip or .tar.gz archive of the site, base64-encoded. One call replaces many inline batches; works for code that is not in a public repository. Same skip rules and size limits as filesUrl."),
           filesSubdirectory: z.string().max(200).optional().describe("With filesUrl or filesArchiveBase64: the folder inside the archive that holds the site."),
@@ -332,7 +336,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         ]),
         annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
       },
-      async function createWebsiteTemplateTool({ filesUrl, filesArchiveBase64, filesSubdirectory, schemaTemplateId, schema, category, name, icon, description, files, published, deployDemo, idempotencyKey, dryRun, verifyBuild, background, excludeDefaultContentTypes = [], includeGlobalComponents = [] }) {
+      withRetryDraft(async function createWebsiteTemplateTool({ filesUrl, filesArchiveBase64, filesSubdirectory, schemaTemplateId, schema, category, name, icon, description, files, published, deployDemo, idempotencyKey, dryRun, verifyBuild, background, excludeDefaultContentTypes = [], includeGlobalComponents = [] }) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (published && !dryRun) {
@@ -583,7 +587,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) + seedNote + warningsNote(bundleWarnings) + approvalNote(pendingApprovals) }],
           structuredContent: structured,
         }
-      },
+      }),
     )
 
     server.registerTool(

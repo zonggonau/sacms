@@ -123,6 +123,7 @@ Inventaris lengkap dan SOP operasional resmi untuk **SaCMS Global MCP (`v2.1.0` 
 | `get_preview_logs` | Membaca ekor log dev server (compile/runtime error) dan log instalasi dependensi Sandbox. |
 | `extend_preview` | Memperpanjang masa aktif Sandbox 30 menit ke depan sebelum `expiresAt`. |
 | `capture_preview_screenshot` | Screenshot halaman dari Sandbox aktif (desktop/mobile). Server Global juga bisa `source: "demo"`. |
+| `send_preview_request` | Kirim GET/POST atau isi formulir (termasuk Server Action) ke situs di Sandbox, dari dalam Sandbox. Cookie dibawa antar panggilan, redirect dilaporkan. Untuk uji pendaftaran, pengaduan, dan login member. |
 | `get_typescript_types` | Tipe TypeScript dan `SaCMSRegistry` dari schema. |
 | `get_frontend_scaffold` | Kerangka minimal (`next` dengan `@sacms/sdk/next`, atau `html`). |
 | `verify_preview_build` | Menjalankan `tsc --noEmit`, HTTP smoke test rute, dan inspeksi DOM/visual (CSS termuat, landmark, jumlah section, raw HTML leak, placeholder, broken image). |
@@ -252,6 +253,7 @@ Inventaris lengkap dan SOP operasional resmi untuk **SaCMS Global MCP (`v2.1.0` 
 | `get_preview_logs` | Membaca ekor log dev server dan instalasi dependensi Sandbox. |
 | `extend_preview` | Memperpanjang sesi Sandbox 30 menit ke depan sebelum `expiresAt`. |
 | `capture_preview_screenshot` | Screenshot halaman dari Sandbox aktif (desktop/mobile). Server Global juga bisa `source: "demo"`. |
+| `send_preview_request` | Kirim GET/POST atau isi formulir (termasuk Server Action) ke situs di Sandbox, dari dalam Sandbox. Cookie dibawa antar panggilan, redirect dilaporkan. Untuk uji pendaftaran, pengaduan, dan login member. |
 | `get_typescript_types` | Tipe TypeScript dan `SaCMSRegistry` dari schema. |
 | `get_frontend_scaffold` | Kerangka minimal (`next` dengan `@sacms/sdk/next`, atau `html`). |
 | `verify_preview_build` | Menjalankan `tsc --noEmit`, HTTP smoke test rute, dan inspeksi DOM/visual runtime (`visualClean`, `visualIssues`, broken images, raw HTML leak). |

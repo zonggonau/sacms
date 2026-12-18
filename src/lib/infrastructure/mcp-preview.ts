@@ -1,4 +1,5 @@
 import { SCREENSHOT_INSTALL, SCREENSHOT_SCRIPT, SCREENSHOT_VIEWPORTS } from "./preview-screenshot"
+import { PREVIEW_REQUEST_SCRIPT } from "./preview-request"
 import { createHash, randomBytes } from "node:crypto"
 import { Sandbox } from "@vercel/sandbox"
 import type { createMcpHandler } from "mcp-handler"
@@ -592,10 +593,11 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
         ...selector,
         paths: z.array(z.string().startsWith("/")).max(10).default(["/"]),
         notFoundPaths: z.array(z.string().startsWith("/")).max(5).optional().describe("Routes that must answer HTTP 404, e.g. ['/halaman-tidak-ada']. Do not put them in paths."),
-        expectText: z.record(z.string().startsWith("/"), z.string().min(1).max(200)).optional().describe("Text that must appear in a page's HTML, by path, e.g. { '/dokter': 'dr.' }. Proves a list shows real data instead of an empty state."),
+        expectText: z.array(z.object({ path: z.string().startsWith("/"), text: z.string().min(1).max(200) })).max(10).optional().describe("Text that must appear in a page's HTML, e.g. [{ path: '/dokter', text: 'dr.' }]. Proves a list shows real data instead of an empty state. The path must also be in paths."),
       },
     },
-    async ({ paths, notFoundPaths = [], expectText = {}, ...input }) => {
+    async ({ paths, notFoundPaths = [], expectText: expectList = [], ...input }) => {
+      const expectText = Object.fromEntries(expectList.map((e) => [e.path, e.text]))
       const { s } = await current(input)
       const box = await sessionSandbox(s)
       const tsc = await box.runCommand({ cmd: "sh", args: ["-c", typecheckCommand(40)] })
@@ -661,6 +663,34 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
         { type: "image" as const, data: image, mimeType: "image/jpeg" },
         { type: "text" as const, text: JSON.stringify({ path, source, viewport, width: size.width, height, status }) },
       ] }
+    },
+  )
+  server.registerTool(
+    "send_preview_request",
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      description:
+        "Send a request to the site running in the active preview, from inside its Sandbox: test forms, Server Actions, member login and redirects, which the public preview URL does not accept (GET only). " +
+        "With `form`, the page at `path` is loaded, its form (`formIndex`, default the first) is read including hidden Server Action fields, your values are filled in, and it is submitted like a browser would. " +
+        "Redirects are not followed: `location` says where it goes. Pass the returned `cookies` to the next call to stay signed in. Submissions write to the demo workspace like a real visitor would.",
+      inputSchema: {
+        ...selector,
+        path: z.string().max(1500).regex(/^\/(?!\/)[^\\#\s]*$/, "Expected a same-site path beginning with /"),
+        method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET").describe("Ignored with form: the form's own method is used."),
+        form: z.record(z.string(), z.string()).optional().describe("Field values to fill into the page's form, e.g. { nama: 'Budi', email: 'budi@contoh.id' }."),
+        formIndex: z.number().int().min(0).max(20).optional(),
+        json: z.unknown().optional().describe("JSON body for a route handler (instead of form)."),
+        cookies: z.record(z.string(), z.string()).optional().describe("Cookies from an earlier call's result."),
+        expectText: z.string().max(200).optional().describe("Report whether this text appears in the response."),
+      },
+    },
+    async ({ path, method = "GET", form, formIndex, json, cookies, expectText, ...input }) => {
+      const { s } = await current(input)
+      const box = await sessionSandbox(s)
+      const spec = { path, method, form, formIndex, json, cookies, expectText }
+      const run = await box.runCommand({ cmd: "node", args: ["-e", PREVIEW_REQUEST_SCRIPT], env: { REQ_SPEC: JSON.stringify(spec) } })
+      if (run.exitCode !== 0) throw Error("Request failed: " + (await run.stderr()).slice(-2000))
+      return result(JSON.parse(await run.stdout()))
     },
   )
   server.registerTool("extend_preview", { annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, description: "Keep an active preview running for another 30 minutes from now. Call it before expiresAt during a long edit session; an expired session with unsaved edits can still be saved, and start_preview resumes it.", inputSchema: selector }, async input => {

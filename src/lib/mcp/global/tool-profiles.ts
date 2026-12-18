@@ -84,6 +84,7 @@ const GLOBAL_BUILDER_TOOLS = new Set([
   "save_preview_changes",
   "stop_preview",
   "capture_preview_screenshot",
+  "send_preview_request",
   // Status, Demo Redeploy & Async/Approvals
   "get_project_status",
   "get_website_template_demo_status",

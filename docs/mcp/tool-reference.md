@@ -8,7 +8,7 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 
 ## Workspace MCP (`/api/mcp`)
 
-110 tools.
+111 tools.
 
 | Tool | Hints | Description |
 | --- | --- | --- |
@@ -104,6 +104,7 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 | `save_build_plan` | write | Persist a structured architecture plan (goal, sitemap, access model, schema evolution plan, integrations, acceptance criteria) onto the current build run so it survives across chat turns and IDEs. |
 | `save_preview_changes` | external | Save the current revision to its source history. Workspace production releases are made from Infrastructure → Hosting. |
 | `seed_sample_content` | write | Creates sample entries from the workspace schema, in dependency order, so relations point at real entries. Content Types that already have entries are skipped, so running it again does not duplicate data. Returns batchId (the plan's batchKey) and every created id by Content Type, for cleanup. Entries are DRAFT unless status says otherwise. Not available on the SaCMS Global workspace. |
+| `send_preview_request` | write | Send a request to the site running in the active preview, from inside its Sandbox: test forms, Server Actions, member login and redirects, which the public preview URL does not accept (GET only). With `form`, the page at `path` is loaded, its form (`formIndex`, default the first) is read including hidden Server Action fields, your values are filled in, and it is submitted like a browser would. Redirects are not followed: `location` says where it goes. Pass the returned `cookies` to the next call to stay signed in. Submissions write to the demo workspace like a real visitor would. |
 | `start_agent_team_session` | write | Initialize an 8-role Multi-AI Agent Team session (PM, Architect, Designer, Content & SEO, Backend/CMS Integration, Frontend, QA & Security, DevOps) with DAG phase gates and structured handoffs. |
 | `start_preview` | external | Start or reuse a code preview with published CMS content. |
 | `start_website_build` | external | The entry point for any build, create, or revise request against this workspace's website/app — call it before get_full_schema whenever the ask is build-shaped, not just schema/content browsing. Example intents this covers: "buatkan portal berita untuk workspace ini dan deploy ke SaCMS", "ubah warna header website saya", "ganti logo di website yang sudah ada", "lanjutkan build kemarin" / "build a responsive news site and deploy it to SaCMS", "change the header color on my site", "continue the build from before". Returns a runId tied to this workspace — keep it to resume this build later with get_build_run, and call get_build_run (even from a brand-new conversation) to resume exactly where a previous attempt left off if this one gets interrupted. This tool only registers intent and flags a target conflict up front if one exists — it never touches schema or deploys anything by itself. If the user only asked for a plan, design, or preview rather than an actual live deploy, stop there and show it to them — do not open start_preview or deploy just because you called this. |
@@ -125,7 +126,7 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 
 ## Global MCP (`/api/mcp/global-schema`)
 
-63 tools.
+64 tools.
 
 | Tool | Hints | Description |
 | --- | --- | --- |
@@ -178,6 +179,7 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 | `save_demo_content_entry` | write | Create a demo collection entry, or patch an existing entry by ID. New entries default to draft. Specify the status when editing an already published entry to control whether the update stays public. |
 | `save_preview_changes` | external | Save the current revision to its source history. Workspace production releases are made from Infrastructure → Hosting. |
 | `seed_demo_sample_content` | write | Creates sample entries in a Schema Template's demo workspace, in dependency order so relations point at real entries. Content Types that already have entries are skipped, so a re-run does not duplicate data. Returns batchId and every created id by Content Type. Entries are PUBLISHED by default, because the demo is the test site the preview reads from. Needs the demo scope. |
+| `send_preview_request` | write | Send a request to the site running in the active preview, from inside its Sandbox: test forms, Server Actions, member login and redirects, which the public preview URL does not accept (GET only). With `form`, the page at `path` is loaded, its form (`formIndex`, default the first) is read including hidden Server Action fields, your values are filled in, and it is submitted like a browser would. Redirects are not followed: `location` says where it goes. Pass the returned `cookies` to the next call to stay signed in. Submissions write to the demo workspace like a real visitor would. |
 | `start_agent_team_session` | write | Initialize an 8-role Multi-AI Agent Team session (PM, Architect, Designer, Content & SEO, Backend/CMS Integration, Frontend, QA & Security, DevOps) with DAG phase gates and structured handoffs. |
 | `start_preview` | external | Start or reuse a code preview with published CMS content. |
 | `start_website_template_preview` | external | Start or reuse a code preview with published CMS content. |

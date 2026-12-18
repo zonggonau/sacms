@@ -204,6 +204,7 @@ const RAW_TOOLS: RawToolDef[] = [
   { name: "verify_preview_build", category: "sandbox", hint: "read-only", summary: "Jalankan tsc --noEmit, HTTP route smoke test, dan inspeksi kesehatan DOM/visual (CSS, broken image, raw HTML leak)." },
   { name: "audit_website_quality", category: "sandbox", hint: "read-only", summary: "Audit kualitas UI/UX & engineering (Grade A–D, skor 0–100): SEO, sanitasi, & media." },
   { name: "capture_preview_screenshot", category: "sandbox", hint: "read-only", summary: "Ambil screenshot halaman dari Sandbox Preview aktif (desktop atau mobile).", args: ["path?", "viewport?", "fullPage?"] },
+  { name: "send_preview_request", category: "sandbox", hint: "write", summary: "Kirim GET/POST atau isi formulir (termasuk Server Action) ke situs di Sandbox Preview, dengan cookie dan laporan redirect.", args: ["path", "method?", "form?", "json?", "cookies?", "expectText?"] },
   { name: "get_typescript_types", category: "sandbox", hint: "read-only", summary: "Buat tipe TypeScript dan SaCMSRegistry dari schema workspace." },
   { name: "get_frontend_scaffold", category: "sandbox", hint: "read-only", summary: "Kerangka minimal yang bisa jalan: Next.js dengan @sacms/sdk/next, atau HTML dan JavaScript biasa.", args: ["framework"] },
   { name: "extend_preview", category: "sandbox", hint: "external", summary: "Perpanjang waktu hidup sesi Sandbox Preview aktif selama 30 menit ke depan." },

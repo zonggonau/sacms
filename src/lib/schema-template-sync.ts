@@ -1,3 +1,4 @@
+import { resolvePublicAccess, setPublicReadAccess } from "@/lib/content-type-access"
 import type { Prisma, PrismaClient } from "../../prisma/generated-client"
 import { slugify } from "@/lib/slug"
 
@@ -296,6 +297,18 @@ export async function materializeSchemaIntoTenant(
         },
       })
       imported++
+    }
+
+    // Read access for visitors, per Content Type: "private" (and an unmarked
+    // form inbox) closes it; an explicit "public" reopens it. Draft
+    // materializations in the Global workspace are not real models, so skip them.
+    if (!extraData.draftTemplateId) {
+      const rules = (schema.contentTypes ?? []).flatMap((ct) => {
+        const model = ct as { slug: string; publicAccess?: unknown }
+        const access = resolvePublicAccess(model)
+        return access === "private" || model.publicAccess === "public" ? [{ slug: model.slug, access }] : []
+      })
+      await setPublicReadAccess(tx, tenantId, rules)
     }
 
     return { imported }
