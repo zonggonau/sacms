@@ -42,11 +42,39 @@ class AuthClient {
             body: JSON.stringify({ code }),
         });
     }
-    /** Exchange a refresh token for a new access + refresh token pair (rotates the refresh token). */
-    refresh(refreshToken) {
+    /** Send the verification email again. Always resolves (never reveals whether the email exists). */
+    resendConfirmation(email) {
+        return this.cf.request(`/api/public/${this.cf.getTenant()}/auth/send-email-confirmation`, {
+            method: "POST",
+            body: JSON.stringify({ email }),
+        });
+    }
+    /** The member's own active sessions (signed-in devices). */
+    sessions(memberAccessToken) {
+        return this.cf.request(`/api/public/${this.cf.getTenant()}/auth/sessions`, {
+            headers: { Authorization: `Bearer ${memberAccessToken}` },
+        });
+    }
+    /**
+     * Sign devices out: one session (`sessionId`), every other one
+     * (`keepRefreshToken`: the current refresh token), or all when omitted.
+     */
+    revokeSessions(memberAccessToken, options = {}) {
+        return this.cf.request(`/api/public/${this.cf.getTenant()}/auth/sessions`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${memberAccessToken}` },
+            body: JSON.stringify(options),
+        });
+    }
+    /**
+     * Exchange a refresh token for a new access + refresh token pair (rotates the
+     * refresh token). With `rotate: false` only the access token is new and the
+     * refresh token stays valid: use it where you cannot store a new one.
+     */
+    refresh(refreshToken, options = {}) {
         return this.cf.request(`/api/public/${this.cf.getTenant()}/auth/refresh`, {
             method: "POST",
-            body: JSON.stringify({ refreshToken }),
+            body: JSON.stringify({ refreshToken, ...options }),
         });
     }
     /** Revoke a session. Pass the refresh token to invalidate it server-side; always resolves. */

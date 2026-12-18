@@ -1,11 +1,12 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getEntry = exports.getSingle = void 0;
+exports.getSingle = void 0;
 exports.isEmptyRecord = isEmptyRecord;
 exports.toErrorMessage = toErrorMessage;
 exports.getSiteSettings = getSiteSettings;
 exports.getHomepage = getHomepage;
 exports.listEntries = listEntries;
+exports.getEntry = getEntry;
 exports.entryPaths = entryPaths;
 exports.fieldText = fieldText;
 require("server-only");
@@ -89,6 +90,7 @@ function getSiteSettings() {
 function getHomepage() {
     return (0, exports.getSingle)("homepage");
 }
+const OPERATORS = ["$eq", "$ne", "$in", "$contains", "$gt", "$gte", "$lt", "$lte"];
 async function listUncached(type, q) {
     if (!TYPE.test(type))
         return { status: "empty" };
@@ -97,9 +99,23 @@ async function listUncached(type, q) {
     if (!setup.ok)
         return setupError(setup.missing);
     const filters = {};
-    for (const [k, v] of Object.entries(q.where ?? {}))
-        if (FIELD.test(k) && v !== "")
+    for (const [k, v] of Object.entries(q.where ?? {})) {
+        // A path into a component ("jadwal.hari") cannot be filtered by the API. Say so instead of returning every entry.
+        if (k.includes("."))
+            return { status: "error", message: `Filter pada "${k}" tidak didukung: API hanya menyaring field tingkat atas. Ambil entri lalu saring isi komponennya di kode.` };
+        if (!FIELD.test(k) || v === "")
+            continue;
+        if (typeof v !== "object" || v === null) {
             filters[k] = { $eq: v };
+            continue;
+        }
+        const ops = {};
+        for (const op of OPERATORS)
+            if (v[op] !== undefined && v[op] !== "")
+                ops[op] = v[op];
+        if (Object.keys(ops).length)
+            filters[k] = ops;
+    }
     const page = Math.max(1, Math.min(500, Math.round(q.page ?? 1)));
     const pageSize = Math.max(1, Math.min(100, Math.round(q.pageSize ?? 20)));
     try {
@@ -145,11 +161,15 @@ function nameOf(meta, type) {
     return typeof ct?.name === "string" && ct.name ? ct.name : type;
 }
 /**
- * One entry by its `slug` field, else by id. "empty" when it does not exist,
+ * One entry by its `slug` field, else by id. Pass `{ populate: ["category"] }` (or "*") to get related entries inline. "empty" when it does not exist,
  * so the page can call notFound(). Which Content Types get public pages is
  * the template's choice: check that before calling this with a URL segment.
  */
-exports.getEntry = (0, react_1.cache)(async (type, slugOrId) => {
+function getEntry(type, slugOrId, options = {}) {
+    return getEntryCached(type, slugOrId, JSON.stringify(options.populate ?? null));
+}
+const getEntryCached = (0, react_1.cache)(async (type, slugOrId, populateKey) => {
+    const populate = JSON.parse(populateKey);
     if (!TYPE.test(type) || !SLUG.test(slugOrId))
         return { status: "empty" };
     await (0, server_1.connection)();
@@ -158,7 +178,7 @@ exports.getEntry = (0, react_1.cache)(async (type, slugOrId) => {
         return setupError(setup.missing);
     const client = setup.client.collection(type);
     try {
-        const res = await client.findMany({ filters: { slug: { $eq: slugOrId } }, pagination: { page: 1, pageSize: 1 } }, (0, cache_1.readOptions)());
+        const res = await client.findMany({ filters: { slug: { $eq: slugOrId } }, pagination: { page: 1, pageSize: 1 }, ...(populate ? { populate } : {}) }, (0, cache_1.readOptions)());
         const entry = (res.data ?? [])[0];
         if (entry)
             return { status: "ok", entry, typeName: nameOf(res.meta, type) };
@@ -173,7 +193,7 @@ exports.getEntry = (0, react_1.cache)(async (type, slugOrId) => {
             return { status: "error", message: toErrorMessage(err) };
     }
     try {
-        const res = await client.findOne(slugOrId, undefined, (0, cache_1.readOptions)());
+        const res = await client.findOne(slugOrId, populate ? { populate } : undefined, (0, cache_1.readOptions)());
         return res.data ? { status: "ok", entry: res.data, typeName: type } : { status: "empty" };
     }
     catch (err) {

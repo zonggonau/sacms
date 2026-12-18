@@ -41,6 +41,14 @@ export interface ChangePasswordParams {
     password: string;
     passwordConfirmation: string;
 }
+/** One signed-in device of a member. */
+export interface MemberSessionInfo {
+    id: string;
+    userAgent: string | null;
+    ipAddress: string | null;
+    createdAt: string;
+    expiresAt: string;
+}
 export interface ResetPasswordParams {
     code: string;
     password: string;
@@ -73,8 +81,33 @@ export declare class AuthClient {
     confirmEmail(code: string): Promise<{
         message: string;
     }>;
-    /** Exchange a refresh token for a new access + refresh token pair (rotates the refresh token). */
-    refresh(refreshToken: string): Promise<Omit<AuthSession, "user" | "message"> & {
+    /** Send the verification email again. Always resolves (never reveals whether the email exists). */
+    resendConfirmation(email: string): Promise<{
+        ok: true;
+    }>;
+    /** The member's own active sessions (signed-in devices). */
+    sessions(memberAccessToken: string): Promise<{
+        sessions: MemberSessionInfo[];
+    }>;
+    /**
+     * Sign devices out: one session (`sessionId`), every other one
+     * (`keepRefreshToken`: the current refresh token), or all when omitted.
+     */
+    revokeSessions(memberAccessToken: string, options?: {
+        sessionId?: string;
+        keepRefreshToken?: string;
+    }): Promise<{
+        ok: true;
+        revoked: number;
+    }>;
+    /**
+     * Exchange a refresh token for a new access + refresh token pair (rotates the
+     * refresh token). With `rotate: false` only the access token is new and the
+     * refresh token stays valid: use it where you cannot store a new one.
+     */
+    refresh(refreshToken: string, options?: {
+        rotate?: boolean;
+    }): Promise<Omit<AuthSession, "user" | "message"> & {
         message: string;
     }>;
     /** Revoke a session. Pass the refresh token to invalidate it server-side; always resolves. */

@@ -46,6 +46,17 @@ export declare const getSingle: (slug: string) => Promise<ContentResult<Item>>;
 export declare function getSiteSettings(): Promise<ContentResult<Item>>;
 /** homepage, the default SaCMS Single Type for the home page sections. */
 export declare function getHomepage(): Promise<ContentResult<Item>>;
+/** Operators for `where`: { category: { $in: ["a", "b"] } }, { title: { $contains: "x" } }. */
+export interface WhereOperators {
+    $eq?: string | number | boolean;
+    $ne?: string | number | boolean;
+    $in?: (string | number)[];
+    $contains?: string;
+    $gt?: string | number;
+    $gte?: string | number;
+    $lt?: string | number;
+    $lte?: string | number;
+}
 export interface ListQuery {
     /** 1-based page, clamped to 1..500. */
     page?: number;
@@ -54,7 +65,7 @@ export interface ListQuery {
     /** e.g. "published_date:desc". */
     sort?: string;
     /** field → exact value. Fields with unsafe names and empty values are skipped. */
-    where?: Record<string, string | number | boolean>;
+    where?: Record<string, string | number | boolean | WhereOperators>;
     /** Full-text search, when the Content Type supports it. */
     search?: string;
     populate?: string[] | "*";
@@ -66,11 +77,13 @@ export interface ListQuery {
  */
 export declare function listEntries(type: string, query?: ListQuery): Promise<ListResult>;
 /**
- * One entry by its `slug` field, else by id. "empty" when it does not exist,
+ * One entry by its `slug` field, else by id. Pass `{ populate: ["category"] }` (or "*") to get related entries inline. "empty" when it does not exist,
  * so the page can call notFound(). Which Content Types get public pages is
  * the template's choice: check that before calling this with a URL segment.
  */
-export declare const getEntry: (type: string, slugOrId: string) => Promise<EntryResult>;
+export declare function getEntry(type: string, slugOrId: string, options?: {
+    populate?: string[] | "*";
+}): Promise<EntryResult>;
 export interface EntryPath {
     /** Path without the site URL, e.g. "/destinasi/danau-paniai". */
     path: string;
