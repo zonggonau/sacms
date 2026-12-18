@@ -11,6 +11,7 @@ import {
   authorizeActor,
   toContentActor,
   serviceErrorStatus,
+  isFormToken,
 } from "@/lib/public-api-actor"
 import { resolvePopulate, applyPopulate } from "@/lib/public-populate"
 import { createContentEntry } from "@/lib/content/entry-service"
@@ -527,8 +528,11 @@ export async function POST(
       {
         contentTypeSlug,
         data: body.data as Record<string, unknown>,
-        // Headless callers always create DRAFT; the service enforces this too.
-        status: "DRAFT",
+        // Headless callers create DRAFT; the service enforces this for members
+        // and visitors. A form token writes only to private inbox types (checked
+        // by authorizeActor), so its submissions are stored as received
+        // (PUBLISHED) and the site can read them back with its read-only key.
+        status: isFormToken(actor) ? "PUBLISHED" : "DRAFT",
       },
     )
     if (!result.ok) {

@@ -15,7 +15,9 @@ import { randomBytes, createHash } from "crypto"
 
 export const DEFAULT_API_KEY_NAME = "Default API Key"
 
-const VALID_PERMISSIONS = ["read", "write", "delete"] as const
+// "create" is the form token: it may only add entries to Content Types closed
+// to the Public role, and cannot read, update or delete anything.
+const VALID_PERMISSIONS = ["read", "write", "delete", "create"] as const
 export type ApiKeyPermission = (typeof VALID_PERMISSIONS)[number]
 
 export function sanitizePermissions(input: unknown): ApiKeyPermission[] {

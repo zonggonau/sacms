@@ -241,6 +241,13 @@ export async function authorizeActor(
             ? "delete"
             : "write"
       if (perms.includes(required)) return null
+      if (action === "create" && perms.includes("create")) {
+        if (await isPrivateContentType(actor.tenantId, actor.tenantSlug, contentTypeSlug)) return null
+        return {
+          status: 403,
+          error: `Token formulir hanya boleh menulis ke Content Type privat; "${contentTypeSlug}" masih bisa dibaca publik. Set publicAccess: "private" pada tipe ini.`,
+        }
+      }
       // A write-only token is the usual case (the dev key from sync_dev_env), so say how to get delete instead of only naming the gap.
       const hint =
         required === "delete"
@@ -272,6 +279,17 @@ export async function authorizeActor(
         ? "Authentication required for this action"
         : `Role "${roleSlug}" is not permitted to ${action} "${contentTypeSlug}"`,
   }
+}
+
+/** Closed to anonymous visitors: the only types a form token may write to. */
+export async function isPrivateContentType(tenantId: string, tenantSlug: string, contentTypeSlug: string) {
+  const tenantDb = await getTenantDb(tenantSlug)
+  return !(await canPerform(tenantId, SYSTEM_ROLES.PUBLIC, contentTypeSlug, "find", tenantDb))
+}
+
+/** A create-only form token (SACMS_FORM_TOKEN), as opposed to a write-capable key. */
+export function isFormToken(actor: PublicApiActor) {
+  return actor.kind === "api-token" && !!actor.permissions?.includes("create") && !actor.permissions.includes("write")
 }
 
 /** Whether this actor is allowed to see non-published content. */

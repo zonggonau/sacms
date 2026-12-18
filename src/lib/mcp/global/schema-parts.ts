@@ -1,5 +1,6 @@
 // Helpers that keep schema tool payloads small: append parts to a stored bundle
 // instead of resending it, and answer writes with an outline of the result.
+import { resolvePublicAccess } from "@/lib/content-type-access"
 import { z } from "zod"
 import { schemaTemplateFieldSchema, schemaTemplateGroupSchema, schemaTemplateModelSchema } from "@/lib/validations/schema-template"
 
@@ -119,7 +120,11 @@ export function outlineSchema(value: unknown) {
     }))
   return {
     groups: (schema.groups ?? []).map((group) => group.slug),
-    contentTypes: outline(schema.contentTypes),
+    // Content Types carry their effective read access, so a contentTypeAccess change shows up here.
+    contentTypes: outline(schema.contentTypes).map((model, index) => ({
+      ...model,
+      publicAccess: resolvePublicAccess({ slug: model.slug, publicAccess: (schema.contentTypes?.[index] as { publicAccess?: unknown } | undefined)?.publicAccess }),
+    })),
     singleTypes: outline(schema.singleTypes),
     components: outline(schema.components),
   }

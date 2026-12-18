@@ -815,7 +815,7 @@ export function registerPlanningTools(server: McpServer) {
           .map((line) => line.trim())
           .filter((line) => line && !line.startsWith("#") && line.includes("="))
           .map((line) => line.split("=")[0].trim())
-          .filter((k) => k && !k.startsWith("NEXT_PUBLIC_") && k !== "SACMS_API_KEY" && k !== "SACMS_API_URL" && k !== "SACMS_TENANT_SLUG")
+          .filter((k) => k && !k.startsWith("NEXT_PUBLIC_") && k !== "SACMS_API_KEY" && k !== "SACMS_FORM_TOKEN" && k !== "SACMS_API_URL" && k !== "SACMS_TENANT_SLUG")
 
         const missingKeys = requiredKeys.filter((k) => !configuredKeys.has(k))
         if (missingKeys.length > 0) {
@@ -835,7 +835,7 @@ export function registerPlanningTools(server: McpServer) {
         const p = f.name ?? f.path ?? ""
         if (!/\.(tsx?|jsx?|mjs|cjs)$/.test(p)) continue
         const isClient = /^\s*["']use client["']/.test(f.content)
-        if (isClient && /\bprocess\.env\.SACMS_API_KEY\b|\bmcp_[a-f0-9]{20,}\b|\bsacms_[a-f0-9]{20,}\b/.test(f.content)) {
+        if (isClient && /\bprocess\.env\.(?:SACMS_API_KEY|SACMS_FORM_TOKEN)\b|\bmcp_[a-f0-9]{20,}\b|\bsacms_[a-f0-9]{20,}\b/.test(f.content)) {
           secIssues.push(`Paparan secret/API key di client component: ${p}`)
         }
         if (/dangerouslySetInnerHTML/.test(f.content) && !/(DOMPurify|sanitize|isomorphic-dompurify|sanitizeHtml)/i.test(f.content)) {
