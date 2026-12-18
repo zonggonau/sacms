@@ -286,7 +286,15 @@ await cms.auth.updateMe(session.accessToken, { name: 'Nama Baru' })
 
 // Refresh saat accessToken kedaluwarsa, lalu logout
 const refreshed = await cms.auth.refresh(session.refreshToken)
-await cms.auth.logout(session.refreshToken)`}
+await cms.auth.logout(session.refreshToken)
+
+// Perangkat yang login: lihat, lalu keluarkan semua perangkat lain
+const { sessions } = await cms.auth.sessions(session.accessToken)
+await cms.auth.revokeSessions(session.accessToken, { keepRefreshToken: session.refreshToken })
+
+// Next.js: client atas nama member yang login. Data yang dibuat jadi miliknya
+import { getMemberClient } from '@sacms/sdk/next/auth'
+const asMember = await getMemberClient()`}
               />
             </CardContent>
           </Card>

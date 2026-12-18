@@ -13,6 +13,7 @@ import { WORKSPACE_MCP_VERSION } from "@/lib/mcp/workspace-guidance"
 import { auditWebsiteQuality, type AuditSourceFile, type AuditMediaCoverage } from "@/lib/infrastructure/website-quality-audit"
 import { reportable } from "@/lib/infrastructure/mcp-preview"
 import { readMemberFields } from "@/lib/member-fields"
+import { memberChangesSchema, requestMemberChanges } from "@/lib/member-change-requests"
 import { isOwnOnly } from "@/lib/permissions-engine"
 import { authContext, hasScope, permissionDenied, UNAUTHORIZED, type McpServer } from "./context"
 
@@ -685,6 +686,7 @@ export function registerPlanningTools(server: McpServer) {
             ),
           })
         ),
+        changeRequests: z.array(z.object({ id: z.string(), status: z.string(), resultMessage: z.string().nullable(), createdAt: z.string() })).describe("Latest request_member_changes proposals. Only \"approved\" ones are in effect."),
       },
     },
     async () => {
@@ -692,12 +694,13 @@ export function registerPlanningTools(server: McpServer) {
       if (!auth) return UNAUTHORIZED
       if (!hasScope(auth, "read")) return permissionDenied("read")
 
-      const [tenant, tenantDb] = await Promise.all([
+      const [tenant, tenantDb, changeRequests] = await Promise.all([
         db.tenant.findUnique({
           where: { id: auth.tenantId },
           select: { allowMemberRegistration: true, requireMemberEmailVerification: true, memberFields: true, memberDefaultRole: true },
         }),
         getTenantDb(auth.tenantSlug),
+        db.memberChangeRequest.findMany({ where: { tenantId: auth.tenantId }, orderBy: { createdAt: "desc" }, take: 5, select: { id: true, status: true, resultMessage: true, createdAt: true } }),
       ])
 
       const roles = await tenantDb.memberRole.findMany({
@@ -724,11 +727,57 @@ export function registerPlanningTools(server: McpServer) {
             ownOnly: p.granted && isOwnOnly(p.action, p.conditions),
           })),
         })),
+        changeRequests: changeRequests.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
       }
 
       return {
         structuredContent: structured,
         content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+      }
+    }
+  )
+
+  // ── request_member_changes ───────────────────────────────────────────────
+  server.registerTool(
+    "request_member_changes",
+    {
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      title: "Propose Member Field, Role & Permission Changes",
+      description:
+        "Propose changes to this workspace's end-user member fields, roles, default sign-up role or Content Type permissions. NOTHING changes until a workspace admin approves the proposal in the dashboard, so tell the user where to approve it and check the result with inspect_member_roles (changeRequests). Put every change in one call: a new proposal replaces one still waiting. Give the narrowest access that works: \"own\" for personal data such as registrations or orders. Never exposes or changes member accounts.",
+      inputSchema: {
+        reason: z.string().trim().min(5).max(500).describe("Why the site needs this, in the user's language. The admin reads it before deciding."),
+        changes: memberChangesSchema,
+      },
+      outputSchema: {
+        requestId: z.string(),
+        status: z.literal("pending"),
+        changes: z.array(z.string()),
+        approvalUrl: z.string(),
+      },
+    },
+    async ({ reason, changes }) => {
+      const auth = authContext.getStore()
+      if (!auth) return UNAUTHORIZED
+      if (!hasScope(auth, "schema")) return permissionDenied("schema")
+
+      const result = await requestMemberChanges({ tenantId: auth.tenantId, reason, changes })
+      if (!result.ok) {
+        return {
+          content: [{ type: "text" as const, text: `❌ ${result.error}` }],
+          structuredContent: { ok: false, code: "INVALID_CHANGES", message: result.error },
+          isError: true as const,
+        }
+      }
+      const structured = {
+        requestId: result.id,
+        status: "pending" as const,
+        changes: result.lines.map((l) => l.text),
+        approvalUrl: `${resolveApiOrigin()}/dashboard/${auth.tenantSlug}/users-permissions/roles`,
+      }
+      return {
+        structuredContent: structured,
+        content: [{ type: "text" as const, text: `⏳ Waiting for a workspace admin to approve at ${structured.approvalUrl}. Not in effect yet.\n\n${JSON.stringify(structured, null, 2)}` }],
       }
     }
   )

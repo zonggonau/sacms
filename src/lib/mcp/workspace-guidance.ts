@@ -7,7 +7,7 @@ import { WORKSPACE_TOOL_SCOPES } from "@/lib/mcp/workspace/tool-scopes"
 import { HONEST_UI_RULES } from "@/lib/infrastructure/honest-ui"
 import { FRONTEND_HOSTING, FRONTEND_PRINCIPLES } from "@/lib/mcp/frontend-principles"
 
-export const WORKSPACE_MCP_VERSION = "6.1.0"
+export const WORKSPACE_MCP_VERSION = "6.2.0"
 
 const TOOL_MENTION = /`([a-z]+(?:_[a-z]+)+)\b/g
 
@@ -44,7 +44,7 @@ You are connected to a live, real headless CMS workspace via MCP. Follow these p
 Not sure what comes next, or finished a step and want to know the next one? Call \`get_project_status\`. It reports each phase (schema → content → frontend base → preview → staging → promote → live) as done, in progress, pending or blocked, lists the blockers with a fix each, and names the single tool to call next. \`get_next_step\` gives the same \`next\` plus dashboard pages.
 
 ## Phase 1 — Discover & Safely Evolve the Schema (Default → Production)
-1. Call \`get_full_schema\` (or \`get_openapi_spec\`) and \`inspect_member_roles\` to understand existing Content Types, Single Types, Components, and Member RBAC.
+1. Call \`get_full_schema\` (or \`get_openapi_spec\`) and \`inspect_member_roles\` to understand existing Content Types, Single Types, Components, and Member RBAC. If the site needs extra member fields, roles or permissions, propose them with \`request_member_changes\`; a workspace admin approves them in the dashboard.
 2. Call \`list_field_types\` BEFORE picking a field type or writing its \`options\` — it gives the real \`options\`/\`relationSlug\` shape and the entry-value shape per type, and flags several options that are silently ignored at render time instead of erroring (so guessing them wastes a turn, it doesn't fail loudly). Needing a small FIXED set of choices → \`select\`/\`multiselect\` with \`options.choices\`; needing an open-ended or separately-managed set of records → \`relation\` with \`relationSlug\`. Never guess an options shape instead of calling this tool. A relation can also point at this workspace's end-user **Members** (\`options.targetModel: 'member'\`, no \`relationSlug\`) — use it when content belongs to an account (author, owner, subscriber), not to another Content Type. Populated, public and member callers get only id, name, and avatar; an API token gets the full record without credentials. A relation to a Content Type the caller may not read stays a raw id. Which Member roles may read or write each Content Type is set in the dashboard under Users & Permissions → Roles, not by this tool.
 3. Before modifying an existing production schema, call \`plan_schema_migration\` to dry-run and detect breaking changes (field removal/type change/broken relations/frontend contract drift). Then extend the schema using \`create_content_type\` / \`update_content_type\` / \`create_component\` / \`create_single_type\`. Call \`list_global_components\` / \`get_global_component\` before building generic components from scratch.
 4. If the workspace has many Content Types, organize them into sidebar folders with \`list_content_type_groups\` / \`create_content_type_group\` / \`assign_content_type_to_group\` (up to 3 levels deep) — Single Types have no grouping concept in SaCMS, don't invent one for them.

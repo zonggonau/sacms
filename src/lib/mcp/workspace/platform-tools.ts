@@ -3,6 +3,7 @@ import { createMcpHandler } from "mcp-handler"
 import { z } from "zod"
 import { activeTools } from "./scope-gate"
 import { buildWorkspacePlaybook, fitGuidanceToTools } from "@/lib/mcp/workspace-guidance"
+import { MEMBER_AUTH_ENDPOINTS } from "@/lib/api/member-auth-endpoints"
 import { getTenantDb } from "@/lib/database"
 import { deriveNextStep } from "@/lib/workspace-next-step"
 import { deriveWorkspaceProjectStatus, projectStatusOutputSchema } from "@/lib/project-status"
@@ -126,6 +127,10 @@ When calling the API from a deployed frontend (not a third-party server), use \`
 - \`GET ${apiBase}/single/{singleTypeSlug}\` — Get single type content data
 - \`POST ${apiBase}/graphql\` — Dynamic GraphQL API Endpoint
 - \`POST ${apiBase}/content/{contentTypeSlug}\` with \`{ data: {...} }\` — Form submission. From a Server Action, send \`Authorization: Bearer \${process.env.SACMS_FORM_TOKEN}\`: it can only create entries in a private Content Type (publicAccess "private"), always stored as DRAFT for staff to review. For a SIGNED-IN member, submit with the member's own access token instead (\`getMemberClient()\` from \`@sacms/sdk/next/auth\`): the entry then belongs to that member, and the same client with \`status: "DRAFT"\` returns only their own entries. For entries sent with the form token, list the private type server-side with \`SACMS_API_KEY\` and \`?status=DRAFT\` (the default is PUBLISHED only), ALWAYS filtered by the signed-in member's id from the server session.
+
+## Member (End-User) Auth Endpoints
+Accounts of the site's own visitors. These do NOT use the workspace API token: endpoints marked (member) need that member's \`accessToken\` as the Bearer token. Call \`inspect_member_roles\` for the real custom fields, default role and permissions. In Next.js prefer \`signIn\`, \`signUp\`, \`signOut\`, \`getMember\`, \`getMemberClient\` from \`@sacms/sdk/next/auth\` (httpOnly cookies, automatic refresh); never keep these tokens in localStorage.
+${MEMBER_AUTH_ENDPOINTS.map((e) => `- \`${e.method} ${apiBase}/auth/${e.path}\`${e.auth === "member" ? " (member)" : ""}${e.body ? ` \`${JSON.stringify(e.body)}\`` : ""}: ${e.guide}`).join("\n")}
 
 ## Advanced Query & Filtering Operators
 - Pagination: \`?pagination[page]=1&pagination[pageSize]=20\`

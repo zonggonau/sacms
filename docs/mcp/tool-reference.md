@@ -8,7 +8,7 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 
 ## Workspace MCP (`/api/mcp`)
 
-111 tools.
+112 tools.
 
 | Tool | Hints | Description |
 | --- | --- | --- |
@@ -97,6 +97,7 @@ The hints column comes from each tool's MCP annotations: `read-only` tools chang
 | `rename_content_type_group` | write | Rename an existing Content Type group. |
 | `reorder_content_type_groups` | write | Set the display order of sibling groups (groups sharing the same parent). Pass EVERY sibling's id in orderedIds, in the desired order — a partial list is rejected. |
 | `reparent_content_type_group` | write | Move a group under a different parent (or to top-level by omitting newParentId). Rejected if it would exceed the 3-level cap, move a group into its own descendant, or into itself. |
+| `request_member_changes` | write | Propose changes to this workspace's end-user member fields, roles, default sign-up role or Content Type permissions. NOTHING changes until a workspace admin approves the proposal in the dashboard, so tell the user where to approve it and check the result with inspect_member_roles (changeRequests). Put every change in one call: a new proposal replaces one still waiting. Give the narrowest access that works: "own" for personal data such as registrations or orders. Never exposes or changes member accounts. |
 | `reset_or_abort_agent_team` | destructive | Abort the current Multi-AI Agent Team session or rewind from a specific role to re-run downstream phases. |
 | `rollback_website` | destructive, external | Redeploy a previous sourceRevision's exact files (from list_website_versions) — use this when a revision broke something and the user wants to go back, instead of trying to manually reconstruct the old state. This creates a NEW deployment (and a new sourceRevision) with the old content, it does not delete what's live now. |
 | `run_preview_command` | external | Run a safe allowlisted command inside the active preview Sandbox: run `typecheck`, `lint`, `test`, or `build`. |

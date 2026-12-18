@@ -45,6 +45,9 @@ const BUILDER_TOOLS = new Set([
   "list_catalog_templates",
   "apply_website_template",
   "inspect_member_roles",
+  "request_member_changes",
+  "get_api_info",
+  "get_openapi_spec",
   // Multi-Agent Team Orchestration
   ...AGENT_TEAM_TOOLS,
   // Schema & Safety

@@ -151,6 +151,7 @@
     "rename_content_type_group",
     "reorder_content_type_groups",
     "reparent_content_type_group",
+    "request_member_changes",
     "reset_or_abort_agent_team",
     "rollback_website",
     "run_preview_command",

@@ -35,6 +35,7 @@ import { getContentTypesAction } from "@/actions/content-types"
 import { getSingleTypesAction } from "@/actions/single-types"
 import { getApiTokensAction } from "@/actions/api-keys"
 import { resolveExplorerUrl } from "@/lib/api/explorer-url"
+import { MEMBER_AUTH_ENDPOINTS, findMemberAuthEndpoint, matchMemberAuthEndpoint, memberAuthId, type MemberAuthEndpoint } from "@/lib/api/member-auth-endpoints"
 import { recallApiTokenPlain } from "@/lib/api-token-storage"
 import { cn } from "@/lib/utils"
 import { GraphQLTab } from "./graphql-tab"
@@ -113,6 +114,26 @@ function ApiExplorerContent() {
   const [schemaLoaded, setSchemaLoaded] = useState(false)
   const [primaryToken, setPrimaryToken] = useState<PrimaryApiToken | null>(null)
   const [selectedToken, setSelectedToken] = useState("")
+  // Tokens of the member signed in through this explorer; kept in memory only.
+  const [memberSession, setMemberSession] = useState<{ accessToken: string; refreshToken: string }>({ accessToken: "", refreshToken: "" })
+  const authEndpoint = matchMemberAuthEndpoint(method, endpoint, tenantSlug)
+  const hasBody = method === "POST" || method === "PUT" || method === "PATCH" || !!authEndpoint?.body
+
+  const selectMemberAuth = (target: MemberAuthEndpoint) => {
+    setMethod(target.method)
+    setEndpoint(`/api/public/${tenantSlug}/auth/${target.path}`)
+    const body = { ...target.body }
+    for (const key of ["refreshToken", "keepRefreshToken"]) if (key in body) body[key] = memberSession.refreshToken
+    setRequestBody(JSON.stringify(body, null, 2))
+  }
+
+  // "Coba" links on the Members page open one endpoint here.
+  const linkedAuth = searchParams.get("auth")
+  useEffect(() => {
+    const target = findMemberAuthEndpoint(linkedAuth)
+    if (target) selectMemberAuth(target)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedAuth])
 
   const [exportingOpenApi, setExportingOpenApi] = useState(false)
   const [exportingAiSkill, setExportingAiSkill] = useState(false)
@@ -147,7 +168,7 @@ function ApiExplorerContent() {
           // resolved. Leave the field empty instead; the placeholder and
           // Quick Path Generator guide the user once a schema exists.
           if (cts.length > 0) {
-            setEndpoint(`/api/public/${tenantSlug}/content/${cts[0].slug}`)
+            setEndpoint((current) => current || `/api/public/${tenantSlug}/content/${cts[0].slug}`)
           }
         }
         setSchemaLoaded(true)
@@ -276,6 +297,11 @@ function ApiExplorerContent() {
 
   const handleQuickSelect = (value: string) => {
     const [m, type, slugPath] = value.split("|")
+    if (type === "auth") {
+      const target = findMemberAuthEndpoint(`${m}|${slugPath}`)
+      if (target) selectMemberAuth(target)
+      return
+    }
     setMethod(m)
     
     if (type === "content") {
@@ -321,7 +347,7 @@ function ApiExplorerContent() {
           setRequestBody(JSON.stringify({ data: dummyData }, null, 2))
         }
       }
-    } else {
+    } else if (!matchMemberAuthEndpoint(m, endpoint, tenantSlug)) {
       setRequestBody('{\n  "data": {}\n}')
     }
   }
@@ -336,11 +362,21 @@ function ApiExplorerContent() {
       return
     }
 
-    if (method !== "GET" && !selectedToken.trim()) {
+    const token = (authEndpoint ? (authEndpoint.auth === "member" ? memberSession.accessToken : "") : selectedToken).trim()
+    if (authEndpoint?.auth === "member" && !token) {
+      toast({
+        variant: "destructive",
+        title: "Login member dulu",
+        description: "Endpoint ini butuh accessToken member. Jalankan POST auth/login di sini, atau tempel accessToken di atas.",
+      })
+      return
+    }
+
+    if (method !== "GET" && !authEndpoint && !token) {
       toast({
         variant: "destructive",
         title: "Autentikasi Diperlukan",
-        description: "Operasi tulis (POST/PUT/DELETE) memerlukan API Token dengan izin yang sesuai.",
+        description: "Operasi tulis (POST/PUT/PATCH/DELETE) memerlukan API Token dengan izin yang sesuai.",
       })
       return
     }
@@ -366,13 +402,13 @@ function ApiExplorerContent() {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
       }
-      if (selectedToken.trim()) {
-        headers["Authorization"] = `Bearer ${selectedToken.trim()}`
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`
       }
       
       const options: RequestInit = { method, headers, redirect: "error" }
       
-      if (method !== "GET" && method !== "DELETE") {
+      if (hasBody) {
         try {
           const parsed = JSON.parse(requestBody)
           options.body = JSON.stringify(parsed)
@@ -397,6 +433,9 @@ function ApiExplorerContent() {
       if (contentTypeHeader.includes("application/json")) {
         const data = await res.json()
         setResponse(data)
+        if (authEndpoint && res.ok && typeof data?.accessToken === "string") {
+          setMemberSession({ accessToken: data.accessToken, refreshToken: typeof data.refreshToken === "string" ? data.refreshToken : "" })
+        }
       } else {
         const text = await res.text()
         try {
@@ -454,8 +493,8 @@ function ApiExplorerContent() {
     if (!url) return "Pilih endpoint API publik workspace ini."
     const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
     
-    let curl = `curl -X ${method} ${quote(url.href)} \\\n  -H 'Authorization: Bearer YOUR_API_TOKEN' \\\n  -H 'Content-Type: application/json'`
-    if (method === "POST" || method === "PUT") {
+    let curl = `curl -X ${method} ${quote(url.href)}${authEndpoint?.auth === "none" ? "" : ` \\\n  -H 'Authorization: Bearer ${authEndpoint ? "MEMBER_ACCESS_TOKEN" : "YOUR_API_TOKEN"}'`} \\\n  -H 'Content-Type: application/json'`
+    if (hasBody) {
       curl += ` \\\n  -d ${quote(requestBody)}`
     }
     return curl
@@ -469,6 +508,8 @@ function ApiExplorerContent() {
         return <Badge className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20 text-[10px] font-bold rounded-md">POST</Badge>
       case "PUT":
         return <Badge className="bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20 text-[10px] font-bold rounded-md">PUT</Badge>
+      case "PATCH":
+        return <Badge className="bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20 text-[10px] font-bold rounded-md">PATCH</Badge>
       case "DELETE":
         return <Badge className="bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20 text-[10px] font-bold rounded-md">DELETE</Badge>
       default:
@@ -600,9 +641,15 @@ function ApiExplorerContent() {
                   <Key className="w-4 h-4" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-foreground">Kredensial Autentikasi API</p>
+                  <p className="text-xs font-bold text-foreground">{authEndpoint ? "Token Member" : "Kredensial Autentikasi API"}</p>
                   <p className="text-[11px] text-muted-foreground">
-                    {!primaryToken
+                    {authEndpoint
+                      ? authEndpoint.auth === "none"
+                        ? "Endpoint ini tidak memerlukan token."
+                        : memberSession.accessToken
+                        ? "Memakai accessToken member yang login. Berlaku 15 menit."
+                        : "Jalankan POST auth/login dulu; accessToken terisi otomatis. API Key workspace tidak berlaku di sini."
+                      : !primaryToken
                       ? "Belum ada API Key di workspace ini."
                       : selectedToken
                       ? "Otomatis terisi dari key yang baru dibuat."
@@ -613,12 +660,14 @@ function ApiExplorerContent() {
 
               <div className="flex items-center gap-2 flex-1 md:max-w-md">
                 <Input
-                  value={selectedToken}
-                  onChange={(e) => setSelectedToken(e.target.value)}
-                  placeholder="Masukkan API Key (cf_...)"
+                  aria-label={authEndpoint ? "accessToken member" : "API Key"}
+                  value={authEndpoint ? memberSession.accessToken : selectedToken}
+                  onChange={(e) => authEndpoint ? setMemberSession((s) => ({ ...s, accessToken: e.target.value })) : setSelectedToken(e.target.value)}
+                  disabled={authEndpoint?.auth === "none"}
+                  placeholder={authEndpoint ? "accessToken member" : "Masukkan API Key (cf_...)"}
                   className="font-mono text-xs bg-muted/20 border-border/80 rounded-xl h-9 text-foreground flex-1"
                 />
-                {!primaryToken && (
+                {!primaryToken && !authEndpoint && (
                   <Button
                     variant="outline"
                     size="sm"
@@ -691,6 +740,17 @@ function ApiExplorerContent() {
                             ))}
                           </SelectGroup>
                         )}
+
+                        <SelectGroup>
+                          <SelectLabel className="text-[10px] uppercase font-bold text-muted-foreground px-3 pt-2">
+                            Member Auth (pengguna situs)
+                          </SelectLabel>
+                          {MEMBER_AUTH_ENDPOINTS.map((ep) => (
+                            <SelectItem key={memberAuthId(ep)} value={`${ep.method}|auth|${ep.path}`} className="text-xs">
+                              <span className="font-bold text-primary mr-2 inline-block">{ep.method}</span> {ep.desc}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
                       </SelectContent>
                     </Select>
                   </div>
@@ -707,6 +767,7 @@ function ApiExplorerContent() {
                           <SelectItem value="GET" className="text-emerald-600 dark:text-emerald-400 font-bold text-xs">GET</SelectItem>
                           <SelectItem value="POST" className="text-blue-600 dark:text-blue-400 font-bold text-xs">POST</SelectItem>
                           <SelectItem value="PUT" className="text-amber-600 dark:text-amber-400 font-bold text-xs">PUT</SelectItem>
+                          <SelectItem value="PATCH" className="text-violet-600 dark:text-violet-400 font-bold text-xs">PATCH</SelectItem>
                           <SelectItem value="DELETE" className="text-rose-600 dark:text-rose-400 font-bold text-xs">DELETE</SelectItem>
                         </SelectContent>
                       </Select>
@@ -724,8 +785,8 @@ function ApiExplorerContent() {
                     )}
                   </div>
 
-                  {/* JSON Payload (for POST / PUT) */}
-                  {(method === "POST" || method === "PUT") && (
+                  {/* JSON Payload */}
+                  {hasBody && (
                     <div className="space-y-1.5 pt-1">
                       <div className="flex items-center justify-between">
                         <Label className="text-xs font-semibold text-foreground">JSON Request Body</Label>

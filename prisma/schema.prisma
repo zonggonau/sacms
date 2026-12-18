@@ -218,6 +218,7 @@ model Tenant {
   apiRequests                     ApiRequest[]
   locales                         TenantLocale[]
   apiTokens                       ApiToken[]
+  memberChangeRequests            MemberChangeRequest[]
   mcpBuildRuns                    McpBuildRun[]
   mcpDeploymentSources            McpDeploymentSource[]
   workspaceReleases               WorkspaceRelease[]
@@ -1181,6 +1182,24 @@ model WebsiteTemplateVersion {
 // super admin approves or rejects it in /admin/developer/approvals; only an
 // approval applies it (audit: confirm*/published/isDefault flags could be
 // set by the agent itself with no human ever involved).
+/// Member field/role/permission changes an AI agent proposed over Workspace MCP.
+/// A workspace admin decides in the dashboard (src/lib/member-change-requests.ts).
+model MemberChangeRequest {
+  id            String    @id @default(cuid())
+  tenantId      String
+  reason        String
+  changes       Json
+  status        String    @default("pending") // pending | processing | approved | rejected | failed | superseded
+  decidedBy     String?
+  decidedAt     DateTime?
+  resultMessage String?
+  createdAt     DateTime  @default(now())
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status, createdAt])
+  @@map("member_change_requests")
+}
+
 model McpApprovalRequest {
   id                 String    @id @default(cuid())
   action             String
