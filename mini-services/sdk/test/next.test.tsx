@@ -175,6 +175,12 @@ describe("content reads keep ok, empty and error apart", () => {
     expect(url).toContain("$contains")
     expect(url).not.toContain("$evil")
   })
+  it("listEntries refuses a component path filter instead of returning every entry", async () => {
+    const calls = fetchMock.mock.calls.length
+    const res = await listEntries("dokter", { where: { "jadwal.hari": "sabtu" } })
+    expect(res).toMatchObject({ status: "error" })
+    expect(fetchMock.mock.calls.length).toBe(calls)
+  })
   it("getEntry finds by slug, falls back to id, and is empty when gone", async () => {
     fetchMock.mockResolvedValueOnce(json({ data: [{ id: "1", slug: "danau" }], meta: { contentType: { name: "Destinasi" } } }))
     expect(await getEntry("destinasi", "danau")).toEqual({ status: "ok", entry: { id: "1", slug: "danau" }, typeName: "Destinasi" })

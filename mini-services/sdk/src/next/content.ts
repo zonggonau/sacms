@@ -139,6 +139,8 @@ async function listUncached(type: string, q: ListQuery): Promise<ListResult> {
   if (!setup.ok) return setupError(setup.missing)
   const filters: Record<string, WhereOperators> = {}
   for (const [k, v] of Object.entries(q.where ?? {})) {
+    // A path into a component ("jadwal.hari") cannot be filtered by the API. Say so instead of returning every entry.
+    if (k.includes(".")) return { status: "error", message: `Filter pada "${k}" tidak didukung: API hanya menyaring field tingkat atas. Ambil entri lalu saring isi komponennya di kode.` }
     if (!FIELD.test(k) || v === "") continue
     if (typeof v !== "object" || v === null) { filters[k] = { $eq: v }; continue }
     const ops: Record<string, unknown> = {}

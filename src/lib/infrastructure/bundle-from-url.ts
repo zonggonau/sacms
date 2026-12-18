@@ -73,7 +73,11 @@ export async function unpackBundle(bytes: Buffer, subdirectory = ""): Promise<Bu
   // Archives of a repository wrap everything in one folder.
   const roots = new Set(entries.map((e) => e.name.split("/")[0]))
   const wrapper = roots.size === 1 && entries.every((e) => e.name.includes("/")) ? `${[...roots][0]}/` : ""
-  const folder = subdirectory.replace(/^\/+|\/+$/g, "")
+  let folder = subdirectory.replace(/^\/+|\/+$/g, "")
+  // The archive's single top folder is removed automatically. Naming that same folder as the subdirectory means "the whole archive".
+  if (wrapper && folder === wrapper.slice(0, -1)) folder = ""
+  // A subdirectory given with the wrapper folder in front ("repo-main/site") also points inside the archive.
+  if (wrapper && folder.startsWith(wrapper)) folder = folder.slice(wrapper.length)
 
   const files: BundleFile[] = []
   for (const entry of entries) {

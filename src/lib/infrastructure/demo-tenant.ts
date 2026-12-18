@@ -155,7 +155,7 @@ const SAMPLE_ENTRIES_PER_CONTENT_TYPE = 3
 
 // Identity and settings records show on every page, so sample text there reads
 // as a broken site. Without dummyData only their required fields are filled.
-const SETTINGS_SLUGS = new Set(["site-settings", "site-setting", "app-settings", "app-setting"])
+export const SETTINGS_SLUGS = new Set(["site-settings", "site-setting", "app-settings", "app-setting"])
 
 /** True while a record still holds exactly the generated sample values, so
  * nobody has edited it. Dates are ignored (they differ per run), as is the
@@ -330,7 +330,7 @@ export async function ensureDemoTenantForSchemaTemplate(schemaTemplate: {
  * by slug against the ORIGINAL schema blob (not the materialized tenant
  * rows, which have no column for it at all).
  */
-function findDummyData(blobModels: { slug: string; [key: string]: unknown }[] | undefined, slug: string): Record<string, unknown>[] | undefined {
+export function findDummyData(blobModels: { slug: string; [key: string]: unknown }[] | undefined, slug: string): Record<string, unknown>[] | undefined {
   const model = (blobModels || []).find((m) => m.slug === slug)
   const dummyData = model?.dummyData as unknown
   return Array.isArray(dummyData) && dummyData.length > 0 ? (dummyData as Record<string, unknown>[]) : undefined

@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client"
 import { db } from "@/lib/database"
 import { createContentEntry, updateContentEntry } from "@/lib/content/entry-service"
 import { validateContentEntry } from "@/lib/content-validations"
-import { DemoContentError, findSchemaDemoWorkspace, seedSampleContent } from "./demo-tenant"
+import { DemoContentError, SETTINGS_SLUGS, findDummyData, findSchemaDemoWorkspace, seedSampleContent } from "./demo-tenant"
 import { invalidateSingleTypePublication, parseSingleTypeData, readSingleTypeAssignment, singleTypeContentWrite } from "@/lib/single-type-publication"
 import { rewritePublicMediaUrls } from "@/lib/public-media-url"
 import { deleteFromStorage, uploadTenantMedia } from "@/lib/r2"
@@ -431,9 +431,12 @@ export async function resetDemoContent(templateId: string) {
     const demo = await requireDemoWorkspace(templateId, tx)
     const template = await tx.schemaTemplate.findFirst({ where: { demoTenantId: demo.id }, select: { schema: true } })
     if (!template) throw new DemoContentError("DEMO_NOT_AVAILABLE", "The linked demo schema is unavailable.")
+    // Site/app settings the schema has no dummyData for would come back empty, wiping what the agent filled in. Keep them.
+    const blob = template.schema as SchemaBlob
+    const keepSlugs = [...SETTINGS_SLUGS].filter((slug) => !findDummyData(blob.singleTypes as never, slug))
     const [entries, assignments] = await Promise.all([
       tx.contentEntry.deleteMany({ where: { tenantId: demo.id, contentType: { tenantId: demo.id, draftTemplateId: null } } }),
-      tx.tenantSingleTypeAssignment.deleteMany({ where: { tenantId: demo.id, singleType: { tenantId: demo.id, draftTemplateId: null } } }),
+      tx.tenantSingleTypeAssignment.deleteMany({ where: { tenantId: demo.id, singleType: { tenantId: demo.id, draftTemplateId: null, slug: { notIn: keepSlugs } } } }),
     ])
     return { demo, schema: template.schema as SchemaBlob, deletedEntries: entries.count, deletedAssignments: assignments.count }
   })
