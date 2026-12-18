@@ -25,6 +25,11 @@ export interface PaginationParams {
   pageSize?: number
 }
 
+export type ContentStatus = "DRAFT" | "IN_REVIEW" | "APPROVED" | "SCHEDULED" | "PUBLISHED" | "ARCHIVED" | "REJECTED"
+
+/** One status, several, or `"ALL"`. The API returns only PUBLISHED when omitted. */
+export type StatusFilter = ContentStatus | ContentStatus[] | "ALL"
+
 export interface FindManyParams {
   filters?: Filters
   fields?: string[]
@@ -33,7 +38,7 @@ export interface FindManyParams {
   sort?: string
   pagination?: PaginationParams
   search?: string
-  status?: string
+  status?: StatusFilter
 }
 
 /**
@@ -99,7 +104,7 @@ export interface SaCMSConfig {
 
 export interface MutateParams {
   data: Record<string, unknown>
-  status?: string
+  status?: ContentStatus
 }
 
 /**

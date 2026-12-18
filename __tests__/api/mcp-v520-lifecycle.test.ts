@@ -44,7 +44,7 @@ describe("Workspace MCP v5.2.0 — End-to-End Professional System Lifecycle", ()
       expect(WORKSPACE_TOOL_SCOPES[tool], `${tool} should have a scope`).toBeDefined()
     }
     expect(manifest.global).toContain("verify_preview_build")
-    expect(WORKSPACE_MCP_VERSION).toBe("6.2.0")
+    expect(WORKSPACE_MCP_VERSION).toBe("6.3.0")
   })
 
   it("Tahap 4: Tool Profiles filter tools cleanly for ChatGPT/IDE (?profile=builder|content|ops|full)", () => {

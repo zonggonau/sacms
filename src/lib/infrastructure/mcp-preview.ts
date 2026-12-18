@@ -5,7 +5,8 @@ import { Sandbox } from "@vercel/sandbox"
 import type { createMcpHandler } from "mcp-handler"
 type McpServer = Parameters<Parameters<typeof createMcpHandler>[0]>[0]
 import { z } from "zod"
-import { db } from "@/lib/database"
+import { db, getTenantDb } from "@/lib/database"
+import { EMPTY_HOMEPAGE_NOTE, demoSingleTypeReport, mainSingleTypeReport } from "@/lib/mcp/main-single-types"
 import { findSchemaDemoWorkspace } from "./demo-tenant"
 import { previewCredential, previewRelay, verifyPublicPreview } from "./preview-access"
 import * as frontendEnv from "./frontend-env"
@@ -162,7 +163,7 @@ async function resolveGlobalTemplateTarget(templateIdOrSlug: string): Promise<Pr
 export function inactiveReason(s: McpPreviewSession | null) {
   if (!s) return "No preview has been started, or its record was replaced. Call start_preview."
   if (s.status === "failed") return "The last start failed. Call start_preview again."
-  if (s.status === "stopped" || s.status === "stopping") return "The preview was stopped with stop_preview or from the dashboard. Call start_preview again."
+  if (s.status === "stopped" || s.status === "stopping") return `The preview was stopped ${s.stoppedBy ?? "with stop_preview or from the dashboard"}. Saving never stops a preview. Call start_preview again.`
   if (s.expiresAt.getTime() <= Date.now()) return "The preview expired. Call start_preview again."
   return `The preview is busy (${s.status}). Retry in a few seconds.`
 }
@@ -260,7 +261,7 @@ async function extendPreviewCore(t: PreviewTarget) {
   return describeSession(t.scope, s.target, await db.mcpPreviewSession.update({ where: { id: s.id }, data: { expiresAt } }))
 }
 
-async function stopPreviewCore(t: PreviewTarget, discardChanges = false) {
+async function stopPreviewCore(t: PreviewTarget, by: string, discardChanges = false) {
   const s = await lookupSession(t.scope, t.id)
   if (!s || !active(s) || (s.dirty && !discardChanges && !isStale(s))) return describeSession(t.scope, t.slug, s)
   const stale = isStale(s)
@@ -272,14 +273,14 @@ async function stopPreviewCore(t: PreviewTarget, discardChanges = false) {
     await db.mcpPreviewSession.updateMany({ where: { id: s.id, status: "stopping" }, data: { status: s.status } })
     throw error
   }
-  console.info(`[preview] ${s.id} (${t.scope}:${t.slug}) stopped on request, ${Math.round((s.expiresAt.getTime() - Date.now()) / 60_000)} min before expiry`)
+  console.info(`[preview] ${s.id} (${t.scope}:${t.slug}) stopped ${by}, ${Math.round((s.expiresAt.getTime() - Date.now()) / 60_000)} min before expiry`)
   // Revoke short-lived preview ApiToken immediately once the sandbox stops
   await Promise.resolve(
     (db.apiToken as { deleteMany?: (args: unknown) => Promise<unknown> }).deleteMany?.({
       where: { name: "Template preview " + s.id, type: "preview" },
     }),
   ).catch(() => {})
-  return describeSession(t.scope, t.slug, await db.mcpPreviewSession.update({ where: { id: s.id }, data: { status: "stopped", dirty: false, files: [] } }))
+  return describeSession(t.scope, t.slug, await db.mcpPreviewSession.update({ where: { id: s.id }, data: { status: "stopped", stoppedBy: `${by} at ${new Date().toISOString()}`, dirty: false, files: [] } }))
 }
 
 async function getPreviewLogsCore(t: PreviewTarget) {
@@ -330,7 +331,7 @@ export async function stopDashboardPreview(
   options?: { websiteTemplateId?: string | null; discardChanges?: boolean },
 ) {
   const target = await resolveDashboardPreviewTarget(tenantId, tenantSlug, options?.websiteTemplateId)
-  return stopPreviewCore(target, Boolean(options?.discardChanges))
+  return stopPreviewCore(target, "from the dashboard (Infrastructure → Preview)", Boolean(options?.discardChanges))
 }
 
 export async function getDashboardPreviewLogs(tenantId: string, tenantSlug: string, websiteTemplateId?: string | null) {
@@ -339,6 +340,12 @@ export async function getDashboardPreviewLogs(tenantId: string, tenantSlug: stri
 }
 
 type Actor = { tokenId: string; tokenName: string }
+async function homepageIsEmpty(t: PreviewTarget) {
+  if (!t.schemaTemplate) return (await mainSingleTypeReport(await getTenantDb(t.slug), t.id, undefined, true)).unfilled.includes("homepage")
+  const demo = await findSchemaDemoWorkspace(db, t.schemaTemplate)
+  return Boolean(demo) && (await demoSingleTypeReport(db, demo!.id)).unfilled.includes("homepage")
+}
+
 export function registerGlobalPreviews(server: McpServer, actor: () => Actor | undefined) {
   registerPreviews(server, actor)
 }
@@ -379,7 +386,10 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
   }
   async function startPreview(input: { templateId?: string; siteId?: string }) {
     const t = await template(input, true)
-    return result(await startPreviewCore(t))
+    const session = await startPreviewCore(t)
+    // Advisory only: a failed check must never stop a preview.
+    const empty = await homepageIsEmpty(t).catch(() => false)
+    return result(empty ? { ...session, contentWarning: EMPTY_HOMEPAGE_NOTE } : session)
   }
 
   const startDescription = "Start or reuse a code preview with published CMS content."
@@ -708,6 +718,6 @@ function registerPreviews(server: McpServer, actor?: () => Actor | undefined, wo
   })
   server.registerTool("stop_preview", { annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }, description: "Stop a preview. Unsaved edits require discardChanges.", inputSchema: { ...selector, discardChanges: z.boolean().optional() } }, async ({ discardChanges, ...input }) => {
     const t = await template(input, true)
-    return result(await stopPreviewCore(t, Boolean(discardChanges)))
+    return result(await stopPreviewCore(t, workspace ? "with stop_preview" : `with stop_preview by token '${actor?.()?.tokenName ?? "unknown"}'`, Boolean(discardChanges)))
   })
 }

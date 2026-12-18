@@ -66,6 +66,22 @@ describe("form submissions through the public API", () => {
     expect(queried).toContain('"status":"DRAFT"')
   })
 
+  it("lists several statuses, or ALL, in one request and names the valid ones otherwise", async () => {
+    token("service", ["read"])
+    expect((await call("GET", "pengaduan", "?status=draft,PUBLISHED")).status).toBe(200)
+    expect(mockDb.contentEntry.findMany.mock.calls[0][0].where.status).toEqual({ in: ["DRAFT", "PUBLISHED"] })
+    expect((await call("GET", "pengaduan", "?status=all")).status).toBe(200)
+    expect(mockDb.contentEntry.findMany.mock.calls[1][0].where.status.in).toContain("ARCHIVED")
+    const invalid = await call("GET", "pengaduan", "?status=DRAFT,nope")
+    expect(invalid.status).toBe(400)
+    expect((await invalid.json()).error).toContain("ARCHIVED")
+  })
+
+  it("does not let a mixed list smuggle drafts past the permission check", async () => {
+    token("read-only", ["read"])
+    for (const status of ["PUBLISHED,DRAFT", "all", "nope"]) expect((await call("GET", "pengaduan", "?status=" + status)).status).toBe(403)
+  })
+
   it("refuses drafts of a public type, and drafts for a user-created read key", async () => {
     token("service", ["read"])
     expect((await call("GET", "posts", "?status=DRAFT")).status).toBe(403)

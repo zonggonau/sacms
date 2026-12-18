@@ -7,6 +7,7 @@ import { loadGlobalProjectFacts } from "@/lib/project-status-facts"
 import { reportable } from "@/lib/infrastructure/mcp-preview"
 import { checkQaGate } from "@/lib/mcp/agent-team/qa-gate"
 import { auditWebsiteQuality, type AuditSourceFile, type AuditMediaCoverage } from "@/lib/infrastructure/website-quality-audit"
+import { demoSingleTypeReport, singleTypeAuditInput } from "@/lib/mcp/main-single-types"
 
 export function registerProjectStatusTools(server: McpServer) {
     server.registerTool(
@@ -106,15 +107,12 @@ export function registerProjectStatusTools(server: McpServer) {
         }
 
         const demoTenantId = tpl.schemaTemplate?.demoTenantId ?? null
-        let siteSettingsPopulated: boolean | undefined
         let mediaCoverage: AuditMediaCoverage | undefined
+        let singleTypes: Partial<ReturnType<typeof singleTypeAuditInput>> = {}
 
         if (demoTenantId) {
-          const [siteSettings, contentTypes, mediaCount] = await Promise.all([
-            db.singleType.findFirst({
-              where: { tenantId: demoTenantId, slug: "site-settings", draftTemplateId: null },
-              include: { tenants: { where: { tenantId: demoTenantId }, take: 1 } },
-            }),
+          const [report, contentTypes, mediaCount] = await Promise.all([
+            demoSingleTypeReport(db, demoTenantId),
             db.contentType.findMany({
               where: { tenantId: demoTenantId, draftTemplateId: null },
               include: { schemaFields: { select: { slug: true, type: true } } },
@@ -122,9 +120,7 @@ export function registerProjectStatusTools(server: McpServer) {
             db.media.count({ where: { tenantId: demoTenantId } }),
           ])
 
-          const siteRow = siteSettings?.tenants?.[0]
-          const siteData = (siteRow?.data ?? siteRow?.draftData) as Record<string, unknown> | null
-          siteSettingsPopulated = Boolean(siteData && typeof siteData === "object" && Object.keys(siteData).length > 0)
+          singleTypes = singleTypeAuditInput(report)
 
           const mediaFieldMap = new Map<string, string[]>()
           for (const ct of contentTypes) {
@@ -158,7 +154,7 @@ export function registerProjectStatusTools(server: McpServer) {
           }
         }
 
-        const audit = auditWebsiteQuality({ files, siteSettingsPopulated, mediaCoverage })
+        const audit = auditWebsiteQuality({ files, ...singleTypes, mediaCoverage })
         const structured = { websiteTemplateId: tpl.id, sourceKind, ...audit }
         return {
           content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],

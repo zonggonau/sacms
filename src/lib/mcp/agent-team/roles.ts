@@ -41,7 +41,7 @@ export const AGENT_ROLE_DEFINITIONS: Record<AgentTeamRole, AgentRoleDefinition> 
     summary: "Merancang struktur CMS (Content Types, Single Types, Components, relasi) dan kontrak skema.",
     instructions: {
       global:
-        "Rancang dan buat/perbarui Global Components, Schema Template, dan Website Template (beserta demo workspace). Pastikan field slug, relasi, dan `site-settings` lengkap, lalu serahkan `schema_contract`.",
+        "Rancang dan buat/perbarui Global Components, Schema Template, dan Website Template (beserta demo workspace). Analisa dulu Single Types dan Components bawaan dan pakai itu; tambah Single Type baru hanya jika analisa menunjukkan yang bawaan tidak mencakupnya. Pastikan field slug, relasi, `site-settings`, dan `homepage` lengkap, lalu serahkan `schema_contract`.",
       workspace:
         "Inspeksi `get_full_schema`, rencanakan perubahan aman dengan `plan_schema_migration`, analisa dulu Single Types dan Components yang sudah ada, isi data awal `site-settings`, app settings, dan `homepage`, baru buat Content Types yang belum ada tanpa menduplikasi model default. Serahkan `schema_contract` berisi exact slug dan field.",
     },
@@ -77,9 +77,9 @@ export const AGENT_ROLE_DEFINITIONS: Record<AgentTeamRole, AgentRoleDefinition> 
     summary: "Mengimpor media nyata, mengisi data realistis, `site-settings`, metadata SEO, dan microcopy.",
     instructions: {
       global:
-        "Impor gambar nyata via `import_demo_media_from_url`, isi `site-settings` (`update_demo_single_type_entry`), dan seed konten realistis (`seed_demo_sample_content` dengan `mediaIds`). Verifikasi dengan `verify_demo_sample_batch` lalu serahkan `content_manifest`.",
+        "Impor gambar nyata via `import_demo_media_from_url`, isi dan terbitkan `site-settings` serta semua bagian `homepage` yang dipakai (`update_demo_single_type_entry` dengan `publish: true`), dan seed konten realistis (`seed_demo_sample_content` dengan `mediaIds`). Verifikasi dengan `verify_demo_sample_batch` lalu serahkan `content_manifest`.",
       workspace:
-        "Impor gambar nyata via `import_media_from_url`, lengkapi single types (`update_single_type_content`), dan seed konten realistis (`seed_sample_content` dengan `mediaIds`). Verifikasi dengan `verify_sample_batch` lalu serahkan `content_manifest`.",
+        "Impor gambar nyata via `import_media_from_url`, lengkapi `site-settings` dan semua bagian `homepage` yang dipakai (`update_single_type_content`), dan seed konten realistis (`seed_sample_content` dengan `mediaIds`). Verifikasi dengan `verify_sample_batch` lalu serahkan `content_manifest`.",
     },
     recommendedTools: {
       global: ["get_schema_template", "import_demo_media_from_url", "upload_demo_media", "plan_demo_sample_content", "seed_demo_sample_content", "verify_demo_sample_batch", "save_demo_content_entry", "update_demo_single_type_entry"],

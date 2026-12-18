@@ -200,3 +200,22 @@ describe("global project status", () => {
     expect(status.currentPhase).toBeNull()
   })
 })
+
+describe("empty homepage", () => {
+  it("blocks a new workspace site and points at the homepage first", () => {
+    const status = deriveWorkspaceProjectStatus(ws({ singleTypeCount: 2, homepageEmpty: true }))
+    expect(status.blockers.map((b) => b.code)).toContain("HOMEPAGE_EMPTY")
+    expect(status.next).toMatchObject({ tool: "get_single_type", arguments: { singleTypeSlug: "homepage" } })
+  })
+
+  it("leaves a live site alone", () => {
+    const status = deriveWorkspaceProjectStatus(ws({ singleTypeCount: 2, hasSite: true, homepageEmpty: true }))
+    expect(status.blockers.map((b) => b.code)).not.toContain("HOMEPAGE_EMPTY")
+  })
+
+  it("holds an unpublished template until its demo homepage is filled", () => {
+    const status = deriveGlobalProjectStatus(global({ homepageEmpty: true, schemaTemplateId: "st_1" }), "tpl_g")
+    expect(status.blockers.map((b) => b.code)).toContain("HOMEPAGE_EMPTY")
+    expect(status.next).toMatchObject({ tool: "get_demo_single_type_entry", arguments: { schemaTemplateId: "st_1", singleTypeSlug: "homepage" } })
+  })
+})

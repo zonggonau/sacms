@@ -1,5 +1,6 @@
 // registerWebsiteTemplateTools — Global MCP tools (split out of route.ts; see context.ts).
 import { z } from "zod"
+import { demoSingleTypeReport, singleTypeFillState, singleTypesFirstResponse } from "@/lib/mcp/main-single-types"
 import { schemaRequirements } from "@/lib/infrastructure/site-schema-contract"
 import { previewRoutePaths } from "@/lib/infrastructure/preview-route-paths"
 import { db } from "@/lib/database"
@@ -41,18 +42,35 @@ async function loadFilesFromUrl(url: string | undefined, subdirectory: string | 
   }
 }
 
+const EMPTY_HOMEPAGE =
+  "Single Type 'homepage' (Beranda) di demo belum berisi data asli yang terbit, jadi halaman depan akan kosong."
+const FILL_HOMEPAGE =
+  "Baca field-nya dengan get_demo_single_type_entry, isi lewat update_demo_single_type_entry (publish: true), lalu ulangi. Jika pengguna memang ingin lanjut dengan Beranda kosong, kirim skipSingleTypeCheck: true."
+const SKIP_HOMEPAGE_CHECK = z.boolean().optional().describe("Set true only when the user accepts an empty homepage Single Type.")
+
+async function demoHomepageIsEmpty(schemaTemplateId: string) {
+  const demo = await findDemoTenantForSchemaTemplate(schemaTemplateId)
+  return Boolean(demo) && (await demoSingleTypeReport(db, demo!.id)).unfilled.includes("homepage")
+}
+
+/** An inline schema creates its demo in the same call, so only the homepage's own `dummyData` can fill it. */
+function inlineHomepageIsEmpty(bundle: z.infer<typeof schemaTemplateBundleSchema> | undefined) {
+  const homepage = bundle?.singleTypes.find((model) => model.slug === "homepage")
+  return Boolean(homepage) && singleTypeFillState("homepage", homepage!.fields, homepage!.dummyData ?? []).unfilled
+}
+
 // A static site needs only index.html; anything that is built needs package.json.
 const hasEntryFile = (files: { path: string }[]) => files.some((f) => f.path === "package.json" || f.path === "index.html")
 const NO_ENTRY_FILE = "No package.json or index.html at the bundle root, so there is nothing to build or serve."
 
 export function registerWebsiteTemplateTools(server: McpServer) {
     // The demo deploy of a built Website Template. Exposed as redeploy_website_template_demo and as deploy_to_sacms.
-    const redeployWebsiteTemplateDemoTool = async ({ id, background }: { id: string; background?: boolean }) => {
+    const redeployWebsiteTemplateDemoTool = async ({ id, background, skipSingleTypeCheck }: { id: string; background?: boolean; skipSingleTypeCheck?: boolean }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
 
         if (background) {
-          return runToolInBackground("redeploy_website_template_demo", () => redeployWebsiteTemplateDemoTool({ id, background: false }) as Promise<ToolResult>)
+          return runToolInBackground("redeploy_website_template_demo", () => redeployWebsiteTemplateDemoTool({ id, background: false, skipSingleTypeCheck }) as Promise<ToolResult>)
         }
 
         const existing = await db.websiteTemplate.findFirst({
@@ -63,6 +81,11 @@ export function registerWebsiteTemplateTools(server: McpServer) {
 
         const blocked = await checkQaGate(auth.tokenId || "global", existing)
         if (blocked) return qaGateResponse(blocked)
+
+        // Only the first demo is held back; a demo that is already online must stay fixable.
+        if (!existing.demoUrl && !skipSingleTypeCheck && (await demoHomepageIsEmpty(existing.schemaTemplate.id))) {
+          return singleTypesFirstResponse(`${EMPTY_HOMEPAGE} ${FILL_HOMEPAGE}`, ["homepage"])
+        }
 
         const { deployWebsiteTemplateDemo } = await import("@/lib/infrastructure/deploy-website-template-demo")
         const demo = await deployWebsiteTemplateDemo({
@@ -83,10 +106,10 @@ export function registerWebsiteTemplateTools(server: McpServer) {
 
     // deploy_to_sacms: the workspace tool's shape on the global server. Optional files are validated and saved as
     // the template's new version (same checks as update_website_template), then the demo deploy runs on them.
-    const deployToSacmsTool = async ({ id, files, background }: { id: string; files?: WebsiteTemplateFile[]; background?: boolean }) => {
+    const deployToSacmsTool = async ({ id, files, background, skipSingleTypeCheck }: { id: string; files?: WebsiteTemplateFile[]; background?: boolean; skipSingleTypeCheck?: boolean }) => {
       const auth = authContext.getStore()
       if (!auth) return UNAUTHORIZED
-      if (files === undefined) return redeployWebsiteTemplateDemoTool({ id, background })
+      if (files === undefined) return redeployWebsiteTemplateDemoTool({ id, background, skipSingleTypeCheck })
 
       const existing = await db.websiteTemplate.findFirst({
         where: { deletedAt: null, OR: [{ id }, { slug: id }] },
@@ -114,7 +137,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         note: "Deployed via deploy_to_sacms",
         baseline: { files: existing.files as unknown as VersionFile[], schema: existing.schemaTemplate.schema },
       })
-      return redeployWebsiteTemplateDemoTool({ id: existing.id, background })
+      return redeployWebsiteTemplateDemoTool({ id: existing.id, background, skipSingleTypeCheck })
     }
 
     // ── Website Templates (frontend bundles following a Schema Template) ──
@@ -296,6 +319,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
             "Call list_field_types FIRST — it has the real options/relationSlug shape and entry-value shape per field type, and flags options that look plausible but are silently ignored. Never guess one. " +
             "SaCMS merges the default schema and prepares a demo workspace for the backing Schema Template. Mutually exclusive with `schemaTemplateId`.",
           ),
+          skipSingleTypeCheck: SKIP_HOMEPAGE_CHECK,
           excludeDefaultContentTypes: z.array(z.string().min(1).max(100)).max(100).optional().describe(
             "Inline schema only. Omit default Content Types by slug. The default schema currently has only `pages`; a wrong slug is rejected with the list of valid ones.",
           ),
@@ -336,7 +360,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         ]),
         annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: true },
       },
-      withRetryDraft(async function createWebsiteTemplateTool({ filesUrl, filesArchiveBase64, filesSubdirectory, schemaTemplateId, schema, category, name, icon, description, files, published, deployDemo, idempotencyKey, dryRun, verifyBuild, background, excludeDefaultContentTypes = [], includeGlobalComponents = [] }) {
+      withRetryDraft(async function createWebsiteTemplateTool({ filesUrl, filesArchiveBase64, filesSubdirectory, schemaTemplateId, schema, category, name, icon, description, files, published, deployDemo, idempotencyKey, dryRun, verifyBuild, background, excludeDefaultContentTypes = [], includeGlobalComponents = [], skipSingleTypeCheck }) {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (published && !dryRun) {
@@ -429,6 +453,16 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           bundleData = composed.data
         }
 
+        const homepageEmpty = !skipSingleTypeCheck && (schemaTemplateId ? await demoHomepageIsEmpty(schemaTemplateId) : inlineHomepageIsEmpty(bundleData))
+        if (homepageEmpty && !dryRun) {
+          return singleTypesFirstResponse(
+            schemaTemplateId
+              ? `${EMPTY_HOMEPAGE} ${FILL_HOMEPAGE}`
+              : "Schema inline ini membuat demo dengan Beranda kosong. Buat dulu dengan create_schema_template, isi Beranda lewat update_demo_single_type_entry (publish: true), lalu kirim schemaTemplateId. Alternatif: sertakan dummyData asli pada Single Type 'homepage'. Jika pengguna memang ingin Beranda kosong, kirim skipSingleTypeCheck: true.",
+            ["homepage"],
+          )
+        }
+
         if (dryRun) {
           // Read-only existence check — the real path's lookup happens
           // INSIDE the transaction below and stays authoritative; this is
@@ -440,6 +474,9 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           }
           const hasEnvExample = parsedFiles.data.some((f) => f.path === ".env.example" || f.path.endsWith("/.env.example"))
           const warnings: { path: string; message: string }[] = [...bundleWarnings]
+          if (homepageEmpty) {
+            warnings.push({ path: schemaTemplateId ? "schemaTemplateId" : "schema.singleTypes.homepage", message: `${EMPTY_HOMEPAGE} Penyimpanan sungguhan akan ditolak sampai Beranda diisi.` })
+          }
           if (!hasEnvExample) {
             warnings.push({ path: "files", message: "No .env.example found — this is advisory only (it won't block a real save), but env vars won't be auto-declared on the workspace's Environment tab when a customer applies this template." })
           }
@@ -574,14 +611,14 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         const demoEntryCount = !demo && schemaTemplate.demoTenantId
           ? await db.contentEntry.count({ where: { tenantId: schemaTemplate.demoTenantId, deletedAt: null } }).catch(() => null)
           : null
-        // An empty demo is filled from the schema's dummyData right away, so create behaves the same with or without deployDemo.
+        // Models still empty are filled from the schema's dummyData right away, never replacing saved Single Types, so create behaves the same with or without deployDemo.
         let seedNote = ""
         if (demoEntryCount === 0) {
-          const { resetDemoContent } = await import("@/lib/infrastructure/demo-content")
-          const seeded = await resetDemoContent(schemaTemplate.id).catch(() => null)
+          const { seedEmptyDemoContent } = await import("@/lib/infrastructure/demo-content")
+          const seeded = await seedEmptyDemoContent(schemaTemplate.id).catch(() => null)
           seedNote = seeded
-            ? `\n\nDemo content seeded from dummyData (status: ${seeded.status}). Types for visitor submissions (registration, complaint, contact) are seeded as DRAFT.${seeded.warnings.length ? " Warnings: " + seeded.warnings.map((w) => `${w.model}: ${w.message}`).join("; ") : ""}`
-            : "\n\nDemo content: seeding failed. Run reset_demo_content (confirmReset: true) to retry."
+            ? `\n\nEmpty demo models seeded from dummyData (status: ${seeded.status}); content you already saved is kept. Types for visitor submissions (registration, complaint, contact) are seeded as DRAFT.${seeded.warnings.length ? " Warnings: " + seeded.warnings.map((w) => `${w.model}: ${w.message}`).join("; ") : ""}`
+            : "\n\nDemo content: seeding failed. Run seed_demo_sample_content to add entries; the Single Types you filled are untouched."
         }
         return {
           content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) + seedNote + warningsNote(bundleWarnings) + approvalNote(pendingApprovals) }],
@@ -1307,6 +1344,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
         inputSchema: {
           id: z.string().describe("Website Template id or slug"),
           background: z.boolean().optional().describe("Run the redeploy in the background and return an operationId immediately. Poll get_global_operation_status."),
+          skipSingleTypeCheck: SKIP_HOMEPAGE_CHECK,
         },
         outputSchema: z.union([
           ASYNC_OPERATION_OUTPUT_SHAPE,
@@ -1326,6 +1364,7 @@ export function registerWebsiteTemplateTools(server: McpServer) {
           id: z.string().describe("Website Template id or slug"),
           files: websiteTemplateFilesSchema.optional().describe("The FULL bundle, same shape as create_website_template's files. Omit to redeploy the stored bundle."),
           background: z.boolean().optional().describe("Run the deploy in the background and return an operationId immediately. Poll get_global_operation_status."),
+          skipSingleTypeCheck: SKIP_HOMEPAGE_CHECK,
         },
         outputSchema: z.union([
           ASYNC_OPERATION_OUTPUT_SHAPE,

@@ -162,7 +162,7 @@ const RAW_TOOLS: RawToolDef[] = [
   { name: "assign_content_type_to_group", category: "schema", hint: "write", summary: "Masukkan, pindahkan, atau keluarkan (groupId: null) Content Type dari grup sidebar.", args: ["contentTypeId", "groupId?"] },
   { name: "list_single_types", category: "schema", hint: "read-only", summary: "Daftar seluruh Single Type (halaman tunggal seperti Homepage & site-settings)." },
   { name: "get_single_type", category: "schema", hint: "read-only", summary: "Ambil skema field dan nilai konten tersimpan dari satu Single Type.", args: ["singleTypeSlug"] },
-  { name: "create_single_type", category: "schema", hint: "write", summary: "Buat Single Type baru beserta definisi field dan data awal opsional.", args: ["name", "slug", "fields?", "initialData?", "description?"] },
+  { name: "create_single_type", category: "schema", hint: "write", summary: "Buat Single Type baru beserta definisi field dan data awal opsional.", args: ["name", "slug", "fields?", "initialData?", "description?", "skipSingleTypeCheck?"] },
   { name: "update_single_type", category: "schema", hint: "write", summary: "Perbarui metadata atau definisi skema field dari sebuah Single Type.", args: ["singleTypeSlug", "name?", "description?", "fields?"] },
   { name: "delete_single_type", category: "schema", hint: "destructive", summary: "Hapus permanen sebuah Single Type beserta skema dan datanya.", args: ["singleTypeSlug"] },
   { name: "list_components", category: "schema", hint: "read-only", summary: "Daftar seluruh Component reusable (Hero, FAQ, SEO, dll.) di workspace." },

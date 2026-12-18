@@ -497,6 +497,7 @@ export async function seedSampleContent(tenantDb: Awaited<ReturnType<typeof getT
       }
     }
 
+    const usedSlugs = new Set<string>()
     for (let i = 0; i < entryCount; i++) {
       const dummyRow = dummyRows?.[i]
       const { data, autoFilled } = buildEntryData(fields, i, dummyRow)
@@ -508,6 +509,14 @@ export async function seedSampleContent(tenantDb: Awaited<ReturnType<typeof getT
       // reach createContentEntry as-is, which would store the raw label
       // string as if it were an id.
       for (const rf of relationFields) delete data[rf.slug]
+      // A required slug is validated before the entry service would generate it.
+      for (const field of fields) {
+        if (field.type === "slug" && field.required && isBlankValue(data[field.slug])) {
+          const base = computeNaturalKey(data) ?? contentType.slug
+          data[field.slug] = usedSlugs.has(base) ? `${base}-${i + 1}` : base
+          usedSlugs.add(base)
+        }
+      }
 
       const requested = dummyRow?.__status
       const status = requested === "DRAFT" || requested === "PUBLISHED" ? requested : isSubmissionInbox(contentType.slug) ? "DRAFT" : "PUBLISHED"

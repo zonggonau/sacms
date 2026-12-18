@@ -100,7 +100,7 @@ async function refreshAccess(): Promise<string | null> {
  * A client that acts as the signed-in member, or null when nobody is signed in.
  * Entries it creates belong to that member, and in a private Content Type it
  * reads only the member's own entries. New submissions are DRAFT, so pass
- * `status: "DRAFT"` to list them.
+ * `status: "ALL"` (or `["DRAFT", "PUBLISHED"]`) to list them.
  */
 export async function getMemberClient(): Promise<SaCMS | null> {
   const setup = getSacms()

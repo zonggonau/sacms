@@ -15,7 +15,7 @@ import {
   applyFieldSelection,
   isSafeFieldIdentifier,
 } from "@/lib/filters"
-import { isWorkflowStatus } from "@/lib/content-workflow-rules"
+import { INVALID_STATUS_MESSAGE, parseStatusFilter } from "@/lib/content-workflow-rules"
 import { rewritePublicMediaUrls } from "@/lib/public-media-url"
 
 /**
@@ -103,16 +103,15 @@ export async function GET(
     const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10)
     const page = Math.max(1, Number.isFinite(rawPage) ? rawPage : 1)
     const pageSize = Math.min(100, Math.max(1, Number.isFinite(rawPageSize) ? rawPageSize : 25))
-    const requestedStatus = searchParams.get("status")?.toUpperCase()
-    if (!isFullAccess && requestedStatus && requestedStatus !== "PUBLISHED") {
+    const statuses = parseStatusFilter(searchParams.get("status"))
+    if (!isFullAccess && (!statuses || statuses.some((status) => status !== "PUBLISHED"))) {
       return NextResponse.json(
         { error: "A full-access API token is required to read non-published content" },
         { status: 403 }
       )
     }
-    const status = isFullAccess ? (requestedStatus || "PUBLISHED") : "PUBLISHED"
-    if (!isWorkflowStatus(status)) {
-      return NextResponse.json({ error: "Invalid content status" }, { status: 400 })
+    if (!statuses) {
+      return NextResponse.json({ error: INVALID_STATUS_MESSAGE }, { status: 400 })
     }
 
     // CHECK CACHE only AFTER authentication and status authorization, partitioned by access level
@@ -184,13 +183,13 @@ export async function GET(
     }
     const { fragments, params: sqlParams } = buildFilterSQL(conditions, orGroups, 3) // Start from $3 because $1=$contentTypeId, $2=$status
 
-    let whereClause = `WHERE "contentTypeId" = $1 AND "status"::text = $2 AND "tenantId" IS NULL AND "deletedAt" IS NULL`
+    let whereClause = `WHERE "contentTypeId" = $1 AND "status"::text = ANY($2::text[]) AND "tenantId" IS NULL AND "deletedAt" IS NULL`
     if (fragments.length > 0) {
       whereClause += ` AND ${fragments.join(" AND ")}`
     }
 
     // Execute Raw Query for IDs and Pagination
-    const queryParams = [contentType.id, status, ...sqlParams]
+    const queryParams = [contentType.id, statuses, ...sqlParams]
     
     // Sort logic for raw SQL — strictly validate identifier before SQL interpolation
     const validSystemColumns = new Set(["createdAt", "updatedAt", "publishedAt", "id", "status"])

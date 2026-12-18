@@ -441,17 +441,29 @@ export async function resetDemoContent(templateId: string) {
     return { demo, schema: template.schema as SchemaBlob, deletedEntries: entries.count, deletedAssignments: assignments.count }
   })
   const { demo, schema, ...counts } = reset
+  return { demo, ...counts, ...(await fillEmptyDemo(demo, schema)) }
+}
+
+/** Seeds only the models that are still empty. Everything already written to the demo stays. */
+export async function seedEmptyDemoContent(templateId: string) {
+  const demo = await requireDemoWorkspace(templateId)
+  const template = await db.schemaTemplate.findFirst({ where: { demoTenantId: demo.id }, select: { schema: true } })
+  if (!template) throw new DemoContentError("DEMO_NOT_AVAILABLE", "The linked demo schema is unavailable.")
+  return { demo, ...(await fillEmptyDemo(demo, template.schema as SchemaBlob)) }
+}
+
+async function fillEmptyDemo(demo: { id: string; slug: string }, schema: SchemaBlob) {
   let warnings: Array<{ model: string; message: string }>
   try {
     warnings = await seedSampleContent(db, demo.id, demo.slug, schema, true)
   } catch (error) {
-    console.error("[demo reset reseed]", error)
-    warnings = [{ model: "demo", message: "The reset removed prior content, but reseeding did not finish. Inspect the demo before retrying." }]
+    console.error("[demo seed]", error)
+    warnings = [{ model: "demo", message: "Seeding did not finish, so some models may still be empty. Inspect the demo before retrying." }]
   }
   await Promise.allSettled([
     invalidatePattern(`public_api*:${demo.slug}:*`),
     invalidatePattern(`single:${demo.id}:*`),
     invalidatePattern(`graphql:${demo.id}:*`),
   ])
-  return { demo, ...counts, status: warnings.length ? "partial" : "completed", warnings }
+  return { status: warnings.length ? "partial" : "completed", warnings }
 }

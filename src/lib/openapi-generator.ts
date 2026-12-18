@@ -190,7 +190,7 @@ export function buildOpenApiSpec(options: {
         tags: ["Collection Types"],
         parameters: [
           { name: "search", in: "query", schema: { type: "string" }, description: "Full-text search across text fields." },
-          { name: "status", in: "query", schema: { type: "string", enum: [...CONTENT_STATUS_ENUM, "ALL"], default: "PUBLISHED" }, description: "Content status filter (defaults to PUBLISHED only for public, non-write callers)." },
+          { name: "status", in: "query", schema: { type: "string", default: "PUBLISHED" }, description: `Content status filter: one of ${CONTENT_STATUS_ENUM.join(", ")}, several separated by commas, or ALL. Anything beyond PUBLISHED needs a token or member allowed to read unpublished entries.` },
           { name: "pagination[page]", in: "query", schema: { type: "integer", default: 1 } },
           { name: "pagination[pageSize]", in: "query", schema: { type: "integer", default: 25, maximum: 100 } },
           { name: "sort", in: "query", schema: { type: "string", example: "createdAt:desc" }, description: "Field and direction." },

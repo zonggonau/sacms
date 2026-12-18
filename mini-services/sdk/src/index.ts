@@ -10,6 +10,8 @@ export type {
   Filters,
   FilterOperators,
   MutateParams,
+  ContentStatus,
+  StatusFilter,
 } from "./types"
 export type { SaCMSRegistryShape, EmptyRegistry } from "./generated-types"
 export { AuthClient } from "./auth"

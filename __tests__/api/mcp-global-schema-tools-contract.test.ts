@@ -464,6 +464,8 @@ describe("SaCMS Global Schema Template MCP route — source contract", () => {
     const demoTenantSource = readFileSync(join(__dirname, "../../src/lib/infrastructure/demo-tenant.ts"), "utf-8")
     expect(demoTenantSource).not.toContain("wipeTenantSchema")
     expect(toolBlockOf("redeploy_website_template_demo")).not.toContain("resetDemoContent")
+    // Creating a website must never wipe the homepage an agent already filled.
+    expect(toolBlockOf("create_website_template")).not.toContain("resetDemoContent")
     expect(toolBlockOf("reset_demo_content")).toMatch(/if \(!confirmReset\)/)
   })
 
