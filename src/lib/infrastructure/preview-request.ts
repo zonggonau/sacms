@@ -72,6 +72,8 @@ function formFields(html) {
   const res = await fetch(url, { method, body, headers: { ...headers, cookie: cookieHeader() }, redirect: "manual" })
   remember(res)
   const text = await res.text()
+  const normalize = (s) => decode(s.replace(/&nbsp;|&#160;/gi, " ")).replace(/\\s+/g, " ").trim()
+  const readable = normalize(text.replace(/<script[\\s\\S]*?<\\/script>/gi, " ").replace(/<style[\\s\\S]*?<\\/style>/gi, " ").replace(/<!--[\\s\\S]*?-->/g, "").replace(/<[^>]+>/g, " "))
   const visible = text.replace(/<script[\\s\\S]*?<\\/script>/gi, " ").replace(/<style[\\s\\S]*?<\\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\\s+/g, " ").trim()
   const location = res.headers.get("location")
   process.stdout.write(JSON.stringify({
@@ -79,7 +81,7 @@ function formFields(html) {
     location: location ? location.replace(base, "") : null,
     contentType: res.headers.get("content-type"),
     cookies: Object.fromEntries(jar),
-    expectTextFound: spec.expectText ? text.includes(spec.expectText) : undefined,
+    expectTextFound: spec.expectText ? text.includes(spec.expectText) || readable.includes(normalize(spec.expectText)) : undefined,
     text: visible.slice(0, 3000),
   }))
 })().catch((error) => { console.error(String(error && error.message || error)); process.exit(1) })

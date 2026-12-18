@@ -1,4 +1,5 @@
 // registerGuideTools — Global MCP tools (split out of route.ts; see context.ts).
+import type { Prisma } from "@prisma/client"
 import { requiredSingleTypes, singleTypesFirstResponse, unfilledMainSingleTypes } from "@/lib/mcp/main-single-types"
 import { z } from "zod"
 import { db } from "@/lib/database"
@@ -570,11 +571,17 @@ export function registerGuideTools(server: McpServer) {
           confirmSharedUpdate: z.boolean().optional().describe("Required (after confirming with the user) when `schema` is being changed AND one or more Website Templates already follow this Schema Template — see this tool's own description."),
           confirmRemoveDemoContent: z.boolean().optional().describe("Required after user approval to remove a Content Type that still contains demo entries."),
           skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for Content Types before the main Single Types are filled."),
+          contentTypeAccess: z.array(z.object({
+            slug: z.string().min(1).describe("Slug of a Content Type already in this Schema Template."),
+            publicAccess: z.enum(["public", "private"]).describe("\"private\": neither visitors nor signed-in members can read its entries through the public API (only server-side API tokens). \"public\": anyone can read published entries."),
+          })).max(100).optional().describe(
+            "Change who can read EXISTING Content Types without resending the schema. Updates the stored schema and applies the rule to the demo workspace right away. Can be combined with `add` or `schema`.",
+          ),
         },
         outputSchema: SCHEMA_TEMPLATE_OUTPUT_SHAPE,
         annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
       },
-      async ({ id, name, category, icon, description, schema: fullSchema, add, published, isDefault, expectedVersion, confirmSharedUpdate, confirmRemoveDemoContent, skipSingleTypeCheck }) => {
+      async ({ id, name, category, icon, description, schema: fullSchema, add, published, isDefault, expectedVersion, confirmSharedUpdate, confirmRemoveDemoContent, skipSingleTypeCheck, contentTypeAccess }) => {
         const auth = authContext.getStore()
         if (!auth) return UNAUTHORIZED
         if (published === true || isDefault === true) {
@@ -640,6 +647,25 @@ export function registerGuideTools(server: McpServer) {
           schemaData = parsedSchema.data
         }
 
+        // Per-model access patch: applied on top of the new schema, or the stored one.
+        let accessOnlySchema: unknown
+        if (contentTypeAccess?.length) {
+          const target = (schemaData ?? structuredClone(existing.schema)) as { contentTypes?: { slug: string; publicAccess?: string }[] } | null
+          const models = target?.contentTypes ?? []
+          const missing = contentTypeAccess.filter((rule) => !models.some((model) => model.slug === rule.slug))
+          if (missing.length) {
+            return referenceIssuesResponse(missing.map((rule) => ({
+              path: `contentTypeAccess.${rule.slug}`,
+              message: `Content Type '${rule.slug}' is not in this Schema Template. Valid slugs: ${models.map((model) => model.slug).join(", ") || "(none)"}.`,
+            })))
+          }
+          for (const rule of contentTypeAccess) {
+            const model = models.find((item) => item.slug === rule.slug)
+            if (model) model.publicAccess = rule.publicAccess
+          }
+          if (!schemaData) accessOnlySchema = target
+        }
+
         const { findSchemaDemoWorkspace, syncDraftDemoWorkspace, sampleSingleTypeData } = await import("@/lib/infrastructure/demo-tenant")
         const storedSlugs = new Set(((existing.schema as SchemaBlob | null)?.contentTypes ?? []).map((model) => model.slug))
         if (!skipSingleTypeCheck && schemaData?.contentTypes.some((model) => !storedSlugs.has(model.slug))) {
@@ -666,6 +692,7 @@ export function registerGuideTools(server: McpServer) {
               ...(icon !== undefined ? { icon } : {}),
               ...(description !== undefined ? { description } : {}),
               ...(schemaData !== undefined ? { schema: schemaData } : {}),
+              ...(accessOnlySchema !== undefined ? { schema: accessOnlySchema as Prisma.InputJsonValue, sourceVersion: new Date() } : {}),
               // Turning these OFF applies directly; turning them ON waits
               // for a human approval (queued after the transaction).
               ...(published === false ? { published: false } : {}),
@@ -694,6 +721,10 @@ export function registerGuideTools(server: McpServer) {
             structuredContent: { ok: false, code: "CONFLICT", message: "Schema Template changed during the update." },
             isError: true,
           }
+        }
+        if (contentTypeAccess?.length && result.demo) {
+          const { setPublicReadAccess } = await import("@/lib/content-type-access")
+          await setPublicReadAccess(db, result.demo.id, contentTypeAccess.map((rule) => ({ slug: rule.slug, access: rule.publicAccess })))
         }
         const pendingApprovals = await queueApprovals(auth, [
           ...(published === true && !result.template.published ? [{ action: "publish_schema_template" as const, targetId: result.template.id, targetName: result.template.name }] : []),

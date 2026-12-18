@@ -7,7 +7,7 @@ import { WORKSPACE_TOOL_SCOPES } from "@/lib/mcp/workspace/tool-scopes"
 import { HONEST_UI_RULES } from "@/lib/infrastructure/honest-ui"
 import { FRONTEND_HOSTING, FRONTEND_PRINCIPLES } from "@/lib/mcp/frontend-principles"
 
-export const WORKSPACE_MCP_VERSION = "6.0.0"
+export const WORKSPACE_MCP_VERSION = "6.1.0"
 
 const TOOL_MENTION = /`([a-z]+(?:_[a-z]+)+)\b/g
 

@@ -203,7 +203,7 @@ export function registerSchemaTools(server: McpServer) {
           slug: z.string().describe("URL-safe slug (e.g. 'articles', 'products')"),
           description: z.string().optional().describe("Description of this collection"),
           showInCms: z.boolean().default(true).describe("Whether to display in CMS sidebar"),
-          publicAccess: z.enum(["public", "private"]).optional().describe("\"private\": visitors cannot read entries through the public API (form inboxes such as registrations or complaints; the site still writes with its server-side form token). Omitted on create: public, except slugs that look like a form inbox, which become private."),
+          publicAccess: z.enum(["public", "private"]).optional().describe("\"private\": neither visitors nor signed-in members can read entries through the public API (only server-side API tokens) (form inboxes such as registrations or complaints; the site still writes with its server-side form token). Omitted on create: public, except slugs that look like a form inbox, which become private."),
           fields: z.array(
             z.object({
               name: z.string().describe("Field display name (e.g. 'Title', 'Price')"),
@@ -288,7 +288,7 @@ export function registerSchemaTools(server: McpServer) {
         return {
           content: [{
             type: "text" as const,
-            text: `${access === "private" ? "🔒 Visitors cannot read this Content Type (publicAccess: private).\n" : ""}${slugNotes(slug, fields)}✅ Content Type '${created.name}' (slug: '${created.slug}') created successfully with ${created.schemaFields.length} fields.\n\n${JSON.stringify(created, null, 2)}`
+            text: `${access === "private" ? "🔒 Visitors and members cannot read this Content Type (publicAccess: private).\n" : ""}${slugNotes(slug, fields)}✅ Content Type '${created.name}' (slug: '${created.slug}') created successfully with ${created.schemaFields.length} fields.\n\n${JSON.stringify(created, null, 2)}`
           }]
         }
       }
@@ -306,7 +306,7 @@ export function registerSchemaTools(server: McpServer) {
           name: z.string().optional().describe("New display name. Omit if unchanged — do not pass null."),
           description: z.string().optional().describe("New description. Omit if unchanged — do not pass null."),
           showInCms: z.boolean().optional().describe("Show in CMS navigation"),
-          publicAccess: z.enum(["public", "private"]).optional().describe("\"private\": visitors cannot read entries through the public API (form inboxes such as registrations or complaints; the site still writes with its server-side form token). Omitted on create: public, except slugs that look like a form inbox, which become private."),
+          publicAccess: z.enum(["public", "private"]).optional().describe("\"private\": neither visitors nor signed-in members can read entries through the public API (only server-side API tokens) (form inboxes such as registrations or complaints; the site still writes with its server-side form token). Omitted on create: public, except slugs that look like a form inbox, which become private."),
           addFields: z.array(
             z.object({
               name: z.string(),
