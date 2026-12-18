@@ -11,7 +11,7 @@ import {
   authorizeActor,
   toContentActor,
   serviceErrorStatus,
-  isFormToken,
+  canListPrivateDrafts,
 } from "@/lib/public-api-actor"
 import { resolvePopulate, applyPopulate } from "@/lib/public-populate"
 import { createContentEntry } from "@/lib/content/entry-service"
@@ -167,13 +167,15 @@ export async function GET(
 
     // Status (default: only PUBLISHED for public API)
     const statusParam = searchParams.get("status")
-    if (apiTokenType !== "full-access" && statusParam && statusParam !== "PUBLISHED") {
+    const wantsUnpublished = !!statusParam && statusParam !== "PUBLISHED"
+    const mayReadUnpublished = apiTokenType === "full-access" || (wantsUnpublished && await canListPrivateDrafts(actor, contentTypeSlug))
+    if (wantsUnpublished && !mayReadUnpublished) {
       return logResponse(NextResponse.json(
         { error: "A full-access API token is required to read non-published content" },
         { status: 403 }
       ))
     }
-    const status = apiTokenType === "full-access" ? (statusParam || "PUBLISHED") : "PUBLISHED"
+    const status = mayReadUnpublished ? (statusParam || "PUBLISHED") : "PUBLISHED"
 
     if (!isWorkflowStatus(status)) {
       return logResponse(NextResponse.json({ error: "Invalid content status" }, { status: 400 }))
@@ -528,11 +530,9 @@ export async function POST(
       {
         contentTypeSlug,
         data: body.data as Record<string, unknown>,
-        // Headless callers create DRAFT; the service enforces this for members
-        // and visitors. A form token writes only to private inbox types (checked
-        // by authorizeActor), so its submissions are stored as received
-        // (PUBLISHED) and the site can read them back with its read-only key.
-        status: isFormToken(actor) ? "PUBLISHED" : "DRAFT",
+        // Headless callers always create DRAFT, whatever `status` the body
+        // asks for: staff review a submission before it counts as published.
+        status: "DRAFT",
       },
     )
     if (!result.ok) {

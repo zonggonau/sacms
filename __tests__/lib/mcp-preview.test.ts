@@ -73,6 +73,8 @@ it("edits Folio Reka on one URL, saves a version, stops, and opens the saved sou
   const saved = await call("save_preview_changes", { expectedSourceVersion: started.sourceVersion })
   expect(saved.version).toBe(2)
   expect((await call("stop_preview")).status).toBe("stopped")
+  expect(await call("get_preview_url")).toMatchObject({ status: "inactive", reason: expect.stringContaining("stopped") })
+  await expect(call("list_preview_files")).rejects.toThrow("Preview is not ready: The preview was stopped")
   disk.clear()
   const reopened = await call("start_preview")
   expect(Sandbox.create).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: "prj_next" }))

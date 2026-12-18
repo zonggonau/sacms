@@ -203,7 +203,7 @@ export function registerSchemaTools(server: McpServer) {
           slug: z.string().describe("URL-safe slug (e.g. 'articles', 'products')"),
           description: z.string().optional().describe("Description of this collection"),
           showInCms: z.boolean().default(true).describe("Whether to display in CMS sidebar"),
-          publicAccess: z.enum(["public", "private"]).optional().describe("\"private\": neither visitors nor signed-in members can read entries through the public API (only server-side API tokens) (form inboxes such as registrations or complaints; the site submits with process.env.SACMS_FORM_TOKEN from a Server Action and reads entries back with SACMS_API_KEY). Omitted on create: public, except slugs that look like a form inbox, which become private."),
+          publicAccess: z.enum(["public", "private"]).optional().describe("\"private\": neither visitors nor signed-in members can read entries through the public API (only server-side API tokens) (form inboxes such as registrations or complaints; the site submits with process.env.SACMS_FORM_TOKEN from a Server Action and reads entries back with SACMS_API_KEY and status DRAFT). Omitted on create: public, except slugs that look like a form inbox, which become private."),
           fields: z.array(
             z.object({
               name: z.string().describe("Field display name (e.g. 'Title', 'Price')"),
@@ -306,7 +306,7 @@ export function registerSchemaTools(server: McpServer) {
           name: z.string().optional().describe("New display name. Omit if unchanged — do not pass null."),
           description: z.string().optional().describe("New description. Omit if unchanged — do not pass null."),
           showInCms: z.boolean().optional().describe("Show in CMS navigation"),
-          publicAccess: z.enum(["public", "private"]).optional().describe("\"private\": neither visitors nor signed-in members can read entries through the public API (only server-side API tokens) (form inboxes such as registrations or complaints; the site submits with process.env.SACMS_FORM_TOKEN from a Server Action and reads entries back with SACMS_API_KEY). Omitted on create: public, except slugs that look like a form inbox, which become private."),
+          publicAccess: z.enum(["public", "private"]).optional().describe("\"private\": neither visitors nor signed-in members can read entries through the public API (only server-side API tokens) (form inboxes such as registrations or complaints; the site submits with process.env.SACMS_FORM_TOKEN from a Server Action and reads entries back with SACMS_API_KEY and status DRAFT). Omitted on create: public, except slugs that look like a form inbox, which become private."),
           addFields: z.array(
             z.object({
               name: z.string(),

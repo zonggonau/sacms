@@ -39,6 +39,8 @@ export type PublicApiActor =
       /** Granular permissions ("read" | "write" | "delete") when available. */
       permissions?: ApiKeyPermission[]
       tokenId: string
+      /** Issued by SaCMS to a site's own server (hosting deploy or Sandbox preview), not created by a user. */
+      managed?: boolean
       /** true when the credential is an `ApiKey` row (vs `ApiToken`) */
       isApiKey: boolean
     }
@@ -209,6 +211,7 @@ export async function resolvePublicApiActor(
         accessLevel,
         permissions: effectivePerms,
         tokenId: apiToken.id,
+        managed: apiToken.type === "service" || apiToken.type === "preview",
         isApiKey: false,
       },
     }
@@ -287,9 +290,14 @@ export async function isPrivateContentType(tenantId: string, tenantSlug: string,
   return !(await canPerform(tenantId, SYSTEM_ROLES.PUBLIC, contentTypeSlug, "find", tenantDb))
 }
 
-/** A create-only form token (SACMS_FORM_TOKEN), as opposed to a write-capable key. */
-export function isFormToken(actor: PublicApiActor) {
-  return actor.kind === "api-token" && !!actor.permissions?.includes("create") && !actor.permissions.includes("write")
+/**
+ * A site's own server key (SACMS_API_KEY) may list unreviewed entries of a
+ * private Content Type, e.g. to show a member the forms they submitted. Drafts
+ * of public types, and keys created by users, still need full access.
+ */
+export async function canListPrivateDrafts(actor: PublicApiActor, contentTypeSlug: string) {
+  return actor.kind === "api-token" && !!actor.managed && !!actor.permissions?.includes("read") &&
+    (await isPrivateContentType(actor.tenantId, actor.tenantSlug, contentTypeSlug))
 }
 
 /** Whether this actor is allowed to see non-published content. */

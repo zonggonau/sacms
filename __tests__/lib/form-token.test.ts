@@ -9,7 +9,7 @@ vi.mock("@/lib/permissions-engine", () => ({
   SYSTEM_ROLES: { PUBLIC: "public", AUTHENTICATED: "authenticated" },
 }))
 
-import { authorizeActor, isFormToken, type PublicApiActor } from "@/lib/public-api-actor"
+import { authorizeActor, canListPrivateDrafts, type PublicApiActor } from "@/lib/public-api-actor"
 
 const formToken: PublicApiActor = {
   kind: "api-token", tenantId: "t1", tenantSlug: "rsud", accessLevel: "read-only", permissions: ["create"], tokenId: "tok", isApiKey: false,
@@ -36,10 +36,15 @@ describe("form token (SACMS_FORM_TOKEN)", () => {
     }
   })
 
-  it("is told apart from a write-capable key", () => {
-    expect(isFormToken(formToken)).toBe(true)
-    expect(isFormToken({ ...formToken, permissions: ["create", "write"] })).toBe(false)
-    expect(isFormToken({ ...formToken, permissions: ["read"] })).toBe(false)
-    expect(isFormToken({ kind: "public", tenantId: "t1", tenantSlug: "rsud" } as PublicApiActor)).toBe(false)
+  it("lets only the site's own read key list drafts, and only of a private type", async () => {
+    const siteKey: PublicApiActor = { ...formToken, permissions: ["read"], managed: true }
+    canPerform.mockResolvedValue(false)
+    expect(await canListPrivateDrafts(siteKey, "pengaduan")).toBe(true)
+    expect(await canListPrivateDrafts({ ...siteKey, managed: false }, "pengaduan")).toBe(false)
+    expect(await canListPrivateDrafts({ ...formToken, managed: true }, "pengaduan")).toBe(false)
+    expect(await canListPrivateDrafts({ kind: "member", tenantId: "t1", tenantSlug: "rsud", memberId: "m1", roleSlug: "authenticated" }, "pengaduan")).toBe(false)
+    expect(await canListPrivateDrafts({ kind: "public", tenantId: "t1", tenantSlug: "rsud", roleSlug: "public" }, "pengaduan")).toBe(false)
+    canPerform.mockResolvedValue(true)
+    expect(await canListPrivateDrafts(siteKey, "posts")).toBe(false)
   })
 })
