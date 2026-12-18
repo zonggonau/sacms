@@ -67,9 +67,11 @@ import { PageHeader } from "@/components/ui/page-header"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { copyToClipboard } from "@/lib/clipboard"
 import { downloadSafeCsv } from "@/lib/csv-client"
+import { MEMBER_AUTH_ENDPOINTS, memberAuthId } from "@/lib/api/member-auth-endpoints"
 import { toast } from "sonner"
 import type { MemberField } from "@/lib/member-fields"
 import { MemberFieldsCard } from "./member-fields-card"
+import { PendingMemberChanges } from "../pending-member-changes"
 
 interface Member {
   id: string
@@ -124,20 +126,6 @@ const STATUS_BADGES: Record<string, { label: string; variant: "default" | "secon
   suspended: { label: "Ditangguhkan", variant: "destructive" },
   pending_verification: { label: "Menunggu", variant: "secondary" },
 }
-
-const AUTH_ENDPOINTS = [
-  { method: "POST", path: "register", desc: "Daftar pengguna baru (native SaCMS)" },
-  { method: "POST", path: "login", desc: "Login & dapatkan JWT + refresh token" },
-  { method: "POST", path: "refresh", desc: "Rotasi refresh token → JWT baru" },
-  { method: "GET / PATCH", path: "me", desc: "Baca / ubah profil pengguna login" },
-  { method: "POST", path: "change-password", desc: "Ubah kata sandi saat login" },
-  { method: "POST", path: "forgot-password", desc: "Kirim email kode reset kata sandi" },
-  { method: "POST", path: "reset-password", desc: "Terapkan kata sandi baru dengan kode" },
-  { method: "POST", path: "email-confirmation", desc: "Konfirmasi kode verifikasi email" },
-  { method: "POST", path: "send-email-confirmation", desc: "Kirim ulang email verifikasi" },
-  { method: "GET / DELETE", path: "sessions", desc: "Lihat / cabut sesi perangkat milik sendiri" },
-  { method: "POST", path: "logout", desc: "Cabut refresh token saat logout" },
-] as const
 
 function RegistrationPolicyCard({
   tenantSlug,
@@ -457,9 +445,9 @@ function RegistrationPolicyCard({
               Gunakan endpoint berikut di frontend Next.js / mobile app Anda (Strapi-compat juga tersedia di <code className="font-mono">/auth/local</code> &amp; <code className="font-mono">/users/me</code>):
             </p>
             <div className="grid gap-1.5 sm:grid-cols-2">
-              {AUTH_ENDPOINTS.map((ep) => (
+              {MEMBER_AUTH_ENDPOINTS.map((ep) => (
                 <div
-                  key={ep.path}
+                  key={memberAuthId(ep)}
                   className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border bg-muted/20 text-xs"
                 >
                   <div className="min-w-0">
@@ -471,20 +459,30 @@ function RegistrationPolicyCard({
                     </div>
                     <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{ep.desc}</p>
                   </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 shrink-0"
-                    onClick={() => handleCopyEndpoint(ep.path)}
-                    title="Salin URL endpoint"
-                  >
-                    {copiedPath === ep.path ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-500" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </Button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Button variant="ghost" size="sm" className="h-7 px-2 text-[11px]" asChild>
+                      <Link
+                        href={`/dashboard/${tenantSlug}/developer/api?tab=rest&auth=${encodeURIComponent(memberAuthId(ep))}`}
+                        aria-label={`Coba ${ep.method} ${ep.path} di API Explorer`}
+                      >
+                        Coba
+                      </Link>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7"
+                      onClick={() => handleCopyEndpoint(ep.path)}
+                      title="Salin URL endpoint"
+                    >
+                      {copiedPath === ep.path ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1163,6 +1161,7 @@ export function MembersClient({
         </button>
       </div>
 
+      <PendingMemberChanges tenantSlug={tenantSlug} />
       <RegistrationPolicyCard tenantSlug={tenantSlug} canonicalSlug={canonicalSlug} initial={policy} roles={assignableRoles} />
       <MemberFieldsCard tenantSlug={tenantSlug} initial={memberFields} />
 

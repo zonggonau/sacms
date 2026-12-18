@@ -176,7 +176,8 @@ Inventaris lengkap dan SOP operasional resmi untuk **SaCMS Global MCP (`v2.1.0` 
 | `get_next_step` | Menunjukkan langkah berikutnya dan tautan halaman dashboard workspace yang relevan. |
 | `get_infrastructure_status` | Memeriksa kesiapan non-sensitif workspace: mode DB (shared/BYODB), storage (platform/BYOS), hosting plan, domain, env key names, versi MCP, scope izin, starter lock, dan rilis aktif. |
 | `list_catalog_templates` | Menjelajahi katalog Website Template terbit langsung dari Workspace MCP sebelum memanggil `apply_website_template`. |
-| `inspect_member_roles` | Memeriksa konfigurasi registrasi Member dan matriks RBAC izin baca/tulis Member per Content Type. |
+| `inspect_member_roles` | Memeriksa konfigurasi registrasi Member dan matriks RBAC izin baca/tulis Member per Content Type, serta status pengajuan perubahan. |
+| `request_member_changes` | Mengajukan perubahan field, peran, peran bawaan, atau izin Member. Baru berlaku setelah admin workspace menyetujuinya di halaman Peran & Perizinan. |
 | `get_full_schema` | Mengambil skema lengkap workspace: seluruh Content Type, Single Type, dan Component beserta field-nya. |
 | `list_field_types` | Daftar 36 tipe field SaCMS lengkap dengan `options`, `relationSlug`, dan `entryValueShape`. |
 | `get_api_info` | Dokumentasi REST/GraphQL API workspace dengan base URL otomatis, sintaks filter/populate, dan contoh kode Next.js. |

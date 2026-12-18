@@ -6,7 +6,7 @@ import { z } from "zod"
 export const MEMBER_FIELD_TYPES = ["text", "textarea", "number", "boolean", "date", "select", "email", "phone", "url"] as const
 export type MemberFieldType = (typeof MEMBER_FIELD_TYPES)[number]
 
-const memberFieldSchema = z.object({
+export const memberFieldSchema = z.object({
   slug: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/, "Slug field harus diawali huruf dan hanya berisi huruf, angka, _ atau -"),
   name: z.string().trim().min(1, "Nama field wajib diisi").max(80),
   type: z.enum(MEMBER_FIELD_TYPES),

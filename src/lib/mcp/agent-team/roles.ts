@@ -101,7 +101,7 @@ export const AGENT_ROLE_DEFINITIONS: Record<AgentTeamRole, AgentRoleDefinition> 
     },
     recommendedTools: {
       global: ["get_schema_template", "list_preview_files", "read_preview_file", "apply_preview_changes"],
-      workspace: ["get_full_schema", "get_api_info", "inspect_api_capabilities", "get_or_create_api_key", "list_deployment_env", "add_deployment_env", "create_webhook", "test_webhook", "read_preview_file"],
+      workspace: ["get_full_schema", "get_api_info", "get_openapi_spec", "inspect_member_roles", "request_member_changes", "inspect_api_capabilities", "get_or_create_api_key", "list_deployment_env", "add_deployment_env", "create_webhook", "test_webhook", "read_preview_file"],
     },
   },
   frontend: {

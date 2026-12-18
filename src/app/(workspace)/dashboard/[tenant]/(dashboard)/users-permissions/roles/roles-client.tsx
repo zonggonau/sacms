@@ -43,6 +43,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { toast } from "sonner"
+import { PendingMemberChanges } from "../pending-member-changes"
 
 const ACTIONS = ["find", "findOne", "create", "update", "delete"] as const
 type Action = (typeof ACTIONS)[number]
@@ -931,6 +932,8 @@ export function RolesClient({ tenantSlug, roles: initialRoles, contentTypes }: P
           }
         }}
       />
+
+      <PendingMemberChanges tenantSlug={tenantSlug} />
 
       <div className="grid gap-6 md:grid-cols-[260px_1fr]">
         {/* Role list */}

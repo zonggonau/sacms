@@ -112,7 +112,7 @@ describe("MCP v5.3 Website Quality Upgrades (Tahap 1-4)", () => {
   describe("Tahap 3: Curated Design System Presets & Guidance Parity", () => {
 
     it("removes the old catalog contradiction from workspace playbook and bumps versions", () => {
-      expect(WORKSPACE_MCP_VERSION).toBe("6.1.0")
+      expect(WORKSPACE_MCP_VERSION).toBe("6.2.0")
       expect(GLOBAL_MCP_VERSION).toBe("3.1.0")
       const playbook = buildWorkspacePlaybook("Acme")
       expect(playbook).not.toContain("not through this MCP server")

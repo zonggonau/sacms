@@ -249,6 +249,7 @@ const RAW_TOOLS: RawToolDef[] = [
   // ── API, Capabilities & Member RBAC ──
   { name: "inspect_api_capabilities", category: "platform", hint: "read-only", summary: "Periksa scope aktif MCP token (read, write, delete, schema, webhooks, env) untuk menentukan operasi yang diizinkan." },
   { name: "inspect_member_roles", category: "platform", hint: "read-only", summary: "Inspeksi daftar Member Role (public, authenticated, custom) dan matriks izin Content Type tanpa mengekspos PII." },
+  { name: "request_member_changes", category: "platform", hint: "write", summary: "Mengajukan perubahan field, peran, atau izin Member. Baru berlaku setelah admin workspace menyetujuinya di dashboard; tidak memberi akses ke data pengguna." , args: ["reason", "changes"] },
   { name: "get_api_info", category: "platform", hint: "read-only", summary: "Dokumentasi REST/GraphQL API spesifik workspace ini beserta base URL, sintaks filter, dan contoh kode Next.js.", args: ["baseUrl?"] },
 
   // ── Multi-AI Agent Team Orchestration (8 Roles) ──

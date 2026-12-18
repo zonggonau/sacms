@@ -88,6 +88,7 @@ export const WORKSPACE_TOOL_SCOPES: Record<string, Scope> = {
   query_content: "read",
   read_preview_file: "read",
   rename_content_type_group: "schema",
+  request_member_changes: "schema",
   reorder_content_type_groups: "schema",
   reparent_content_type_group: "schema",
   reset_or_abort_agent_team: "write",
