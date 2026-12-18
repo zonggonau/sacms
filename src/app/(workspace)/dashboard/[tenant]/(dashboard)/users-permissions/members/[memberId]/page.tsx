@@ -1,7 +1,8 @@
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/lib/auth"
 import { notFound, redirect } from "next/navigation"
-import { getTenantDbById } from "@/lib/database"
+import { db, getTenantDbById } from "@/lib/database"
+import { readMemberFields } from "@/lib/member-fields"
 import { getTenantAccess } from "@/lib/tenant-access"
 import { isWorkspaceAdmin } from "@/lib/rbac/staff"
 import { ensureSystemRoles } from "@/lib/permissions-engine"
@@ -63,10 +64,12 @@ export default async function MemberDetailPage({
   ])
 
   if (!member) notFound()
+  const tenant = await db.tenant.findUnique({ where: { id: access.tenantId }, select: { memberFields: true } })
 
   return (
     <MemberDetailClient
       tenantSlug={tenantSlug}
+      memberFields={readMemberFields(tenant?.memberFields)}
       roles={roles.filter((r) => r.slug !== "public")}
       initialMember={{
         id: member.id,

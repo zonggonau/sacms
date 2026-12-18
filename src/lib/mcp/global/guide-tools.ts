@@ -573,7 +573,7 @@ export function registerGuideTools(server: McpServer) {
           skipSingleTypeCheck: z.boolean().optional().describe("Set true only when the user asked for Content Types before the main Single Types are filled."),
           contentTypeAccess: z.array(z.object({
             slug: z.string().min(1).describe("Slug of a Content Type already in this Schema Template."),
-            publicAccess: z.enum(["public", "private"]).describe("\"private\": neither visitors nor signed-in members can read its entries through the public API (only server-side API tokens). \"public\": anyone can read published entries."),
+            publicAccess: z.enum(["public", "private"]).describe("\"private\": visitors cannot read its entries through the public API; a signed-in member can read only the entries they created (server-side API tokens read all). \"public\": anyone can read published entries."),
           })).max(100).optional().describe(
             "Change who can read EXISTING Content Types without resending the schema. Updates the stored schema and applies the rule to the demo workspace right away. Can be combined with `add` or `schema`.",
           ),

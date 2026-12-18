@@ -12,6 +12,7 @@ import { ensureSystemRoles } from "@/lib/permissions-engine"
 import { guardMemberAuth } from "@/lib/member-auth-guard"
 import { authCorsPreflight } from "@/lib/member-auth-cors"
 import { sendMemberVerificationEmail } from "@/lib/mail"
+import { checkMemberMetadata, readMemberFields, resolveDefaultMemberRole } from "@/lib/member-fields"
 import crypto from "crypto"
 
 export async function OPTIONS(
@@ -77,7 +78,7 @@ export async function POST(
 
     const policy = await db.tenant.findUnique({
       where: { id: tenant.id },
-      select: { allowMemberRegistration: true, requireMemberEmailVerification: true },
+      select: { allowMemberRegistration: true, requireMemberEmailVerification: true, memberFields: true, memberDefaultRole: true },
     })
     if (policy && !policy.allowMemberRegistration) {
       return NextResponse.json(
@@ -96,6 +97,8 @@ export async function POST(
     }
 
     const { email, password, name, avatar, metadata } = parsed.data
+    const metadataError = checkMemberMetadata(readMemberFields(policy?.memberFields), metadata ?? {}, { actor: "member", complete: true })
+    if (metadataError) return NextResponse.json({ error: metadataError }, { status: 400, headers: CORS_HEADERS })
     const tenantDb = (await getTenantDb(tenant.slug)) as any
 
     // Check if email already registered in this tenant
@@ -132,7 +135,7 @@ export async function POST(
         passwordHash,
         name: name || null,
         avatar: avatar || null,
-        role: "authenticated",
+        role: await resolveDefaultMemberRole(tenantDb, tenant.id, policy?.memberDefaultRole),
         status: requireVerification ? "pending_verification" : "active",
         emailVerified: requireVerification ? null : new Date(),
         metadata: metadata || {},

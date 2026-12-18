@@ -425,7 +425,7 @@ export function buildOpenApiSpec(options: {
                 password: { type: "string", minLength: 8 },
                 name: { type: "string" },
                 avatar: { type: "string", format: "uri" },
-                metadata: { type: "object" },
+                metadata: { type: "object", description: "Custom member fields. When the workspace defines member fields, unknown keys and admin-only fields are refused." },
               },
               required: ["email", "password"],
             },
@@ -461,10 +461,10 @@ export function buildOpenApiSpec(options: {
   paths["/auth/refresh"] = {
     post: {
       summary: "Exchange a refresh token for a new access token",
-      description: "The refresh token is single-use and rotated on every call — the response's refreshToken replaces the one sent in, which stops working.",
+      description: "The refresh token is single-use and rotated on every call — the response's refreshToken replaces the one sent in, which stops working. Send rotate: false when you cannot store a new refresh token: only a new access token is issued and the refresh token stays valid.",
       operationId: "refreshMemberSession",
       tags: ["Authentication"],
-      requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { refreshToken: { type: "string" } }, required: ["refreshToken"] } } } },
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { refreshToken: { type: "string" }, rotate: { type: "boolean", default: true } }, required: ["refreshToken"] } } } },
       responses: {
         "200": {
           description: "New tokens issued.",
@@ -524,6 +524,43 @@ export function buildOpenApiSpec(options: {
         "200": { description: "Profile updated.", content: { "application/json": { schema: { type: "object", properties: { message: { type: "string" }, user: { $ref: "#/components/schemas/MemberUser" } } } } } },
         "400": { description: "currentPassword missing/incorrect when changing password." },
       },
+    },
+  }
+
+  paths["/auth/sessions"] = {
+    get: {
+      summary: "List the signed-in member's own active sessions",
+      operationId: "listMemberSessions",
+      tags: ["Authentication"],
+      security: [{ BearerAuth: [] }],
+      responses: {
+        "200": { description: "Active sessions.", content: { "application/json": { schema: { type: "object", properties: { sessions: { type: "array", items: { type: "object", properties: { id: { type: "string" }, userAgent: { type: "string", nullable: true }, ipAddress: { type: "string", nullable: true }, createdAt: { type: "string", format: "date-time" }, expiresAt: { type: "string", format: "date-time" } } } } } } } } },
+        "401": { description: "Missing or invalid access token." },
+      },
+    },
+    delete: {
+      summary: "Revoke the signed-in member's own sessions",
+      description: "Send sessionId to revoke one session, keepRefreshToken to revoke every other one, or no body to revoke all. Access tokens already issued stay valid until they expire (15 minutes).",
+      operationId: "revokeMemberSessions",
+      tags: ["Authentication"],
+      security: [{ BearerAuth: [] }],
+      requestBody: { content: { "application/json": { schema: { type: "object", properties: { sessionId: { type: "string" }, keepRefreshToken: { type: "string" } } } } } },
+      responses: {
+        "200": { description: "Sessions revoked." },
+        "401": { description: "Missing or invalid access token." },
+        "404": { description: "sessionId is not an active session of this member." },
+      },
+    },
+  }
+
+  paths["/auth/send-email-confirmation"] = {
+    post: {
+      summary: "Send the verification email again",
+      description: "Always responds 200 for a valid email address, whether or not it is registered or still unverified.",
+      operationId: "resendMemberConfirmation",
+      tags: ["Authentication"],
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { email: { type: "string", format: "email" } }, required: ["email"] } } } },
+      responses: { "200": { description: "Request accepted." }, "400": { description: "Invalid email." } },
     },
   }
 

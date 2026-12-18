@@ -30,6 +30,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { toast } from "sonner"
+import type { MemberField } from "@/lib/member-fields"
+import { MemberFieldInputs } from "../member-field-inputs"
 
 interface MemberDetail {
   id: string
@@ -69,12 +71,24 @@ const STATUS_BADGES: Record<string, { label: string; variant: "default" | "secon
 
 const MAX_METADATA_BYTES = 16384
 
+/** The JSON being edited, or null while it does not parse. */
+function parseMetadata(text: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(text)
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
 export function MemberDetailClient({
   tenantSlug,
   initialMember,
   initialSessions,
   roles,
+  memberFields,
 }: {
+  memberFields: MemberField[]
   tenantSlug: string
   initialMember: MemberDetail
   initialSessions: MemberSessionItem[]
@@ -532,7 +546,18 @@ export function MemberDetailClient({
           </Badge>
         </CardHeader>
         <CardContent className="space-y-3">
+          {memberFields.length > 0 && (
+            <MemberFieldInputs
+              fields={memberFields}
+              values={parseMetadata(metadataText)}
+              onChange={(next) => {
+                setMetadataText(JSON.stringify(next, null, 2))
+                setMetadataError(null)
+              }}
+            />
+          )}
           <Textarea
+            aria-label="Metadata JSON"
             value={metadataText}
             onChange={(e) => {
               setMetadataText(e.target.value)

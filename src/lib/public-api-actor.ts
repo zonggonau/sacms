@@ -23,6 +23,7 @@ import { db, getTenantDb } from "@/lib/database"
 import { verifyMemberAccessToken } from "@/lib/member-auth"
 import {
   canPerform,
+  resolveGrant,
   resolveRoleFromJwt,
   SYSTEM_ROLES,
   type ContentAction,
@@ -282,6 +283,23 @@ export async function authorizeActor(
         ? "Authentication required for this action"
         : `Role "${roleSlug}" is not permitted to ${action} "${contentTypeSlug}"`,
   }
+}
+
+/**
+ * Authorize a read and say whether it is limited to the member's own entries.
+ * When `ownerId` is set the caller MUST filter by `createdBy = ownerId` and must
+ * not share its cache between members.
+ */
+export async function authorizeRead(
+  actor: PublicApiActor,
+  contentTypeSlug: string,
+  action: "find" | "findOne",
+): Promise<{ denial: { status: number; error: string } | null; ownerId: string | null }> {
+  if (actor.kind === "member") {
+    const grant = await resolveGrant(actor.tenantId, actor.roleSlug, contentTypeSlug, action, await getTenantDb(actor.tenantSlug))
+    if (grant === "own") return { denial: null, ownerId: actor.memberId }
+  }
+  return { denial: await authorizeActor(actor, contentTypeSlug, action), ownerId: null }
 }
 
 /** Closed to anonymous visitors: the only types a form token may write to. */

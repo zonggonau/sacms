@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { z } from "zod"
-import { getTenantDbById } from "@/lib/database"
+import { db, getTenantDbById } from "@/lib/database"
 import { invalidatePermissionCache } from "@/lib/permissions-engine"
 import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
 import { logAudit } from "@/lib/audit-log"
@@ -60,6 +60,10 @@ export const DELETE = withStaffAuth(
     const role = await tenantDb.memberRole.findFirst({ where: { id: roleId, tenantId: access.tenantId } })
     if (!role) return apiError("not_found", { message: "Role not found" })
     if (role.isSystem) return apiError("forbidden", { message: "System roles cannot be deleted" })
+    const policy = await db.tenant.findUnique({ where: { id: access.tenantId }, select: { memberDefaultRole: true } })
+    if (policy?.memberDefaultRole === role.slug) {
+      return apiError("conflict", { message: "Role ini adalah role bawaan untuk pendaftar baru. Pilih role bawaan lain dulu di halaman Pengguna Aplikasi, lalu hapus." })
+    }
 
     // Member.role is a plain slug with no foreign key, so check & delete atomically when supported.
     const runDelete = async (tx: typeof tenantDb) => {

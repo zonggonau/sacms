@@ -49,7 +49,7 @@ export const schemaTemplateModelSchema = z.object({
   description: z.string().optional(),
   fields: z.array(schemaTemplateFieldSchema),
   dummyData: z.array(z.record(z.string(), z.any())).optional(),
-  publicAccess: z.enum(["public", "private"]).optional().describe("Content Types only. \"private\": neither visitors nor signed-in members can read its entries through the public API (only server-side API tokens) (a form inbox such as registrations or complaints; the site submits with process.env.SACMS_FORM_TOKEN from a Server Action and reads entries back with SACMS_API_KEY and status DRAFT). Omitted: public, except slugs that look like a form inbox, which default to private."),
+  publicAccess: z.enum(["public", "private"]).optional().describe("Content Types only. \"private\": visitors cannot read its entries through the public API; a signed-in member can read only the entries they created (server-side API tokens read all) (a form inbox such as registrations or complaints; the site submits with process.env.SACMS_FORM_TOKEN from a Server Action and reads entries back with SACMS_API_KEY and status DRAFT). Omitted: public, except slugs that look like a form inbox, which default to private."),
   // Content Types only — Single Types have no grouping concept anywhere in
   // SaCMS (ContentTypeGroup has no relation to SingleType), so this is
   // simply ignored by materialize/serialize for a singleType/component

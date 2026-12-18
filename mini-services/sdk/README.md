@@ -201,6 +201,17 @@ await sacms.auth.logout(session.refreshToken);
 await sacms.auth.forgotPassword(email);
 await sacms.auth.resetPassword({ code, password, passwordConfirmation });
 await sacms.auth.confirmEmail(code);
+await sacms.auth.resendConfirmation(email);
+
+// Signed-in devices: list them, or sign the other ones out
+const { sessions } = await sacms.auth.sessions(session.accessToken);
+await sacms.auth.revokeSessions(session.accessToken, { keepRefreshToken: session.refreshToken });
+
+// Act as the member: entries belong to them, and private types return only their own
+const asMember = new SaCMS({ baseUrl, tenant, token: session.accessToken });
+await asMember.collection("pendaftaran").create({ data: { nama: "Budi" } });
+const mine = await asMember.collection("pendaftaran").findMany({ status: "DRAFT" });
+// In Next.js: const asMember = await getMemberClient(); from "@sacms/sdk/next/auth"
 ```
 
 ---

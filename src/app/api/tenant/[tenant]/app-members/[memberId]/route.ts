@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { z } from "zod"
-import { getTenantDbById } from "@/lib/database"
+import { db, getTenantDbById } from "@/lib/database"
+import { checkMemberMetadata, readMemberFields } from "@/lib/member-fields"
 import { hashMemberPassword } from "@/lib/member-auth"
 import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
 import { logAudit } from "@/lib/audit-log"
@@ -82,6 +83,12 @@ export const PATCH = withStaffAuth(
         select: { id: true },
       })
       if (!known) return apiError("validation", { message: `Unknown member role: ${rest.role}` })
+    }
+
+    if (rest.metadata) {
+      const policy = await db.tenant.findUnique({ where: { id: access.tenantId }, select: { memberFields: true } })
+      const problem = checkMemberMetadata(readMemberFields(policy?.memberFields), rest.metadata, { actor: "admin" })
+      if (problem) return apiError("validation", { message: problem })
     }
 
     const data: Record<string, unknown> = { ...rest }

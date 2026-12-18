@@ -9,6 +9,7 @@ import { isWorkflowStatus } from "@/lib/content-workflow-rules"
 import {
   resolvePublicApiActor,
   authorizeActor,
+  authorizeRead,
   toContentActor,
   serviceErrorStatus,
   canListPrivateDrafts,
@@ -72,7 +73,8 @@ export async function GET(
     }
     const actor = resolution.actor
 
-    const denial = await authorizeActor(actor, contentTypeSlug, "find")
+    // ownerId is set when this member may only read entries they created.
+    const { denial, ownerId } = await authorizeRead(actor, contentTypeSlug, "find")
     if (denial) {
       return logResponse(NextResponse.json({ error: denial.error }, { status: denial.status }))
     }
@@ -168,7 +170,7 @@ export async function GET(
     // Status (default: only PUBLISHED for public API)
     const statusParam = searchParams.get("status")
     const wantsUnpublished = !!statusParam && statusParam !== "PUBLISHED"
-    const mayReadUnpublished = apiTokenType === "full-access" || (wantsUnpublished && await canListPrivateDrafts(actor, contentTypeSlug))
+    const mayReadUnpublished = apiTokenType === "full-access" || ownerId !== null || (wantsUnpublished && await canListPrivateDrafts(actor, contentTypeSlug))
     if (wantsUnpublished && !mayReadUnpublished) {
       return logResponse(NextResponse.json(
         { error: "A full-access API token is required to read non-published content" },
@@ -189,7 +191,7 @@ export async function GET(
           ? `full:${apiTokenId}`
           : "token-ro"
         : actor.kind === "member"
-          ? `member:${actor.roleSlug}`
+          ? ownerId ? `own:${ownerId}` : `member:${actor.roleSlug}`
           : "public"
     const cacheControl =
       cacheScope === "public"
@@ -227,6 +229,7 @@ export async function GET(
       tenantId: tenantId,
       status,
       deletedAt: null,
+      ...(ownerId ? { createdBy: ownerId } : {}),
     }
 
     // Parse advanced filters
@@ -269,6 +272,11 @@ export async function GET(
       ]
       const queryParams: unknown[] = [contentType.id, tenantId, status]
       let paramIdx = 4
+      if (ownerId) {
+        whereParts.push(`"createdBy" = $${paramIdx}`)
+        queryParams.push(ownerId)
+        paramIdx += 1
+      }
 
       // Apply advanced filters
       const filterResult = buildFilterSQL(conditions, orGroups, paramIdx)

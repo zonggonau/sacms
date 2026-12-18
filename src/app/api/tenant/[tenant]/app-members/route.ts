@@ -4,6 +4,8 @@ import { db, getTenantDbById } from "@/lib/database"
 import { hashMemberPassword } from "@/lib/member-auth"
 import { withStaffAuth, apiError, readJson } from "@/lib/api/route-helpers"
 import { logAudit } from "@/lib/audit-log"
+import { checkMemberMetadata, memberFieldsSchema, readMemberFields } from "@/lib/member-fields"
+import type { Prisma } from "@prisma/client"
 
 const LIST_FIELDS = {
   id: true, email: true, name: true, avatar: true, role: true, status: true,
@@ -59,6 +61,8 @@ const CreateMemberSchema = z.object({
 })
 
 const PolicySchema = z.object({
+  memberFields: memberFieldsSchema.optional(),
+  memberDefaultRole: z.string().regex(/^[a-z0-9-]{1,60}$/).optional(),
   allowMemberRegistration: z.boolean().optional(),
   requireMemberEmailVerification: z.boolean().optional(),
   memberEmailConfirmationRedirect: safeRedirectUrlSchema,
@@ -145,7 +149,18 @@ export const PATCH = withStaffAuth(
     const body = await readJson(request, PolicySchema)
     if (!body.ok) return body.response
 
-    const data: Record<string, boolean | string | string[] | null> = {}
+    const data: Prisma.TenantUpdateInput = {}
+    if (body.data.memberFields !== undefined) data.memberFields = body.data.memberFields
+    if (body.data.memberDefaultRole !== undefined) {
+      const slug = body.data.memberDefaultRole
+      if (slug === "public") return apiError("validation", { message: 'The "public" role is reserved for unauthenticated requests' })
+      if (slug !== "authenticated") {
+        const tenantDb = await getTenantDbById(access.tenantId)
+        const known = await tenantDb.memberRole.findFirst({ where: { tenantId: access.tenantId, slug }, select: { id: true } })
+        if (!known) return apiError("validation", { message: `Unknown member role: ${slug}` })
+      }
+      data.memberDefaultRole = slug
+    }
     if (body.data.allowMemberRegistration !== undefined) {
       data.allowMemberRegistration = body.data.allowMemberRegistration
     }
@@ -171,6 +186,8 @@ export const PATCH = withStaffAuth(
         memberEmailConfirmationRedirect: true,
         memberPasswordResetRedirect: true,
         allowedAuthOrigins: true,
+        memberFields: true,
+        memberDefaultRole: true,
       },
     })
     logAudit({
@@ -179,7 +196,7 @@ export const PATCH = withStaffAuth(
       action: "app_members.policy_updated",
       entity: "Tenant",
       entityId: access.tenantId,
-      data,
+      data: body.data,
     })
     return NextResponse.json({ policy: tenant }, { headers: { "Cache-Control": "private, no-store" } })
   },
@@ -197,6 +214,12 @@ export const POST = withStaffAuth(
     }
 
     const tenantDb = await getTenantDbById(access.tenantId)
+
+    if (metadata) {
+      const policy = await db.tenant.findUnique({ where: { id: access.tenantId }, select: { memberFields: true } })
+      const problem = checkMemberMetadata(readMemberFields(policy?.memberFields), metadata, { actor: "admin" })
+      if (problem) return apiError("validation", { message: problem })
+    }
 
     if (role !== "authenticated") {
       const known = await tenantDb.memberRole.findFirst({

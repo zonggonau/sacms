@@ -21,6 +21,9 @@ export async function OPTIONS(
 
 const RefreshSchema = z.object({
   refreshToken: z.string().min(1, "Refresh token wajib diisi"),
+  /** false: only a new access token; the refresh token stays valid. For callers
+   *  that cannot store a new one, e.g. a Next.js Server Component. */
+  rotate: z.boolean().default(true),
 })
 
 export async function POST(
@@ -33,8 +36,9 @@ export async function POST(
 
     const guard = await guardMemberAuth(request, tenantSlug, {
       endpoint: "refresh",
-      limit: 20,
+      limit: 300,
       windowSeconds: 300,
+      tokenBased: true,
     })
     if (!guard.ok) {
       return NextResponse.json({ error: guard.error }, {
@@ -59,7 +63,7 @@ export async function POST(
       )
     }
 
-    const { refreshToken } = parsed.data
+    const { refreshToken, rotate } = parsed.data
     const tenantDb = (await getTenantDb(tenant.slug)) as any
     const hashedToken = hashMemberRefreshToken(refreshToken)
 
@@ -103,6 +107,20 @@ export async function POST(
 
     if (session.member.status !== "active") {
       return NextResponse.json({ error: "Member account is inactive or suspended." }, { status: 403, headers: CORS_HEADERS })
+    }
+
+    if (!rotate) {
+      const { token, expiresIn } = signMemberAccessToken({
+        sub: session.member.id,
+        email: session.member.email,
+        tenantId: tenant.id,
+        tenantSlug: tenant.slug,
+        role: session.member.role,
+      })
+      return NextResponse.json(
+        { message: "Access token issued", accessToken: token, refreshToken, expiresIn, tokenType: "Bearer" },
+        { status: 200, headers: CORS_HEADERS },
+      )
     }
 
     // ── Atomic Token Rotation (prevents TOCTOU concurrent refresh replay) ────

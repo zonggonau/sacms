@@ -13,6 +13,7 @@ import {
 import {
   resolvePublicApiActor,
   authorizeActor,
+  authorizeRead,
   serviceErrorStatus,
   type PublicApiActor,
 } from "@/lib/public-api-actor"
@@ -243,7 +244,8 @@ export async function GET(
     }
     const actor = resolution.actor
 
-    const denial = await authorizeActor(actor, contentTypeSlug, "findOne")
+    // ownerId is set when this member may only read entries they created.
+    const { denial, ownerId } = await authorizeRead(actor, contentTypeSlug, "findOne")
     if (denial) {
       return logResponse(NextResponse.json({ error: denial.error }, { status: denial.status }))
     }
@@ -329,7 +331,7 @@ export async function GET(
           ? `full:${apiTokenId}`
           : "token-ro"
         : actor.kind === "member"
-          ? `member:${actor.roleSlug}`
+          ? ownerId ? `own:${ownerId}` : `member:${actor.roleSlug}`
           : "public"
     const cacheControl =
       cacheScope === "public"
@@ -360,7 +362,8 @@ export async function GET(
           { id: entryIdOrDocId },
           { documentId: entryIdOrDocId },
         ],
-        ...(apiTokenType === "full-access" ? {} : { status: "PUBLISHED" as const }),
+        // Members may see their own entry whatever its status, e.g. a form still under review.
+        ...(ownerId ? { createdBy: ownerId } : apiTokenType === "full-access" ? {} : { status: "PUBLISHED" as const }),
       },
     })
 

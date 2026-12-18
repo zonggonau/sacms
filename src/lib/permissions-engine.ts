@@ -45,8 +45,20 @@ export function getSystemDefaultPermissions(roleSlug: string): Record<ContentAct
   return null
 }
 
+/**
+ * Is this grant limited to the member's own entries? Writes are unless
+ * conditions.owner is false; reads are only when conditions.owner is true.
+ */
+export function isOwnOnly(action: string, conditions: unknown): boolean {
+  const owner = (conditions as { owner?: unknown } | null)?.owner
+  if (action === "update" || action === "delete") return owner !== false
+  return (action === "find" || action === "findOne") && owner === true
+}
+
+/** "own" = read allowed, but only for entries the member created (conditions.owner === true on find/findOne). */
+type Grant = boolean | "own"
 type PermissionMap = {
-  [contentTypeSlug: string]: Partial<Record<ContentAction, boolean>>
+  [contentTypeSlug: string]: Partial<Record<ContentAction, Grant>>
 }
 
 async function getCachedPermissions(
@@ -143,7 +155,9 @@ async function loadPermissions(
     if (!map[perm.contentTypeSlug]) {
       map[perm.contentTypeSlug] = {}
     }
-    map[perm.contentTypeSlug][perm.action as ContentAction] = perm.granted
+    const isRead = perm.action === "find" || perm.action === "findOne"
+    const ownOnly = isRead && perm.granted && isOwnOnly(perm.action, perm.conditions)
+    map[perm.contentTypeSlug][perm.action as ContentAction] = ownOnly ? "own" : perm.granted
   }
 
   return map
@@ -161,6 +175,18 @@ export async function canPerform(
   action: ContentAction,
   client: PrismaClient = db
 ): Promise<boolean> {
+  // "own" is NOT a yes here: a caller that does not filter by owner must be refused.
+  return (await resolveGrant(tenantId, roleSlug, contentTypeSlug, action, client)) === true
+}
+
+/** Like canPerform, but reports "own" so the caller can filter by owner. */
+export async function resolveGrant(
+  tenantId: string,
+  roleSlug: string,
+  contentTypeSlug: string,
+  action: ContentAction,
+  client: PrismaClient = db
+): Promise<Grant> {
   // Try cache
   let permissions = await getCachedPermissions(tenantId, roleSlug)
 
