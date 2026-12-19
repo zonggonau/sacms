@@ -12,25 +12,27 @@ export function AboutSection({ about }: { about: AboutData | null }) {
   ].filter((fact) => fact.label && fact.value)
 
   return (
-    <section id="about" className="border-b border-border scroll-mt-20">
-      <div className="max-w-6xl mx-auto px-5 sm:px-6 py-16 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-12">
+    <section id="about" className="border-b border-border/60 scroll-mt-20">
+      <div className="max-w-6xl mx-auto px-5 sm:px-6 py-20 sm:py-24 grid items-center grid-cols-1 lg:grid-cols-12 gap-12">
         <div className="lg:col-span-7 space-y-5">
-          <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground text-balance">{about.title}</h2>
+          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight leading-tight text-foreground text-balance">{about.title}</h2>
           <div
             className="space-y-4 text-lg text-muted-foreground leading-relaxed"
             dangerouslySetInnerHTML={{ __html: sanitizeHtml(about.description) }}
           />
-          {about.mission && <p className="text-lg text-foreground leading-relaxed">{about.mission}</p>}
-        </div>
-        <div className="lg:col-span-4 lg:col-start-9 space-y-8">
-          {about.image && (
-            <Image src={about.image} alt="Tim SaCMS" width={640} height={420} className="w-full h-auto rounded-md border border-border" />
+          {about.mission && (
+            <p className="rounded-2xl border border-border/70 bg-card shadow-sm p-6 text-lg font-medium text-foreground leading-relaxed">{about.mission}</p>
           )}
-          <dl className="divide-y divide-border border-y border-border">
+        </div>
+        <div className="lg:col-span-5 space-y-5">
+          {about.image && (
+            <Image src={about.image} alt="Tim SaCMS" width={640} height={420} className="w-full h-auto rounded-2xl border border-border/70 shadow-sm" />
+          )}
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {facts.map((fact) => (
-              <div key={fact.label} className="py-4">
+              <div key={fact.label} className="rounded-2xl border border-border/70 bg-card shadow-sm flex flex-col-reverse justify-end gap-1 p-6">
                 <dt className="text-sm text-muted-foreground">{fact.label}</dt>
-                <dd className="text-lg font-medium text-foreground">{fact.value}</dd>
+                <dd className="text-xl font-bold tracking-tight text-foreground">{fact.value}</dd>
               </div>
             ))}
           </dl>

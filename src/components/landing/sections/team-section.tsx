@@ -7,26 +7,26 @@ export function TeamSection({ owners }: { owners: readonly OwnerItem[] }) {
   if (owners.length === 0) return null
 
   return (
-    <section id="team" className="border-b border-border scroll-mt-20">
-      <div className="max-w-6xl mx-auto px-5 sm:px-6 py-16 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-8">
-        <SectionHeading className="lg:col-span-4" title="Tim" />
-        <ul className="lg:col-span-8 divide-y divide-border border-y border-border">
+    <section id="team" className="border-b border-border/60 bg-muted/40 scroll-mt-20">
+      <div className="max-w-6xl mx-auto px-5 sm:px-6 py-20 sm:py-24 space-y-12">
+        <SectionHeading title="Tim" />
+        <ul className="flex flex-wrap justify-center gap-5 sm:gap-6">
           {owners.map((owner) => (
-            <li key={owner.name} className="py-6 flex gap-5">
+            <li key={owner.name} className="rounded-2xl border border-border/70 bg-card shadow-sm flex w-full flex-col sm:w-[calc(50%-0.75rem)] lg:w-[calc(33.333%-1rem)] items-center gap-5 p-7 text-center">
               {owner.avatar_url && (
                 <Image
                   src={owner.avatar_url}
                   alt={`Foto ${owner.name}`}
-                  width={72}
-                  height={72}
-                  className="h-[72px] w-[72px] rounded-md object-cover shrink-0"
+                  width={104}
+                  height={104}
+                  className="h-[104px] w-[104px] rounded-full object-cover shrink-0"
                 />
               )}
               <div className="min-w-0">
-                <h3 className="text-lg font-semibold text-foreground">{owner.name}</h3>
-                <p className="text-sm text-muted-foreground">{owner.role}</p>
+                <h3 className="text-lg font-bold text-foreground">{owner.name}</h3>
+                <p className="text-sm font-medium text-primary">{owner.role}</p>
                 <div
-                  className="mt-2 text-base text-muted-foreground leading-relaxed [&_p]:mb-0"
+                  className="mt-3 text-[15px] text-muted-foreground leading-relaxed [&_p]:mb-0"
                   dangerouslySetInnerHTML={{ __html: sanitizeHtml(owner.bio) }}
                 />
                 {owner.linkedin && (
