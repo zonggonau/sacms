@@ -2,10 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useSession } from "next-auth/react"
-import { Handshake, Plus, Loader2, Search, RefreshCw, TrendingUp, Trophy, Layers } from "lucide-react"
+import { Plus, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { Card } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -15,7 +22,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
-import { formatRupiah } from "@/lib/utils"
+import { EMPTY_COMPANY_PROFILE, rupiah, type CompanyProfile } from "@/lib/proposal-document"
+import { CompanyProfileDialog } from "@/components/admin/proposals/company-profile-dialog"
 import { ProposalKanbanBoard } from "@/components/admin/proposals/proposal-kanban-board"
 import { ProposalCreateDialog } from "@/components/admin/proposals/proposal-create-dialog"
 import {
@@ -36,12 +44,20 @@ export default function ProposalsPage() {
   const [ownerFilter, setOwnerFilter] = useState("all")
   const [createOpen, setCreateOpen] = useState(false)
   const [detailProposal, setDetailProposal] = useState<Proposal | null>(null)
+  const [company, setCompany] = useState<CompanyProfile>(EMPTY_COMPANY_PROFILE)
+  const [companyOpen, setCompanyOpen] = useState(false)
+  const [lostId, setLostId] = useState<string | null>(null)
+  const [lostReason, setLostReason] = useState("")
 
   const fetchProposals = useCallback(
     async (signal?: AbortSignal) => {
       setRefreshing(true)
       try {
-        const res = await fetch("/api/admin/proposals", { signal })
+        const [res, companyRes] = await Promise.all([
+          fetch("/api/admin/proposals", { signal }),
+          fetch("/api/admin/proposals/company-profile", { signal }),
+        ])
+        if (companyRes.ok) setCompany((await companyRes.json()).profile)
         const body = await res.json().catch(() => ({}))
         if (res.ok) {
           setProposals(body.proposals || [])
@@ -86,7 +102,7 @@ export default function ProposalsPage() {
       const body = await res.json().catch(() => ({}))
       if (!res.ok) {
         setProposals(previous)
-        toast({ variant: "destructive", title: "Gagal Mengubah Stage", description: body.error })
+        toast({ variant: "destructive", title: "Gagal Mengubah Tahap", description: body.error })
         return false
       }
       setProposals((prev) => prev.map((p) => (p.id === id ? { ...p, ...body.proposal } : p)))
@@ -99,8 +115,22 @@ export default function ProposalsPage() {
     }
   }
 
+  const requestStageChange = (id: string, stage: ProposalStage) => {
+    if (stage === "lost") {
+      setLostReason("")
+      setLostId(id)
+    } else {
+      void handleStageChange(id, stage)
+    }
+  }
+
+  const confirmLost = async () => {
+    if (lostId && (await handleStageChange(lostId, "lost", lostReason.trim() || undefined))) setLostId(null)
+  }
+
   const handleCreated = (proposal: Proposal) => {
     setProposals((prev) => [proposal, ...prev])
+    setDetailProposal(proposal)
   }
 
   const handleUpdated = (proposal: Proposal) => {
@@ -123,7 +153,8 @@ export default function ProposalsPage() {
         p.institutionName.toLowerCase().includes(q) ||
         (p.institutionType || "").toLowerCase().includes(q) ||
         (p.contactName || "").toLowerCase().includes(q) ||
-        (p.contactEmail || "").toLowerCase().includes(q)
+        (p.contactEmail || "").toLowerCase().includes(q) ||
+        (p.letterNumber || "").toLowerCase().includes(q)
       )
     })
   }, [proposals, search, ownerFilter, session?.user?.id])
@@ -135,125 +166,125 @@ export default function ProposalsPage() {
     const wonList = proposals.filter((p) => p.stage === "won")
     const wonValue = wonList.reduce((acc, p) => acc + (p.estimatedValueIdr || 0), 0)
     const closedTotal = wonList.length + proposals.filter((p) => p.stage === "lost").length
-    const winRate = closedTotal > 0 ? Math.round((wonList.length / closedTotal) * 100) : 0
+    const winRate = closedTotal > 0 ? Math.round((wonList.length / closedTotal) * 100) : null
     return { activeValue, wonValue, wonCount: wonList.length, winRate }
   }, [proposals])
 
   return (
-    <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
-            <Handshake className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-black tracking-tight text-foreground">Penawaran</h1>
-              <Badge variant="outline" className="text-[10px] font-bold">
-                {proposals.length} Total
-              </Badge>
-            </div>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Pipeline penawaran kerja sama ke instansi — UMKM, sekolah, pemerintah, dan lainnya.
-            </p>
-          </div>
+    <div className="p-4 md:p-6 lg:p-8 w-full max-w-7xl mx-auto space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold">Penawaran</h1>
+          <p className="text-sm text-muted-foreground">
+            Surat penawaran untuk pemerintah, sekolah, usaha, agensi, dan perorangan.
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => fetchProposals()}
-            disabled={refreshing}
-            className="rounded-xl font-bold h-9 text-xs border-border/80"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${refreshing ? "animate-spin" : ""}`} />
-            Muat Ulang
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" size="icon" onClick={() => fetchProposals()} disabled={refreshing} aria-label="Muat ulang">
+            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
           </Button>
-          <Button size="sm" onClick={() => setCreateOpen(true)} className="rounded-xl font-bold h-9 text-xs">
-            <Plus className="h-4 w-4 mr-1.5" /> Penawaran Baru
+          <Button variant="outline" onClick={() => setCompanyOpen(true)} disabled={loading}>
+            Identitas perusahaan
+          </Button>
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="mr-1.5 h-4 w-4" /> Penawaran baru
           </Button>
         </div>
       </div>
 
-      {/* Pipeline Summary KPI */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <Card className="rounded-2xl border border-border/80 bg-card p-4 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Pipeline Aktif</p>
-            <p className="text-lg font-black text-foreground mt-0.5">{formatRupiah(pipelineStats.activeValue)}</p>
-          </div>
-          <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-            <Layers className="h-4 w-4" />
-          </div>
-        </Card>
-        <Card className="rounded-2xl border border-emerald-500/20 bg-card p-4 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-              Nilai Deal Won ({pipelineStats.wonCount})
-            </p>
-            <p className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
-              {formatRupiah(pipelineStats.wonValue)}
-            </p>
-          </div>
-          <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-            <Trophy className="h-4 w-4" />
-          </div>
-        </Card>
-        <Card className="rounded-2xl border border-border/80 bg-card p-4 shadow-xs flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Win Rate</p>
-            <p className="text-lg font-black text-foreground mt-0.5">{pipelineStats.winRate}%</p>
-          </div>
-          <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-            <TrendingUp className="h-4 w-4" />
-          </div>
-        </Card>
-      </div>
+      {!loading && (!company.legalName || !company.address || !company.signerName) && (
+        <p className="rounded-md border px-3 py-2 text-sm">
+          Identitas perusahaan belum lengkap. Surat belum bisa diterbitkan sampai nama resmi, alamat, dan penanda tangan diisi.
+        </p>
+      )}
 
-      {/* Search & Filter */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-          <Input
-            placeholder="Cari instansi, jenis, nama kontak, atau email..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 h-9 rounded-xl text-xs bg-muted/20 border-border/80"
-          />
+      <dl className="grid gap-x-8 gap-y-3 border-y py-4 sm:grid-cols-3">
+        <div>
+          <dt className="text-sm text-muted-foreground">Nilai yang sedang ditawarkan</dt>
+          <dd className="text-lg font-semibold tabular-nums">{rupiah(pipelineStats.activeValue)}</dd>
         </div>
+        <div>
+          <dt className="text-sm text-muted-foreground">Nilai kontrak ({pipelineStats.wonCount})</dt>
+          <dd className="text-lg font-semibold tabular-nums">{rupiah(pipelineStats.wonValue)}</dd>
+        </div>
+        <div>
+          <dt className="text-sm text-muted-foreground">Penawaran yang menjadi kontrak</dt>
+          <dd className="text-lg font-semibold tabular-nums">
+            {pipelineStats.winRate === null ? "Belum ada data" : `${pipelineStats.winRate}%`}
+          </dd>
+        </div>
+      </dl>
+
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <Input
+          type="search"
+          aria-label="Cari penawaran"
+          placeholder="Cari klien, kontak, atau nomor surat"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="sm:max-w-sm"
+        />
         <Select value={ownerFilter} onValueChange={setOwnerFilter}>
-          <SelectTrigger className="w-full sm:w-[190px] h-9 rounded-xl text-xs border-border/80">
-            <SelectValue placeholder="Filter PIC" />
+          <SelectTrigger className="w-full sm:w-52" aria-label="Penanggung jawab">
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Semua Penawaran</SelectItem>
-            <SelectItem value="mine">Ditugaskan ke Saya</SelectItem>
-            <SelectItem value="unassigned">Belum Ada PIC</SelectItem>
+            <SelectItem value="all">Semua penawaran</SelectItem>
+            <SelectItem value="mine">Tanggung jawab saya</SelectItem>
+            <SelectItem value="unassigned">Belum ada penanggung jawab</SelectItem>
           </SelectContent>
         </Select>
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-20 text-muted-foreground">
-          <Loader2 className="h-6 w-6 animate-spin" />
-        </div>
+        <p className="py-16 text-center text-sm text-muted-foreground">Memuat penawaran...</p>
       ) : (
         <ProposalKanbanBoard
           proposals={filteredProposals}
           onOpenDetail={setDetailProposal}
-          onStageChange={handleStageChange}
+          onStageChange={requestStageChange}
         />
       )}
 
       <ProposalCreateDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={handleCreated} />
       <ProposalDetailDialog
         proposal={detailProposal}
+        company={company}
         staffMembers={staffMembers}
         onOpenChange={(open) => !open && setDetailProposal(null)}
         onUpdated={handleUpdated}
         onDeleted={handleDeleted}
-        onStageChange={handleStageChange}
+        onStageChange={requestStageChange}
       />
+      {companyOpen && (
+        <CompanyProfileDialog
+          profile={company}
+          canEdit={session?.user?.role === "super_admin"}
+          onClose={() => setCompanyOpen(false)}
+          onSaved={setCompany}
+        />
+      )}
+      <Dialog open={lostId !== null} onOpenChange={(open) => !open && setLostId(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">Penawaran tidak berlanjut</DialogTitle>
+            <DialogDescription>Catat alasannya untuk bahan evaluasi tim. Boleh dikosongkan.</DialogDescription>
+          </DialogHeader>
+          <Textarea
+            aria-label="Alasan"
+            rows={3}
+            maxLength={1000}
+            value={lostReason}
+            onChange={(e) => setLostReason(e.target.value)}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setLostId(null)}>
+              Batal
+            </Button>
+            <Button onClick={confirmLost}>Simpan</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

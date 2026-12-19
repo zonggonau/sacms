@@ -9,6 +9,7 @@ import { NextResponse } from "next/server"
 import { db } from "@/lib/database"
 import { withAdminAuth, apiError, readJson } from "@/lib/api/route-helpers"
 import { logAudit, AuditAction } from "@/lib/audit-log"
+import { MAX_VALUE_IDR } from "@/lib/proposal-document"
 import { isValidStage } from "@/lib/proposal-stages"
 import { z } from "zod"
 
@@ -43,7 +44,7 @@ const CreateSchema = z.object({
   contactName: z.string().trim().max(255).optional(),
   contactEmail: z.string().trim().email().max(255).optional().or(z.literal("")),
   contactPhone: z.string().trim().max(50).optional(),
-  estimatedValueIdr: z.number().int().min(0).optional(),
+  estimatedValueIdr: z.number().int().min(0).max(MAX_VALUE_IDR).optional(),
   notes: z.string().trim().max(5000).optional(),
   assignedToId: z.string().trim().optional(),
   stage: z.string().trim().optional(),

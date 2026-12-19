@@ -7,10 +7,11 @@
  *   other staff members' active deals).
  */
 import { NextResponse } from "next/server"
-import { db } from "@/lib/database"
+import { db, type Prisma } from "@/lib/database"
 import { withAdminAuth, apiError, readJson } from "@/lib/api/route-helpers"
 import { logAudit, AuditAction } from "@/lib/audit-log"
-import { isValidStage, TERMINAL_STAGES } from "@/lib/proposal-stages"
+import { isValidStage, PROPOSAL_PEOPLE_INCLUDE, TERMINAL_STAGES } from "@/lib/proposal-stages"
+import { LETTER_FIELDS, MAX_VALUE_IDR, OfferSchema, offerTotal, rupiah } from "@/lib/proposal-document"
 import { z } from "zod"
 
 const ALLOW_ROLES = ["employee"]
@@ -42,13 +43,14 @@ const PatchSchema = z.object({
   contactName: z.string().trim().max(255).nullable().optional(),
   contactEmail: z.string().trim().email().max(255).nullable().optional().or(z.literal("")),
   contactPhone: z.string().trim().max(50).nullable().optional(),
-  estimatedValueIdr: z.number().int().min(0).nullable().optional(),
+  estimatedValueIdr: z.number().int().min(0).max(MAX_VALUE_IDR).nullable().optional(),
   notes: z.string().trim().max(5000).nullable().optional(),
   assignedToId: z.string().trim().nullable().optional(),
   stage: z.string().trim().optional(),
   lostReason: z.string().trim().max(1000).nullable().optional(),
   demoUrl: z.string().trim().url().max(2000).nullable().optional().or(z.literal("")),
   featuresText: z.string().trim().max(2000).nullable().optional(),
+  offer: OfferSchema.optional(),
 })
 
 export const PATCH = withAdminAuth(
@@ -60,6 +62,21 @@ export const PATCH = withAdminAuth(
     const body = await readJson(request, PatchSchema)
     if (!body.ok) return body.response
     const data = body.data
+
+    if (existing.issuedAt && LETTER_FIELDS.some((field) => data[field] !== undefined)) {
+      return apiError("validation", {
+        message: "Surat sudah diterbitkan dan isinya terkunci. Buat revisi untuk mengubahnya.",
+      })
+    }
+
+    // Once the work is itemised, the pipeline value follows the letter.
+    if (data.offer?.items.length) {
+      const total = offerTotal(data.offer.items)
+      if (total > MAX_VALUE_IDR) {
+        return apiError("validation", { message: `Total penawaran melebihi batas ${rupiah(MAX_VALUE_IDR)}.` })
+      }
+      data.estimatedValueIdr = total
+    }
 
     const newStage = data.stage
     if (newStage !== undefined && !isValidStage(newStage)) {
@@ -92,6 +109,7 @@ export const PATCH = withAdminAuth(
         ...(data.lostReason !== undefined ? { lostReason: data.lostReason } : {}),
         ...(data.demoUrl !== undefined ? { demoUrl: data.demoUrl || null } : {}),
         ...(data.featuresText !== undefined ? { featuresText: data.featuresText } : {}),
+        ...(data.offer !== undefined ? { offer: data.offer as Prisma.InputJsonValue } : {}),
         ...(stageChanged && newStage
           ? {
               stage: newStage,
@@ -99,6 +117,7 @@ export const PATCH = withAdminAuth(
             }
           : {}),
       },
+      include: PROPOSAL_PEOPLE_INCLUDE,
     })
 
     if (stageChanged) {
@@ -141,6 +160,12 @@ export const DELETE = withAdminAuth(
     if (!isSuperAdmin && !isDraftCreator) {
       return apiError("forbidden", {
         message: "Hanya Super Admin yang dapat menghapus penawaran aktif/selesai. Staf hanya dapat menghapus draft miliknya sendiri.",
+      })
+    }
+
+    if (existing.letterNumber) {
+      return apiError("validation", {
+        message: `Penawaran bernomor ${existing.letterNumber} disimpan sebagai arsip dan tidak dapat dihapus. Ubah tahapnya menjadi Tidak Berlanjut.`,
       })
     }
 
