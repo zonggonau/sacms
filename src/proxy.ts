@@ -2,7 +2,9 @@ import { matchesPreviewCredential, previewCredential, previewProbePath } from "@
 import { NextResponse } from "next/server"
 import type { NextRequest } from "next/server"
 import { rateLimit, RATE_LIMITS } from "@/lib/rate-limit"
+import { getToken } from "next-auth/jwt"
 import { getRedis } from "@/lib/redis"
+import { getPlatformSettings } from "@/lib/settings"
 import { getClientIp, isLoopbackIp } from "@/lib/client-ip"
 import { parseDomainInfo } from "@/lib/domain-parser"
 import { ROOT_DOMAIN } from "@/lib/portal-urls"
@@ -92,6 +94,19 @@ function escapeHtml(text: string): string {
 function renderMaintenanceHtml(message: string): string {
   const safeMessage = escapeHtml(message)
   return `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pemeliharaan Terjadwal — SaCMS</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,sans-serif;background:#09090b;color:#fafafa;padding:24px}main{max-width:460px;text-align:center;border:1px solid #27272a;border-radius:16px;padding:32px;background:#18181b}h1{margin:0 0 12px;font-size:20px}p{margin:0;color:#a1a1aa;line-height:1.6;font-size:14px}</style></head><body><main><h1>Sedang Dalam Pemeliharaan</h1><p>${safeMessage}</p></main></body></html>`
+}
+
+/** Super admins keep working during maintenance, as the settings page promises. */
+async function isSuperAdminRequest(request: NextRequest): Promise<boolean> {
+  const secureName = "__Secure-next-auth.session-token"
+  const secure = request.cookies.getAll().some((cookie) => cookie.name.startsWith(secureName))
+  const token = await getToken({
+    req: request,
+    secret: process.env.NEXTAUTH_SECRET,
+    secureCookie: secure,
+    cookieName: secure ? secureName : "next-auth.session-token",
+  }).catch(() => null)
+  return token?.role === "super_admin"
 }
 
 async function enforcePublicApiIpRateLimit(ip: string, request: NextRequest): Promise<NextResponse | null> {
@@ -265,7 +280,9 @@ export async function proxy(request: NextRequest) {
   // ==================== PLATFORM SETTINGS & MAINTENANCE CHECK ====================
   if (redis) {
     try {
-      const platformSettings = await redis.get<any>("system:platform-settings")
+      // The cache entry lives 5 minutes. Reload it when it has expired, otherwise
+      // maintenance mode and the IP blacklist would silently switch off.
+      const platformSettings = (await redis.get<any>("system:platform-settings")) ?? (await getPlatformSettings())
       if (platformSettings) {
         // 1. IP Blacklist check
         if (platformSettings.ipBlacklist) {
@@ -279,10 +296,14 @@ export async function proxy(request: NextRequest) {
         }
 
         // 2. Maintenance Mode check (only affects non-superadmin and non-whitelisted IPs)
-        // Always exempt /admin, /api/auth, /api/health, and /login so super admins can sign back
-        // in to turn off maintenance mode and container healthchecks stay green.
+        // Always exempt /admin and its API, /api/auth, /api/health, and /login so super admins can
+        // sign back in to turn off maintenance mode and container healthchecks stay green.
+        // Cron jobs (secret-protected) and payment notifications must not be lost either.
         const isMaintenanceExempt =
           pathname.startsWith("/admin") ||
+          pathname.startsWith("/api/admin/") ||
+          pathname.startsWith("/api/cron/") ||
+          pathname.startsWith("/api/billing/midtrans/webhooks") ||
           pathname.startsWith("/api/auth") ||
           pathname.startsWith("/api/health") ||
           pathname === "/login" ||
@@ -290,7 +311,7 @@ export async function proxy(request: NextRequest) {
 
         if (platformSettings.maintenanceMode === "true" && !isMaintenanceExempt) {
           const whitelist = (platformSettings.maintenanceIpWhitelist || "127.0.0.1").split(",").map((s: string) => s.trim())
-          if (!whitelist.includes(ip) && ip !== "::1") {
+          if (!whitelist.includes(ip) && ip !== "::1" && !(await isSuperAdminRequest(request))) {
             const message = platformSettings.maintenanceMessage || "Platform SaCMS sedang dalam pemeliharaan terjadwal."
             const wantsHtml = !pathname.startsWith("/api/") && (request.headers.get("accept") || "").includes("text/html")
             if (wantsHtml) {

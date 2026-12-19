@@ -158,6 +158,23 @@ function applyEnvFallbacks(settings: PlatformSettings): PlatformSettings {
 
 const CACHE_KEY = "system:platform-settings"
 
+const PLATFORM_SETTING_KEYS = Object.keys(DEFAULT_PLATFORM_SETTINGS) as (keyof PlatformSettings)[]
+
+/**
+ * The `settings` table also holds rows without a tenant that are not platform
+ * settings (`systemApiKey`, `starter-lock:template:*`). Letting them through
+ * put them in the admin form, which sent them back on save and had the whole
+ * save rejected as "unknown key", and exposed systemApiKey to the browser.
+ */
+function pickPlatformSettings(raw: object): PlatformSettings {
+  const source = raw as Record<string, unknown>
+  const out: Record<string, unknown> = { ...DEFAULT_PLATFORM_SETTINGS }
+  for (const key of PLATFORM_SETTING_KEYS) {
+    if (source[key] !== undefined && source[key] !== null) out[key] = source[key]
+  }
+  return out as unknown as PlatformSettings
+}
+
 function encryptSecretsForCache(settings: PlatformSettings): PlatformSettings {
   const out = { ...settings }
   for (const key of SECRET_SETTING_KEYS) {
@@ -183,13 +200,13 @@ function decryptSecretsFromCache(cached: PlatformSettings): PlatformSettings {
 async function readDbPlatformSettings(): Promise<PlatformSettings | null> {
   if (!db?.setting?.findMany) return null
   const settingsList = await db.setting.findMany({
-    where: { tenantId: null }
+    where: { tenantId: null, key: { in: PLATFORM_SETTING_KEYS } }
   })
   const map: Record<string, string> = {}
   for (const s of settingsList) {
     map[s.key] = s.value
   }
-  return { ...DEFAULT_PLATFORM_SETTINGS, ...map } as PlatformSettings
+  return pickPlatformSettings(map)
 }
 
 export async function getPlatformSettings(): Promise<PlatformSettings> {
@@ -198,7 +215,7 @@ export async function getPlatformSettings(): Promise<PlatformSettings> {
     try {
       const cached = await redis.get<PlatformSettings>(CACHE_KEY)
       if (cached && typeof cached === "object") {
-        const decrypted = decryptSecretsFromCache({ ...DEFAULT_PLATFORM_SETTINGS, ...cached })
+        const decrypted = decryptSecretsFromCache(pickPlatformSettings(cached))
         return applyEnvFallbacks(decrypted)
       }
     } catch {
