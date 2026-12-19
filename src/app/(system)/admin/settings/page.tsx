@@ -36,7 +36,10 @@ export default function AdminSettingsPage() {
   const { confirm, dialog: confirmDialog } = useConfirm()
 
   const [loading, setLoading] = useState(true)
-  const [savedMaintenanceMode, setSavedMaintenanceMode] = useState(false)
+  // Values as stored on the server. null until they have loaded, which also
+  // keeps Save disabled so the form defaults can never overwrite real settings.
+  const [savedSettings, setSavedSettings] = useState<Record<string, unknown> | null>(null)
+  const savedMaintenanceMode = savedSettings?.maintenanceMode === "true"
   const [saving, setSaving] = useState(false)
   const [purgingCache, setPurgingCache] = useState(false)
   const [testAiLoading, setTestAiLoading] = useState(false)
@@ -71,11 +74,18 @@ export default function AdminSettingsPage() {
       setShowMasks(prev => ({ ...prev, [maskField]: false }))
       return
     }
+    // A value typed but not saved yet only needs unmasking; fetching would replace it.
+    const current = (settings as Record<string, unknown>)[settingsKey]
+    if (!savedSettings || current !== savedSettings[settingsKey]) {
+      setShowMasks(prev => ({ ...prev, [maskField]: true }))
+      return
+    }
     try {
       const res = await fetch(`/api/admin/settings/reveal?key=${encodeURIComponent(settingsKey)}`)
       if (!res.ok) throw new Error("reveal failed")
       const data = await res.json()
       setSettings(prev => ({ ...prev, [settingsKey]: data.value ?? "" }))
+      setSavedSettings(prev => ({ ...prev, [settingsKey]: data.value ?? "" }))
       setShowMasks(prev => ({ ...prev, [maskField]: true }))
     } catch {
       toast({ variant: "destructive", title: "Gagal", description: "Gagal mengambil nilai rahasia." })
@@ -153,19 +163,17 @@ export default function AdminSettingsPage() {
     const load = async () => {
       try {
         const res = await fetch("/api/admin/settings", { signal: controller.signal })
-        if (res.ok) {
-          const data = await res.json().catch(() => ({}))
-          if (data.settings && Object.keys(data.settings).length > 0) {
-            setSettings((prev) => ({ ...prev, ...data.settings }))
-            setSavedMaintenanceMode(data.settings.maintenanceMode === "true")
-          }
-          if (data.envStatus) {
-            setEnvStatus(data.envStatus)
-          }
+        if (!res.ok) throw new Error("load failed")
+        const data = await res.json()
+        if (!data.settings) throw new Error("load failed")
+        setSettings((prev) => ({ ...prev, ...data.settings }))
+        setSavedSettings(data.settings)
+        if (data.envStatus) {
+          setEnvStatus(data.envStatus)
         }
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") return
-        toast({ variant: "destructive", title: "Gagal", description: "Gagal memuat pengaturan platform." })
+        toast({ variant: "destructive", title: "Gagal", description: "Gagal memuat pengaturan platform. Muat ulang halaman sebelum menyimpan." })
       } finally {
         setLoading(false)
       }
@@ -178,19 +186,28 @@ export default function AdminSettingsPage() {
   }, [status, session?.user?.id, session?.user?.role, session?.user?.email, toast])
 
   const handleSave = async () => {
+    if (!savedSettings) return
+    // Send only what changed, so an old value in another tab cannot block the save.
+    const changes = Object.fromEntries(
+      Object.entries(settings).filter(([key, value]) => value !== savedSettings[key])
+    )
+    if (Object.keys(changes).length === 0) {
+      toast({ title: "Tidak Ada Perubahan", description: "Semua pengaturan sudah tersimpan." })
+      return
+    }
     setSaving(true)
     try {
       const res = await fetch("/api/admin/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ settings }),
+        body: JSON.stringify({ settings: changes }),
       })
       const data = await res.json().catch(() => ({}))
       if (res.ok) {
-        setSavedMaintenanceMode(settings.maintenanceMode === "true")
-        toast({ title: "Pengaturan Berhasil Disimpan", description: "Seluruh parameter konfigurasi platform berhasil disinkronkan ke database & Redis cache." })
+        setSavedSettings(prev => ({ ...prev, ...changes }))
+        toast({ title: "Pengaturan Berhasil Disimpan", description: `${Object.keys(changes).length} pengaturan diperbarui.` })
       } else {
-        toast({ variant: "destructive", title: "Validasi Gagal", description: data.error || data.message || "Terjadi kesalahan saat menyimpan pengaturan platform." })
+        toast({ variant: "destructive", title: "Validasi Gagal", description: data.message || data.error || "Terjadi kesalahan saat menyimpan pengaturan platform." })
       }
     } catch {
       toast({ variant: "destructive", title: "Gagal Menyimpan", description: "Terjadi kesalahan jaringan saat menyimpan pengaturan platform." })
@@ -340,7 +357,7 @@ export default function AdminSettingsPage() {
             <div className="flex items-center gap-2.5">
               <Button 
                 onClick={handleSave} 
-                disabled={saving} 
+                disabled={saving || !savedSettings} 
                 className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs h-9 rounded-xl shadow-xs"
               >
                 {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
@@ -354,7 +371,7 @@ export default function AdminSettingsPage() {
             <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center gap-3 text-amber-800 dark:text-amber-300 shadow-xs">
               <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
               <div className="text-xs">
-                <strong className="font-bold">Mode Pemeliharaan Sedang Aktif:</strong> Dashboard workspace tenant saat ini dikunci untuk pengguna biasa.
+                <strong className="font-bold">Mode Pemeliharaan Sedang Aktif:</strong> Situs SaCMS, dashboard tenant, dan API konten sedang ditutup untuk umum.
                 {settings.maintenanceMode !== "true" && " (Draft dimatikan — klik Simpan Perubahan untuk membuka akses kembali.)"}
               </div>
             </div>
@@ -1142,7 +1159,7 @@ export default function AdminSettingsPage() {
                     <div className="flex items-center justify-between p-3.5 bg-muted/20 border border-border/60 rounded-xl">
                       <div className="space-y-0.5">
                         <Label className="text-xs font-bold text-foreground">Mode Pemeliharaan (Maintenance)</Label>
-                        <p className="text-[11px] text-muted-foreground">Kunci akses tenant saat maintenance terjadwal</p>
+                        <p className="text-[11px] text-muted-foreground">Tutup situs, dashboard, dan API konten sementara</p>
                       </div>
                       <Switch 
                         checked={settings.maintenanceMode === "true"}
@@ -1150,7 +1167,7 @@ export default function AdminSettingsPage() {
                           if (c) {
                             const ok = await confirm({
                               title: "Aktifkan Mode Pemeliharaan Global?",
-                              description: "Setelah disimpan, seluruh dashboard workspace tenant akan terkunci bagi pengguna biasa (kecuali IP pada whitelist & Super Admin).",
+                              description: "Setelah disimpan, situs SaCMS, seluruh dashboard tenant, dan API konten akan tertutup. Website pelanggan yang mengambil data dari API SaCMS ikut terganggu. Super Admin, IP pada whitelist, dan notifikasi pembayaran tetap bisa masuk.",
                               confirmLabel: "Aktifkan di Draft",
                               variant: "destructive",
                             })
