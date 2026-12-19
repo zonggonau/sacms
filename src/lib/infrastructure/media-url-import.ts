@@ -1,4 +1,5 @@
 import sharp from "sharp"
+import { getUploadPolicy } from "@/lib/upload-policy"
 import { assertPublicUrl, safeFetch, SsrfError } from "@/lib/safe-url"
 import {
   isAllowedMimeType,
@@ -223,6 +224,14 @@ export async function fetchRemoteMediaSafely(
     throw new MediaImportError(
       "UNSUPPORTED_MEDIA_TYPE",
       `Format file remote tidak didukung atau magic bytes tidak valid (${sniffed ?? "unknown"}).`,
+    )
+  }
+
+  const policy = await getUploadPolicy()
+  if (!policy.allowsMimeType(sniffed)) {
+    throw new MediaImportError(
+      "UNSUPPORTED_MEDIA_TYPE",
+      `Format ${sniffed} tidak diizinkan di platform ini. Yang diizinkan: ${policy.extensions.join(", ")}.`,
     )
   }
 

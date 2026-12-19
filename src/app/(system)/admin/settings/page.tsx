@@ -95,24 +95,16 @@ export default function AdminSettingsPage() {
   // Comprehensive Settings State with robust defaults
   const [settings, setSettings] = useState({
     // Tab 1: Platform & Workspace
-    siteName: "SaCMS",
-    siteDetail: "Smart Content Management System",
-    siteTagline: "Build smarter. Manage easier. Scale faster.",
     siteUrl: "",
     globalTenantId: "sacms-global",
     registrationMode: "open",
-    defaultUserPlan: "free",
-    maxWorkspacesPerUser: "1",
-    autoProvisionSeedData: "true",
-    defaultStorageLimitMb: "500",
 
     // Tab 2: Security & Gateway
     maintenanceMode: "false",
     maintenanceMessage: "Platform SaCMS sedang dalam pemeliharaan terjadwal. Silakan coba kembali beberapa saat lagi.",
     maintenanceIpWhitelist: "127.0.0.1",
-    apiRateLimitPerMinute: "120",
+    publicApiRateLimitPerMinute: "1000",
     ipBlacklist: "",
-    webhookMaxRetries: "3",
 
     // Tab 3: AI Engine (Vercel AI Gateway & SDK Core — one key, all models)
     aiGatewayApiKey: "",
@@ -120,7 +112,6 @@ export default function AdminSettingsPage() {
     vercelAccessToken: "",
     vercelTeamId: "",
     aiSdkDefaultModel: "google/gemini-2.5-flash",
-    freePlanAiMonthlyWords: "10000",
 
     // Tab 4: Email & SMTP Delivery
     resendApiKey: "",
@@ -138,10 +129,8 @@ export default function AdminSettingsPage() {
     midtransClientKey: "",
 
     // Tab 6: Storage & Dedicated Infrastructure
-    maxUploadFileSizeMb: "25",
-    allowedFileExtensions: ".jpg, .jpeg, .png, .webp, .svg, .pdf, .mp4",
-    autoWebpConvert: "true",
-    autoGenerateThumbnails: "true",
+    mediaMaxFileSizeMb: "10",
+    mediaAllowedExtensions: ".jpg, .jpeg, .png, .gif, .webp, .svg, .avif, .mp4, .webm, .mov, .pdf, .doc, .docx, .zip",
 
     // Retention
     auditLogRetentionDays: "90",
@@ -590,7 +579,7 @@ export default function AdminSettingsPage() {
                       <div className="flex items-center justify-between">
                         <CardTitle className="text-sm font-bold flex items-center gap-2 text-foreground">
                           <Bot className="h-4 w-4 text-primary" />
-                          Preferensi Model & Kuota
+                          Preferensi Model
                         </CardTitle>
                         <Badge variant="outline" className="text-[10px] bg-primary/5 text-primary border-primary/20 font-bold">
                           Content + Schema
@@ -612,16 +601,6 @@ export default function AdminSettingsPage() {
                         <p className="text-[10px] text-muted-foreground">
                           Dipakai oleh Content Assist, Smart Fill, Translate, dan AI Schema Generator.
                         </p>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Batas Kata / Kredit Bulanan Plan Free</Label>
-                        <Input
-                          type="number"
-                          value={settings.freePlanAiMonthlyWords}
-                          onChange={e => setSettings(prev => ({ ...prev, freePlanAiMonthlyWords: e.target.value }))}
-                          className="h-9 rounded-xl text-xs bg-muted/20 border-border/80"
-                        />
                       </div>
                     </CardContent>
                   </Card>
@@ -996,62 +975,29 @@ export default function AdminSettingsPage() {
                       Kebijakan & Batasan Upload Berkas
                     </CardTitle>
                     <CardDescription className="text-xs text-muted-foreground mt-0.5">
-                      Batas ukuran file, format yang diizinkan, dan kompresi media.
+                      Berlaku untuk unggahan ke pustaka media. Lampiran tiket bantuan dan foto profil punya batas sendiri.
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="p-5 space-y-4">
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Maks. Ukuran File (MB)</Label>
-                        <Input 
-                          type="number"
-                          value={settings.maxUploadFileSizeMb}
-                          onChange={e => setSettings(prev => ({ ...prev, maxUploadFileSizeMb: e.target.value }))}
-                          className="h-9 rounded-xl text-xs bg-muted/20 border-border/80"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Kuota Default Storage (MB)</Label>
-                        <Input 
-                          type="number"
-                          value={settings.defaultStorageLimitMb}
-                          onChange={e => setSettings(prev => ({ ...prev, defaultStorageLimitMb: e.target.value }))}
-                          className="h-9 rounded-xl text-xs bg-muted/20 border-border/80"
-                        />
-                      </div>
+                    <div className="space-y-1">
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Maks. Ukuran File (MB, 1 sampai 25)</Label>
+                      <Input 
+                        type="number"
+                        value={settings.mediaMaxFileSizeMb}
+                        onChange={e => setSettings(prev => ({ ...prev, mediaMaxFileSizeMb: e.target.value }))}
+                        className="h-9 rounded-xl text-xs bg-muted/20 border-border/80"
+                      />
                     </div>
 
                     <div className="space-y-1.5">
                       <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Ekstensi File yang Diizinkan</Label>
                       <Input 
-                        value={settings.allowedFileExtensions}
-                        onChange={e => setSettings(prev => ({ ...prev, allowedFileExtensions: e.target.value }))}
-                        placeholder=".jpg, .jpeg, .png, .webp, .svg, .pdf, .mp4"
+                        value={settings.mediaAllowedExtensions}
+                        onChange={e => setSettings(prev => ({ ...prev, mediaAllowedExtensions: e.target.value }))}
+                        placeholder=".jpg, .png, .webp, .pdf"
                         className="h-9 rounded-xl text-xs bg-muted/20 border-border/80 font-mono"
                       />
-                      <p className="text-[10px] text-muted-foreground">Pisahkan dengan koma. File di luar ekstensi ini akan ditolak otomatis.</p>
-                    </div>
-
-                    <div className="flex items-center justify-between p-3 bg-muted/20 border border-border/60 rounded-xl">
-                      <div className="space-y-0.5">
-                        <Label className="text-xs font-bold text-foreground">Otomatis Konversi WebP</Label>
-                        <p className="text-[10px] text-muted-foreground">Kompresi gambar upload menjadi WebP modern</p>
-                      </div>
-                      <Switch 
-                        checked={settings.autoWebpConvert === "true"}
-                        onCheckedChange={c => setSettings(prev => ({ ...prev, autoWebpConvert: c ? "true" : "false" }))}
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between p-3 bg-muted/20 border border-border/60 rounded-xl">
-                      <div className="space-y-0.5">
-                        <Label className="text-xs font-bold text-foreground">Generate Thumbnail Otomatis</Label>
-                        <p className="text-[10px] text-muted-foreground">Buat thumbnail responsif untuk media galeri CMS</p>
-                      </div>
-                      <Switch 
-                        checked={settings.autoGenerateThumbnails === "true"}
-                        onCheckedChange={c => setSettings(prev => ({ ...prev, autoGenerateThumbnails: c ? "true" : "false" }))}
-                      />
+                      <p className="text-[10px] text-muted-foreground">Pisahkan dengan koma. Format lain ditolak. Yang didukung: jpg, jpeg, png, gif, webp, svg, avif, mp4, webm, mov, pdf, doc, docx, zip.</p>
                     </div>
                   </CardContent>
                 </Card>
@@ -1095,32 +1041,14 @@ export default function AdminSettingsPage() {
                   <CardHeader className="p-5 pb-3 border-b border-border/60 bg-muted/20">
                     <CardTitle className="text-sm font-bold flex items-center gap-2 text-foreground">
                       <Globe className="h-4 w-4 text-primary" />
-                      Identitas Platform & Canonical Base URL
+                      URL Publik Platform
                     </CardTitle>
                     <CardDescription className="text-xs text-muted-foreground mt-0.5">
-                      Nama platform dan URL publik utama untuk pembuatan link aktivasi email, tautan reset password, dan sitemap.
+                      Alamat dasar untuk tautan di email, seperti aktivasi akun dan reset kata sandi.
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="p-5 space-y-4">
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      <div className="space-y-1.5">
-                        <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Nama Platform</Label>
-                        <Input 
-                          value={settings.siteName}
-                          onChange={e => setSettings(prev => ({ ...prev, siteName: e.target.value }))}
-                          placeholder="SaCMS"
-                          className="h-9 rounded-xl text-xs bg-muted/20 border-border/80"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Slogan / Tagline</Label>
-                        <Input 
-                          value={settings.siteTagline}
-                          onChange={e => setSettings(prev => ({ ...prev, siteTagline: e.target.value }))}
-                          placeholder="Smart Content Management System"
-                          className="h-9 rounded-xl text-xs bg-muted/20 border-border/80"
-                        />
-                      </div>
+                    <div className="max-w-md">
                       <div className="space-y-1.5">
                         <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                           Canonical Public URL
@@ -1209,13 +1137,14 @@ export default function AdminSettingsPage() {
                     </div>
 
                     <div className="space-y-1.5">
-                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Rate Limit Global (Request / Menit)</Label>
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Rate Limit API Publik (Request / Menit)</Label>
                       <Input 
                         type="number"
-                        value={settings.apiRateLimitPerMinute}
-                        onChange={e => setSettings(prev => ({ ...prev, apiRateLimitPerMinute: e.target.value }))}
+                        value={settings.publicApiRateLimitPerMinute}
+                        onChange={e => setSettings(prev => ({ ...prev, publicApiRateLimitPerMinute: e.target.value }))}
                         className="h-9 rounded-xl text-xs bg-muted/20 border-border/80"
                       />
+                      <p className="text-[10px] text-muted-foreground">Dihitung per IP dan per token. Terlalu rendah membuat website pelanggan gagal memuat konten.</p>
                     </div>
                   </CardContent>
                 </Card>

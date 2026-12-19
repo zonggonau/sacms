@@ -7,36 +7,26 @@ import {
   type PlatformSettings,
 } from "@/lib/settings"
 import { maskSecretSettings, isSecretSettingKey, isUnchangedSecretValue } from "@/lib/settings-secrets"
+import { findExtensionListProblem, MAX_CONFIGURABLE_FILE_SIZE_MB } from "@/lib/upload-policy"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { withAdminAuth, readJson, apiError } from "@/lib/api/route-helpers"
 
 const ALLOWED_PLATFORM_SETTING_KEY_LIST = [
-  "siteName",
-  "siteDetail",
-  "siteTagline",
   "siteUrl",
   "globalTenantId",
   "registrationMode",
-  "defaultUserPlan",
-  "maxWorkspacesPerUser",
-  "autoProvisionSeedData",
-  "defaultStorageLimitMb",
   "maintenanceMode",
   "maintenanceMessage",
   "maintenanceIpWhitelist",
-  "apiRateLimitPerMinute",
+  "publicApiRateLimitPerMinute",
   "ipBlacklist",
-  "webhookMaxRetries",
-  "maxUploadFileSizeMb",
-  "allowedFileExtensions",
-  "autoWebpConvert",
-  "autoGenerateThumbnails",
+  "mediaMaxFileSizeMb",
+  "mediaAllowedExtensions",
   "aiGatewayApiKey",
   "aiGatewayBaseUrl",
   "vercelAccessToken",
   "vercelTeamId",
   "aiSdkDefaultModel",
-  "freePlanAiMonthlyWords",
   "resendApiKey",
   "resendFrom",
   "smtpHost",
@@ -55,20 +45,13 @@ const ALLOWED_PLATFORM_SETTING_KEY_LIST = [
 const ALLOWED_PLATFORM_SETTING_KEYS = new Set<string>(ALLOWED_PLATFORM_SETTING_KEY_LIST)
 
 const BOOLEAN_SETTINGS = new Set<keyof PlatformSettings>([
-  "autoProvisionSeedData",
   "maintenanceMode",
-  "autoWebpConvert",
-  "autoGenerateThumbnails",
   "smtpSecure",
 ])
 
 const NUMERIC_BOUNDS: Partial<Record<keyof PlatformSettings, { min: number; max: number }>> = {
-  maxWorkspacesPerUser: { min: 1, max: 1000 },
-  defaultStorageLimitMb: { min: 10, max: 1048576 },
-  apiRateLimitPerMinute: { min: 10, max: 100000 },
-  webhookMaxRetries: { min: 0, max: 20 },
-  maxUploadFileSizeMb: { min: 1, max: 2048 },
-  freePlanAiMonthlyWords: { min: 0, max: 10000000 },
+  publicApiRateLimitPerMinute: { min: 10, max: 100000 },
+  mediaMaxFileSizeMb: { min: 1, max: MAX_CONFIGURABLE_FILE_SIZE_MB },
   smtpPort: { min: 1, max: 65535 },
   auditLogRetentionDays: { min: 1, max: 3650 },
   apiLogRetentionDays: { min: 1, max: 365 },
@@ -163,6 +146,10 @@ export const PUT = withAdminAuth(async (request, _context, { session }) => {
       message: `Nilai tidak valid atau di luar rentang untuk: ${invalidKeys.join(", ")}`,
     })
   }
+
+  const extensions = entries.find(([key]) => key === "mediaAllowedExtensions")
+  const extensionProblem = extensions ? findExtensionListProblem(String(extensions[1] ?? "")) : null
+  if (extensionProblem) return apiError("validation", { message: extensionProblem })
 
   const previousSettings = await getPlatformSettings()
 

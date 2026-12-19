@@ -4,27 +4,17 @@ import { SECRET_SETTING_KEYS } from "@/lib/settings-secrets"
 import { decryptValueIfNeeded, encryptValue } from "@/lib/ssh-crypto"
 
 export interface PlatformSettings {
-  siteName: string
-  siteDetail: string
-  siteTagline: string
   /** Canonical public base URL, used for links in outgoing emails. */
   siteUrl: string
   globalTenantId: string
   registrationMode: "open" | "invite_only" | "closed"
-  defaultUserPlan: string
-  maxWorkspacesPerUser: string
-  autoProvisionSeedData: string
-  defaultStorageLimitMb: string
   maintenanceMode: string
   maintenanceMessage: string
   maintenanceIpWhitelist: string
-  apiRateLimitPerMinute: string
+  publicApiRateLimitPerMinute: string
   ipBlacklist: string
-  webhookMaxRetries: string
-  maxUploadFileSizeMb: string
-  allowedFileExtensions: string
-  autoWebpConvert: string
-  autoGenerateThumbnails: string
+  mediaMaxFileSizeMb: string
+  mediaAllowedExtensions: string
 
   // Dynamic AI Engine (Vercel AI Gateway — one subscription, all models)
   aiGatewayApiKey: string
@@ -34,7 +24,6 @@ export interface PlatformSettings {
    *  API call (deploys, custom domains) and for AI Site's Vercel Sandbox. */
   vercelTeamId: string
   aiSdkDefaultModel: string
-  freePlanAiMonthlyWords: string
 
   // Dynamic Email / SMTP
   resendApiKey: string
@@ -57,26 +46,16 @@ export interface PlatformSettings {
 }
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
-  siteName: "SaCMS",
-  siteDetail: "Smart Content Management System",
-  siteTagline: "Build smarter. Manage easier. Scale faster.",
   siteUrl: "",
   globalTenantId: "sacms-global",
   registrationMode: "open",
-  defaultUserPlan: "free",
-  maxWorkspacesPerUser: "1",
-  autoProvisionSeedData: "true",
-  defaultStorageLimitMb: "500",
   maintenanceMode: "false",
   maintenanceMessage: "Platform SaCMS sedang dalam pemeliharaan terjadwal. Silakan coba kembali beberapa saat lagi.",
   maintenanceIpWhitelist: "127.0.0.1",
-  apiRateLimitPerMinute: "120",
+  publicApiRateLimitPerMinute: "1000",
   ipBlacklist: "",
-  webhookMaxRetries: "3",
-  maxUploadFileSizeMb: "25",
-  allowedFileExtensions: ".jpg, .jpeg, .png, .webp, .svg, .pdf, .mp4",
-  autoWebpConvert: "true",
-  autoGenerateThumbnails: "true",
+  mediaMaxFileSizeMb: "10",
+  mediaAllowedExtensions: ".jpg, .jpeg, .png, .gif, .webp, .svg, .avif, .mp4, .webm, .mov, .pdf, .doc, .docx, .zip",
 
   // AI Defaults
   aiGatewayApiKey: "",
@@ -90,7 +69,6 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   // Gateway model id, "provider/model" form — this one key drives both
   // content generation and schema generation.
   aiSdkDefaultModel: "google/gemini-2.5-flash",
-  freePlanAiMonthlyWords: "10000",
 
   // Email Defaults
   resendApiKey: "",

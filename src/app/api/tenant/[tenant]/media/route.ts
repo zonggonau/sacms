@@ -2,7 +2,8 @@ import { NextResponse } from "next/server"
 import crypto from "crypto"
 import { db, getTenantDb } from "@/lib/database"
 import { roleHasPermission, PERMISSIONS } from "@/lib/rbac/staff"
-import { isAllowedMimeType, isAllowedFileSize, validateMagicBytes, sniffMimeTypeFromBuffer, MAX_FILE_SIZE } from "@/lib/validations"
+import { isAllowedMimeType, validateMagicBytes, sniffMimeTypeFromBuffer } from "@/lib/validations"
+import { getUploadPolicy, MAX_UPLOAD_BATCH_BYTES } from "@/lib/upload-policy"
 import { deleteFromStorage, uploadTenantMedia, type UploadResult } from "@/lib/r2"
 import type { Media } from "@/lib/database"
 import { withStaffAuth, apiError } from "@/lib/api/route-helpers"
@@ -46,7 +47,8 @@ export const GET = withStaffAuth(async (request, context, { access }) => {
     ]
   }
 
-  const [media, total] = await Promise.all([
+  const [policy, media, total] = await Promise.all([
+    getUploadPolicy(),
     tenantDb.media.findMany({
       where,
       orderBy: { createdAt: "desc" },
@@ -59,6 +61,7 @@ export const GET = withStaffAuth(async (request, context, { access }) => {
   return NextResponse.json({
     media,
     meta: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
+    uploadPolicy: { maxFileSizeMb: policy.maxFileSizeMb, extensions: policy.extensions },
     permissions: {
       upload: roleHasPermission(access.role, PERMISSIONS.MEDIA_UPLOAD),
       delete: roleHasPermission(access.role, PERMISSIONS.MEDIA_DELETE),
@@ -82,6 +85,12 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
     return apiError("rate_limited", { message: "Too many media uploads. Please slow down." })
   }
 
+  // A larger body is cut off before it gets here and would fail to parse.
+  const batchTooLarge = `Total satu kali unggah maksimal ${MAX_UPLOAD_BATCH_BYTES / 1024 / 1024} MB. Unggah berkas secara bertahap.`
+  if (Number(request.headers.get("content-length")) > MAX_UPLOAD_BATCH_BYTES + 1024 * 1024) {
+    return apiError("validation", { message: batchTooLarge })
+  }
+
   const formData = await request.formData()
   const rawFolderId = formData.get("folderId")
   const folderId = typeof rawFolderId === "string" && rawFolderId.trim() && rawFolderId !== "all" && rawFolderId !== "root"
@@ -95,8 +104,8 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
     return apiError("validation", { message: "Maximum 20 files per upload batch" })
   }
   const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
-  if (totalBytes > 50 * 1024 * 1024) {
-    return apiError("validation", { message: "Total upload batch exceeds 50 MB limit" })
+  if (totalBytes > MAX_UPLOAD_BATCH_BYTES) {
+    return apiError("validation", { message: batchTooLarge })
   }
 
   const { checkStorageUpload } = await import("@/lib/plan-enforcement")
@@ -104,10 +113,11 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
   if (!storage.allowed) return apiError("plan_limit", { message: storage.message })
 
   // Validate the entire request before touching storage or creating any records.
+  const policy = await getUploadPolicy()
   const validatedFiles: Array<{ file: File; buffer: Buffer; mimeType: string }> = []
   for (const file of files) {
-    if (!isAllowedFileSize(file.size)) {
-      return apiError("validation", { message: `${file.name}: file size must be between 1 byte and ${MAX_FILE_SIZE / 1024 / 1024} MB` })
+    if (file.size <= 0 || file.size > policy.maxBytes) {
+      return apiError("validation", { message: `${file.name}: file size must be between 1 byte and ${policy.maxFileSizeMb} MB` })
     }
     const buffer = Buffer.from(await file.arrayBuffer())
     let mimeType = file.type || "application/octet-stream"
@@ -121,6 +131,9 @@ export const POST = withStaffAuth(async (request, context, { access, session }) 
     }
     if (!isAllowedMimeType(mimeType) || !validateMagicBytes(buffer, mimeType)) {
       return apiError("validation", { message: `${file.name}: unsupported file type or invalid file signature (${mimeType})` })
+    }
+    if (!policy.allowsMimeType(mimeType)) {
+      return apiError("validation", { message: `${file.name}: format ini tidak diizinkan. Yang diizinkan: ${policy.extensions.join(", ")}` })
     }
     validatedFiles.push({ file, buffer, mimeType })
   }

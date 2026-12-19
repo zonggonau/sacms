@@ -347,7 +347,7 @@ describe("Batch 4 — Wave 4B: Deletion, Backup, Cache, Settings, DNS & S3 Harde
       return "OK"
     })
     mockSettingFindMany.mockResolvedValueOnce([
-      { key: "siteName", value: "SaCMS Prod" },
+      { key: "maintenanceMessage", value: "SaCMS Prod" },
       { key: "smtpPass", value: "super-secret-smtp-password" },
       { key: "midtransServerKey", value: "SB-Mid-server-SECRET" },
     ])
@@ -358,7 +358,7 @@ describe("Batch 4 — Wave 4B: Deletion, Backup, Cache, Settings, DNS & S3 Harde
     expect(String(cacheBox.value?.smtpPass)).toMatch(/^enc:v1:/)
     expect(String(cacheBox.value?.smtpPass)).not.toContain("super-secret-smtp-password")
     expect(String(cacheBox.value?.midtransServerKey)).toMatch(/^enc:v1:/)
-    expect(cacheBox.value?.siteName).toBe("SaCMS Prod")
+    expect(cacheBox.value?.maintenanceMessage).toBe("SaCMS Prod")
 
     // Second read comes from Redis cache and decrypts back transparently
     const fromCache = await getPlatformSettings()

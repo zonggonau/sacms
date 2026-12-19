@@ -55,6 +55,9 @@ const nextConfig: NextConfig = {
   },
   serverExternalPackages: ["node:inspector", "ssh2", "cpu-features"],
   experimental: {
+    // src/proxy.ts runs on every request and Next cuts bodies off at 10 MB by
+    // default. Must stay above MAX_UPLOAD_BATCH_BYTES (src/lib/upload-policy.ts).
+    proxyClientMaxBodySize: "32mb",
     agentUpgrade: "security",
   },
   allowedDevOrigins: [

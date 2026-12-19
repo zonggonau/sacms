@@ -99,6 +99,9 @@ export function MediaLibraryDialog({
     onOpenChange(false)
   }
 
+  const [maxFileSizeMb, setMaxFileSizeMb] = useState<number | null>(null)
+  const sizeHint = maxFileSizeMb ? ` (maks. ${maxFileSizeMb} MB)` : ""
+
   const fetchLibraryItems = useCallback(async () => {
     if (!tenantSlug) return
     setLoading(true)
@@ -117,6 +120,7 @@ export function MediaLibraryDialog({
       }
 
       const data = await response.json()
+      setMaxFileSizeMb(data.uploadPolicy?.maxFileSizeMb ?? null)
       const rawMedia = data.media || []
       const normalizedMedia: MediaItem[] = rawMedia.map((m: any) => ({
         id: m.id,
@@ -427,8 +431,8 @@ export function MediaLibraryDialog({
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {mediaType === "image"
-                            ? "Format PNG, JPG, WEBP, atau GIF (maks. 10MB)"
-                            : "Gambar atau dokumen (maks. 10MB)"}
+                            ? `Format PNG, JPG, WEBP, atau GIF${sizeHint}`
+                            : `Gambar atau dokumen${sizeHint}`}
                         </p>
                       </div>
                     </div>

@@ -9,7 +9,7 @@ import {
   getTenantPoolDiagnostics,
 } from "@/lib/database"
 import { getRedis } from "@/lib/redis"
-import { RATE_LIMITS } from "@/lib/rate-limit"
+import { RATE_LIMITS, getPublicApiRateLimit } from "@/lib/rate-limit"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { withAdminAuth, apiError } from "@/lib/api/route-helpers"
 import { validateBody } from "@/lib/validate"
@@ -243,7 +243,7 @@ export const GET = withAdminAuth(
         latencyMs: redisLatency,
         error: redisError,
         rateLimits: {
-          publicApi: RATE_LIMITS.publicApi,
+          publicApi: { ...RATE_LIMITS.publicApi, limit: await getPublicApiRateLimit() },
           dashboardApi: RATE_LIMITS.api,
           auth: RATE_LIMITS.auth,
         },

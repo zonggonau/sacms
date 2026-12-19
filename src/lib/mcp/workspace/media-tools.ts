@@ -4,10 +4,10 @@ import { db, getTenantDb } from "@/lib/database"
 import { deleteFromStorage, uploadTenantMedia, type UploadResult } from "@/lib/r2"
 import {
   isAllowedMimeType,
-  isAllowedFileSize,
   validateMagicBytes,
   sniffMimeTypeFromBuffer,
 } from "@/lib/validations"
+import { getUploadPolicy } from "@/lib/upload-policy"
 import { triggerWebhooks, WebhookEvents } from "@/lib/webhooks"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { fetchRemoteMediaSafely, MediaImportError } from "@/lib/infrastructure/media-url-import"
@@ -152,11 +152,14 @@ export function registerMediaTools(server: McpServer) {
       // Strip optional data URI prefix (e.g. data:image/png;base64,...)
       const cleanBase64 = base64.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "")
       const buffer = Buffer.from(cleanBase64, "base64")
-      if (!buffer.length || buffer.length > MCP_MEDIA_MAX_BYTES || !isAllowedFileSize(buffer.length)) {
+      const policy = await getUploadPolicy()
+      const maxBytes = Math.min(MCP_MEDIA_MAX_BYTES, policy.maxBytes)
+      const maxMb = maxBytes / 1024 / 1024
+      if (!buffer.length || buffer.length > maxBytes) {
         return {
           isError: true as const,
-          structuredContent: { ok: false, code: "INVALID_SIZE", message: "Ukuran file harus antara 1 byte dan 5 MB." },
-          content: [{ type: "text" as const, text: "❌ Ukuran file tidak valid (harus 1 byte – 5 MB)." }],
+          structuredContent: { ok: false, code: "INVALID_SIZE", message: `Ukuran file harus antara 1 byte dan ${maxMb} MB.` },
+          content: [{ type: "text" as const, text: `❌ Ukuran file tidak valid (harus 1 byte – ${maxMb} MB).` }],
         }
       }
 
@@ -166,7 +169,7 @@ export function registerMediaTools(server: McpServer) {
           ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           : sniffMimeTypeFromBuffer(buffer) ?? ""
       }
-      if (!mimeType || !isAllowedMimeType(mimeType) || !validateMagicBytes(buffer, mimeType)) {
+      if (!mimeType || !isAllowedMimeType(mimeType) || !policy.allowsMimeType(mimeType) || !validateMagicBytes(buffer, mimeType)) {
         return {
           isError: true as const,
           structuredContent: {

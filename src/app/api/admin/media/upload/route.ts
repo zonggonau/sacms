@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { uploadGlobalMedia } from "@/lib/r2"
-import { isAllowedMimeType, isAllowedFileSize, validateMagicBytes, sniffMimeTypeFromBuffer, MAX_FILE_SIZE } from "@/lib/validations"
+import { isAllowedMimeType, validateMagicBytes, sniffMimeTypeFromBuffer } from "@/lib/validations"
+import { getUploadPolicy } from "@/lib/upload-policy"
 import { withAdminAuth, apiError } from "@/lib/api/route-helpers"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 
@@ -19,8 +20,9 @@ export const POST = withAdminAuth(async (request, context, { session }) => {
 
   if (!file) return apiError("validation", { message: "No file provided" })
 
-  if (!isAllowedFileSize(file.size)) {
-    return apiError("validation", { message: `File size must be between 1 byte and ${MAX_FILE_SIZE / 1024 / 1024} MB` })
+  const policy = await getUploadPolicy()
+  if (file.size <= 0 || file.size > policy.maxBytes) {
+    return apiError("validation", { message: `File size must be between 1 byte and ${policy.maxFileSizeMb} MB` })
   }
 
   const buffer = Buffer.from(await file.arrayBuffer())
@@ -33,6 +35,9 @@ export const POST = withAdminAuth(async (request, context, { session }) => {
   }
   if (!isAllowedMimeType(mimeType) || !validateMagicBytes(buffer, mimeType)) {
     return apiError("validation", { message: `Unsupported file type or invalid file signature (${mimeType})` })
+  }
+  if (!policy.allowsMimeType(mimeType)) {
+    return apiError("validation", { message: `Format ini tidak diizinkan. Yang diizinkan: ${policy.extensions.join(", ")}` })
   }
 
   try {

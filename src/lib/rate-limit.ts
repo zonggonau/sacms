@@ -1,4 +1,5 @@
 import { getRedis } from "@/lib/redis"
+import { getPlatformSettings } from "@/lib/settings"
 import { getClientIp, isLoopbackIp } from "@/lib/client-ip"
 
 /**
@@ -34,6 +35,21 @@ interface RateLimitConfig {
   limit: number
   /** Window duration in seconds */
   windowSeconds: number
+  /** Platform setting that overrides `limit` */
+  setting?: "publicApiRateLimitPerMinute"
+}
+
+let configuredLimit: { value: number; readAt: number } | null = null
+const CONFIGURED_LIMIT_TTL_MS = 10_000
+
+/** Public API limit set in Pengaturan Platform, re-read at most every 10 seconds. */
+export async function getPublicApiRateLimit(): Promise<number> {
+  const now = Date.now()
+  if (configuredLimit && now - configuredLimit.readAt < CONFIGURED_LIMIT_TTL_MS) return configuredLimit.value
+  const stored = Number(await getPlatformSettings().then((s) => s.publicApiRateLimitPerMinute).catch(() => NaN))
+  const value = Number.isInteger(stored) && stored > 0 ? stored : RATE_LIMITS.publicApi.limit
+  configuredLimit = { value, readAt: now }
+  return value
 }
 
 interface RateLimitResult {
@@ -49,8 +65,9 @@ interface RateLimitResult {
  */
 export async function rateLimit(
   identifier: string,
-  config: RateLimitConfig
+  preset: RateLimitConfig
 ): Promise<RateLimitResult> {
+  const config = preset.setting ? { ...preset, limit: await getPublicApiRateLimit() } : preset
   const redis = getRedis()
 
   if (redis) {
@@ -142,8 +159,8 @@ function rateLimitMemory(
 
 /** Preset rate limit configs */
 export const RATE_LIMITS = {
-  /** Public API: 1000 requests per minute per token */
-  publicApi: { limit: 1000, windowSeconds: 60 },
+  /** Public API: 1000 requests per minute unless changed in Pengaturan Platform */
+  publicApi: { limit: 1000, windowSeconds: 60, setting: "publicApiRateLimitPerMinute" },
   /** Auth endpoints: 15 attempts per minute per IP (brute-force protection) */
   auth: { limit: 15, windowSeconds: 60 },
   /** Dashboard API: 300 requests per minute per user */
