@@ -21,7 +21,7 @@ function PriceRow({ name, description, price, note }: { name: string; descriptio
           />
         )}
       </div>
-      <p className="shrink-0 text-right text-base font-medium text-foreground tabular-nums">
+      <p className="shrink-0 text-right text-base font-semibold text-foreground tabular-nums">
         {price}
         {note && <span className="block text-sm font-normal text-muted-foreground">{note}</span>}
       </p>
@@ -36,12 +36,12 @@ export function AddonsSection({ addons = [], creditPacks = [] }: { addons?: Addo
   if (priced.length === 0 && creditPacks.length === 0) return null
 
   return (
-    <section id="addons" className="border-b border-border bg-muted/40 scroll-mt-20">
-      <div className="max-w-6xl mx-auto px-5 sm:px-6 py-16 sm:py-20 grid grid-cols-1 lg:grid-cols-2 gap-x-16 gap-y-12">
+    <section id="addons" className="border-b border-border/60 bg-muted/40 scroll-mt-20">
+      <div className="max-w-6xl mx-auto px-5 sm:px-6 py-20 sm:py-24 grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {priced.length > 0 && (
-          <div>
-            <SectionHeading title="Tambahan" description="Kapasitas dan fitur di luar isi paket workspace." />
-            <ul className="mt-6 divide-y divide-border border-y border-border">
+          <div className="rounded-2xl border border-border/70 bg-card shadow-sm p-6 sm:p-8">
+            <SectionHeading className="mx-0 text-left" title="Tambahan" description="Kapasitas dan fitur di luar isi paket workspace." />
+            <ul className="mt-4 divide-y divide-border/60">
               {priced.map((addon) => (
                 <PriceRow
                   key={addon.name}
@@ -55,9 +55,9 @@ export function AddonsSection({ addons = [], creditPacks = [] }: { addons?: Addo
           </div>
         )}
         {creditPacks.length > 0 && (
-          <div>
-            <SectionHeading title="AI credits" description="Dipakai oleh fitur AI di dashboard. Sekali beli, berlaku untuk semua workspace Anda." />
-            <ul className="mt-6 divide-y divide-border border-y border-border">
+          <div className="rounded-2xl border border-border/70 bg-card shadow-sm p-6 sm:p-8">
+            <SectionHeading className="mx-0 text-left" title="AI credits" description="Dipakai oleh fitur AI di dashboard. Sekali beli, berlaku untuk semua workspace Anda." />
+            <ul className="mt-4 divide-y divide-border/60">
               {creditPacks.map((pack) => (
                 <PriceRow
                   key={pack.name}

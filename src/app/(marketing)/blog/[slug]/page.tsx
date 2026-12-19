@@ -155,18 +155,18 @@ export default async function BlogDetailPage({ params }: BlogDetailPageProps) {
             Semua artikel
           </Link>
 
-          <h1 className="mt-4 text-3xl sm:text-5xl font-semibold tracking-tight leading-tight text-foreground text-balance">{post.title}</h1>
+          <h1 className="mt-4 text-3xl sm:text-5xl font-bold tracking-tight leading-tight text-foreground text-balance">{post.title}</h1>
           <p className="mt-4 text-base text-muted-foreground">
             {[post.author || "Tim SaCMS", post.date, post.read_time, post.category].filter(Boolean).join(", ")}
           </p>
 
           {post.cover_image && (
-            <img src={post.cover_image} alt="" className="mt-8 w-full max-h-[460px] rounded-md border border-border object-cover" />
+            <img src={post.cover_image} alt="" className="mt-8 w-full max-h-[460px] rounded-2xl border border-border/70 shadow-sm object-cover" />
           )}
 
           {post.content ? (
             <div
-              className="mt-10 prose prose-lg prose-neutral dark:prose-invert max-w-none prose-headings:font-semibold prose-headings:tracking-tight prose-a:text-primary prose-pre:overflow-x-auto"
+              className="mt-10 prose prose-lg prose-neutral dark:prose-invert max-w-none prose-headings:font-bold prose-headings:tracking-tight prose-a:text-primary prose-pre:overflow-x-auto"
               dangerouslySetInnerHTML={{ __html: sanitizeHtml(post.content) }}
             />
           ) : (

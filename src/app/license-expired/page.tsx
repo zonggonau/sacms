@@ -16,7 +16,7 @@ export default function LicenseExpiredPage() {
     <div className="min-h-screen bg-background flex items-center justify-center p-6">
       <div className="w-full max-w-sm space-y-6 text-center">
         <div className="flex justify-center">
-          <Logo />
+          <Logo variant="wide" />
         </div>
         <ShieldAlert className="mx-auto h-10 w-10 text-destructive" />
         <div className="space-y-1.5">

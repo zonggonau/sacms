@@ -47,31 +47,33 @@ export function TemplateGallery({
 
   return (
     <>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
         {templates.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setActive(t)}
-            className="group flex flex-col text-left cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background"
+            className="group flex flex-col overflow-hidden text-left cursor-pointer rounded-2xl border border-border/70 bg-card shadow-sm transition duration-300 hover:-translate-y-1 hover:border-primary/40 hover:shadow-lg hover:shadow-primary/5 motion-reduce:transition-none motion-reduce:hover:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background"
           >
-            <span className="block w-full overflow-hidden rounded-md border border-border group-hover:border-foreground/40">
+            <span className="block w-full overflow-hidden border-b border-border/60">
               <Preview template={t} />
             </span>
-            <span className="mt-3 text-base font-semibold text-foreground group-hover:underline underline-offset-4">{t.name}</span>
-            {t.description && <span className="mt-1 text-sm text-muted-foreground leading-relaxed line-clamp-2">{t.description}</span>}
+            <span className="px-5 pt-4 last:pb-5 text-base font-bold text-foreground group-hover:text-primary">{t.name}</span>
+            {t.description && <span className="mx-5 mb-5 mt-1 text-sm text-muted-foreground leading-relaxed line-clamp-2">{t.description}</span>}
           </button>
         ))}
       </div>
 
       {viewAllHref && (
-        <Button variant="outline" asChild className="h-11 px-5 text-base">
-          <Link href={viewAllHref}>Lihat semua template</Link>
-        </Button>
+        <div className="text-center">
+          <Button variant="outline" asChild className="h-11 rounded-full px-6 text-sm font-semibold">
+            <Link href={viewAllHref}>Lihat semua template</Link>
+          </Button>
+        </div>
       )}
 
       <Dialog open={!!active} onOpenChange={(open) => !open && setActive(null)}>
-        <DialogContent className="max-w-4xl w-[95vw] p-0 gap-0 rounded-md overflow-hidden max-h-[92dvh] overflow-y-auto">
+        <DialogContent className="max-w-4xl w-[95vw] p-0 gap-0 rounded-2xl overflow-hidden max-h-[92dvh] overflow-y-auto">
           <DialogHeader className="p-5 pr-12 text-left">
             <DialogTitle className="text-lg font-semibold">{active?.name}</DialogTitle>
             {active?.description && (
@@ -80,11 +82,11 @@ export function TemplateGallery({
           </DialogHeader>
           {active && <Preview template={active} />}
           <div className="p-5 flex flex-wrap gap-3">
-            <Button asChild className="h-11 px-5">
+            <Button asChild className="h-11 rounded-full px-6">
               <Link href="/register">Daftar untuk memakai template ini</Link>
             </Button>
             {active?.demoUrl && (
-              <Button variant="outline" asChild className="h-11 px-5">
+              <Button variant="outline" asChild className="h-11 rounded-full px-6">
                 <a href={active.demoUrl} target="_blank" rel="noopener noreferrer">Buka demo di tab baru</a>
               </Button>
             )}

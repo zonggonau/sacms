@@ -1,9 +1,6 @@
 import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
-import { SACMS_WORDMARK_BLACK_PNG_BASE64 } from "./brand-assets"
-
-// public/assets/img/header-footer-black-email.png is 271x96px
-const WORDMARK_ASPECT = 271 / 96
+import { drawPdfLogo } from "./pdf-logo"
 
 export interface InvoiceData {
   orderId: string
@@ -96,8 +93,7 @@ export function generateInvoicePDF(data: InvoiceData) {
   /* ═══════════════════════════════════════════════════════════════════════
      1. HEADER — plain, no filled band
   ═══════════════════════════════════════════════════════════════════════ */
-  const wordmarkH = 10
-  doc.addImage(SACMS_WORDMARK_BLACK_PNG_BASE64, 'PNG', ML, 9, wordmarkH * WORDMARK_ASPECT, wordmarkH)
+  drawPdfLogo(doc, ML, 9, 10)
 
   rgb(doc, BLACK, 'text')
   doc.setFont('helvetica', 'normal')

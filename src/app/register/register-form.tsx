@@ -224,7 +224,7 @@ export function RegisterForm() {
         <div className="bg-card/40 backdrop-blur-2xl border border-border/50 rounded-[2rem] p-8 sm:p-10 shadow-2xl shadow-primary/5">
           <div className="flex flex-col items-center mb-8">
             <Link href="/" className="inline-block mb-4">
-              <Logo iconSize="lg" showText={true} showDetail={true} useOrange={true} />
+              <Logo iconSize="xl" variant="wide" />
             </Link>
             <div className="inline-flex items-center px-3 py-1 bg-primary/10 border border-primary/20 text-primary text-[11px] font-bold rounded-full mb-3">
               Build smarter. Manage easier. Scale faster.

@@ -33,8 +33,8 @@ export function Logo({
   wideColor = "auto",
   showText = true,
   useOrange = true,
-  customName,
-  showDetail = false,
+  customName: givenName,
+  showDetail: detailWanted,
   customDetail,
   showTagline = false,
   customTagline,
@@ -47,6 +47,9 @@ export function Logo({
     xl: "text-2xl sm:text-3xl",
   }
 
+  // A workspace's or reseller's own name replaces ours, without our "Smart CMS".
+  const customName = givenName === BRAND_CONFIG.name ? undefined : givenName
+  const showDetail = detailWanted ?? !customName
   const detailText = customDetail || BRAND_CONFIG.detail
   const taglineText = customTagline || BRAND_CONFIG.slogan
   const px = ICON_PX[iconSize]
@@ -57,38 +60,49 @@ export function Logo({
   return (
     <div className={cn("flex items-center gap-2.5 group", className)}>
       {useWide ? (
-        wideColor === "auto" ? (
-          <>
+        <div className="relative shrink-0">
+          {wideColor === "auto" ? (
+            <>
+              <Image
+                src="/assets/img/header-footer-black.png"
+                alt="SaCMS"
+                width={wideWidth}
+                height={px}
+                priority={priority}
+                className={cn(imgBase, "dark:hidden")}
+                style={{ height: px }}
+              />
+              <Image
+                src="/assets/img/header-footer-white.png"
+                alt="SaCMS"
+                width={wideWidth}
+                height={px}
+                priority={priority}
+                className={cn(imgBase, "hidden dark:block")}
+                style={{ height: px }}
+              />
+            </>
+          ) : (
             <Image
-              src="/assets/img/header-footer-black.png"
+              src={wideColor === "white" ? "/assets/img/header-footer-white.png" : "/assets/img/header-footer-black.png"}
               alt="SaCMS"
               width={wideWidth}
               height={px}
               priority={priority}
-              className={cn(imgBase, "dark:hidden")}
+              className={imgBase}
               style={{ height: px }}
             />
-            <Image
-              src="/assets/img/header-footer-white.png"
-              alt="SaCMS"
-              width={wideWidth}
-              height={px}
-              priority={priority}
-              className={cn(imgBase, "hidden dark:block")}
-              style={{ height: px }}
-            />
-          </>
-        ) : (
-          <Image
-            src={wideColor === "white" ? "/assets/img/header-footer-white.png" : "/assets/img/header-footer-black.png"}
-            alt="SaCMS"
-            width={wideWidth}
-            height={px}
-            priority={priority}
-            className={imgBase}
-            style={{ height: px }}
-          />
-        )
+          )}
+          {/* Sits in the empty strip below the wordmark, which starts at 29% of the image. */}
+          {showDetail && (
+            <span
+              className="absolute left-[29%] top-[74%] whitespace-nowrap font-semibold leading-none text-muted-foreground"
+              style={{ fontSize: Math.max(11, Math.round(px * 0.34)) }}
+            >
+              {detailText}
+            </span>
+          )}
+        </div>
       ) : (
         <>
           <Image
@@ -141,19 +155,10 @@ export function Logo({
         </div>
       )}
 
-      {useWide && (showDetail || showTagline) && (
-        <div className="flex flex-col justify-center min-w-0">
-          {showDetail && (
-            <span className="text-[11px] font-semibold text-muted-foreground tracking-tight leading-tight truncate">
-              {detailText}
-            </span>
-          )}
-          {showTagline && (
-            <span className="text-[11px] font-medium text-primary/85 tracking-normal leading-tight italic">
-              {taglineText}
-            </span>
-          )}
-        </div>
+      {useWide && showTagline && (
+        <span className="text-[11px] font-medium text-primary/85 tracking-normal leading-tight italic">
+          {taglineText}
+        </span>
       )}
     </div>
   )

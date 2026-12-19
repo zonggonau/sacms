@@ -75,7 +75,7 @@ export function ConsentForm({
   if (workspaces.length === 0) {
     return (
       <div className="max-w-md w-full rounded-2xl border border-border/80 bg-card p-6 sm:p-8 shadow-xs space-y-4">
-        <Logo iconSize="sm" variant="wide" useOrange={true} />
+        <Logo variant="wide" />
         <div className="space-y-1.5">
           <h1 className="text-base font-bold text-foreground">Tidak ada workspace yang bisa disambungkan</h1>
           <p className="text-xs text-muted-foreground leading-relaxed">
@@ -102,7 +102,7 @@ export function ConsentForm({
   return (
     <div className="max-w-md w-full rounded-2xl border border-border/80 bg-card p-6 sm:p-8 shadow-xs space-y-5">
       <div className="flex items-center justify-between gap-2 pb-3 border-b border-border/60">
-        <Logo iconSize="sm" variant="wide" useOrange={true} />
+        <Logo variant="wide" />
         {userEmail && (
           <div className="text-right min-w-0">
             <p className="text-[11px] font-medium text-muted-foreground truncate max-w-[180px]" title={userEmail}>

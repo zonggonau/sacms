@@ -57,7 +57,7 @@ function VerifyEmailInner() {
     <main className="min-h-screen bg-background flex items-center justify-center p-6">
       <div className="w-full max-w-sm rounded-2xl border border-border/80 bg-card p-6 sm:p-8 shadow-xs space-y-6 text-center">
         <div className="flex justify-center">
-          <Logo />
+          <Logo variant="wide" />
         </div>
         {state === "working" && (
           <>

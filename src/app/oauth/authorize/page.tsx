@@ -27,7 +27,7 @@ function ErrorCard({ title, message, showDashboardCta = true }: { title: string;
   return (
     <main className="min-h-screen flex items-center justify-center p-4 bg-background">
       <div className="max-w-md w-full rounded-2xl border border-border/80 bg-card p-6 sm:p-8 shadow-xs space-y-4">
-        <Logo iconSize="sm" variant="wide" useOrange={true} />
+        <Logo variant="wide" />
         <div className="space-y-1.5">
           <h1 className="text-base font-bold text-foreground">{title}</h1>
           <p className="text-xs text-muted-foreground leading-relaxed">{message}</p>

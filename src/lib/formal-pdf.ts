@@ -1,5 +1,5 @@
 import jsPDF from "jspdf"
-import { SACMS_WORDMARK_BLACK_PNG_BASE64 } from "./brand-assets"
+import { drawPdfLogo } from "./pdf-logo"
 import type { CompanyProfile } from "./proposal-document"
 
 export const LEFT = 25
@@ -7,7 +7,6 @@ export const RIGHT = 190
 export const WIDTH = RIGHT - LEFT
 export const BOTTOM = 272
 export const LINE = 5
-const WORDMARK_ASPECT = 271 / 96
 
 /** A4 page with the plain type, margins and letterhead used for formal documents. */
 export class FormalPdf {
@@ -68,9 +67,7 @@ export class FormalPdf {
 
   letterhead(company: CompanyProfile) {
     const { doc } = this
-    const logoHeight = 11
-    doc.addImage(SACMS_WORDMARK_BLACK_PNG_BASE64, "PNG", LEFT, 13, logoHeight * WORDMARK_ASPECT, logoHeight)
-    const headX = LEFT + logoHeight * WORDMARK_ASPECT + 8
+    const headX = LEFT + drawPdfLogo(doc, LEFT, 13, 11) + 8
     this.font("bold", 13)
     doc.text(company.legalName || "(nama perusahaan belum diisi)", headX, 17)
     this.font("normal", 8.5)

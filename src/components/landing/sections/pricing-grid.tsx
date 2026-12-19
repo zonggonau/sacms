@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { sanitizeHtml } from "@/lib/sanitize-html"
 import { resolveYearlyPrice } from "@/lib/billing/plan-price"
 import { cn, formatRupiah } from "@/lib/utils"
-import { SectionHeading } from "../section-heading"
+import { CARD, CARD_HOVER, SectionHeading } from "../section-heading"
 
 interface PricingGridProps {
   plans?: any[]
@@ -16,8 +16,8 @@ interface PricingGridProps {
 }
 
 const COLUMNS: Record<number, string> = {
-  1: "max-w-md",
-  2: "md:grid-cols-2 max-w-4xl",
+  1: "max-w-md mx-auto",
+  2: "md:grid-cols-2 max-w-4xl mx-auto",
   3: "md:grid-cols-3",
 }
 
@@ -26,11 +26,11 @@ export function PricingGrid({ plans = [], title, description }: PricingGridProps
   if (plans.length === 0) return null
 
   return (
-    <section className="border-b border-border">
-      <div className="max-w-6xl mx-auto px-5 sm:px-6 py-14 sm:py-20 space-y-8">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+    <section className="border-b border-border/60">
+      <div className="max-w-6xl mx-auto px-5 sm:px-6 py-20 sm:py-24 space-y-12">
+        <div className="space-y-8 text-center">
           <SectionHeading title={title} description={description} />
-          <div role="group" aria-label="Periode tagihan" className="inline-flex self-start rounded-md border border-border p-1 shrink-0">
+          <div role="group" aria-label="Periode tagihan" className="inline-flex rounded-full border border-border/70 bg-muted/40 p-1">
             {(["monthly", "yearly"] as const).map((value) => (
               <button
                 key={value}
@@ -38,8 +38,8 @@ export function PricingGrid({ plans = [], title, description }: PricingGridProps
                 aria-pressed={cycle === value}
                 onClick={() => setCycle(value)}
                 className={cn(
-                  "h-11 px-4 rounded-sm text-sm font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  cycle === value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
+                  "h-10 px-5 rounded-full text-sm font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  cycle === value ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {value === "monthly" ? "Bulanan" : "Tahunan"}
@@ -60,9 +60,9 @@ export function PricingGrid({ plans = [], title, description }: PricingGridProps
             return (
               <div
                 key={plan.plan_slug}
-                className={cn("flex flex-col rounded-md border p-6", plan.is_popular ? "border-primary" : "border-border")}
+                className={cn(CARD, CARD_HOVER, "flex flex-col p-6", plan.is_popular && "border-primary shadow-lg shadow-primary/10")}
               >
-                <h3 className="text-lg font-semibold text-foreground">{plan.name}</h3>
+                <h3 className="text-lg font-bold text-foreground">{plan.name}</h3>
                 {plan.description && (
                   <div
                     className="mt-1 text-sm text-muted-foreground leading-relaxed lg:min-h-[5.75rem] [&_p]:mb-0"
@@ -71,10 +71,10 @@ export function PricingGrid({ plans = [], title, description }: PricingGridProps
                 )}
 
                 <div className="mt-5 sm:min-h-[4.75rem]">
-                  <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+                  <p className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
                     {shownPrice > 0 ? formatRupiah(shownPrice) : "Gratis"}
                     {shownPrice > 0 && (
-                      <span className="text-sm font-normal tracking-normal text-muted-foreground"> per {yearly ? "tahun" : "bulan"}</span>
+                      <span className="inline-block whitespace-nowrap text-sm font-normal tracking-normal text-muted-foreground"> per {yearly ? "tahun" : "bulan"}</span>
                     )}
                   </p>
                   {yearly && saving > 0 && (
@@ -82,7 +82,7 @@ export function PricingGrid({ plans = [], title, description }: PricingGridProps
                   )}
                 </div>
 
-                <Button asChild variant={plan.is_popular ? "default" : "outline"} className="mt-4 h-11 w-full">
+                <Button asChild variant={plan.is_popular ? "default" : "outline"} className="mt-4 h-11 w-full rounded-full font-semibold">
                   <Link href={plan.cta_href || `/register?plan=${encodeURIComponent(plan.plan_slug)}`}>
                     {plan.cta_text || (shownPrice > 0 ? `Pilih ${String(plan.name).replace(/^SaCMS (Cloud )?/, "")}` : "Buat akun gratis")}
                   </Link>
@@ -91,7 +91,7 @@ export function PricingGrid({ plans = [], title, description }: PricingGridProps
                 <ul className="mt-6 space-y-2.5 text-sm text-foreground">
                   {features.map((feature) => (
                     <li key={feature} className="flex items-start gap-2 leading-relaxed">
-                      <Check className="mt-1 h-3.5 w-3.5 text-muted-foreground shrink-0" aria-hidden />
+                      <Check className="mt-1 h-3.5 w-3.5 text-primary shrink-0" aria-hidden />
                       <span>{feature}</span>
                     </li>
                   ))}

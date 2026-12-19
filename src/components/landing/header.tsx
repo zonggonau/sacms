@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Menu, X, Sun, Moon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
@@ -24,6 +24,14 @@ export function LandingHeader({ registrationOpen = true }: { registrationOpen?: 
   const { resolvedTheme, setTheme } = useTheme()
   const pathname = usePathname()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 20)
+    onScroll()
+    window.addEventListener("scroll", onScroll, { passive: true })
+    return () => window.removeEventListener("scroll", onScroll)
+  }, [])
 
   const defaultTenantSlug = session?.user?.tenants?.[0]?.slug || session?.user?.tenants?.[0]?.id
   const dashboardUrl = defaultTenantSlug ? `/dashboard/${defaultTenantSlug}` : "/dashboard"
@@ -56,8 +64,8 @@ export function LandingHeader({ registrationOpen = true }: { registrationOpen?: 
         aria-current={active ? "page" : undefined}
         onClick={() => setMobileMenuOpen(false)}
         className={cn(
-          "inline-flex min-h-11 items-center",
-          active ? "font-medium text-foreground underline decoration-primary decoration-2 underline-offset-8" : "text-muted-foreground hover:text-foreground",
+          "inline-flex items-center rounded-full font-medium transition-colors",
+          active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
           className,
         )}
       >
@@ -67,16 +75,21 @@ export function LandingHeader({ registrationOpen = true }: { registrationOpen?: 
   }
 
   return (
-    <header className="sticky top-0 z-50 w-full bg-background border-b border-border">
-      <div className="max-w-6xl mx-auto px-5 sm:px-6 h-16 flex items-center justify-between gap-6">
+    <header
+      className={cn(
+        "sticky top-0 z-50 w-full border-b bg-background/85 backdrop-blur-xl transition-[border-color,box-shadow] duration-300",
+        scrolled || mobileMenuOpen ? "border-border/60 shadow-sm" : "border-transparent",
+      )}
+    >
+      <div className="max-w-6xl mx-auto px-5 sm:px-6 h-[4.5rem] flex items-center justify-between gap-6">
         {/* customName stays unset: passing the editable brand name drops the
             Logo back to icon plus text instead of the real lockup image. */}
         <Link href="/" aria-label="Beranda SaCMS" className="inline-flex min-h-11 items-center shrink-0">
-          <Logo iconSize="md" variant="wide" showText={true} useOrange={true} />
+          <Logo iconSize="md" variant="wide" />
         </Link>
 
-        <nav aria-label="Navigasi utama" className="hidden lg:flex items-center gap-6 text-[15px]">
-          {NAV_ITEMS.map((item) => navLink(item, ""))}
+        <nav aria-label="Navigasi utama" className="hidden lg:flex items-center gap-1 rounded-full border border-border/60 bg-card p-1 text-sm shadow-xs">
+          {NAV_ITEMS.map((item) => navLink(item, "h-9 px-4"))}
         </nav>
 
         <div className="flex items-center gap-1 sm:gap-2">
@@ -91,7 +104,7 @@ export function LandingHeader({ registrationOpen = true }: { registrationOpen?: 
             <Sun className="h-5 w-5 hidden dark:block" />
             <Moon className="h-5 w-5 block dark:hidden" />
           </Button>
-          <div className="hidden lg:flex items-center gap-2">{actions("h-11 px-4 text-[15px]")}</div>
+          <div className="hidden lg:flex items-center gap-2">{actions("h-10 rounded-full px-5 text-sm font-semibold")}</div>
           <Button
             type="button"
             variant="ghost"
@@ -107,11 +120,11 @@ export function LandingHeader({ registrationOpen = true }: { registrationOpen?: 
       </div>
 
       {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-border px-5 sm:px-6 py-4 max-h-[calc(100dvh-4rem)] overflow-y-auto">
+        <div className="lg:hidden border-t border-border px-5 sm:px-6 py-4 max-h-[calc(100dvh-4.5rem)] overflow-y-auto">
           <nav aria-label="Navigasi utama" className="flex flex-col text-lg">
-            {NAV_ITEMS.map((item) => navLink(item, ""))}
+            {NAV_ITEMS.map((item) => navLink(item, "min-h-11 px-4"))}
           </nav>
-          <div className="mt-4 flex gap-3">{actions("h-12 flex-1 text-base border border-border")}</div>
+          <div className="mt-4 flex gap-3">{actions("h-12 flex-1 rounded-full text-base border border-border")}</div>
         </div>
       )}
     </header>

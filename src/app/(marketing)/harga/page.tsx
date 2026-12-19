@@ -63,10 +63,11 @@ export default async function HargaPage() {
       />
       <AddonsSection addons={addons} creditPacks={creditPacks} />
       {phone && (
-        <section className="border-b border-border">
-          <div className="max-w-6xl mx-auto px-5 sm:px-6 py-12 max-sm:space-y-4 sm:flex items-center justify-between gap-8">
-            <div className="max-w-2xl space-y-2">
-              <h2 className="text-xl font-semibold tracking-tight text-foreground">Lisensi Enterprise</h2>
+        <section className="border-b border-border/60">
+          <div className="max-w-6xl mx-auto px-5 sm:px-6 py-16">
+            <div className="rounded-2xl border border-border/70 bg-card shadow-sm max-sm:space-y-5 sm:flex items-center justify-between gap-8 p-7 sm:p-9">
+          <div className="max-w-2xl space-y-2">
+              <h2 className="text-2xl font-bold tracking-tight text-foreground">Lisensi Enterprise</h2>
               <p className="text-base text-muted-foreground leading-relaxed">
                 Untuk organisasi dengan banyak workspace. Satu lisensi per akun, dengan database PostgreSQL khusus dan kontrak tertulis.
               </p>
@@ -75,10 +76,11 @@ export default async function HargaPage() {
               href={`https://wa.me/${phone}?text=${encodeURIComponent("Halo tim SaCMS, saya ingin bertanya tentang Lisensi Enterprise.")}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-11 shrink-0 items-center text-base font-medium text-primary underline underline-offset-4"
+              className="inline-flex h-11 shrink-0 items-center rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
             >
               Tanya harga lewat WhatsApp
             </a>
+          </div>
           </div>
         </section>
       )}

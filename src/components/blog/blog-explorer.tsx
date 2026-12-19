@@ -4,6 +4,7 @@ import { useMemo, useState } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { CARD, CARD_HOVER } from "@/components/landing/section-heading"
 import { cn } from "@/lib/utils"
 
 export interface BlogPost {
@@ -55,7 +56,7 @@ export function BlogExplorer({ initialPosts }: { initialPosts: BlogPost[] }) {
   return (
     <div className="space-y-8">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex flex-wrap gap-x-5">
+        <div className="flex flex-wrap gap-2">
           {categories.length > 2 &&
             categories.map((name) => (
               <button
@@ -64,10 +65,10 @@ export function BlogExplorer({ initialPosts }: { initialPosts: BlogPost[] }) {
                 aria-pressed={category === name}
                 onClick={() => setCategory(name)}
                 className={cn(
-                  "min-h-11 text-base cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "h-10 px-4 text-sm font-semibold cursor-pointer rounded-full border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   category === name
-                    ? "font-medium text-foreground underline decoration-primary decoration-2 underline-offset-8"
-                    : "text-muted-foreground hover:text-foreground",
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border/70 text-muted-foreground hover:text-foreground",
                 )}
               >
                 {name}
@@ -104,29 +105,27 @@ export function BlogExplorer({ initialPosts }: { initialPosts: BlogPost[] }) {
           )}
         </div>
       ) : (
-        <ul className="divide-y divide-border border-y border-border">
+        <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
           {posts.map((post) => {
             const slug = postSlug(post)
             return (
-              <li key={slug}>
-                <Link href={`/blog/${slug}`} className="group grid grid-cols-1 sm:grid-cols-12 gap-x-8 gap-y-4 py-8">
-                  <div className={cn("min-w-0", post.cover_image ? "sm:col-span-8" : "sm:col-span-10")}>
-                    <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground group-hover:underline underline-offset-4 text-balance">
-                      {post.title}
-                    </h2>
-                    <p className="mt-2 text-base text-muted-foreground leading-relaxed">{summary(post)}</p>
-                    <p className="mt-3 text-sm text-muted-foreground">
-                      {[post.category, post.date, post.read_time].filter(Boolean).join(", ")}
-                    </p>
-                  </div>
+              <li key={slug} className={cn(CARD, CARD_HOVER, "overflow-hidden")}>
+                <Link href={`/blog/${slug}`} className="group flex h-full flex-col">
                   {post.cover_image && (
                     <img
                       src={post.cover_image}
                       alt=""
                       loading="lazy"
-                      className="order-first sm:order-none sm:col-span-4 aspect-[16/10] w-full rounded-md border border-border object-cover"
+                      className="aspect-[16/10] w-full border-b border-border/60 object-cover"
                     />
                   )}
+                  <div className="flex flex-1 flex-col p-6">
+                    <h2 className="text-lg font-bold tracking-tight text-foreground group-hover:text-primary text-balance">{post.title}</h2>
+                    <p className="mt-2 text-[15px] text-muted-foreground leading-relaxed line-clamp-3">{summary(post)}</p>
+                    <p className="mt-auto pt-5 text-sm text-muted-foreground">
+                      {[post.category, post.date, post.read_time].filter(Boolean).join(", ")}
+                    </p>
+                  </div>
                 </Link>
               </li>
             )
