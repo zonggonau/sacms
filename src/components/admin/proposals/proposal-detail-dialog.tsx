@@ -33,6 +33,7 @@ import {
   type ProposalLetterSource,
   type ProposalOffer,
 } from "@/lib/proposal-document"
+import { LICENSE_PACKAGES, licensePackageOfferItem, type LicensePackageKey } from "@/lib/license-packages"
 import { downloadProposalPdf } from "@/lib/proposal-pdf"
 import { PROPOSAL_STAGES, getStageLabel, type ProposalStage } from "@/lib/proposal-stages"
 import { ClientTypeSelect, Field } from "./proposal-fields"
@@ -429,6 +430,7 @@ function ProposalDetail({
                 </div>
               ))}
               <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"
                   variant="outline"
@@ -448,6 +450,25 @@ function ProposalDetail({
                 >
                   <Plus className="mr-1.5 h-4 w-4" /> Tambah rincian
                 </Button>
+                <Select
+                  value=""
+                  onValueChange={(key) =>
+                    setOffer({ items: [...form.offer.items, licensePackageOfferItem(key as LicensePackageKey)] })
+                  }
+                  disabled={locked || form.offer.items.length >= 30}
+                >
+                  <SelectTrigger size="sm" aria-label="Tambah lisensi Enterprise">
+                    <SelectValue placeholder="Tambah lisensi Enterprise" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(LICENSE_PACKAGES).map(([key, pkg]) => (
+                      <SelectItem key={key} value={key}>
+                        {pkg.label}, {rupiah(pkg.priceIdr)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                </div>
                 {form.offer.items.length > 0 ? (
                   <span className="text-sm font-semibold tabular-nums">Total {rupiah(total)}</span>
                 ) : (

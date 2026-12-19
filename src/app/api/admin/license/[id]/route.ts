@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { z } from "zod/v4"
 import { db } from "@/lib/database"
 import { LICENSE_GRACE_PERIOD_DAYS } from "@/lib/license"
+import { readContract } from "@/lib/license-contract"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { withAdminAuth, apiError, readJson } from "@/lib/api/route-helpers"
 
@@ -122,7 +123,7 @@ export const GET = withAdminAuth(async (request, context, { session }) => {
     return NextResponse.json({
       license: {
         id: license.id,
-        displayKey: `${license.licenseKey.slice(0, 10)}...${license.licenseKey.slice(-6)}`,
+        displayKey: `...${license.licenseKey.slice(-6)}`,
         customerName: license.customerName,
         customerEmail: license.customerEmail,
         organization: license.organization,
@@ -143,7 +144,9 @@ export const GET = withAdminAuth(async (request, context, { session }) => {
         validatedCount: license.validatedCount,
         createdBy: license.createdBy,
         createdAt: license.createdAt,
+        contractNumber: readContract(license.metadata).number,
       },
+      contract: readContract(license.metadata),
       activations: license.activations,
     })
   }
@@ -175,6 +178,13 @@ export const DELETE = withAdminAuth(async (_req, context, { session }) => {
 
   const license = await db.enterpriseLicense.findUnique({ where: { id } })
   if (!license) return apiError("not_found", { message: "License not found" })
+
+  const { number } = readContract(license.metadata)
+  if (number) {
+    return apiError("conflict", {
+      message: `Lisensi dengan perjanjian nomor ${number} disimpan sebagai arsip dan tidak dapat dihapus. Gunakan Cabut lisensi.`,
+    })
+  }
 
   const graceEndMs = license.expiresAt.getTime() + LICENSE_GRACE_PERIOD_DAYS * 86_400_000
   if (license.status === "revoked" && graceEndMs > Date.now()) {

@@ -7,6 +7,7 @@ import { NextResponse } from "next/server"
 import { z } from "zod/v4"
 import { db } from "@/lib/database"
 import { generateLicenseKey } from "@/lib/license"
+import { UNLIMITED_WORKSPACES } from "@/lib/license-packages"
 import { logAudit, AuditAction } from "@/lib/audit-log"
 import { withAdminAuth, apiError, readJson } from "@/lib/api/route-helpers"
 
@@ -63,7 +64,9 @@ export const POST = withAdminAuth(
     const maxWorkspacesValue = maxWorkspaces ?? undefined
     const maxInstancesValue = maxInstances ?? 1
     const priceIdrValue = priceIdr ?? undefined
-    const featureList = features && features.length > 0 ? features : ["self-host", "unlimited-workspaces"]
+    const featureList = features && features.length > 0
+      ? features
+      : ["self-host", ...((maxWorkspaces ?? 0) >= UNLIMITED_WORKSPACES ? ["unlimited-workspaces"] : [])]
 
     // Generate RSA-signed license key
     const licenseKey = generateLicenseKey({

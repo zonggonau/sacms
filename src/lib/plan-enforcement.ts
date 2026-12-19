@@ -102,7 +102,7 @@ async function getTenantOwnerId(tenantId: string): Promise<string | null> {
 export async function getOwnerStorageLicense(ownerId: string): Promise<{ licensed: boolean; limitBytes: number }> {
   try {
     const result = await validateLicense(ownerId)
-    if (result.valid && result.type === "enterprise" && result.storageGb) {
+    if (result.valid && result.storageGb) {
       return { licensed: true, limitBytes: result.storageGb * 1024 * MB }
     }
   } catch {
@@ -233,7 +233,7 @@ export async function getOwnerFlatStorageAllocation(
 export async function getUserAiCreditLicense(userId: string): Promise<{ licensed: boolean; max: number }> {
   try {
     const result = await validateLicense(userId)
-    if (result.valid && result.type === "enterprise" && result.aiCredits) {
+    if (result.valid && result.aiCredits) {
       return { licensed: true, max: result.aiCredits }
     }
   } catch {
@@ -255,7 +255,7 @@ export async function getUserAiCreditLicense(userId: string): Promise<{ licensed
 export async function getUserWorkspaceLicense(userId: string): Promise<{ licensed: boolean; max: number }> {
   try {
     const result = await validateLicense(userId)
-    if (result.valid && result.type === "enterprise" && result.maxWorkspaces) {
+    if (result.valid && result.maxWorkspaces) {
       return { licensed: true, max: result.maxWorkspaces }
     }
   } catch {

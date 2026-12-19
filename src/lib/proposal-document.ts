@@ -148,12 +148,12 @@ export function formatLetterDate(date: string | Date): string {
 const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"]
 
 /** Next number in this year's series, e.g. "004/SP-SACMS/XII/2026". */
-export function nextLetterNumber(usedNumbers: string[], date: Date): string {
+export function nextLetterNumber(usedNumbers: string[], date: Date, code = "SP-SACMS"): string {
   const [year, month] = date.toLocaleDateString("en-CA", { timeZone: TIME_ZONE }).split("-")
   const last = usedNumbers
     .filter((number) => number.endsWith(`/${year}`))
     .reduce((max, number) => Math.max(max, parseInt(number, 10) || 0), 0)
-  return `${String(last + 1).padStart(3, "0")}/SP-SACMS/${ROMAN[Number(month) - 1]}/${year}`
+  return `${String(last + 1).padStart(3, "0")}/${code}/${ROMAN[Number(month) - 1]}/${year}`
 }
 
 /** What still has to be filled in before a numbered letter may go out. */

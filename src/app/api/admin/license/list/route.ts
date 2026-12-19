@@ -4,6 +4,7 @@
 import { NextResponse } from "next/server"
 import { db } from "@/lib/database"
 import { withAdminAuth } from "@/lib/api/route-helpers"
+import { readContract } from "@/lib/license-contract"
 
 const EXPIRING_SOON_DAYS = 30
 
@@ -75,7 +76,8 @@ export const GET = withAdminAuth(
 
     const enriched = licenses.map((l) => ({
       id: l.id,
-      displayKey: `${l.licenseKey.slice(0, 10)}...${l.licenseKey.slice(-6)}`,
+      // Every key starts the same way, so only the end tells them apart.
+      displayKey: `...${l.licenseKey.slice(-6)}`,
       customerName: l.customerName,
       customerEmail: l.customerEmail,
       organization: l.organization,
@@ -93,6 +95,7 @@ export const GET = withAdminAuth(
       lastValidatedAt: l.lastValidatedAt,
       validatedCount: l.validatedCount,
       createdAt: l.createdAt,
+      contractNumber: readContract(l.metadata).number,
     }))
 
     return NextResponse.json({
