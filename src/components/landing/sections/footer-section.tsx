@@ -19,7 +19,7 @@ export function FooterSection({ footer }: { footer: FooterData | null }) {
         <div className="flex flex-col md:flex-row justify-between gap-8">
           <div className="max-w-sm space-y-3">
             <Link href="/" className="inline-block" aria-label="Beranda SaCMS">
-              <Logo iconSize="md" variant="wide" showText={true} useOrange={true} />
+              <Logo iconSize="md" variant="wide" />
             </Link>
             <p className="text-base text-muted-foreground leading-relaxed">{footer?.description}</p>
           </div>

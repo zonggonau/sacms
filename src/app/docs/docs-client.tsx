@@ -231,7 +231,7 @@ export function DocsClient() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <Link href="/" className="flex items-center gap-2 group shrink-0">
-              <Logo iconSize="sm" variant="wide" useOrange={true} />
+              <Logo variant="wide" />
               <span className="font-bold text-sm tracking-tight text-muted-foreground border-l border-border pl-2">Docs</span>
             </Link>
             <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300 border border-violet-200 dark:border-violet-900/50">

@@ -72,7 +72,7 @@ export function LandingHeader({ registrationOpen = true }: { registrationOpen?: 
         {/* customName stays unset: passing the editable brand name drops the
             Logo back to icon plus text instead of the real lockup image. */}
         <Link href="/" aria-label="Beranda SaCMS" className="inline-flex min-h-11 items-center shrink-0">
-          <Logo iconSize="md" variant="wide" showText={true} useOrange={true} />
+          <Logo iconSize="md" variant="wide" />
         </Link>
 
         <nav aria-label="Navigasi utama" className="hidden lg:flex items-center gap-6 text-[15px]">

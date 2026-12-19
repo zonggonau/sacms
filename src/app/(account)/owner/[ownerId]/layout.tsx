@@ -4,6 +4,7 @@ import { db } from "@/lib/database"
 import { redirect } from "next/navigation"
 import Link from "next/link"
 import { Globe, LayoutDashboard, Sparkles, LogOut, User as UserIcon, Shield, Layers } from "lucide-react"
+import { Logo } from "@/components/ui/logo"
 
 export default async function OwnerLayout({
   children,
@@ -52,11 +53,8 @@ export default async function OwnerLayout({
       {/* Top Navbar */}
       <header className="h-14 border-b border-border/80 bg-card/60 backdrop-blur-md sticky top-0 z-40 px-4 md:px-8 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <Link href="/dashboard" className="flex items-center gap-2 font-bold text-sm text-foreground">
-            <div className="w-8 h-8 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-black">
-              S
-            </div>
-            <span className="font-extrabold tracking-tight">SaCMS</span>
+          <Link href="/dashboard" aria-label="Dashboard SaCMS">
+            <Logo variant="wide" />
           </Link>
           <span className="text-muted-foreground/50">/</span>
           <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-muted text-xs font-mono font-bold text-foreground">

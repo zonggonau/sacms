@@ -25,8 +25,11 @@ export default async function Image() {
       >
         <div style={{ display: "flex", alignItems: "center", gap: "18px" }}>
           {/* next/og's Satori renderer needs a plain <img>, not next/image */}
-          <img src={SACMS_ICON_WHITE_PNG_BASE64} width="60" height="60" alt="SaCMS" />
-          <span style={{ fontSize: "44px", fontWeight: 700 }}>SaCMS</span>
+          <img src={SACMS_ICON_WHITE_PNG_BASE64} width={60} height={60} alt="SaCMS" />
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <span style={{ fontSize: "44px", fontWeight: 700, lineHeight: 1 }}>SaCMS</span>
+            <span style={{ fontSize: "22px", color: "#b5b5b5" }}>Smart CMS</span>
+          </div>
         </div>
         <div style={{ display: "flex", fontSize: "66px", fontWeight: 700, lineHeight: 1.12, letterSpacing: "-2px", maxWidth: "1000px" }}>
           {DEFAULT_CMS_LANDING_JSON.hero.headline}

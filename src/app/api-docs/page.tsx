@@ -26,7 +26,7 @@ export default function ApiDocs() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             <Link href="/" className="shrink-0">
-              <Logo iconSize="sm" variant="wide" useOrange={true} />
+              <Logo variant="wide" />
             </Link>
             <div className="border-l border-border pl-4 min-w-0">
               <h1 className="text-base sm:text-xl font-bold tracking-tight text-foreground truncate">

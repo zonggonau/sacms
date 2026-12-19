@@ -78,6 +78,10 @@ async function getResendClient(): Promise<{ client: Resend | null; fromEmail: st
   return { client: null, fromEmail: config.resendFrom || "SaCMS <noreply@mail.sacms.cloud>" }
 }
 
+/** Logo image with "Smart CMS" under the wordmark, which starts 23px in. */
+const emailLogo = (baseUrl: string) =>
+  `<div><img src="${baseUrl}/assets/img/header-footer-black-email.png" alt="SaCMS" height="28" style="display: block; width: auto;" /><div style="margin: -5px 0 0 23px; font-size: 10px; line-height: 12px; font-weight: 600; color: #64748b;">Smart CMS</div></div>`
+
 export async function getBaseUrl(): Promise<string> {
   try {
     const settings = await getPlatformSettings()
@@ -111,7 +115,7 @@ export async function sendVerificationEmail(email: string, token: string, name: 
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
       <div style="margin-bottom: 20px; border-bottom: 2px solid #f97316; padding-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-        <img src="${safeBaseUrl}/assets/img/header-footer-black-email.png" alt="SaCMS" height="28" style="display: block; width: auto;" />
+        ${emailLogo(safeBaseUrl)}
       </div>
       <h2 style="color: #0f172a; margin-top: 0;">Selamat Datang di SaCMS!</h2>
       <p style="color: #334155; font-size: 15px; line-height: 1.6;">Halo <strong>${safeName}</strong>,</p>
@@ -223,7 +227,7 @@ export async function sendPasswordResetEmail(email: string, token: string) {
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
       <div style="margin-bottom: 20px; border-bottom: 2px solid #f97316; padding-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-        <img src="${safeBaseUrl}/assets/img/header-footer-black-email.png" alt="SaCMS" height="28" style="display: block; width: auto;" />
+        ${emailLogo(safeBaseUrl)}
       </div>
       <h2 style="color: #0f172a; margin-top: 0;">Permintaan Reset Kata Sandi</h2>
       <p style="color: #475569; font-size: 14px; line-height: 1.6;">Kami menerima permintaan untuk mengatur ulang kata sandi akun SaCMS Anda. Klik tombol di bawah untuk membuat kata sandi baru:</p>
@@ -506,7 +510,7 @@ export async function sendSupportNotificationEmail({
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
       <div style="margin-bottom: 20px; border-bottom: 2px solid #f97316; padding-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-        <img src="${baseUrl}/assets/img/header-footer-black-email.png" alt="SaCMS" height="28" style="display: block; width: auto;" />
+        ${emailLogo(baseUrl)}
         <span style="font-size: 14px; font-weight: 700; color: #0f172a;">Support</span>
       </div>
       <h3 style="color: #0f172a; margin-top: 0;">Halo ${safeRecipientName},</h3>

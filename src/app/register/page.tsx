@@ -37,7 +37,7 @@ export default async function RegisterPage() {
       <div className="w-full max-w-md relative z-10">
         <div className="bg-card/40 backdrop-blur-2xl border border-border/50 rounded-[2rem] p-8 sm:p-10 shadow-2xl shadow-primary/5 text-center">
           <Link href="/" className="inline-block mb-6">
-            <Logo iconSize="lg" showText={true} showDetail={true} useOrange={true} />
+            <Logo iconSize="xl" variant="wide" />
           </Link>
           <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
             <Icon className="h-6 w-6" />
