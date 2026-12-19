@@ -1620,6 +1620,13 @@ model Proposal {
   /// itself built; the underlying workspace is handed over to the
   /// prospect's own account once the deal closes.
   demoUrl         String?
+  /// Contents of the formal offer letter: ProposalOffer in src/lib/proposal-document.ts
+  offer           Json?
+  /// Permanent letter number, given at first issue and kept through revisions
+  letterNumber    String?   @unique
+  /// Set while the letter is issued and its contents are locked
+  issuedAt        DateTime?
+  revision        Int       @default(0)
   assignedToId    String?
   createdById     String?
   closedAt        DateTime?

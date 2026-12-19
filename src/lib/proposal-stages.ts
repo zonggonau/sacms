@@ -5,12 +5,15 @@
  * src/app/api/admin/proposals/[id]/route.ts).
  */
 export const PROPOSAL_STAGES = [
-  { key: "draft", label: "Draft", color: "slate" },
+  { key: "draft", label: "Konsep", color: "slate" },
   { key: "sent", label: "Terkirim", color: "blue" },
   { key: "negotiation", label: "Negosiasi", color: "amber" },
   { key: "won", label: "Kontrak Ditandatangani", color: "emerald" },
-  { key: "lost", label: "Gagal", color: "red" },
+  { key: "lost", label: "Tidak Berlanjut", color: "red" },
 ] as const
+
+const PERSON = { select: { id: true, name: true, email: true } } as const
+export const PROPOSAL_PEOPLE_INCLUDE = { assignedTo: PERSON, createdBy: PERSON } as const
 
 export type ProposalStage = (typeof PROPOSAL_STAGES)[number]["key"]
 

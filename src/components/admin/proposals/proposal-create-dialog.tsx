@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { Loader2 } from "lucide-react"
 import {
   Dialog,
   DialogContent,
@@ -11,10 +12,9 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Loader2, Plus } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { ClientTypeSelect, Field } from "./proposal-fields"
 import type { Proposal } from "./types"
 
 interface ProposalCreateDialogProps {
@@ -23,130 +23,93 @@ interface ProposalCreateDialogProps {
   onCreated: (proposal: Proposal) => void
 }
 
-const INSTITUTION_TYPE_SUGGESTIONS = ["UMKM", "Sekolah", "Pemerintah", "Perusahaan"]
+const EMPTY = {
+  institutionName: "",
+  institutionType: "",
+  contactName: "",
+  contactEmail: "",
+  contactPhone: "",
+  estimatedValueIdr: "",
+  notes: "",
+}
 
 export function ProposalCreateDialog({ open, onOpenChange, onCreated }: ProposalCreateDialogProps) {
   const { toast } = useToast()
   const [saving, setSaving] = useState(false)
-  const [institutionName, setInstitutionName] = useState("")
-  const [institutionType, setInstitutionType] = useState("")
-  const [contactName, setContactName] = useState("")
-  const [contactEmail, setContactEmail] = useState("")
-  const [contactPhone, setContactPhone] = useState("")
-  const [estimatedValueIdr, setEstimatedValueIdr] = useState("")
-  const [notes, setNotes] = useState("")
-
-  const reset = () => {
-    setInstitutionName("")
-    setInstitutionType("")
-    setContactName("")
-    setContactEmail("")
-    setContactPhone("")
-    setEstimatedValueIdr("")
-    setNotes("")
-  }
+  const [form, setForm] = useState(EMPTY)
+  const set = (key: keyof typeof EMPTY, value: string) => setForm((prev) => ({ ...prev, [key]: value }))
 
   const handleSubmit = async () => {
-    if (!institutionName.trim()) {
-      toast({ variant: "destructive", title: "Nama Instansi Wajib Diisi" })
-      return
-    }
     setSaving(true)
     try {
+      const { estimatedValueIdr, ...text } = form
+      const filled = Object.entries(text).filter(([, value]) => value.trim())
       const res = await fetch("/api/admin/proposals", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          institutionName: institutionName.trim(),
-          institutionType: institutionType.trim() || undefined,
-          contactName: contactName.trim() || undefined,
-          contactEmail: contactEmail.trim() || undefined,
-          contactPhone: contactPhone.trim() || undefined,
-          estimatedValueIdr: estimatedValueIdr.trim() ? Number(estimatedValueIdr) : undefined,
-          notes: notes.trim() || undefined,
+          ...Object.fromEntries(filled),
+          ...(estimatedValueIdr ? { estimatedValueIdr: Number(estimatedValueIdr) } : {}),
         }),
       })
-      const body = await res.json()
-      if (res.ok) {
-        toast({ title: "Penawaran Dibuat", description: `${institutionName} ditambahkan ke pipeline.` })
-        onCreated(body.proposal)
-        reset()
-        onOpenChange(false)
-      } else {
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) {
         toast({ variant: "destructive", title: "Gagal Membuat Penawaran", description: body.error })
+        return
       }
+      onCreated(body.proposal)
+      setForm(EMPTY)
+      onOpenChange(false)
     } catch {
-      toast({ variant: "destructive", title: "Terjadi Kesalahan" })
+      toast({ variant: "destructive", title: "Gagal Membuat Penawaran", description: "Periksa koneksi, lalu coba lagi." })
     } finally {
       setSaving(false)
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !saving && onOpenChange(o)}>
-      <DialogContent className="max-w-md rounded-2xl">
+    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
+      <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="text-base font-bold">Penawaran Baru</DialogTitle>
-          <DialogDescription className="text-xs">Mulai pipeline penawaran ke instansi baru.</DialogDescription>
+          <DialogTitle className="text-lg font-semibold">Penawaran baru</DialogTitle>
+          <DialogDescription>Isi data klien dulu. Rincian harga dan surat dilengkapi setelah ini.</DialogDescription>
         </DialogHeader>
-
-        <div className="space-y-3">
-          <div className="space-y-1.5">
-            <Label className="text-xs font-bold">Nama Instansi *</Label>
-            <Input value={institutionName} onChange={(e) => setInstitutionName(e.target.value)} placeholder="SMA Negeri 1 Nabire" className="text-xs" disabled={saving} />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs font-bold">Jenis Instansi</Label>
-            <Input value={institutionType} onChange={(e) => setInstitutionType(e.target.value)} placeholder="UMKM, Sekolah, Pemerintah, dll" className="text-xs" disabled={saving} />
-            <div className="flex flex-wrap gap-1.5 pt-0.5">
-              {INSTITUTION_TYPE_SUGGESTIONS.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setInstitutionType(s)}
-                  className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-muted hover:bg-muted/70 text-muted-foreground transition-colors"
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label className="text-xs font-bold">Nama Kontak</Label>
-              <Input value={contactName} onChange={(e) => setContactName(e.target.value)} className="text-xs" disabled={saving} />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs font-bold">No. Telepon</Label>
-              <Input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className="text-xs" disabled={saving} />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs font-bold">Email Kontak</Label>
-            <Input type="email" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} className="text-xs" disabled={saving} />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs font-bold">Estimasi Nilai Kontrak (IDR)</Label>
-            <Input type="number" min={0} value={estimatedValueIdr} onChange={(e) => setEstimatedValueIdr(e.target.value)} placeholder="contoh: 15000000" className="text-xs" disabled={saving} />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs font-bold">Catatan</Label>
-            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} className="text-xs min-h-20" disabled={saving} />
-          </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Nama klien" hint="Instansi, usaha, atau perorangan.">
+            <Input value={form.institutionName} onChange={(e) => set("institutionName", e.target.value)} disabled={saving} />
+          </Field>
+          <Field label="Jenis klien">
+            <ClientTypeSelect value={form.institutionType} onChange={(v) => set("institutionType", v)} disabled={saving} />
+          </Field>
+          <Field label="Nama narahubung">
+            <Input value={form.contactName} onChange={(e) => set("contactName", e.target.value)} disabled={saving} />
+          </Field>
+          <Field label="Telepon">
+            <Input value={form.contactPhone} onChange={(e) => set("contactPhone", e.target.value)} disabled={saving} />
+          </Field>
+          <Field label="Email">
+            <Input type="email" value={form.contactEmail} onChange={(e) => set("contactEmail", e.target.value)} disabled={saving} />
+          </Field>
+          <Field label="Perkiraan nilai (Rp)">
+            <Input
+              type="number"
+              min={0}
+              value={form.estimatedValueIdr}
+              onChange={(e) => set("estimatedValueIdr", e.target.value)}
+              disabled={saving}
+            />
+          </Field>
+          <Field label="Catatan internal" hint="Hanya untuk tim, tidak dicetak di surat." className="sm:col-span-2">
+            <Textarea rows={3} value={form.notes} onChange={(e) => set("notes", e.target.value)} disabled={saving} />
+          </Field>
         </div>
-
         <DialogFooter>
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={saving}>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Batal
           </Button>
-          <Button size="sm" onClick={handleSubmit} disabled={saving}>
-            {saving ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Plus className="h-3.5 w-3.5 mr-1.5" />}
-            Buat Penawaran
+          <Button onClick={handleSubmit} disabled={saving || !form.institutionName.trim()}>
+            {saving && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+            Simpan
           </Button>
         </DialogFooter>
       </DialogContent>

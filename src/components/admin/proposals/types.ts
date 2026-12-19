@@ -1,3 +1,5 @@
+import type { ProposalOffer } from "@/lib/proposal-document"
+
 export interface ProposalPerson {
   id: string
   name: string | null
@@ -25,12 +27,16 @@ export interface Proposal {
   estimatedValueIdr: number | null
   notes: string | null
   lostReason: string | null
-  /** Short feature list shown as the offer item's description on the PDF —
-   *  staff-editable, optionally AI-suggested. */
+  /** Page names for the website, comma separated; printed in the attachment. */
   featuresText: string | null
   /** Live demo website URL (e.g. a Vercel preview) SaCMS's team already
    *  built for this prospect — embedded as a QR code on the proposal PDF. */
   demoUrl: string | null
+  offer: ProposalOffer | null
+  letterNumber: string | null
+  /** Set while the letter is issued and locked. */
+  issuedAt: string | null
+  revision: number
   assignedToId: string | null
   assignedTo: ProposalPerson | null
   createdBy: ProposalPerson | null

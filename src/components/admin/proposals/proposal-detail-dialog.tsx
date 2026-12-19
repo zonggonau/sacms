@@ -1,7 +1,9 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import { useSession } from "next-auth/react"
+import QRCode from "qrcode"
+import { Download, FileCheck2, Loader2, Plus, Save, Trash2 } from "lucide-react"
 import {
   Dialog,
   DialogContent,
@@ -12,26 +14,29 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Badge } from "@/components/ui/badge"
-import { Loader2, Save, Trash2, Download, UserPlus, UserMinus, Send, Globe, Sparkles } from "lucide-react"
-import { useToast } from "@/hooks/use-toast"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useConfirm } from "@/components/ui/confirm-dialog"
-import { formatRupiah } from "@/lib/utils"
-import { PROPOSAL_STAGES, getStageLabel, type ProposalStage } from "@/lib/proposal-stages"
-import { generateProposalPDF } from "@/lib/pdf-generator"
+import { useToast } from "@/hooks/use-toast"
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import QRCode from "qrcode"
+  buildProposalLetter,
+  EMPTY_OFFER,
+  findMissingForIssue,
+  formatLetterDate,
+  getClientSegment,
+  offerTotal,
+  rupiah,
+  TAX_MODES,
+  type CompanyProfile,
+  type OfferItem,
+  type ProposalLetterSource,
+  type ProposalOffer,
+} from "@/lib/proposal-document"
+import { downloadProposalPdf } from "@/lib/proposal-pdf"
+import { PROPOSAL_STAGES, getStageLabel, type ProposalStage } from "@/lib/proposal-stages"
+import { ClientTypeSelect, Field } from "./proposal-fields"
 import type { Proposal, ProposalActivity } from "./types"
-
-const DEFAULT_FEATURES_TEXT = "CMS, Frontend, Domain & SSL, Storage 5GB"
 
 export interface ProposalStaffOption {
   id: string
@@ -42,448 +47,653 @@ export interface ProposalStaffOption {
 
 interface ProposalDetailDialogProps {
   proposal: Proposal | null
+  company: CompanyProfile
   staffMembers?: ProposalStaffOption[]
   onOpenChange: (open: boolean) => void
   onUpdated: (proposal: Proposal) => void
   onDeleted: (id: string) => void
-  onStageChange?: (id: string, stage: ProposalStage, lostReason?: string) => Promise<boolean>
+  onStageChange: (id: string, stage: ProposalStage) => void
 }
 
-export function ProposalDetailDialog({
+const ACTIVITY_TYPES = { note: "Catatan", call: "Telepon", email: "Email", meeting: "Pertemuan" } as const
+const UNASSIGNED = "__unassigned__"
+const NEW_ITEM: OfferItem = { name: "", description: "", quantity: 1, unit: "paket", unitPriceIdr: 0 }
+
+type Form = {
+  institutionName: string
+  institutionType: string
+  contactName: string
+  contactEmail: string
+  contactPhone: string
+  estimatedValueIdr: string
+  notes: string
+  demoUrl: string
+  featuresText: string
+  offer: ProposalOffer
+}
+
+function toForm(proposal: Proposal): Form {
+  return {
+    institutionName: proposal.institutionName,
+    institutionType: proposal.institutionType || "",
+    contactName: proposal.contactName || "",
+    contactEmail: proposal.contactEmail || "",
+    contactPhone: proposal.contactPhone || "",
+    estimatedValueIdr: proposal.estimatedValueIdr != null ? String(proposal.estimatedValueIdr) : "",
+    notes: proposal.notes || "",
+    demoUrl: proposal.demoUrl || "",
+    featuresText: proposal.featuresText || "",
+    offer: { ...EMPTY_OFFER, ...proposal.offer },
+  }
+}
+
+export function ProposalDetailDialog({ proposal, onOpenChange, ...props }: ProposalDetailDialogProps) {
+  return (
+    <Dialog open={!!proposal} onOpenChange={onOpenChange}>
+      {proposal && <ProposalDetail key={proposal.id} proposal={proposal} {...props} />}
+    </Dialog>
+  )
+}
+
+function ProposalDetail({
   proposal,
+  company,
   staffMembers = [],
-  onOpenChange,
   onUpdated,
   onDeleted,
   onStageChange,
-}: ProposalDetailDialogProps) {
+}: Omit<ProposalDetailDialogProps, "proposal" | "onOpenChange"> & { proposal: Proposal }) {
   const { data: session } = useSession()
   const { toast } = useToast()
   const { confirm, dialog: confirmDialog } = useConfirm()
 
-  const [loading, setLoading] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [activities, setActivities] = useState<ProposalActivity[]>([])
-  const [newNote, setNewNote] = useState("")
-  const [addingNote, setAddingNote] = useState(false)
-
-  const [institutionName, setInstitutionName] = useState("")
-  const [institutionType, setInstitutionType] = useState("")
-  const [contactName, setContactName] = useState("")
-  const [contactEmail, setContactEmail] = useState("")
-  const [contactPhone, setContactPhone] = useState("")
-  const [estimatedValueIdr, setEstimatedValueIdr] = useState("")
-  const [notes, setNotes] = useState("")
-  const [demoUrl, setDemoUrl] = useState("")
-  const [featuresText, setFeaturesText] = useState("")
-  const [suggestingFeatures, setSuggestingFeatures] = useState(false)
-  const [generatingPdf, setGeneratingPdf] = useState(false)
-  const lastLoadedIdRef = useRef<string | null>(null)
+  const [form, setForm] = useState<Form>(() => toForm(proposal))
+  const [busy, setBusy] = useState<"save" | "issue" | "pdf" | "ai" | "note" | null>(null)
+  const [activities, setActivities] = useState<ProposalActivity[]>(proposal.activities || [])
+  const [loadingActivities, setLoadingActivities] = useState(true)
+  const [activityType, setActivityType] = useState<keyof typeof ACTIVITY_TYPES>("note")
+  const [activityText, setActivityText] = useState("")
 
   useEffect(() => {
-    if (!proposal) {
-      lastLoadedIdRef.current = null
-      return
-    }
-    if (lastLoadedIdRef.current === proposal.id) return
-    lastLoadedIdRef.current = proposal.id
-
-    setInstitutionName(proposal.institutionName)
-    setInstitutionType(proposal.institutionType || "")
-    setContactName(proposal.contactName || "")
-    setContactEmail(proposal.contactEmail || "")
-    setContactPhone(proposal.contactPhone || "")
-    setEstimatedValueIdr(proposal.estimatedValueIdr != null ? String(proposal.estimatedValueIdr) : "")
-    setNotes(proposal.notes || "")
-    setDemoUrl(proposal.demoUrl || "")
-    setFeaturesText(proposal.featuresText || "")
-    setActivities(proposal.activities || [])
-
-    setLoading(true)
-    fetch(`/api/admin/proposals/${proposal.id}`)
+    const controller = new AbortController()
+    fetch(`/api/admin/proposals/${proposal.id}`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
-      .then((body) => {
-        if (body?.proposal?.activities) setActivities(body.proposal.activities)
-      })
+      .then((body) => body?.proposal?.activities && setActivities(body.proposal.activities))
       .catch(() => {})
-      .finally(() => setLoading(false))
-  }, [proposal])
+      .finally(() => !controller.signal.aborted && setLoadingActivities(false))
+    return () => controller.abort()
+    // A stage change adds its own line to the history.
+  }, [proposal.id, proposal.stage])
 
-  if (!proposal) return null
+  const issued = Boolean(proposal.issuedAt)
+  const locked = issued || busy !== null
+  const government = getClientSegment(form.institutionType) === "government"
+  const total = offerTotal(form.offer.items)
 
-  const handleSave = async () => {
-    setSaving(true)
+  const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((prev) => ({ ...prev, [key]: value }))
+  const setOffer = (patch: Partial<ProposalOffer>) =>
+    setForm((prev) => ({ ...prev, offer: { ...prev.offer, ...patch } }))
+  const setItem = (index: number, patch: Partial<OfferItem>) =>
+    setOffer({ items: form.offer.items.map((item, i) => (i === index ? { ...item, ...patch } : item)) })
+
+  const fail = (title: string, description?: string) => toast({ variant: "destructive", title, description })
+
+  const source: ProposalLetterSource = {
+    institutionName: form.institutionName.trim(),
+    institutionType: form.institutionType || null,
+    contactName: form.contactName.trim() || null,
+    featuresText: form.featuresText.trim() || null,
+    demoUrl: form.demoUrl.trim() || null,
+    offer: form.offer,
+    letterNumber: proposal.letterNumber ?? null,
+    issuedAt: proposal.issuedAt ?? null,
+    revision: proposal.revision ?? 0,
+  }
+  const missing = issued ? [] : findMissingForIssue(source, company)
+
+  const request = async (path: string, method: string, body: unknown) => {
+    const res = await fetch(`/api/admin/proposals/${proposal.id}${path}`, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || "Permintaan gagal diproses.")
+    return data
+  }
+
+  const save = async () => {
+    if (!form.institutionName.trim()) throw new Error("Nama klien wajib diisi.")
+    if (form.offer.items.some((item) => !item.name.trim() || !item.unit.trim())) {
+      throw new Error("Uraian dan satuan pada setiap rincian wajib diisi. Hapus baris yang tidak dipakai.")
+    }
+    const data = await request(
+      "",
+      "PATCH",
+      issued
+        ? { notes: form.notes.trim() || null }
+        : {
+            institutionName: form.institutionName.trim(),
+            institutionType: form.institutionType || null,
+            contactName: form.contactName.trim() || null,
+            contactEmail: form.contactEmail.trim() || null,
+            contactPhone: form.contactPhone.trim() || null,
+            estimatedValueIdr: form.estimatedValueIdr.trim() ? Number(form.estimatedValueIdr) : null,
+            notes: form.notes.trim() || null,
+            demoUrl: form.demoUrl.trim() || null,
+            featuresText: form.featuresText.trim() || null,
+            offer: form.offer,
+          },
+    )
+    onUpdated(data.proposal)
+    set("estimatedValueIdr", data.proposal.estimatedValueIdr != null ? String(data.proposal.estimatedValueIdr) : "")
+  }
+
+  const run = async (kind: NonNullable<typeof busy>, failure: string, action: () => Promise<void>) => {
+    setBusy(kind)
     try {
-      const res = await fetch(`/api/admin/proposals/${proposal.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          institutionName: institutionName.trim(),
-          institutionType: institutionType.trim() || null,
-          contactName: contactName.trim() || null,
-          contactEmail: contactEmail.trim() || null,
-          contactPhone: contactPhone.trim() || null,
-          estimatedValueIdr: estimatedValueIdr.trim() ? Number(estimatedValueIdr) : null,
-          notes: notes.trim() || null,
-          demoUrl: demoUrl.trim() || null,
-          featuresText: featuresText.trim() || null,
-        }),
-      })
-      const body = await res.json()
-      if (res.ok) {
-        toast({ title: "Tersimpan" })
-        onUpdated(body.proposal)
-      } else {
-        toast({ variant: "destructive", title: "Gagal Menyimpan", description: body.error })
-      }
-    } catch {
-      toast({ variant: "destructive", title: "Terjadi Kesalahan" })
+      await action()
+    } catch (error) {
+      fail(failure, error instanceof Error ? error.message : undefined)
     } finally {
-      setSaving(false)
+      setBusy(null)
     }
   }
 
-  const handleAssign = async (assignedToId: string | null) => {
-    try {
-      const res = await fetch(`/api/admin/proposals/${proposal.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assignedToId }),
-      })
-      const body = await res.json()
-      if (res.ok) onUpdated(body.proposal)
-    } catch {}
+  const handleSave = () =>
+    run("save", "Gagal Menyimpan", async () => {
+      await save()
+      toast({ title: "Tersimpan" })
+    })
+
+  const handleIssue = async () => {
+    const ok = await confirm({
+      title: "Terbitkan surat penawaran?",
+      description:
+        "Surat mendapat nomor dan tanggal tetap, lalu isinya terkunci. Perubahan setelah ini dilakukan melalui revisi.",
+      confirmLabel: "Terbitkan",
+    })
+    if (!ok) return
+    await run("issue", "Surat Belum Bisa Diterbitkan", async () => {
+      await save()
+      const data = await request("/letter", "POST", { action: "issue" })
+      onUpdated(data.proposal)
+      setForm(toForm(data.proposal))
+      setActivities(data.proposal.activities || [])
+      toast({ title: "Surat Diterbitkan", description: `Nomor ${data.proposal.letterNumber}` })
+    })
   }
 
-  const handleSuggestFeatures = async () => {
-    if (!institutionName.trim()) {
-      toast({ variant: "destructive", title: "Isi Nama Instansi Dulu" })
-      return
-    }
-    setSuggestingFeatures(true)
-    try {
+  const handleRevise = async () => {
+    const ok = await confirm({
+      title: "Buat revisi surat?",
+      description: "Isi surat dibuka kembali. Nomor surat tetap, dengan keterangan revisi dan tanggal baru saat diterbitkan lagi.",
+      confirmLabel: "Buat revisi",
+    })
+    if (!ok) return
+    await run("issue", "Gagal Membuat Revisi", async () => {
+      const data = await request("/letter", "POST", { action: "revise" })
+      onUpdated(data.proposal)
+      setActivities(data.proposal.activities || [])
+    })
+  }
+
+  const handleDownload = () =>
+    run("pdf", "Gagal Membuat PDF", async () => {
+      const qr = source.demoUrl ? await QRCode.toDataURL(source.demoUrl, { margin: 1, width: 240 }) : undefined
+      downloadProposalPdf(buildProposalLetter(source, company), qr)
+    })
+
+  const handleSuggestPages = () =>
+    run("ai", "Gagal Membuat Saran", async () => {
       const res = await fetch("/api/admin/proposals/suggest-features", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ institutionName, institutionType: institutionType || undefined }),
+        body: JSON.stringify({
+          institutionName: form.institutionName,
+          institutionType: form.institutionType || undefined,
+        }),
       })
-      const body = await res.json()
-      if (res.ok && Array.isArray(body.features)) {
-        setFeaturesText(body.features.join(", "))
-        toast({ title: "Saran Fitur Dibuat", description: "Tinjau dan sesuaikan sebelum menyimpan." })
-      } else {
-        toast({ variant: "destructive", title: "Gagal Membuat Saran", description: body.error })
-      }
-    } catch {
-      toast({ variant: "destructive", title: "Terjadi Kesalahan" })
-    } finally {
-      setSuggestingFeatures(false)
-    }
-  }
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok || !Array.isArray(body.features)) throw new Error(body.error)
+      set("featuresText", body.features.join(", "))
+      toast({ title: "Saran Halaman Dibuat", description: "Periksa kembali sebelum menyimpan." })
+    })
 
-  const handleAddNote = async () => {
-    if (!newNote.trim()) return
-    setAddingNote(true)
-    try {
-      const res = await fetch(`/api/admin/proposals/${proposal.id}/activities`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "note", message: newNote.trim() }),
-      })
-      const body = await res.json()
-      if (res.ok) {
-        setActivities((prev) => [body.activity, ...prev])
-        setNewNote("")
-      } else {
-        toast({ variant: "destructive", title: "Gagal Menambah Catatan", description: body.error })
-      }
-    } catch {
-      toast({ variant: "destructive", title: "Terjadi Kesalahan" })
-    } finally {
-      setAddingNote(false)
-    }
-  }
+  const handleAssign = (assignedToId: string | null) =>
+    run("save", "Gagal Mengubah Penanggung Jawab", async () => {
+      onUpdated((await request("", "PATCH", { assignedToId })).proposal)
+    })
+
+  const handleAddActivity = () =>
+    run("note", "Gagal Menambah Aktivitas", async () => {
+      const data = await request("/activities", "POST", { type: activityType, message: activityText.trim() })
+      setActivities((prev) => [data.activity, ...prev])
+      setActivityText("")
+    })
 
   const handleDelete = async () => {
-    if (!(await confirm({ title: `Hapus penawaran "${proposal.institutionName}"?`, confirmLabel: "Hapus", variant: "destructive" }))) return
-    try {
-      const res = await fetch(`/api/admin/proposals/${proposal.id}`, { method: "DELETE" })
-      if (res.ok) {
-        toast({ title: "Penawaran Dihapus" })
-        onDeleted(proposal.id)
-      } else {
-        toast({ variant: "destructive", title: "Gagal Menghapus" })
-      }
-    } catch {
-      toast({ variant: "destructive", title: "Terjadi Kesalahan" })
-    }
+    const ok = await confirm({
+      title: `Hapus penawaran "${proposal.institutionName}"?`,
+      confirmLabel: "Hapus",
+      variant: "destructive",
+    })
+    if (!ok) return
+    await run("save", "Gagal Menghapus", async () => {
+      await request("", "DELETE", {})
+      toast({ title: "Penawaran Dihapus" })
+      onDeleted(proposal.id)
+    })
   }
 
-  const handleDownloadPdf = async () => {
-    setGeneratingPdf(true)
-    try {
-      const value = estimatedValueIdr.trim() ? Number(estimatedValueIdr) : 0
-      const trimmedDemoUrl = demoUrl.trim()
-      // Generated here (async) rather than inside generateProposalPDF, since
-      // jsPDF's addImage needs the data URL synchronously ready by the time
-      // the PDF is drawn.
-      let demoQrDataUrl: string | undefined
-      if (trimmedDemoUrl) {
-        try {
-          demoQrDataUrl = await QRCode.toDataURL(trimmedDemoUrl, { margin: 1, width: 240 })
-        } catch {
-          toast({ variant: "destructive", title: "Gagal Membuat QR Code", description: "PDF tetap dibuat tanpa QR code demo." })
-        }
-      }
-
-      generateProposalPDF({
-        institutionName,
-        institutionType: institutionType || undefined,
-        contactName: contactName || undefined,
-        contactEmail: contactEmail || undefined,
-        contactPhone: contactPhone || undefined,
-        proposalNumber: proposal.id.slice(-8).toUpperCase(),
-        date: new Date(),
-        items: [
-          {
-            name: '1 Paket Lengkap Pengembangan Website & CMS',
-            description: `Termasuk: ${DEFAULT_FEATURES_TEXT}`,
-            priceIdr: value,
-          },
-        ],
-        notes: notes || undefined,
-        preparedByName: proposal.assignedTo?.name || undefined,
-        demoUrl: trimmedDemoUrl || undefined,
-        demoQrDataUrl,
-        pageFeaturesText: featuresText.trim() || undefined,
-      })
-    } finally {
-      setGeneratingPdf(false)
-    }
-  }
+  const canDelete =
+    !proposal.letterNumber &&
+    (session?.user?.role === "super_admin" ||
+      (proposal.createdBy?.id === session?.user?.id && proposal.stage === "draft"))
 
   return (
     <>
       {confirmDialog}
-      <Dialog open={!!proposal} onOpenChange={onOpenChange}>
-        <DialogContent className="max-w-lg rounded-2xl max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <div className="flex items-center gap-2">
-              <DialogTitle className="text-base font-bold">{proposal.institutionName}</DialogTitle>
-              <Badge variant="outline" className="text-[10px] font-bold">{getStageLabel(proposal.stage)}</Badge>
-            </div>
-            <DialogDescription className="text-xs">
-              Dibuat {new Date(proposal.createdAt).toLocaleDateString("id-ID")}
-              {proposal.createdBy && ` oleh ${proposal.createdBy.name || proposal.createdBy.email}`}
-            </DialogDescription>
-          </DialogHeader>
+      <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">{proposal.institutionName}</DialogTitle>
+          <DialogDescription>
+            {proposal.letterNumber
+              ? `Nomor ${proposal.letterNumber}${proposal.revision > 0 ? `, revisi ${proposal.revision}` : ""}. ${
+                  proposal.issuedAt ? `Diterbitkan ${formatLetterDate(proposal.issuedAt)}.` : "Sedang direvisi."
+                }`
+              : "Surat belum diterbitkan."}
+          </DialogDescription>
+        </DialogHeader>
 
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              {onStageChange && (
-                <div className="space-y-1.5 col-span-2">
-                  <Label className="text-xs font-bold">Stage Pipeline</Label>
-                  <Select
-                    value={proposal.stage}
-                    onValueChange={(nextStage) => {
-                      if (nextStage !== proposal.stage) {
-                        onStageChange(proposal.id, nextStage as ProposalStage)
-                      }
-                    }}
-                  >
-                    <SelectTrigger className="h-9 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {PROPOSAL_STAGES.map((st) => (
-                        <SelectItem key={st.key} value={st.key} className="text-xs">
-                          {st.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+        <Tabs defaultValue="client">
+          <TabsList className="grid w-full grid-cols-3">
+            <TabsTrigger value="client">Klien</TabsTrigger>
+            <TabsTrigger value="offer">Isi surat</TabsTrigger>
+            <TabsTrigger value="follow-up">Tindak lanjut</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="client" className="grid gap-4 pt-3 sm:grid-cols-2">
+            <Field label={getClientSegment(form.institutionType) === "individual" ? "Nama klien" : "Nama instansi atau usaha"}>
+              <Input value={form.institutionName} onChange={(e) => set("institutionName", e.target.value)} disabled={locked} />
+            </Field>
+            <Field label="Jenis klien" hint="Menentukan cara penyapaan dan ketentuan di dalam surat.">
+              <ClientTypeSelect value={form.institutionType} onChange={(v) => set("institutionType", v)} disabled={locked} />
+            </Field>
+            <Field
+              label={government ? "Jabatan pejabat yang dituju" : "Jabatan penerima (opsional)"}
+              hint={government ? "Contoh: Kepala Dinas Komunikasi dan Informatika Kabupaten Nabire" : undefined}
+            >
+              <Input
+                value={form.offer.recipientPosition}
+                onChange={(e) => setOffer({ recipientPosition: e.target.value })}
+                disabled={locked}
+              />
+            </Field>
+            <Field label={government ? "Nama narahubung (u.p.)" : "Nama penerima"}>
+              <Input value={form.contactName} onChange={(e) => set("contactName", e.target.value)} disabled={locked} />
+            </Field>
+            <Field label="Email">
+              <Input type="email" value={form.contactEmail} onChange={(e) => set("contactEmail", e.target.value)} disabled={locked} />
+            </Field>
+            <Field label="Telepon">
+              <Input value={form.contactPhone} onChange={(e) => set("contactPhone", e.target.value)} disabled={locked} />
+            </Field>
+            <Field label="Alamat penerima" className="sm:col-span-2">
+              <Textarea
+                rows={2}
+                value={form.offer.recipientAddress}
+                onChange={(e) => setOffer({ recipientAddress: e.target.value })}
+                disabled={locked}
+              />
+            </Field>
+            <Field label="Catatan internal" hint="Hanya untuk tim, tidak dicetak di surat." className="sm:col-span-2">
+              <Textarea rows={3} value={form.notes} onChange={(e) => set("notes", e.target.value)} disabled={busy !== null} />
+            </Field>
+          </TabsContent>
+
+          <TabsContent value="offer" className="space-y-5 pt-3">
+            {issued && (
+              <p className="rounded-md border px-3 py-2 text-sm">
+                Surat sudah diterbitkan, jadi isinya terkunci. Pilih Buat Revisi untuk mengubahnya.
+              </p>
+            )}
+            <Field label="Perihal">
+              <Input
+                value={form.offer.subject}
+                onChange={(e) => setOffer({ subject: e.target.value })}
+                placeholder="Penawaran Pembuatan Website"
+                disabled={locked}
+              />
+            </Field>
+            <Field
+              label="Dasar penawaran (opsional)"
+              hint="Paragraf pembuka, misalnya merujuk pertemuan atau permintaan klien. Tulis hanya yang benar terjadi."
+            >
+              <Textarea
+                rows={2}
+                value={form.offer.background}
+                onChange={(e) => setOffer({ background: e.target.value })}
+                disabled={locked}
+              />
+            </Field>
+
+            <div className="space-y-3">
+              <h3 className="text-sm font-medium">Rincian pekerjaan dan harga</h3>
+              {form.offer.items.map((item, index) => (
+                <div key={index} className="grid grid-cols-2 gap-3 rounded-md border p-3 sm:grid-cols-12">
+                  <Field label="Uraian" className="col-span-2 sm:col-span-5">
+                    <Input value={item.name} onChange={(e) => setItem(index, { name: e.target.value })} disabled={locked} />
+                  </Field>
+                  <Field label="Volume" className="sm:col-span-2">
+                    <Input
+                      type="number"
+                      min={1}
+                      value={item.quantity || ""}
+                      onChange={(e) => setItem(index, { quantity: Math.trunc(Number(e.target.value)) })}
+                      disabled={locked}
+                    />
+                  </Field>
+                  <Field label="Satuan" className="sm:col-span-2">
+                    <Input value={item.unit} onChange={(e) => setItem(index, { unit: e.target.value })} disabled={locked} />
+                  </Field>
+                  <Field label="Harga satuan (Rp)" className="col-span-2 sm:col-span-3">
+                    <Input
+                      type="number"
+                      min={0}
+                      value={item.unitPriceIdr || ""}
+                      onChange={(e) => setItem(index, { unitPriceIdr: Math.trunc(Number(e.target.value)) })}
+                      disabled={locked}
+                    />
+                  </Field>
+                  <Field label="Keterangan (opsional)" className="col-span-2 sm:col-span-9">
+                    <Input
+                      value={item.description}
+                      onChange={(e) => setItem(index, { description: e.target.value })}
+                      disabled={locked}
+                    />
+                  </Field>
+                  <div className="col-span-2 flex items-end justify-between gap-2 sm:col-span-3">
+                    <span className="pb-2 text-sm tabular-nums">{rupiah(item.quantity * item.unitPriceIdr)}</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Hapus rincian ${index + 1}`}
+                      onClick={() => setOffer({ items: form.offer.items.filter((_, i) => i !== index) })}
+                      disabled={locked}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
                 </div>
-              )}
-              <div className="space-y-1.5 col-span-2">
-                <Label className="text-xs font-bold">Nama Instansi</Label>
-                <Input value={institutionName} onChange={(e) => setInstitutionName(e.target.value)} className="text-xs" disabled={saving} />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-bold">Jenis Instansi</Label>
-                <Input value={institutionType} onChange={(e) => setInstitutionType(e.target.value)} className="text-xs" disabled={saving} />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-bold">Estimasi Nilai (IDR)</Label>
-                <Input type="number" min={0} value={estimatedValueIdr} onChange={(e) => setEstimatedValueIdr(e.target.value)} className="text-xs" disabled={saving} />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-bold">Nama Kontak</Label>
-                <Input value={contactName} onChange={(e) => setContactName(e.target.value)} className="text-xs" disabled={saving} />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-bold">No. Telepon</Label>
-                <Input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className="text-xs" disabled={saving} />
-              </div>
-              <div className="space-y-1.5 col-span-2">
-                <Label className="text-xs font-bold">Email Kontak</Label>
-                <Input type="email" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} className="text-xs" disabled={saving} />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs font-bold">Catatan</Label>
-              <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} className="text-xs min-h-16" disabled={saving} />
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs font-bold">Halaman & Fitur Website (khusus instansi ini)</Label>
+              ))}
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-6 px-2 text-[11px] gap-1"
-                  onClick={handleSuggestFeatures}
-                  disabled={suggestingFeatures || saving}
+                  onClick={() =>
+                    setOffer({
+                      items: [
+                        ...form.offer.items,
+                        // The earlier estimate becomes the price of the first line.
+                        form.offer.items.length === 0
+                          ? { ...NEW_ITEM, unitPriceIdr: Number(form.estimatedValueIdr) || 0 }
+                          : NEW_ITEM,
+                      ],
+                    })
+                  }
+                  disabled={locked || form.offer.items.length >= 30}
                 >
-                  {suggestingFeatures ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                  Sarankan dengan AI
+                  <Plus className="mr-1.5 h-4 w-4" /> Tambah rincian
                 </Button>
+                {form.offer.items.length > 0 ? (
+                  <span className="text-sm font-semibold tabular-nums">Total {rupiah(total)}</span>
+                ) : (
+                  <label className="flex items-center gap-2 text-sm">
+                    Perkiraan nilai (Rp)
+                    <Input
+                      type="number"
+                      min={0}
+                      className="w-40"
+                      value={form.estimatedValueIdr}
+                      onChange={(e) => set("estimatedValueIdr", e.target.value)}
+                      disabled={locked}
+                    />
+                  </label>
+                )}
               </div>
-              <Textarea
-                value={featuresText}
-                onChange={(e) => setFeaturesText(e.target.value)}
-                className="text-xs min-h-16"
-                disabled={saving}
-                placeholder="Contoh: Home, Tentang Kami, Layanan, Poli Gigi, Dokter Kami, Kontak"
-              />
-              <p className="text-[11px] text-muted-foreground">
-                Tambahan di luar paket standar ({DEFAULT_FEATURES_TEXT}) — daftar halaman/fitur konkret agar customer langsung paham isi website. Kosongkan jika tidak perlu ditampilkan.
-              </p>
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-bold flex items-center gap-1.5">
-                <Globe className="h-3 w-3" /> URL Demo Website
-              </Label>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Pajak">
+                <Select
+                  value={form.offer.taxMode ?? ""}
+                  onValueChange={(v) => setOffer({ taxMode: v as ProposalOffer["taxMode"] })}
+                  disabled={locked}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Pilih keterangan PPN" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="included">Sudah termasuk PPN</SelectItem>
+                    <SelectItem value="excluded">Belum termasuk PPN</SelectItem>
+                    <SelectItem value="none">Bukan PKP, tanpa PPN</SelectItem>
+                  </SelectContent>
+                </Select>
+                {form.offer.taxMode && (
+                  <p className="text-xs text-muted-foreground">Dicetak: {TAX_MODES[form.offer.taxMode]}</p>
+                )}
+              </Field>
+              <Field label="Masa berlaku (hari kalender)">
+                <Input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={form.offer.validDays ?? ""}
+                  onChange={(e) => setOffer({ validDays: e.target.value ? Math.trunc(Number(e.target.value)) : null })}
+                  disabled={locked}
+                />
+              </Field>
+              <Field label="Waktu pelaksanaan" hint="Contoh: 30 hari kerja sejak materi lengkap diterima.">
+                <Textarea
+                  rows={2}
+                  value={form.offer.duration}
+                  onChange={(e) => setOffer({ duration: e.target.value })}
+                  disabled={locked}
+                />
+              </Field>
+              <Field
+                label="Cara pembayaran"
+                hint={
+                  government
+                    ? "Contoh: Dibayarkan setelah berita acara serah terima, sesuai mekanisme keuangan instansi."
+                    : "Contoh: 50% saat persetujuan, 50% setelah serah terima."
+                }
+              >
+                <Textarea
+                  rows={2}
+                  value={form.offer.paymentTerms}
+                  onChange={(e) => setOffer({ paymentTerms: e.target.value })}
+                  disabled={locked}
+                />
+              </Field>
+              <Field label="Pemeliharaan (opsional)" hint="Tulis hanya layanan yang benar disanggupi." className="sm:col-span-2">
+                <Textarea
+                  rows={2}
+                  value={form.offer.support}
+                  onChange={(e) => setOffer({ support: e.target.value })}
+                  disabled={locked}
+                />
+              </Field>
+            </div>
+
+            <Field label="Halaman website (opsional)" hint="Pisahkan dengan koma. Saran AI hanya nama halaman dan perlu diperiksa.">
+              <Textarea
+                rows={2}
+                value={form.featuresText}
+                onChange={(e) => set("featuresText", e.target.value)}
+                placeholder="Beranda, Profil, Layanan, Berita, Kontak"
+                disabled={locked}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleSuggestPages}
+                disabled={locked || !form.institutionName.trim()}
+              >
+                {busy === "ai" && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+                Sarankan halaman
+              </Button>
+            </Field>
+            <Field label="Alamat contoh website (opsional)" hint="Dicetak sebagai tautan dan kode QR. Isi hanya bila contohnya sudah bisa dibuka.">
               <Input
                 type="url"
-                value={demoUrl}
-                onChange={(e) => setDemoUrl(e.target.value)}
-                placeholder="https://nama-proyek.vercel.app"
-                className="text-xs font-mono"
-                disabled={saving}
+                value={form.demoUrl}
+                onChange={(e) => set("demoUrl", e.target.value)}
+                placeholder="https://"
+                disabled={locked}
               />
-              <p className="text-[11px] text-muted-foreground">
-                Khusus website yang sudah dibuat tim SaCMS untuk instansi ini (misal preview Vercel). Akan ditampilkan sebagai QR code di PDF supaya instansi bisa langsung melihat demonya.
-              </p>
-            </div>
+            </Field>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-border/70 px-3 py-2">
-              <div className="text-xs">
-                <span className="text-muted-foreground">Ditugaskan ke: </span>
-                <span className="font-bold">
-                  {proposal.assignedTo ? proposal.assignedTo.name || proposal.assignedTo.email : "Belum ditugaskan"}
-                </span>
+            {missing.length > 0 && (
+              <div className="rounded-md border px-3 py-2 text-sm">
+                <p className="font-medium">Perlu dilengkapi sebelum surat diterbitkan:</p>
+                <ul className="mt-1 list-disc pl-5 text-muted-foreground">
+                  {missing.map((label) => (
+                    <li key={label}>{label}</li>
+                  ))}
+                </ul>
               </div>
-              <div className="flex items-center gap-2">
-                {staffMembers.length > 0 && (
-                  <Select
-                    value={proposal.assignedToId || "__unassigned__"}
-                    onValueChange={(val) => handleAssign(val === "__unassigned__" ? null : val)}
-                  >
-                    <SelectTrigger className="h-7 w-[175px] text-[11px]">
-                      <SelectValue placeholder="Pilih PIC" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__unassigned__" className="text-xs">Belum ditugaskan</SelectItem>
-                      {staffMembers.map((staff) => (
-                        <SelectItem key={staff.id} value={staff.id} className="text-xs">
-                          {staff.name || staff.email}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-                {proposal.assignedToId === session?.user?.id ? (
-                  <Button size="sm" variant="ghost" className="h-7 text-[11px]" onClick={() => handleAssign(null)}>
-                    <UserMinus className="h-3 w-3 mr-1" /> Lepas
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => handleAssign(session?.user?.id || null)}>
-                    <UserPlus className="h-3 w-3 mr-1" /> Saya
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {estimatedValueIdr && (
-              <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                {formatRupiah(Number(estimatedValueIdr))}
-              </p>
             )}
+          </TabsContent>
 
+          <TabsContent value="follow-up" className="space-y-5 pt-3">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Tahap">
+                <Select value={proposal.stage} onValueChange={(v) => onStageChange(proposal.id, v as ProposalStage)}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PROPOSAL_STAGES.map((stage) => (
+                      <SelectItem key={stage.key} value={stage.key}>
+                        {stage.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Penanggung jawab">
+                <Select
+                  value={proposal.assignedToId || UNASSIGNED}
+                  onValueChange={(v) => handleAssign(v === UNASSIGNED ? null : v)}
+                  disabled={busy !== null}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={UNASSIGNED}>Belum ditentukan</SelectItem>
+                    {staffMembers.map((staff) => (
+                      <SelectItem key={staff.id} value={staff.id}>
+                        {staff.name || staff.email}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
             {proposal.stage === "lost" && proposal.lostReason && (
-              <div className="rounded-xl bg-red-500/10 border border-red-500/20 px-3 py-2 text-[11px] text-red-600 dark:text-red-400">
-                <span className="font-bold">Alasan gagal: </span>{proposal.lostReason}
-              </div>
+              <p className="text-sm">Alasan tidak berlanjut: {proposal.lostReason}</p>
             )}
 
-            <div className="space-y-2 pt-2 border-t border-border/60">
-              <Label className="text-xs font-bold">Riwayat Aktivitas</Label>
-              <div className="flex gap-2">
-                <Input value={newNote} onChange={(e) => setNewNote(e.target.value)} placeholder="Tambah catatan..." className="text-xs" disabled={addingNote} onKeyDown={(e) => e.key === "Enter" && handleAddNote()} />
-                <Button size="sm" variant="outline" onClick={handleAddNote} disabled={addingNote || !newNote.trim()}>
-                  {addingNote ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+            <div className="space-y-3">
+              <h3 className="text-sm font-medium">Riwayat</h3>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Select value={activityType} onValueChange={(v) => setActivityType(v as keyof typeof ACTIVITY_TYPES)}>
+                  <SelectTrigger className="sm:w-36" aria-label="Jenis aktivitas">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(ACTIVITY_TYPES).map(([key, label]) => (
+                      <SelectItem key={key} value={key}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  value={activityText}
+                  onChange={(e) => setActivityText(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && activityText.trim() && busy === null && handleAddActivity()}
+                  placeholder="Hasil tindak lanjut"
+                  aria-label="Hasil tindak lanjut"
+                />
+                <Button variant="outline" onClick={handleAddActivity} disabled={busy !== null || !activityText.trim()}>
+                  Tambah
                 </Button>
               </div>
-
-              {loading ? (
-                <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Memuat riwayat...
-                </div>
+              {loadingActivities ? (
+                <p className="text-sm text-muted-foreground">Memuat riwayat...</p>
               ) : activities.length === 0 ? (
-                <p className="text-xs text-muted-foreground py-1">Belum ada aktivitas.</p>
+                <p className="text-sm text-muted-foreground">Belum ada aktivitas.</p>
               ) : (
-                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                <ul className="divide-y text-sm">
                   {activities.map((activity) => (
-                    <div key={activity.id} className="text-xs rounded-lg bg-muted/40 px-2.5 py-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold">
+                    <li key={activity.id} className="py-2">
+                      <div className="flex flex-wrap justify-between gap-x-3">
+                        <span className="font-medium">
                           {activity.type === "status_change"
-                            ? `${getStageLabel(activity.fromStage || "")} → ${getStageLabel(activity.toStage || "")}`
-                            : activity.author?.name || activity.author?.email || "Sistem"}
+                            ? `Tahap: ${getStageLabel(activity.fromStage || "")} ke ${getStageLabel(activity.toStage || "")}`
+                            : ACTIVITY_TYPES[activity.type as keyof typeof ACTIVITY_TYPES] || activity.type}
                         </span>
-                        <span className="text-[10px] text-muted-foreground shrink-0">
-                          {new Date(activity.createdAt).toLocaleString("id-ID")}
+                        <span className="text-xs text-muted-foreground">
+                          {activity.author?.name || activity.author?.email || "Sistem"},{" "}
+                          {new Date(activity.createdAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}
                         </span>
                       </div>
-                      {activity.message && <p className="text-muted-foreground mt-0.5">{activity.message}</p>}
-                    </div>
+                      {activity.message && <p className="text-muted-foreground">{activity.message}</p>}
+                    </li>
                   ))}
-                </div>
+                </ul>
               )}
             </div>
-          </div>
+          </TabsContent>
+        </Tabs>
 
-          <DialogFooter className="flex-wrap gap-2">
-            {(session?.user?.role === "super_admin" ||
-              (proposal.createdBy?.id === session?.user?.id && proposal.stage === "draft")) && (
-              <Button variant="outline" size="sm" onClick={handleDelete} className="text-destructive hover:text-destructive">
-                <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Hapus
-              </Button>
-            )}
-            <Button variant="outline" size="sm" onClick={handleDownloadPdf} disabled={generatingPdf}>
-              {generatingPdf ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Download className="h-3.5 w-3.5 mr-1.5" />}
-              Unduh Proposal (PDF)
+        <DialogFooter className="flex-wrap gap-2">
+          {canDelete && (
+            <Button variant="ghost" onClick={handleDelete} disabled={busy !== null} className="text-destructive sm:mr-auto">
+              Hapus
             </Button>
-            <Button size="sm" onClick={handleSave} disabled={saving}>
-              {saving ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1.5" />}
-              Simpan
+          )}
+          <Button variant="outline" onClick={handleDownload} disabled={busy !== null}>
+            {busy === "pdf" ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />}
+            {issued ? "Unduh surat (PDF)" : "Unduh konsep (PDF)"}
+          </Button>
+          <Button variant="outline" onClick={handleSave} disabled={busy !== null}>
+            {busy === "save" ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Save className="mr-1.5 h-4 w-4" />}
+            Simpan
+          </Button>
+          {issued ? (
+            <Button variant="outline" onClick={handleRevise} disabled={busy !== null}>
+              Buat revisi
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          ) : (
+            <Button onClick={handleIssue} disabled={busy !== null || missing.length > 0}>
+              {busy === "issue" ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <FileCheck2 className="mr-1.5 h-4 w-4" />
+              )}
+              Terbitkan surat
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
     </>
   )
 }
