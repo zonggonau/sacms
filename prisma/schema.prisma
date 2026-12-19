@@ -1071,6 +1071,9 @@ model WebsiteTemplate {
   // get_deployment_status/get_deployment_build_logs rely on).
   demoSourceVersion   DateTime?
   demoDeploymentId    String?
+  // Screenshot of the demo, shown on the template cards (lib/infrastructure/template-preview.ts).
+  previewImageKey     String?
+  previewCapturedAt   DateTime?
   // SHA256 hash of the last verified routes (homepage + sitemap paths),
   // for drift detection — if the demo domain changes (old → new), routes
   // at the new domain will hash differently. Used by audit tooling to

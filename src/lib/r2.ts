@@ -380,6 +380,15 @@ export async function uploadGlobalMedia(
   return uploadToLocal("global", buffer, filename, mimeType)
 }
 
+/** The screenshot on a Website Template card: one size, in the shared platform bucket (local disk in dev). */
+export async function storeTemplatePreview(templateId: string, buffer: Buffer): Promise<string> {
+  const platform = getPlatformStorage()
+  if (!platform) return (await uploadToLocal("website-templates", buffer, `${templateId}.webp`, "image/webp")).storageKey
+  const key = generateTenantMediaKey("website-templates", `${templateId}.webp`, "image/webp")
+  await platform.s3.send(new PutObjectCommand({ Bucket: platform.bucket, Key: key, Body: buffer, ContentType: "image/webp" }))
+  return key
+}
+
 async function putWithVariants(
   s3: S3Client,
   bucket: string,

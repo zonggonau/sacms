@@ -424,7 +424,7 @@ export function WebsiteTemplatesTab({ tenantSlug, currentRole, isWorkspaceEmpty,
                 </div>
                 {t.demoUrl && (
                   <img
-                    src={getWebsitePreviewUrl(t.demoUrl)}
+                    src={getWebsitePreviewUrl(t.id)}
                     alt={`Pratinjau ${t.name}`}
                     loading="lazy"
                     className="absolute inset-0 h-full w-full object-cover object-top bg-white"

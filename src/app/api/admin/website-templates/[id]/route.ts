@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { db } from "@/lib/database"
+import { deleteFromStorage } from "@/lib/r2"
 import { withAdminAuth, apiError, readJson } from "@/lib/api/route-helpers"
 import { updateWebsiteTemplateSchema } from "@/lib/validations/website-template"
 
@@ -46,6 +47,11 @@ export const DELETE = withAdminAuth(async (_req, context) => {
   }
 
   await db.websiteTemplate.delete({ where: { id } })
+  if (existing.previewImageKey) {
+    await deleteFromStorage(existing.previewImageKey).catch((err) =>
+      console.warn(`[admin/website-templates] Failed to delete preview image for ${existing.slug}:`, err),
+    )
+  }
 
   const schemaTemplate = existing.schemaTemplate
   let schemaDeleted = false
