@@ -7,6 +7,7 @@ import { deployToVercel, ensureDemoSubdomain, getProjectPrimaryDomain, getDeploy
 import { resolveWebsiteTemplateEnvVars, resolveFrontendEnv, resolveApiOrigin } from "./frontend-env"
 import { ensureDemoTenantForSchemaTemplate } from "./demo-tenant"
 import { ensurePublicSubdomainToken } from "./public-subdomain"
+import { refreshTemplatePreviewInBackground } from "./template-preview"
 
 export interface WebsiteTemplateDemoInput {
   id: string
@@ -336,6 +337,8 @@ export async function deployWebsiteTemplateDemo(
     // inconclusive build state.
     const buildStillPending = buildState !== "" && !/^READY$/i.test(buildState)
     const failedRoute = routes.find((r) => !r.verified)
+    // The card shows this deploy from now on.
+    if (routesVerified && !buildStillPending) refreshTemplatePreviewInBackground(websiteTemplate.id)
     return {
       url,
       deploymentId: deployResult.id,

@@ -18,7 +18,7 @@ function Preview({ template }: { template: WebsiteTemplateItem }) {
       {template.name}
       {template.demoUrl && (
         <img
-          src={getWebsitePreviewUrl(template.demoUrl)}
+          src={getWebsitePreviewUrl(template.id)}
           alt={`Pratinjau ${template.name}`}
           loading="lazy"
           className="absolute inset-0 h-full w-full object-cover object-top bg-white"

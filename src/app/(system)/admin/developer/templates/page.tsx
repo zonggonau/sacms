@@ -14,6 +14,7 @@ import {
   LayoutGrid,
   Table2,
   Pencil,
+  Image as ImageIcon,
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -63,6 +64,8 @@ export default function AdminDeveloperTemplatesPage() {
   const [nameDraft, setNameDraft] = useState("")
   const [savingNameId, setSavingNameId] = useState<string | null>(null)
   const [templateToDelete, setTemplateToDelete] = useState<WebsiteTemplateItem | null>(null)
+  const [refreshingPreviewId, setRefreshingPreviewId] = useState<string | null>(null)
+  const [previewVersions, setPreviewVersions] = useState<Record<string, number>>({})
   const [viewMode, setViewMode] = useState<"table" | "grid">("table")
 
   const isAdmin = session?.user?.role === "super_admin"
@@ -101,6 +104,24 @@ export default function AdminDeveloperTemplatesPage() {
     if (!q) return templates
     return templates.filter((t) => t.name.toLowerCase().includes(q) || t.schemaTemplate?.name.toLowerCase().includes(q))
   }, [templates, search])
+
+  const handleRefreshPreview = async (t: WebsiteTemplateItem) => {
+    setRefreshingPreviewId(t.id)
+    try {
+      const res = await fetch(`/api/admin/website-templates/${t.id}/preview`, { method: "POST" })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        toast({ variant: "destructive", title: "Gagal", description: err.error?.message || err.error || "Gagal memperbarui gambar" })
+        return
+      }
+      setPreviewVersions((prev) => ({ ...prev, [t.id]: Date.now() }))
+      toast({ title: "Gambar diperbarui" })
+    } catch {
+      toast({ variant: "destructive", title: "Terjadi Kesalahan", description: "Terjadi kesalahan jaringan" })
+    } finally {
+      setRefreshingPreviewId(null)
+    }
+  }
 
   // Empty clears the price: the template is free. Saved on blur or Enter.
   const handleSavePrice = async (t: WebsiteTemplateItem) => {
@@ -331,7 +352,8 @@ export default function AdminDeveloperTemplatesPage() {
                             </div>
                             {t.demoUrl && (
                               <img
-                                src={getWebsitePreviewUrl(t.demoUrl)}
+                                key={previewVersions[t.id]}
+                                src={getWebsitePreviewUrl(t.id, previewVersions[t.id])}
                                 alt={`Pratinjau ${t.name}`}
                                 loading="lazy"
                                 className="absolute inset-0 h-full w-full object-cover object-top bg-white"
@@ -429,6 +451,19 @@ export default function AdminDeveloperTemplatesPage() {
                               </a>
                             </Button>
                           )}
+                          {t.demoUrl && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              disabled={refreshingPreviewId !== null}
+                              onClick={() => handleRefreshPreview(t)}
+                              title="Perbarui gambar"
+                              aria-label={`Perbarui gambar ${t.name}`}
+                              className="h-8 w-8 rounded-lg text-muted-foreground hover:text-primary shrink-0"
+                            >
+                              {refreshingPreviewId === t.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageIcon className="h-4 w-4" />}
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             size="icon"
@@ -463,7 +498,8 @@ export default function AdminDeveloperTemplatesPage() {
                     </div>
                     {t.demoUrl && (
                       <img
-                        src={getWebsitePreviewUrl(t.demoUrl)}
+                        key={previewVersions[t.id]}
+                        src={getWebsitePreviewUrl(t.id, previewVersions[t.id])}
                         alt={`Pratinjau ${t.name}`}
                         loading="lazy"
                         className="absolute inset-0 h-full w-full object-cover object-top bg-white"
@@ -503,6 +539,19 @@ export default function AdminDeveloperTemplatesPage() {
                           </button>
                         )}
                       </div>
+                      {t.demoUrl && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          disabled={refreshingPreviewId !== null}
+                          onClick={() => handleRefreshPreview(t)}
+                          title="Perbarui gambar"
+                          aria-label={`Perbarui gambar ${t.name}`}
+                          className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary shrink-0"
+                        >
+                          {refreshingPreviewId === t.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImageIcon className="h-3.5 w-3.5" />}
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="icon"
